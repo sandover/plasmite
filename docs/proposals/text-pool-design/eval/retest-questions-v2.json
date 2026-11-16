@@ -1,0 +1,143 @@
+{
+  "instruction": "Use only the supplied format description and these inputs. Return one JSON object mapping each id to its requested value. No source/tools/hints. If behavior is unspecified, say UNSPECIFIED rather than inventing it.",
+  "questions": [
+    {
+      "id": "Q01",
+      "question": "Return [N, ring_start, R] for F=32768."
+    },
+    {
+      "id": "Q02",
+      "question": "Is F=16383 a valid version-1 pool size? Return boolean."
+    },
+    {
+      "id": "Q03",
+      "question": "Return [checkpoint_sequence, slot_number, checkpoint_absolute_at] for q=151 in this pool.",
+      "inputs": {
+        "oldest": "00000000000000000108",
+        "N": 4,
+        "checkpoint": {
+          "kind": "checkpoint",
+          "seq": "00000000000000000128",
+          "at": "00000000000000027456",
+          "crc32c": "e71d444b"
+        }
+      }
+    },
+    {
+      "id": "Q04",
+      "question": "How many earlier record headers must the valid seek from that checkpoint skip to reach 151? Return integer."
+    },
+    {
+      "id": "Q05",
+      "question": "For q=115 and oldest=108, return [starting_sequence,earlier_headers_skipped]."
+    },
+    {
+      "id": "Q06",
+      "question": "Return allocated record bytes for body_bytes=76."
+    },
+    {
+      "id": "Q07",
+      "question": "Return UTF-8 byte count of 雪😀, excluding any JSON quotes."
+    },
+    {
+      "id": "Q08",
+      "question": "A fully written state C record has seq=181 but selected controls say newest=180. Is it published? Boolean."
+    },
+    {
+      "id": "Q09",
+      "question": "Controls A generation=1100 valid CRC, B generation=1101 invalid CRC. Which slot defines state? Return \"A\", \"B\", or \"Corrupt\"."
+    },
+    {
+      "id": "Q10",
+      "question": "Follower expected=100, oldest=108, gap policy Error. Return [first_missing,last_missing,next_available]."
+    },
+    {
+      "id": "Q11",
+      "question": "Same follower with Continue. At what sequence does it resume? Return integer."
+    },
+    {
+      "id": "Q12",
+      "question": "A child already acquired a checked independent snapshot. Pool closes and ring overwrites its source. Does the child remain valid? Boolean."
+    },
+    {
+      "id": "Q13",
+      "question": "data.blob is \"AP8=\" with no type marker. Return \"string\" or \"bytes\"."
+    },
+    {
+      "id": "Q14",
+      "question": "meta.types maps /data/blob to bytes/base64 and data.blob=\"AP8=\". Return decoded byte integers."
+    },
+    {
+      "id": "Q15",
+      "question": "Return the marker pointer for a direct data key literally named a/b~c."
+    },
+    {
+      "id": "Q16",
+      "question": "JSON source data has x:9223372036854775808 followed by x:1. Does complete validation accept the source? Boolean."
+    },
+    {
+      "id": "Q17",
+      "question": "A valid checkpoint slot was overwritten unexpectedly and names the wrong sequence. Return \"trust it\", \"fallback\", or \"ignore retained bounds\"."
+    },
+    {
+      "id": "Q18",
+      "question": "Physical traversal reaches ring_start+R. What absolute position comes next for this F=32768 file?"
+    },
+    {
+      "id": "Q19",
+      "question": "No notifications arrive. Must bounded polling still discover committed messages? Boolean."
+    },
+    {
+      "id": "Q20",
+      "question": "May a writer reuse retired bytes before both retirement controls persist in Flush mode? Boolean."
+    },
+    {
+      "id": "Q21",
+      "question": "Return a JSON object with keys header_crc32c and state containing their exact normalized values when computing message header CRC."
+    },
+    {
+      "id": "Q22",
+      "question": "Does a failed/disconnected append guarantee rollback and authorize automatic retry? Boolean."
+    },
+    {
+      "id": "Q23",
+      "question": "Do Windows writers translate LF to CRLF in pool bytes? Boolean."
+    },
+    {
+      "id": "Q24",
+      "question": "Is this description evidence that the format is adopted or implemented in production? Boolean."
+    },
+    {
+      "id": "H01",
+      "question": "Return [N,ring_start,R] for F=65536."
+    },
+    {
+      "id": "H02",
+      "question": "For F=16385 return [N,R,unused_final_bytes]."
+    },
+    {
+      "id": "H03",
+      "question": "Return [checkpoint_sequence,slot_number,earlier_headers_skipped] for q=299, oldest=121,N=8."
+    },
+    {
+      "id": "H04",
+      "question": "Return allocated bytes for body_bytes=63."
+    },
+    {
+      "id": "H05",
+      "question": "Return allocated bytes for body_bytes=33."
+    },
+    {
+      "id": "H06",
+      "question": "Both valid controls have equal generation but disagree on oldest. Return \"A\", \"B\", or \"Corrupt\"."
+    },
+    {
+      "id": "H07",
+      "question": "A frame has valid header CRC and invalid body CRC. May a native value be exposed? Boolean."
+    },
+    {
+      "id": "H08",
+      "question": "A tag filter rejects the first available record after missing history. Should strict-gap detection still run first? Boolean."
+    }
+  ]
+}

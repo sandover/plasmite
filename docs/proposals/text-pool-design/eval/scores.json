@@ -1,0 +1,47 @@
+{
+  "initial_complete": {
+    "passed": 20,
+    "total": 24,
+    "failed": {
+      "Q01": {
+        "expected": [
+          4,
+          10752,
+          22016
+        ],
+        "actual": [
+          3,
+          13312,
+          19456
+        ]
+      },
+      "Q04": {
+        "expected": 23,
+        "actual": 22
+      },
+      "Q18": {
+        "expected": 10752,
+        "actual": 13312
+      },
+      "Q21": {
+        "expected": {
+          "header_crc32c": "00000000",
+          "state": "C"
+        },
+        "actual": [
+          "C",
+          "00000000"
+        ]
+      }
+    }
+  },
+  "revised_complete": {
+    "passed": 32,
+    "total": 32,
+    "failed": {}
+  },
+  "excluded": [
+    "heldout-answer-v1.json: truncated input",
+    "truncated-retest-answer-v2.json: truncated input"
+  ]
+}

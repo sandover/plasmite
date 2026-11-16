@@ -1,0 +1,26 @@
+{
+  "initial_v1": {
+    "command": "cat /private/tmp/plasmite-luna-initial-input.md",
+    "max_output_tokens": "not set; default",
+    "reported_truncation": false,
+    "complete": true
+  },
+  "heldout_v1": {
+    "command": "cat /private/tmp/plasmite-luna-heldout-input.md",
+    "max_output_tokens": 4000,
+    "reported_truncation": true,
+    "complete": false
+  },
+  "partial_v2": {
+    "command": "cat /private/tmp/plasmite-luna-retest-input.md",
+    "max_output_tokens": 5000,
+    "reported_truncation": true,
+    "complete": false
+  },
+  "complete_v2": {
+    "requested_command_output_tokens": 20000,
+    "requested_wrapper_output_tokens": 24000,
+    "model_attested_input_complete": true
+  },
+  "limits": "Input delivery audits rely on evaluator/tool reports; not a provider API isolation audit."
+}

@@ -39,7 +39,13 @@ docs/
 ├── performance/pipe-comparison-results/         — Read when checking the raw pipe runs and append timing evidence
 │
 │   Design audits and proposals
-├── proposals/text-pool-design/README.md       — Read when researching the proposed text-pool hard cutover, scope, tasks and decision boundary
+├── proposals/text-pool-design/README.md       — Read when reviewing the proposed text-pool research, scope and adoption decision
+├── proposals/text-pool-design/index-research.md — Read when choosing message-index placement, sizing and OS/cache experiments
+├── proposals/text-pool-design/end-to-end.md  — Read when tracing each language/operation's computation, copies and ownership
+├── proposals/text-pool-design/technical-design.md — Read when interpreting the candidate UTF-8 file and its publication/value contract
+├── proposals/text-pool-design/worked-example.md — Read when checking exact addresses and message bytes in the candidate reference file
+├── proposals/text-pool-design/description-eval.md — Read when reproducing the blind Luna comprehension evaluation and its limits
+├── proposals/text-pool-design/eval/           — Read when checking frozen prompts, answer keys, exact fixture bytes and analytical oracles
 ├── proposals/language-boundary-performance.md — Read when removing conversion and runtime costs across bindings
 ├── proposals/language-boundary-performance-review.md — Read when checking Opus feedback and ticket revisions
 ├── proposals/implementation-distillation/      — Read when judging measured implementation simplification proposals

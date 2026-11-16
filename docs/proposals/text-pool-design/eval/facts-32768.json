@@ -1,0 +1,456 @@
+{
+  "file_bytes": 32768,
+  "index_entries": 4,
+  "ring_start": 10752,
+  "ring_bytes": 22016,
+  "control": {
+    "kind": "control",
+    "generation": "00000000000000001180",
+    "oldest": "00000000000000000108",
+    "newest": "00000000000000000180",
+    "head": "00000000000000021248",
+    "tail": "00000000000000021248",
+    "last": "00000000000000020992"
+  },
+  "records": [
+    {
+      "seq": 108,
+      "at": 21248,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 109,
+      "at": 21568,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 110,
+      "at": 21888,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 111,
+      "at": 22208,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 112,
+      "at": 22528,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 113,
+      "at": 22784,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 114,
+      "at": 23104,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 115,
+      "at": 23360,
+      "allocated_bytes": 320,
+      "body_bytes": 64
+    },
+    {
+      "seq": 116,
+      "at": 23680,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 117,
+      "at": 24000,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 118,
+      "at": 24320,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 119,
+      "at": 24640,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 120,
+      "at": 24960,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 121,
+      "at": 25280,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 122,
+      "at": 25600,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 123,
+      "at": 25920,
+      "allocated_bytes": 320,
+      "body_bytes": 70
+    },
+    {
+      "seq": 124,
+      "at": 26240,
+      "allocated_bytes": 320,
+      "body_bytes": 64
+    },
+    {
+      "seq": 125,
+      "at": 26560,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 126,
+      "at": 26816,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 127,
+      "at": 27136,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 128,
+      "at": 27456,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 129,
+      "at": 27712,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 130,
+      "at": 27968,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 131,
+      "at": 28224,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 132,
+      "at": 28480,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 133,
+      "at": 28800,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 134,
+      "at": 29056,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 135,
+      "at": 29376,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 136,
+      "at": 29696,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 137,
+      "at": 30016,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 138,
+      "at": 30272,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 139,
+      "at": 30592,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 140,
+      "at": 30912,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 141,
+      "at": 31232,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 142,
+      "at": 31552,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 143,
+      "at": 31872,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 144,
+      "at": 32192,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 145,
+      "at": 32512,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 146,
+      "at": 10752,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 147,
+      "at": 11072,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 148,
+      "at": 11328,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 149,
+      "at": 11648,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 150,
+      "at": 11968,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 151,
+      "at": 12288,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 152,
+      "at": 12608,
+      "allocated_bytes": 320,
+      "body_bytes": 70
+    },
+    {
+      "seq": 153,
+      "at": 12928,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 154,
+      "at": 13184,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 155,
+      "at": 13504,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 156,
+      "at": 13824,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 157,
+      "at": 14080,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 158,
+      "at": 14400,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 159,
+      "at": 14656,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 160,
+      "at": 14976,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 161,
+      "at": 15296,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 162,
+      "at": 15552,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 163,
+      "at": 15872,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 164,
+      "at": 16128,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 165,
+      "at": 16448,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 166,
+      "at": 16768,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 167,
+      "at": 17088,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 168,
+      "at": 17408,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 169,
+      "at": 17728,
+      "allocated_bytes": 320,
+      "body_bytes": 64
+    },
+    {
+      "seq": 170,
+      "at": 18048,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 171,
+      "at": 18304,
+      "allocated_bytes": 320,
+      "body_bytes": 70
+    },
+    {
+      "seq": 172,
+      "at": 18624,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 173,
+      "at": 18880,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 174,
+      "at": 19200,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 175,
+      "at": 19520,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 176,
+      "at": 19776,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 177,
+      "at": 20096,
+      "allocated_bytes": 320,
+      "body_bytes": 70
+    },
+    {
+      "seq": 178,
+      "at": 20416,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 179,
+      "at": 20736,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 180,
+      "at": 20992,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    }
+  ],
+  "lookups_checked": 10340
+}

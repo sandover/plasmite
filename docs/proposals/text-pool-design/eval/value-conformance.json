@@ -1,0 +1,74 @@
+[
+  {
+    "case": "UTF-8 position",
+    "input": "雪😀",
+    "utf8_bytes": 7
+  },
+  {
+    "case": "BOM at file start",
+    "hex": "efbbbf",
+    "result": "reject"
+  },
+  {
+    "case": "invalid UTF-8",
+    "hex": "ff",
+    "result": "reject"
+  },
+  {
+    "case": "Windows newline translation",
+    "result": "forbidden; file LF only"
+  },
+  {
+    "case": "unpaired surrogate escape",
+    "json": "\"\\ud800\"",
+    "result": "reject"
+  },
+  {
+    "case": "NUL key",
+    "json": "{\"\\u0000\":1}",
+    "result": "reject"
+  },
+  {
+    "case": "NUL string value",
+    "json": "\"\\u0000\"",
+    "result": "accept"
+  },
+  {
+    "case": "exact i64 max",
+    "json": "9223372036854775807",
+    "result": "accept integer"
+  },
+  {
+    "case": "integer overflow",
+    "json": "9223372036854775808",
+    "result": "reject"
+  },
+  {
+    "case": "finite numeric overflow",
+    "json": "1e999",
+    "result": "reject"
+  },
+  {
+    "case": "negative zero",
+    "json": "-0.0",
+    "result": "accept; preserve sign"
+  },
+  {
+    "case": "duplicates",
+    "json": "{\"x\":1,\"x\":2}",
+    "result": "x=2; enumerate once"
+  },
+  {
+    "case": "ordinary AP8=",
+    "result": "string"
+  },
+  {
+    "case": "tagged AP8=",
+    "result": "bytes 0,255"
+  },
+  {
+    "case": "noncanonical base64",
+    "value": "AB==",
+    "result": "reject nonzero padding bits"
+  }
+]

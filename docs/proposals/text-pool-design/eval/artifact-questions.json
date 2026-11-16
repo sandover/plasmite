@@ -1,0 +1,51 @@
+{
+  "instruction": "Use only the embedded artifact guide and explicit inputs. Return a JSON object by id; no other files or tools.",
+  "questions": [
+    {
+      "id": "A01",
+      "question": "Given this addressed record, return its data.i value.",
+      "inputs": {
+        "checkpoint": {
+          "kind": "checkpoint",
+          "seq": "00000000000000000128",
+          "at": "00000000000000027456",
+          "crc32c": "e71d444b"
+        },
+        "record": {
+          "seq": "00000000000000000128",
+          "message": {
+            "meta": {
+              "tags": [
+                "sample"
+              ]
+            },
+            "data": {
+              "i": 128,
+              "text": "雪"
+            }
+          }
+        }
+      }
+    },
+    {
+      "id": "A02",
+      "question": "Return the exact data.text string from that record."
+    },
+    {
+      "id": "A03",
+      "question": "Selected bounds are oldest=108,newest=180. Candidate records are seq100 C,179 W,180 C,181 C. Ignoring integrity failures (all stated CRCs valid), return the published complete retained sequences sorted numerically."
+    },
+    {
+      "id": "A04",
+      "question": "Both control records lack mandatory oldest and no complete valid control exists. Return the required error class."
+    },
+    {
+      "id": "A05",
+      "question": "Does jq select(.kind==\"message\") alone establish CRC integrity and current retained bounds? Boolean."
+    },
+    {
+      "id": "A06",
+      "question": "A payload has temperature:21 and no units metadata. What temperature unit can you infer? Return UNSPECIFIED if absent."
+    }
+  ]
+}

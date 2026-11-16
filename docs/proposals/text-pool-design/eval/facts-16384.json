@@ -1,0 +1,126 @@
+{
+  "file_bytes": 16384,
+  "index_entries": 2,
+  "ring_start": 10496,
+  "ring_bytes": 5888,
+  "control": {
+    "kind": "control",
+    "generation": "00000000000000001150",
+    "oldest": "00000000000000000133",
+    "newest": "00000000000000000150",
+    "head": "00000000000000015424",
+    "tail": "00000000000000015616",
+    "last": "00000000000000015104"
+  },
+  "records": [
+    {
+      "seq": 133,
+      "at": 15616,
+      "allocated_bytes": 256,
+      "body_bytes": 61
+    },
+    {
+      "seq": 134,
+      "at": 15872,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 135,
+      "at": 10496,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 136,
+      "at": 10816,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 137,
+      "at": 11136,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 138,
+      "at": 11392,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 139,
+      "at": 11712,
+      "allocated_bytes": 320,
+      "body_bytes": 73
+    },
+    {
+      "seq": 140,
+      "at": 12032,
+      "allocated_bytes": 320,
+      "body_bytes": 82
+    },
+    {
+      "seq": 141,
+      "at": 12352,
+      "allocated_bytes": 320,
+      "body_bytes": 76
+    },
+    {
+      "seq": 142,
+      "at": 12672,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 143,
+      "at": 12992,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    },
+    {
+      "seq": 144,
+      "at": 13312,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 145,
+      "at": 13632,
+      "allocated_bytes": 256,
+      "body_bytes": 55
+    },
+    {
+      "seq": 146,
+      "at": 13888,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 147,
+      "at": 14208,
+      "allocated_bytes": 256,
+      "body_bytes": 58
+    },
+    {
+      "seq": 148,
+      "at": 14464,
+      "allocated_bytes": 320,
+      "body_bytes": 85
+    },
+    {
+      "seq": 149,
+      "at": 14784,
+      "allocated_bytes": 320,
+      "body_bytes": 79
+    },
+    {
+      "seq": 150,
+      "at": 15104,
+      "allocated_bytes": 320,
+      "body_bytes": 67
+    }
+  ],
+  "lookups_checked": 2637
+}

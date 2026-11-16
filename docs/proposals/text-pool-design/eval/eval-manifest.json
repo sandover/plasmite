@@ -1,0 +1,45 @@
+{
+  "description_sha256": "5c030d0cbe462a9f17ca25f72d9fabfd82c525fd19c6162fa88ea508c001735b",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium",
+  "sampling": "tool/model defaults; temperature and model build revision not exposed",
+  "input_policy": "Fresh no-history evaluator; exactly one read of detached prompt file to ingest it. No other tools, calculations by code, repository, history or answer key.",
+  "initial_prompt_sha256": "38ebf6f441c5a544f92c4680dbe0767a92a791232242cd2fe47b01cd4512727b",
+  "heldout_prompt_sha256": "6087286610e524fe49541b7d79b47d6b62863cb864ef9396c24085fe2eb8f26f",
+  "retested_description_sha256": "be7668ca6a90144a7940249b2c3a64ff181a5ab3f57d6f084c5d1c7afe6ceee9",
+  "complete_retest_prompt_sha256": "47569515f83712915dd73906dd49748aca57a94f74cd33fd0c7f918af76efbc8",
+  "maximum_input_delivery_tokens": 20000,
+  "orchestration_output_tokens": 24000,
+  "pilot_runs": {
+    "model": "gpt-6-luna",
+    "reasoning_effort": "medium",
+    "initial": {
+      "valid": true,
+      "passed": 20,
+      "total": 24,
+      "failed": [
+        "Q01",
+        "Q04",
+        "Q18",
+        "Q21"
+      ],
+      "notes": "Geometry and skip-count explanation improved; Q21 response-shape ambiguity fixed in quiz."
+    },
+    "heldout_v1": {
+      "valid": false,
+      "reason": "Evaluator ingested with max_output_tokens=4000 and reported truncation; 8/8 content matches are not a valid pass."
+    },
+    "partial_retest_v2": {
+      "valid": false,
+      "reason": "Evaluator used max_output_tokens=5000 and reported truncation; 31/32 content matches excluded."
+    },
+    "complete_retest_v2": {
+      "valid": true,
+      "passed": 32,
+      "total": 32,
+      "heldout_passed": 8,
+      "input_complete": true
+    },
+    "limits": "Source-limited pilot using instruction-constrained fresh agents. One detached-file read transports inputs; no repository/answer-key access authorized. Not runtime-enforced API tool isolation, no execution/correctness/performance proof."
+  }
+}

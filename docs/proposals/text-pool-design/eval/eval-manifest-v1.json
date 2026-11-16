@@ -1,0 +1,9 @@
+{
+  "description_sha256": "5c030d0cbe462a9f17ca25f72d9fabfd82c525fd19c6162fa88ea508c001735b",
+  "model": "gpt-6-luna",
+  "reasoning_effort": "medium",
+  "sampling": "tool/model defaults; temperature and model build revision not exposed",
+  "input_policy": "Fresh no-history evaluator; exactly one read of detached prompt file to ingest it. No other tools, calculations by code, repository, history or answer key.",
+  "initial_prompt_sha256": "38ebf6f441c5a544f92c4680dbe0767a92a791232242cd2fe47b01cd4512727b",
+  "heldout_prompt_sha256": "6087286610e524fe49541b7d79b47d6b62863cb864ef9396c24085fe2eb8f26f"
+}

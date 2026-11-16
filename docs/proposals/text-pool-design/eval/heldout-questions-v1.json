@@ -1,0 +1,37 @@
+{
+  "instruction": "Use only the supplied format description and these inputs. Return one JSON object mapping each id to its requested value. No source/tools/hints. If behavior is unspecified, say UNSPECIFIED rather than inventing it.",
+  "questions": [
+    {
+      "id": "H01",
+      "question": "Return [N,ring_start,R] for F=65536."
+    },
+    {
+      "id": "H02",
+      "question": "For F=16385 return [N,R,unused_final_bytes]."
+    },
+    {
+      "id": "H03",
+      "question": "Return [checkpoint_sequence,slot_number,earlier_headers_skipped] for q=299, oldest=121,N=8."
+    },
+    {
+      "id": "H04",
+      "question": "Return allocated bytes for body_bytes=63."
+    },
+    {
+      "id": "H05",
+      "question": "Return allocated bytes for body_bytes=33."
+    },
+    {
+      "id": "H06",
+      "question": "Both valid controls have equal generation but disagree on oldest. Return \"A\", \"B\", or \"Corrupt\"."
+    },
+    {
+      "id": "H07",
+      "question": "A frame has valid header CRC and invalid body CRC. May a native value be exposed? Boolean."
+    },
+    {
+      "id": "H08",
+      "question": "A tag filter rejects the first available record after missing history. Should strict-gap detection still run first? Boolean."
+    }
+  ]
+}
