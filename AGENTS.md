@@ -45,6 +45,7 @@ docs/
 ├── proposals/text-pool-design/technical-design.md — Read when interpreting the candidate UTF-8 file and its publication/value contract
 ├── proposals/text-pool-design/worked-example.md — Read when checking exact addresses and message bytes in the candidate reference file
 ├── proposals/text-pool-design/description-eval.md — Read when reproducing the blind Luna comprehension evaluation and its limits
+├── proposals/text-pool-design/astra-review.md — Read when checking the independent review and the corrections it prompted
 ├── proposals/text-pool-design/eval/           — Read when checking frozen prompts, answer keys, exact fixture bytes and analytical oracles
 ├── proposals/language-boundary-performance.md — Read when removing conversion and runtime costs across bindings
 ├── proposals/language-boundary-performance-review.md — Read when checking Opus feedback and ticket revisions

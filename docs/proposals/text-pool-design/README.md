@@ -75,7 +75,9 @@ positions locate fields inside one message.
 Plasmite must publish complete messages to cooperating readers, keep acquired snapshots
 stable, and handle damaged input gracefully. When required bytes fail validation, it
 must report a clear error and preserve the file. Existing valid metadata can sometimes
-provide a safe fallback.
+provide a safe fallback. A file-aware reader can follow retained-record addresses even
+when unrelated unpublished bytes contain a partial JSON fragment; a generic whole-file
+parser can stop at that fragment.
 
 The operating system and user own protection against power failures. This design adds no
 journal or storage redundancy for that purpose. Ordinary file flushing remains an
@@ -132,4 +134,6 @@ measurements](/Users/brandonharvey/src/lite3/docs/evaluation/indexed-text-pool.m
 experiments](/Users/brandonharvey/src/lite3/docs/evaluation/index-only-groundwork.md),
 and [platform
 goals](/Users/brandonharvey/src/lite3/docs/evaluation/plasmite-platform-direction.md).
-Those reports identify the source versions they studied.
+Those reports identify the source versions they studied. The [Astra
+review](astra-review.md) records the independent assessment of the rewritten chapters
+and the corrections we made before implementation.

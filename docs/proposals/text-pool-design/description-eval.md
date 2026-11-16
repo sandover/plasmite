@@ -93,9 +93,11 @@ handling of corruption. Some saved questions concern extra retirement flushes an
 power-loss reasoning that no longer govern the design.
 
 We have not run the quiz on the current rewrite. A new evaluation must freeze the new
-description and replace superseded cases. Useful new cases include a bad control, a
-checkpoint with a valid traversal fallback, a damaged message, an impossible length, and
-an error that leaves the source unchanged.
+description and replace superseded cases. Include a large wrap gap, missing history
+while the pool is empty, the named depth boundary, and an unpublished fragment outside
+retained history. Corruption cases should include a bad control, a checkpoint with a
+valid traversal fallback, a damaged message, an impossible length, and an error that
+leaves the source unchanged.
 
 Frozen descriptions, prompts, questions, keys, answers, audits, and scores remain in
 `eval/`. `eval/evidence.json` identifies the research snapshot at commit `5e0b73a`; its

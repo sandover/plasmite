@@ -23,6 +23,12 @@ Neither reader needs a directory lookup for each message. Expiring history start
 known oldest record. Replaying a range needs one initial lookup and then follows
 lengths.
 
+The file reuses message space as a ring. When a record cannot fit before the ring end,
+the writer starts it at the beginning and clears the skipped end space to whitespace.
+Readers jump across that gap, even when it is larger than a record header. The
+[placement rule](technical-design.md#place-a-record-and-handle-wrap) defines the exact
+addresses and retirement behavior.
+
 The operation census supports this emphasis. Brandon identifies append and reading at
 the newest end as the usual work. Source examples also include replay, resume,
 filtering, export, conversion, forwarding, and arrays. We have no measured traffic

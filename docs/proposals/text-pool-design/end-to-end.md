@@ -54,7 +54,9 @@ Inside the pool file, each message occupies a **record**. Its header gives the i
 length, and checksums needed to find and check the body that follows. The server's pool
 code takes an exclusive writer lock. The lock lets one writer choose space, expire old
 records if needed, and publish the new message without another writer changing the same
-state. Readers use shared locks when they inspect the pool or copy a message.
+state. Readers use shared locks when they inspect the pool or copy a message. The lock
+layer also coordinates threads using the same handle, so one thread cannot release a
+file lock that another thread still needs.
 
 The writer assigns a sequence number and timestamp, copies the body into a record, and
 updates the metadata that makes the complete record available. That final step is
@@ -287,6 +289,11 @@ thing to every reader, even when serializers produce different bytes.
 | Edit or retag | Build and publish a new prepared message while preserving the original snapshot |
 | Forward unchanged | Reuse checked local text and assign fresh destination identity |
 | Carry bytes | Encode base64 plus type metadata; decode when the caller asks for native bytes |
+
+An interrupted append can leave an empty pool after retiring its previous history. A
+reader that already expected one of those messages reports the missing range immediately
+under Error, or waits beyond the last published sequence under Continue. A new reader
+without a requested start invents no earlier gap.
 
 Notifications prompt a state check; bounded polling also discovers messages.
 Cancellation ends waits and preserves documented completed progress. Readers can fall

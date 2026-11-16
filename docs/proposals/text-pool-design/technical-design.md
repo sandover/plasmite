@@ -21,9 +21,12 @@ and JavaScript string indices do not give file positions.
 
 Preserve Unicode without normalization. Reject invalid UTF-8 and unpaired surrogate
 escapes. Reject NUL object keys, but allow NUL inside string values through JSON
-escapes. Fill unused space with ASCII spaces and LF, never NUL holes. A stable file
-consists of JSON objects separated by whitespace. Physical order can wrap; sequence
-numbers establish chronological order.
+escapes. Fill unused space with ASCII spaces and LF, never NUL holes. Complete regions
+contain JSON objects separated by whitespace. Physical order can wrap; sequence numbers
+establish chronological order. An interrupted write can leave an incomplete unpublished
+fragment elsewhere in the ring. Retained-record reads follow validated controls and
+lengths; a whole-file JSON parser may stop at that fragment. A later successful append
+need not clean unrelated unpublished bytes.
 
 ## Message values
 
@@ -43,8 +46,17 @@ duplicate values that lookup later ignores. Lookup, enumeration, and native conv
 use the last occurrence of a key. Missing fields, null values, and wrong types have
 different meanings.
 
-Count the root container at depth zero. Reject containers at depth 32. Support objects,
-arrays, strings, booleans, null, and the numeric domain below.
+Count depth from the complete message body's root object, at depth zero. The `meta` and
+`data` objects sit at depth one; the `tags` array sits at depth two. Accept containers
+at depths 0–31 and scalar leaves at depth 32. Reject a container at depth 32. The outer
+record wrapper does not count toward this limit.
+
+For example, start with `data={}` and wrap it in `{"next": data}` 30 times. Once inside
+the message body, its deepest object sits at depth 31 and passes. A 31st wrap puts that
+object at depth 32 and fails. Every native adapter must account for the enclosing body
+before accepting its input depth.
+
+Support objects, arrays, strings, booleans, null, and the numeric domain below.
 
 ### Preserve numeric meaning
 
@@ -200,6 +212,15 @@ the same state; conflicting states mean Corrupt. If neither copy validates, retu
 Corrupt. An unrecognized file identity means unsupported format. Never infer
 authoritative bounds from plausible-looking records.
 
+### Initialize a new pool
+
+Write the guide and initialize unused ring space as whitespace. Set each empty
+checkpoint's seq and at to zero and calculate its checksum. Initialize both controls
+with generation=0, oldest=newest=tail=last=0, head=ring_start, and valid checksums.
+Finish initialization before returning the created pool to callers. The first append
+assigns sequence 1. Subsequent sequences use the checked increment of the published
+newest counter, even after all retained records expire.
+
 ## Interpret a record
 
 A record starts with this exact 192-byte prefix, including key order and spacing:
@@ -232,6 +253,31 @@ W means unfinished contents; C means complete contents. A complete record become
 published only when the controls include its sequence in the retained range. A C record
 beyond newest remains unpublished.
 
+## Place a record and handle wrap
+
+Let S=ring_start and T=S+R, the excluded ring-end address. Let L be the new record's
+allocated width. Reject L>R before changing the pool. The current head always lies in
+[S,T).
+
+- If head+L<=T, place the record at head.
+- Otherwise place it at S and treat [head,T) as a skipped suffix.
+
+The writer must free both the new record's span and any skipped suffix. Retire the
+chronological prefix through the newest retained record that overlaps either span. Leave
+the remaining records unchanged. This rule describes which records expire; an
+implementation can use end positions and the headers of records it retires instead of
+scanning every payload.
+
+Clear the complete retired records and skipped suffix to JSON whitespace before
+publishing the new record. The suffix can be larger than a header. Set the new head to
+the record's end, or S when that end equals T.
+
+For example, a 16 KiB file has S=10,496 and R=5,888. If head is 2,560 bytes into the
+ring, only 3,328 bytes remain at its end. The writer clears the 3,328-byte skipped
+suffix before writing a 4,096-byte record at S. The next head is S+4,096=14,592, leaving
+1,792 bytes of whitespace at the physical end. The write span and skipped suffix
+together cover the ring, so this case retires all prior records.
+
 ## Checkpoints and forward navigation
 
 A checkpoint occupies E=128 bytes. It contains kind `checkpoint`, 20-digit seq, 20-digit
@@ -258,29 +304,43 @@ traversal from tail, or return Corrupt when required retained data fails. The no
 lookup bound does not cover damaged hints. Bound traversal and reject impossible
 progression instead of retrying forever.
 
-At ring_start+R, wrap to ring_start. If a short trailing gap contains whitespace instead
-of a record header, wrap likewise. Never interpret padding as a record. A follower keeps
-its next position and rechecks bounds and expected sequence under each new lock. A
-reused position must not pass for the expired message. To obtain newest n messages, seek
-once to `max(oldest,newest-n+1)` and walk forward. These operations need no backward
-pointer in each record.
+At ring_start+R, wrap to ring_start. When advancing to a known retained sequence, a
+reader can also encounter the whitespace suffix left by a wrapped write. Wrap there
+regardless of the suffix's size, then verify the expected sequence at the ring start.
+Never interpret padding as a record.
+
+During one seek or fallback traversal of an observed retained range, examine at most
+floor(R/M) record headers and cross the physical ring end at most once. Repeated
+positions, impossible sequence progression, or failure to reach the requested retained
+message within that bound mean Corrupt. A continuing follower rechecks bounds and
+expected sequence under each new lock; the traversal bound does not limit how many
+future messages it can follow.
+
+To obtain newest n messages, seek once to `max(oldest,newest-n+1)` and walk forward.
+These operations need no backward pointer in each record.
 
 ## Publish a new message
 
 All cooperating writers take the exclusive pool lock. Readers use shared locks for state
-observation and acquisition. Follow the host memory model for shared updates. The
-writer's sequence is:
+observation and acquisition. Coordinate threads sharing a handle too: one thread must
+not release a file lock while another still depends on it. Reuse the existing per-handle
+snapshot guard and exclusive-writer ownership, or an equivalent local coordination rule.
+The pinned implementation explains the reason in `src/core/pool.rs` near `read_lock`:
+file locks can belong to the open file description rather than an individual thread.
+
+Follow the host memory model for shared updates. The writer's sequence is:
 
 1. Before locking, run input hooks, encode the body, check all values, and calculate
    the body checksum. Keep independent prepared bytes.
-2. Under the lock, calculate the next sequence and placement. Check required
-   metadata before changing the file.
+2. Under the lock, calculate the next sequence and placement using the wrap rule
+   above. Check required metadata before changing the file.
 3. If space requires retirement, update the reduced retained range in both
    in-memory controls with increasing generations. Finish one copy before starting
    the other, and finish both before reusing retired bytes. If no records remain,
    set oldest=tail=last=0 and keep the newest counter. Add no retirement flush.
-4. Clear retired records to JSON whitespace. Write W prefix, body, padding, suffix,
-   and checksums, then change state to C. Update a checkpoint for a multiple of 32.
+4. Clear retired records and any skipped ring suffix to JSON whitespace. Write the
+   W prefix, body, padding, record suffix, and checksums, then change state to C.
+   Update a checkpoint for a multiple of 32.
 5. Publish an alternate control with the new positions, bounds, and generation.
 6. For Flush, request the documented OS flush for changed ranges and report its
    result. Release the lock before notifying readers or returning to user code.
@@ -301,11 +361,27 @@ declared lengths, and suffix. Copy the body into an independent snapshot. Releas
 lock, then check the copied body's checksum, UTF-8, and complete JSON before exposing
 any field. Keep the owner alive for children and borrowed spans.
 
-A snapshot survives ring overwrite and pool or stream closure. A follower tracks its
-expected sequence. When expected<oldest, Continue resumes at oldest; Error reports the
-inclusive range expected..oldest-1 and returns no later message in that failed call.
-Detect the gap before filters. An initial read without a starting sequence uses the
-documented available start and invents no earlier gap.
+A snapshot survives ring overwrite and pool or stream closure. A follower keeps its
+expected sequence. For a follower with an established expected sequence, check for
+expired history before any filter using the observed controls:
+
+| Observed pool state | Missing range |
+|---|---|
+| Nonempty and expected<oldest | expected..oldest-1 |
+| Empty and expected<=newest | expected..newest |
+| Expected is beyond newest | None; wait for the requested sequence |
+
+When a missing range exists, Error reports it and stops the follower without returning a
+message. Continue advances to the oldest retained sequence, or to newest+1 when the pool
+is empty, then reads or waits. For example, empty controls with newest=180 mean an
+existing follower expecting 151 has lost 151–180. Report that gap immediately; waiting
+for a later append would only delay a known result.
+
+Without an explicit starting sequence, a new follower starts at the oldest retained
+message it first observes. It remains unanchored while empty and invents no earlier gap.
+After it observes a message, including one a filter rejects, it expects the next
+sequence. Use checked sequence arithmetic; when no larger sequence exists, finish the
+follow instead of wrapping to zero.
 
 Notifications tell readers to check availability. Bounded polling must also find
 commits. Cancellation ends waits and preserves already reported progress. Slow readers
@@ -369,9 +445,19 @@ sequence and extract message. Fixed-width decimal strings sort in numeric order.
 header/body checksums and lengths before claiming a valid export. `jq` can inspect and
 sort records, but does not perform every integrity check.
 
+For an intact file containing only complete objects and whitespace, generic JSON tools
+can parse the whole file. A stopped file can still contain corruption or an incomplete
+unpublished fragment from an earlier interrupted write. A later, shorter append can
+leave part of that fragment outside its own record. Stopping the writer does not restore
+whole-file JSON syntax.
+
+A format-aware extractor uses validated controls and retained-record addresses rather
+than parsing unrelated bytes as JSON. Keep damaged or unpublished bytes intact during
+reads; add no automatic cleanup. Report failures within required retained records and
+identify omissions in any explicit partial export.
+
 A generic live read bypasses Plasmite's locks and has no consistency promise. External
-edits can invalidate byte addresses. Report damage and preserve the source when
-extraction checks fail; make partial results explicit.
+edits can invalidate byte addresses.
 
 ## Checks required before implementation replaces the current format
 
@@ -379,20 +465,22 @@ Conformance must cover the shared rules:
 
 - Encoding, LF, byte positions, escaped strings and NUL, invalid Unicode, integer
   precision, negative zero, duplicates, and byte markers.
-- Minimum and large geometry, checkpoint reuse and lookup bounds, retained ranges,
-  newest reads, wrap, and every checksum.
+- Initialization, minimum and large geometry, checkpoint reuse and lookup bounds,
+  retained ranges, newest reads, large whitespace gaps, wrap retirement, and every
+  checksum.
 - Publication, overwrite, process interruption, OS flush errors, unknown outcomes,
   and corruption errors that preserve failed-read and invalid-metadata input.
-- Missing-history behavior, snapshots and child lifetimes, cancellation, and the
-  same meaning across language and platform adapters.
+- Missing history in nonempty and retirement-empty pools, snapshots and child
+  lifetimes, shared-handle thread locking, cancellation, and the same meaning across
+  language and platform adapters. Include the depth boundary and unpublished fragments
+  outside retained history.
 
-The [value cases](eval/value-conformance.json) specify expected Unicode, numeric,
-and byte outcomes for implementation tests. The reference tools check byte examples
-and navigation. A live implementation must
-establish concurrency, lifecycle, corruption behavior, and actual performance. Before
-adoption, settle directory placement and spacing, minimum size and guide overhead,
-binding conversion costs, and byte-heavy workloads. We plan no migration or dual-format
-support.
+The [value cases](eval/value-conformance.json) specify expected Unicode, numeric, and
+byte outcomes for implementation tests. The reference tools check byte examples and
+navigation. A live implementation must establish concurrency, lifecycle, corruption
+behavior, and actual performance. Before adoption, settle directory placement and
+spacing, minimum size and guide overhead, binding conversion costs, and byte-heavy
+workloads. We plan no migration or dual-format support.
 
 ## Provenance and sources
 
