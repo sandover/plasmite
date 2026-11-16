@@ -1,237 +1,307 @@
-# What happens when a language user sends a message
+# Follow a message from JavaScript to Go
 
-Each language should accept familiar values and let readers choose native values,
-a view, or JSON text. Plasmite would keep one UTF-8 JSON representation across
-storage and transport. A view would help readers find fields without constructing
-a full native object tree.
+A JavaScript program sends a sensor reading to a pool on another machine. A Go program
+reads new messages from that pool and uses the reading. Following that one message shows
+where Plasmite creates text, copies memory, and converts values.
 
-This document describes the proposed behavior and its costs. The required text
-writers and readers still need implementation and measurement. Ordinary CLI
-workflows would stay the same; API changes would aim to simplify use and remove
-Lite3-specific operations. We plan a hard cutover if we adopt the design.
-
-## Follow a JavaScript object to a Go reader
-
-Suppose a JavaScript producer sends this value to a pool on another machine:
+The producer begins with an ordinary object:
 
 ```javascript
 const event = {sensor: "kitchen", reading: 21.5};
 ```
 
-A Go consumer follows that pool and reads `reading`. The JavaScript variable name
-stays in its process. Plasmite sends the referenced value. A direct remote append
-needs no sender-side pool.
+The consumer wants the number `21.5`. It can ask for that field without constructing a
+Go map containing the whole message.
+
+## 1. Turn the value into an independent message
+
+Plasmite's JavaScript adapter, the code that handles JavaScript values, visits the
+object and serializes its values. The first candidate creates a JSON string, then
+encodes that string into a private UTF-8 buffer. JavaScript strings and UTF-8 bytes use
+different representations, so that encoding requires work and memory.
+
+Plasmite adds metadata around the application data. Its tags let callers label messages
+for filtering; this example leaves the tag list empty:
+
+```json
+{"meta":{"tags":[]},"data":{"sensor":"kitchen","reading":21.5}}
+```
+
+It checks the complete message against the shared JSON rules and calculates a body
+checksum. A checksum helps detect accidental changes to the bytes later. The resulting
+buffer is the **prepared message**: an independent version of what the producer intends
+to send. Later changes to `event` cannot change it.
+
+Preparation finishes before Plasmite changes the shared pool. An invalid input therefore
+fails before the storage operation begins.
+
+## 2. Send the message to the receiving machine
+
+The client sends the prepared bytes and a request identifying the destination pool. The
+server owns the received bytes, checks the incoming message, and calculates the body
+checksum it will store with the message. Each receiving process performs its own checks.
+
+The sender keeps its buffer alive until sending finishes. The client and OS can copy
+additional buffers as they send and encrypt the data. The exact copies depend on the
+transport implementation, so we must measure the built path to count them.
+
+The receiving server can use its receive buffer as preparation when ownership and
+immutability permit. Otherwise it copies the message into independent storage.
+
+## 3. Add the message to the pool
+
+Inside the pool file, each message occupies a **record**. Its header gives the identity,
+length, and checksums needed to find and check the body that follows. The server's pool
+code takes an exclusive writer lock. The lock lets one writer choose space, expire old
+records if needed, and publish the new message without another writer changing the same
+state. Readers use shared locks when they inspect the pool or copy a message.
+
+The writer assigns a sequence number and timestamp, copies the body into a record, and
+updates the metadata that makes the complete record available. That final step is
+**publication**. It releases the lock before notifying readers.
+
+Fast returns after in-memory publication. Flush also asks the OS to flush changed file
+ranges and reports the result. These modes make no additional power-loss promise. A
+flush error or lost network reply can follow publication, so the producer may not know
+whether the append succeeded. It must not retry automatically.
+
+A small receipt returns sequence and time. If the producer asks for the committed
+message as native values, the adapter also pays for that conversion. A returned view can
+share the prepared message; it need not read the pool back. Readers proceed
+independently once the writer releases its lock.
+
+## 4. Give the Go reader a stable copy
+
+To keep reading as messages arrive, the Go reader remembers where to read next. When a
+message becomes available, it checks the record header and bounds under the read lock,
+then copies the body into Go-owned memory. It releases the lock before checking the
+copied body's checksum and full JSON.
+
+That independent copy is a **snapshot**. The pool can reuse its old storage while the Go
+reader still uses the snapshot. Closing a pool or stream also leaves acquired snapshots
+usable.
+
+A view can build a table of positions within the JSON while checking it. The table helps
+later field reads find their values. A reader that requests only JSON or a native result
+need not retain that table. Even a reader that wants one field must check the complete
+acquired message before exposing values.
+
+The Go adapter finds `data.reading` and returns the number. Requested strings need their
+own Go string storage. Converting the whole message into a map or struct requires the
+visits and allocations for that result.
 
 ```mermaid
 sequenceDiagram
-    participant J as JavaScript producer
-    participant A as JavaScript adapter
-    participant S as Remote server
-    participant P as Remote pool
-    participant G as Go consumer
-    J->>A: Send event value
-    A->>A: Serialize, encode UTF-8, check message
-    A->>S: Send bytes and requested durability
-    S->>S: Check received message
-    S->>P: Write and publish under writer lock
-    P-->>S: Return identity after requested completion
-    S-->>A: Send receipt
-    A-->>J: Return requested result
-    G->>P: Acquire next message
-    P-->>G: Copy an independent snapshot
-    G->>G: Check snapshot, then read reading
+    participant J as JavaScript program
+    participant S as Receiving server
+    participant P as Pool
+    participant G as Go program
+    J->>J: Create private UTF-8 message and check it
+    J->>S: Send message
+    S->>S: Check received bytes
+    S->>P: Lock, copy record, publish, unlock
+    P-->>S: Return sequence and time
+    S-->>J: Return requested receipt
+    G->>P: Lock and copy next message
+    P-->>G: Return private snapshot and release lock
+    G->>G: Check snapshot and read data.reading
 ```
 
-| Step | Who computes? | Who owns the memory, and what moves? |
-|---|---|---|
-| Visit the source value | Sender's JS runtime runs getters and `toJSON` hooks under the adapter's rules | The caller owns the source object; traversal creates an independent representation |
-| Produce text | Sender's JS adapter | The first candidate constructs a JSON string, then encodes UTF-8 into a private Buffer; each step allocates and traverses |
-| Check preparation | Sender's shared validator | Check the complete JSON and calculate its body checksum. A native addon can borrow the Buffer synchronously; a Wasm backend may need a copy into its memory |
-| Send | Sender's client and operating system | Keep the bytes alive until sending finishes. Protocol headers, kernel buffers, and TLS add backend-specific work |
-| Receive and check | Remote server | Own bounded receive buffers and validate the complete incoming message. Trust in the sender's local checks does not cross this boundary |
-| Publish | Remote pool core | Copy the prepared body into the mapped record, update metadata, and perform the requested OS flush. Release the writer lock before notifying readers |
-| Return a receipt | Server and sender's adapter | An identity receipt contains only sequence and time. A full native receipt also requires conversion into JS values |
-| Acquire in Go | Go adapter and remote machine's local pool core | Copy the message directly into Go-owned storage under the read lock, then release the lock and check the snapshot |
-| Read `reading` | Go adapter | Navigate to the field and return its scalar value. Requested strings and native containers require their own allocations |
+## Choose the result before counting the work
 
-The main payload movements include JS string construction, UTF-8 encoding,
-network buffering, a pool write, and a Go-owned snapshot. Native strings and
-backend boundaries can add copies. We must instrument the built path to count
-kernel, TLS, and Wasm copies; this table supplies no fixed total for them.
+Readers should pay for the result they request. A view, native object, and JSON export
+need different work:
 
-The server can keep its receive buffer as the prepared message when ownership
-and immutability permit. Otherwise it must copy to isolate the message. A relay
-through a sender-side pool adds that pool's write and snapshot before transmission.
-It can forward checked text without decoding and reencoding the application value.
-A remote Go client uses a network receive path; it cannot map another machine's
-pool directly.
+| Result | Work after acquiring the checked bytes |
+|---|---|
+| View | Keep field positions; decode values when the caller reads them |
+| Selected scalar or subtree | Find the requested part and convert that part |
+| Typed value | Decode into the requested language type |
+| Full native value | Build the requested object, map, list, or struct |
+| JSON bytes or text | Return an explicit owner-retaining borrow or a copy, as the language permits |
 
-## Give each component one responsibility
+A child view keeps a reference to the snapshot's bytes. Holding one small child can
+therefore retain the whole message. Mutable exports own separate copies. Rust and C can
+borrow suitable spans while keeping the owner alive; escaped strings can require decoded
+storage.
+
+Keep familiar primary append/get/tail operations and existing explicit result choices. A
+native string means a string; a separate input operation identifies JSON source. Exact
+API spellings remain open. Removing Lite3-specific constructors, exports, and alignment
+requirements should simplify callers' work.
+
+## Count the passes and copies honestly
+
+For the example, the main steps that move the payload are JS string construction, UTF-8
+encoding, network buffering, the pool write, and the Go snapshot. A relay through a
+sender-side pool adds its own write and acquisition before sending. A remote Go client
+adds its receive path instead of reading the destination machine's local mapping.
+
+The first candidate serializes, validates the complete result, and calculates a
+checksum. Count separate passes unless the implementation combines them. The reader
+likewise checks the snapshot's checksum and JSON, and may build field positions.
+Grouping those operations in a diagram does not combine their costs.
+
+Checked local owners can forward existing text without another local JSON check. The
+destination still copies it into its pool, and a remote receiver checks its own
+boundary. An unchanged forward receives fresh destination identity.
+
+## Divide the work between components
+
+The example crosses language code, shared storage code, a client/server pair, and the
+OS. Keep their responsibilities clear:
 
 | Component | Responsibility |
 |---|---|
-| Language adapter | Visit native values, run hooks, manage language lifetimes and threads, and create the requested result |
-| Shared core | Check JSON and value rules, own bytes, find fields when requested, assign identity, and operate storage |
-| Local pool | Serialize writers, reclaim space, publish messages, and provide independent reader snapshots |
-| Client and server | Authenticate, frame requests, bound buffers, correlate replies, and honor cancellation |
-| Remote core | Apply the same pool rules on the receiving machine |
-| Operating system | Manage mappings, page cache, locks, scheduling, network buffers, and file flush operations |
+| Language adapter | Visit native inputs, manage language lifetimes and threads, and construct the requested result |
+| Shared core | Check the common value rules, own prepared bytes and snapshots, find fields, assign identity, and operate the pool |
+| Client and server | Authenticate requests, frame messages, bound buffers, match replies, and honor cancellation |
+| Operating system | Manage mappings, page cache, file locks, scheduling, network buffers, and flush operations |
 
-Process pointers and virtual addresses never belong in the file or application
-protocol. Storage addresses count file bytes. Field positions point within an
-owned message; they serve a different purpose from the message directory.
+A foreign function interface, or FFI, connects a language adapter to native code. A
+crossing can add a copy, scheduling work, or a lifetime rule. Each adapter must keep
+borrowed memory alive for the call.
 
-## Prepare once before locking
+## Apply the shared meaning in each language
 
-Accept native values and an explicit JSON-source input operation. A native string
-keeps its string meaning. The shared value domain includes object-root payloads,
-arrays, strings, null, booleans, signed 64-bit integers, finite binary64 numbers,
-and negative zero. Metadata marks native bytes explicitly. The
-[technical design](technical-design.md#values-and-encoding) defines the exact rules.
+All adapters accept the same JSON value domain: object-root payloads containing objects,
+arrays, strings, booleans, null, signed 64-bit integers, finite 64-bit floating-point
+numbers, and negative zero. Exact message identity uses decimal strings outside payload
+numbers. Explicit metadata distinguishes bytes from ordinary strings. The [format
+contract](technical-design.md#message-values) supplies the exact rules.
 
-Preparation produces independent compact UTF-8. User hooks, encoding errors,
-complete JSON checks, and the body checksum happen before the writer takes the
-pool lock. Caller mutation after preparation cannot change the message.
+During serialization, run each applicable getter or hook once per source occurrence.
+Growing the output buffer must not rerun user code. A repeated reference at two paths
+can receive two visits; cycles fail before publication. Traversal captures values as it
+visits them, so callers must coordinate concurrent changes when they need an atomic
+snapshot of an application object graph.
 
-Visit each occurrence of a value once and run its applicable getter or hook once.
-Growing the output buffer must not rerun user code. A shared object at two source
-paths can receive two visits. Cycles fail before publication. Traversal captures
-values as it visits them; it does not freeze a mutable object graph all at once.
+The following language sections follow preparation, pool write, acquisition, and result
+conversion in that order. They also state which native inputs have a meaning under the
+shared rules.
 
-The first candidate serializes and then validates the full result. The body
-checksum adds another pass unless the implementation combines it with validation.
-A checked writer can combine passes later if it preserves the same behavior.
-Count each pass until the built implementation removes it.
+### Python
 
-C callers can lend input only for the synchronous preparation call. Preparation
-must own the result. A checked immutable message owner can supply its existing
-text for forwarding.
+Accept strings, booleans, None, checked integers and floats, exact dicts with string
+keys, lists and tuples, dataclass fields, and bytes-like values. Preserve declared field
+order; turn tuples into arrays. Snapshot mutable byte buffers. Reject unsupported custom
+classes and containers.
 
-## Acquire a stable message, then do the requested work
+Target a private UTF-8 builder from native traversal, without cloning a dict first. The
+core borrows the prepared buffer for one pool copy. On acquisition, the extension keeps
+one owned snapshot and constructs only the requested Python values. JSON bytes normally
+copy unless the API explicitly returns an owning read-only buffer.
 
-Under the shared read lock, check bounds, identity, and the record header, then
-copy the selected payload. Release the lock before checking the copied body's
-checksum and complete JSON. Even a reader that wants one field must check every
-value before exposing the snapshot.
+Retain handles before releasing Python's global interpreter lock for blocking storage or
+waits. Keep user conversions outside pool locks, and prevent concurrent close or
+cancellation from freeing an active call's handles.
 
-A view can build a table of field positions during that check. A native-only or
-JSON-only result need not retain the table. Combining validation, checksums, and
-position building efficiently remains implementation work.
+### Rust
 
-Children keep the snapshot alive after pool, stream, or root-wrapper closure.
-Ring overwrite cannot invalidate them. A small retained child can keep the whole
-message in memory. Mutable exports own separate copies.
+Use Serde's Serialize interface once per source occurrence, including explicit bytes.
+Reject non-string map keys, out-of-range integers, and nonfinite numbers. Check custom
+serializer output like other input.
 
-| Requested result | Required work |
+Own preparation in a Vec and lend it to the core for one pool copy. Acquire one byte
+snapshot. Tie borrowed strings and slices to its owner; escaped strings can require
+decoded storage. Deserialize the requested type or Value when the caller asks for native
+data. Owned exports copy; an explicit checked JSON borrow can share the owner. Keep
+blocking storage calls off async executor threads unless the caller schedules them
+explicitly.
+
+### Go
+
+Follow exported fields, json tags, omission rules, and standard hook ordering. Run
+MarshalJSON or MarshalText once per occurrence and check its output. Nil maps, slices,
+pointers, and interfaces become null. Non-nil []byte means bytes; nil []byte means null.
+Reject invalid UTF-8 strings before a serializer can replace them silently.
+
+Build Go-owned UTF-8 and pin it only across a synchronous cgo call. The core copies it
+once into the pool. On acquisition, fill a Go-owned snapshot directly under the read
+lock, avoiding a C buffer followed by GoBytes. Keep field positions in Go-managed
+storage. Requested strings copy into final Go strings; typed decoding can construct the
+requested map or struct without an intermediate native map. Ordinary message owners need
+no Close or finalizer. Let C borrow Go pointers only during the call and support context
+cancellation.
+
+Go view construction still needs a choice. One proposal lets a native validator fill a
+Go-owned, pointer-free position table. If it fills, the validator returns its place and
+parsing stack; Go grows the table and resumes. That avoids rescanning but adds interface
+rules. Compare it with a Go-native reader and the earlier two-pass sizing approach.
+Count both passes in that comparison.
+
+### C
+
+Require explicit builder kinds and lengths. Keep absent, null, empty string, and empty
+bytes distinct. A null pointer with zero length can mean empty bytes when the kind says
+bytes; nonzero length requires readable data. Serialize no arbitrary pointers
+implicitly.
+
+Build core-owned preparation or isolate a caller's input span. A synchronous core call
+borrows preparation for one pool copy. Acquire an owner containing one snapshot, then
+return tagged scalars or borrowed spans tied to that owner. Offer iteration and coarse
+reads so callers need no allocation or FFI call per child. Retain and release active
+handles explicitly. Owned outputs need matching free operations; user callbacks stay
+outside pool locks.
+
+### Node with a native addon
+
+Follow JSON.stringify-style getters and toJSON for ordinary objects and arrays.
+Recognize Buffer and Uint8Array before toJSON erases their byte type. Require BigInt to
+fit signed 64 bits; preserve negative zero; reject nonfinite numbers and unpaired
+surrogates. Omit undefined, function, and symbol object members. Turn array holes and
+those array entries into null. Reject unsupported roots and cycles.
+
+Create a private JS string and UTF-8 Buffer, then retain the Buffer while a worker
+borrows it for one pool copy. Keep an acquired native snapshot behind a JS owner. Field
+getters read its memory synchronously without storage I/O. Requested JS strings and
+object graphs allocate; native results need exact-number parsing. JSON string export
+decodes UTF-8. Workers handle blocking storage and waits; the event loop runs JS
+callbacks.
+
+### Portable Node and browsers
+
+Use the same JavaScript input meaning. Own preparation and UTF-8 request bytes; a remote
+server writes its pool. The client owns received message bytes. Browsers use the remote
+path because they cannot map the server's file.
+
+A WebAssembly (Wasm) view can require a copy across its memory boundary. Retain both JS
+and Wasm owners for as long as the view needs them, and extract groups of fields to
+avoid a crossing per element. Use JS-native parsing when the caller requests native
+values and no Wasm result needs that copy.
+
+The direct Python, Go, and C writers still need implementation. A standard serializer
+can serve a fast path only when it preserves the common value and hook rules. Count
+input classification as work. Null roots fail the object-root requirement; custom hooks
+and explicit JSON source still need complete checks. The same value must mean the same
+thing to every reader, even when serializers produce different bytes.
+
+## Apply the journey to other operations
+
+| Operation | What changes from the example? |
 |---|---|
-| Sequence/time receipt | Construct the small exact identity; skip payload conversion |
-| Full native receipt | Convert the committed prepared value into an independent native result |
-| JSON text or bytes | Return an explicit owner-retaining borrow or an owned copy, according to the language API |
-| View | Keep checked UTF-8 and field positions; decode values as the caller reads them |
-| Typed value or subtree | Visit and allocate the requested conversion; retain the owner for borrowed spans |
+| Local append | Skip the network. Prepare, lock, copy, publish, and return the requested result |
+| Follow and filter | Keep the next position. Check missing history before filtering, acquire once, and avoid full native conversion for rejected messages |
+| Replay or resume | Find the starting sequence once, then follow record lengths |
+| Read an array | Iterate sequentially or extract several elements in one call |
+| Edit or retag | Build and publish a new prepared message while preserving the original snapshot |
+| Forward unchanged | Reuse checked local text and assign fresh destination identity |
+| Carry bytes | Encode base64 plus type metadata; decode when the caller asks for native bytes |
 
-An append view can share the producer's preparation and attach the assigned
-identity. It need not read the pool back. A full native receipt still pays for
-its independent native result. Keep familiar primary append/get/tail operations
-and explicit view, JSON, and small-receipt choices. Exact new API spellings remain
-open. Removing Lite3-specific constructors, exports, and alignment requirements
-should simplify the interface without adding a codec selector.
+Notifications prompt a state check; bounded polling also discovers messages.
+Cancellation ends waits and preserves documented completed progress. Readers can fall
+behind, but they never prevent ring reuse. Every adapter must report corruption
+consistently and preserve damaged source bytes.
 
-## Apply the same meaning in each language
+Local and HTTP streams preserve order. HTTP needs explicit errors and bounded per-reader
+buffering. UDP keeps its best-effort arrival, duplicate, and progress rules. Application
+data and controls use text. Transport Layer Security (TLS), the OS, and network
+protocols retain their own framing and representations.
 
-Each adapter follows the shared JSON rules and the following native-input policy.
-These rules describe the candidate; they do not claim that unrelated serializers
-will produce identical bytes.
+## What the implementation must establish
 
-| Language | Native input policy |
-|---|---|
-| Python | Accept strings, booleans, None, checked integers/floats, exact dicts with string keys, lists/tuples, dataclass fields, and bytes-like values. Preserve declared dataclass field order; turn tuples into arrays. Reject unsupported custom classes and containers. Snapshot mutable byte buffers before releasing caller control |
-| Rust | Invoke Serde `Serialize` once per occurrence, including explicit bytes. Reject non-string map keys, out-of-range integers, and nonfinite numbers. Check custom serializer output like any other input |
-| Go | Follow exported fields, `json` tags, omission rules, and standard hook ordering. Run `MarshalJSON`/`MarshalText` once per occurrence and check their output. Nil maps, slices, pointers, and interfaces become null; a null root fails the object-root rule. Non-nil `[]byte` means bytes; nil `[]byte` means null. Reject invalid UTF-8 strings |
-| Node and browser JS | Follow `JSON.stringify`-style getters and `toJSON` for ordinary objects and arrays. Recognize Buffer/Uint8Array before `toJSON` erases their byte type. Require BigInt to fit signed 64 bits; reject nonfinite numbers and unpaired surrogates; preserve negative zero. Omit undefined/function/symbol object members; turn array holes and those array entries into null. Reject unsupported roots and cycles |
-| C | Require explicit builder kinds and lengths. Keep absent, null, empty string, and empty bytes distinct. A null pointer with length zero can mean empty bytes when the kind says bytes; a nonzero length requires readable data. Serialize no arbitrary pointers implicitly |
-
-A caller can use the explicit JSON-source operation when another serializer
-supplies the desired input. Plasmite still checks that source against its rules.
-
-## Account for ownership, copies, and waits
-
-A foreign function interface (FFI) crosses between a language adapter and the
-shared native core. Every adapter must keep borrowed memory alive for that call.
-
-| Adapter | Preparation and pool write | Independent read and selected values | Full result and scheduling |
-|---|---|---|---|
-| Python | Target a private UTF-8 builder buffer from native traversal, without cloning a dict first. The core borrows it and copies once into the pool | Keep one owned snapshot in the extension. Construct requested Python scalars and strings; children retain the owner | Convert requested dict/list data. JSON bytes normally copy; an explicit read-only owning buffer can avoid that copy. Retain handles before releasing the GIL for blocking work |
-| Rust | Own preparation in a Vec; lend it to the core for one pool copy | Acquire one owned byte snapshot. Tie borrowed strings and slices to its lifetime; decode escaped strings into storage when necessary | Deserialize the requested type or Value. Borrow checked JSON where the API permits; copy owned exports. Schedule blocking work outside async executor threads |
-| Go | Build Go-owned UTF-8, pin only for synchronous cgo use, and copy once into the pool | Fill a Go-owned destination directly under the read lock. Avoid a C buffer followed by `GoBytes`. Copy requested strings into Go strings; keep positions in Go-managed storage | Decode into the requested map or struct. Ordinary messages need no Close/finalizer. Keep C from retaining Go pointers; support context cancellation and lifetime rules |
-| C | Build core-owned UTF-8 or isolate an input span; lend it for one pool copy | Allocate one owner and copy the payload. Return tagged scalars or borrowed spans tied to that owner; offer coarse reads and iteration | Return owned buffers with explicit free operations. Retain/release handles around active calls; keep user callbacks outside pool locks |
-| Node native | Construct a private JS string and UTF-8 Buffer. Retain the Buffer while a worker borrows it for one pool copy | Keep one native snapshot behind a JS owner. Property reads use memory synchronously and copy requested JS strings | Native results allocate an object graph and need exact-number parsing. JSON string export decodes UTF-8. Workers handle blocking storage and waits; the event loop runs callbacks |
-| Node portable/browser | Own JS preparation and UTF-8 request bytes. A remote server performs the pool copy | Own received bytes. Wasm-backed views add an explicit boundary copy when required; coarse extraction avoids a crossing per field | Use JS-native parsing when no Wasm result needs that copy. Browsers use a remote client and manage JS/Wasm lifetimes explicitly |
-
-Python, Go, and C still need the proposed direct text writers. A standard
-serializer can serve a fast path only when it preserves these value and hook
-rules. Its input-classification work counts. Current binding reports describe
-constraints such as Go-managed owners, Node workers, Python fallbacks, and Wasm
-copies; one C timing cannot stand in for those paths.
-
-Go view construction needs particular care. One proposal lets the validator fill
-a Go-owned, pointer-free table of positions. When capacity runs out, it returns
-a continuation state; Go grows the table and resumes without rescanning the whole
-payload. This needs native-interface work and checks on continuation state.
-Compare it with a Go-native reader before choosing. The earlier two-pass sizing
-approach supplies a useful comparison and pays for both passes.
-
-## Cover the common operations
-
-| Operation | Work and behavior |
-|---|---|
-| Append native values or explicit JSON | Prepare and check before locking. Hold the writer lock for placement and publication. Return the chosen result after its required completion point |
-| Follow newest | Use the newest address or saved next position. Recheck availability after notifications and bounded polling. Acquire and check each message once |
-| Filter | Detect missing history first. Evaluate tags/predicates on the snapshot and discard rejected messages without full native conversion where possible |
-| Replay, resume, or seek | Find the start with a checkpoint, then follow lengths. Apply the same result and expiration rules as live reading |
-| Read a nested field or subtree | Acquire the stable message once. Use field positions and convert only requested values; count full checking and index construction |
-| Read arrays | Iterate sequentially or extract a group of values. Avoid repeated searches and an FFI call for every element |
-| Export JSON or native values | Reuse checked text where the requested ownership permits. Count the traversal and allocations for native conversion |
-| Forward unchanged | Reuse local checked text and copy into the destination. Give the destination a fresh identity; revalidate at the remote boundary |
-| Edit or retag | Build and publish a new preparation; copy unchanged spans where legal. Preserve the source owner |
-| Carry bytes | Store base64 plus explicit type metadata. Decode when the caller asks for native bytes; count expansion and conversion |
-
-Tiny messages do not define the whole workload. Complete web JSON bundles and
-byte-heavy messages remain necessary evaluation cases. Source examples supply
-no basis for invented overall task weights.
-
-## Define ordering and completion consistently
-
-Local and HTTP streams preserve order. A strict missing-history request reports
-the missing range before filters hide it. Continue mode resumes from available
-history. Cancellation ends waits and preserves the documented completed count.
-Notifications tell readers to recheck state; bounded polling also discovers
-commits. Slow readers cannot block ring reuse.
-
-A remote append returns identity after the receiving pool reaches the requested
-completion point. A timeout or disconnect can leave the outcome unknown. Clients
-must not infer rollback or retry automatically. HTTP streams need explicit
-status/errors and bounded buffering. Servers must bound per-subscriber copies.
-UDP keeps its best-effort arrival, duplicate, and skip/progress rules.
-
-Application messages and control envelopes use text. OS, TLS, HTTP/WebSocket,
-and UDP framing retain their own representations and limits.
-
-Fast completes after in-memory publication. Flush also requests the operating
-system's file flush and reports its result. Both use the same publication and
-validation rules. This design keeps the per-append choice and adds no pool-level
-mode, companion journal, or power-loss protection.
-
-Every language reports corruption consistently. Check the metadata and message
-needed for the operation, return a clear error when they fail, and preserve the
-file. Use a valid checkpoint fallback where the format already permits one.
-The [corruption rules](technical-design.md#handle-a-corrupted-pool) distinguish
-that behavior from normal expiration and missing fields.
-
-## What adoption requires
-
-Build complete paths, then measure the user's requested task. Exercise hooks,
-value meanings, corruption errors, ownership, cancellation, and scheduling in every binding,
-including portable Node and Go-owned acquisition. The research defines the
-behavior we want and the costs we must count; implementation must supply the
-measurements.
+Measure complete paths in all bindings, including portable Node and Go-owned
+acquisition. Include tiny events, web bundles, large messages, and native bytes. Check
+hooks, numeric meaning, ownership, cancellation, corruption errors, and thread
+scheduling. Current binding reports identify constraints; they do not supply
+measurements for the proposed text paths.

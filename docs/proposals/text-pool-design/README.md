@@ -1,119 +1,135 @@
-# A text-based Plasmite
+# Plasmite with a text pool
 
-Plasmite could store and send UTF-8 JSON while keeping a bounded pool, fast reads,
-and familiar language interfaces. Text would let users inspect and export messages
-with ordinary tools and read the format without a binary decoder. We have completed
-the research and a reference-file design. We have not decided to adopt it.
+Plasmite lets one program send structured data to another through a named pool. A pool
+keeps recent messages so readers can arrive at different times and read at their own
+pace. This proposal uses JSON text for the messages Plasmite stores and sends.
 
-Callers would still send ordinary Python, Rust, Go, C, or JavaScript values.
-Readers could ask for selected fields, native values, or JSON text. Ordinary CLI
-commands would keep their syntax and behavior. API changes would aim to simplify
-use; Lite3-specific modes and constructors could disappear.
+The goal is a simple, fast way to move values between Python, Rust, Go, C, and
+JavaScript, with a file people can inspect using ordinary tools. We are still evaluating
+the design. The documents explain the proposed behavior and identify the measurements we
+need before implementation.
 
-## How the pool would work
+## Start with one message
 
-A pool keeps recent messages within a fixed file size. New messages eventually
-replace the oldest ones. The file contains four parts:
+A sensor program produces a reading:
 
-```text
-File guide → two control copies → checkpoint directory → message ring
-             retained range       occasional addresses    UTF-8 JSON
-             and end positions    into message history     and padding
+```javascript
+const event = {sensor: "kitchen", reading: 21.5};
 ```
 
-The guide explains the file without source code or a website. The controls
-identify retained messages and their positions. Checkpoints record every 32nd
-message's address. The ring holds message records, with whitespace in unused
-space.
+The program gives that value to Plasmite. Plasmite turns it into JSON text and adds it
+to a pool. A dashboard reads the new message and displays the reading. A recorder can
+read the same message independently.
 
-| Reader wants to… | Reader does… |
+```text
+Sensor program → named pool → dashboard
+                            → recorder
+```
+
+Each message receives an increasing sequence number and a timestamp. Readers use the
+sequence to follow new messages or request an older one. Reading a message leaves it
+available to other readers.
+
+A pool has a fixed size. When it fills, new messages replace the oldest ones. A reader
+that falls behind must either continue from the oldest available message or receive an
+error naming the missing range. The reader chooses that behavior.
+
+## Let each language ask for the result it needs
+
+Producers can supply ordinary language values or explicitly supply JSON source. Readers
+have three useful choices:
+
+| Reader needs | Plasmite provides |
 |---|---|
-| Read newest | Uses the controls' newest address |
-| Continue following | Uses its saved next position |
-| Find an older sequence | Reads one checkpoint, then skips at most 31 earlier headers |
-| Replay a range | Finds the start once, then walks forward |
+| Work with an ordinary object, map, or struct | Native values |
+| Read a few fields | A view that finds and decodes those fields |
+| Forward, save, or parse the JSON itself | Checked JSON text or bytes |
 
-The candidate puts the directory at the front. We still need to measure it against
-checkpoints among the records. The [worked example](worked-example.md) follows
-one historical lookup through actual bytes.
+Plasmite first gives the reader a **snapshot**, a private copy of a message that stays
+usable when the pool reuses its space. A **view** reads fields from that snapshot
+without building every native container. Taking the snapshot still copies and checks the
+complete message. Native conversion and JSON parsing also cost work; the design counts
+those costs when comparing complete user tasks.
 
-Text still costs work: serialization, checking, field lookup, and native conversion.
-Binary payloads use explicit metadata and base64. We must measure complete tasks
-across tiny events, web bundles, large messages, and byte-heavy payloads.
+For binary payloads, Plasmite stores base64 text and explicit type metadata. Readers can
+ask for native bytes. Ordinary strings keep their string meaning.
 
-## Decisions before implementation
+## Make the file useful outside Plasmite
 
-**Handle corruption clearly and safely.** Check the metadata and messages an
-operation uses. If required bytes fail validation, return a useful error and
-preserve the file. A damaged checkpoint can fall back to verified traversal;
-an unreadable pool must not trigger guesses about which messages exist.
+The pool file carries a guide explaining its encoding, fields, and layout. Messages use
+UTF-8 JSON, and addresses count bytes. A programmer can inspect a stopped file, export
+messages, or write a reader without a binary decoder or a working website.
 
-Plasmite owns correct publication, cooperating readers and writers, and graceful
-handling of damaged input. The operating system and user own protection against
-power failures. This design adds no recovery journal, storage redundancy, or
-power-loss guarantee. The [corruption rules](technical-design.md#handle-a-corrupted-pool)
-define what callers can expect.
+The file also contains a directory of message addresses. A reader that wants the newest
+message uses its saved address directly. A reader following new messages keeps its next
+position. The directory helps readers jump into older history: the candidate stores an
+address every 32 messages, so a valid historical lookup skips at most 31 earlier record
+headers.
 
-The remaining choices concern the work users do:
+Field lookup serves a separate purpose. A view can keep positions within its private
+JSON snapshot to find nested values. The pool directory locates messages; the view's
+positions locate fields inside one message.
 
-- **Navigation.** Compare front and interleaved checkpoints and spacing of 8,
-  16, 32, and 64 messages.
-- **Language costs.** Build and measure the required text writers and readers,
-  especially exact JavaScript numbers and Go-owned views.
-- **Space.** Review the proposed 16 KiB minimum, guide overhead, and base64 costs.
+## Keep the responsibility clear
 
-If we adopt the design, we will make a hard cutover. Migration, old readers, and
-dual-format operation sit outside this work.
+Plasmite must publish complete messages to cooperating readers, keep acquired snapshots
+stable, and handle damaged input gracefully. When required bytes fail validation, it
+must report a clear error and preserve the file. Existing valid metadata can sometimes
+provide a safe fallback.
 
-## What the evidence establishes
+The operating system and user own protection against power failures. This design adds no
+journal or storage redundancy for that purpose. Ordinary file flushing remains an
+explicit operation whose result comes from the OS.
 
-The reference tools checked **63,624 lookups** and **579 file facts**, including
-addresses and checksums. They generate stable examples. A live implementation
-must supply concurrency, corruption-handling, and platform evidence.
+Ordinary CLI workflows should keep their syntax and behavior. API changes should mainly
+simplify use. We can remove Lite3-specific modes and constructors. If we adopt the
+design, we will make a hard cutover without migration or dual-format operation.
 
-A fresh Luna reader answered 20/24 questions correctly, then another answered
-32/32 after clearer examples. We excluded two attempts that received truncated
-input. Those scores concern the saved descriptions, before this rewrite. The
-[evaluation report](description-eval.md) preserves their scope and inputs.
+## Read the design in this order
 
-An earlier working text prototype supplies separate timings. Its layout and
-behavior differ; those timings establish no performance result for this candidate.
+Each chapter builds on the concepts in the preceding chapters:
 
-## Read the design
+1. [Follow a message from JavaScript to Go](end-to-end.md). Learn where text,
+   copies, checks, and native values enter the journey.
+2. [Find messages efficiently](index-research.md). Learn why most reads need no
+   directory lookup and how to size the directory for historical reads.
+3. [Walk through an actual file](worked-example.md). Find one message using the
+   proposed byte layout.
+4. [Read the exact contract](technical-design.md). Implement the common value,
+   file, publication, and corruption rules.
+5. [Understand the evidence](description-eval.md). See what the description quiz
+   and file checks establish, and how to repeat them.
 
-| Question | Document |
-|---|---|
-| How should we find messages and size the index? | [Index research](index-research.md) |
-| What happens to a value, including copies and conversions? | [End-to-end behavior](end-to-end.md) |
-| What do the exact bytes and publication rules mean? | [Technical design](technical-design.md) |
-| How does one lookup work? | [Worked example](worked-example.md) |
-| Can a reader use the description? | [Luna evaluation](description-eval.md) |
+## What remains to choose
 
-## Preserve useful current behavior
+The implementation must test three consequential choices:
 
-At source commit `ade14049e99fb71a7417ee42bfa940470cb18d10`, Plasmite uses file
-locks, record commit markers, Fast/Flush modes, independent snapshots, and explicit
-missing-history policies. Existing tests cover interrupted publication, unpublished
-records, forced termination after Flush acknowledgement, flush errors, and snapshot
-lifetime during overwrite. We inspected those tests; we did not rerun them.
-This research found no new defect in current Plasmite. The design preserves useful
-ordinary-operation behavior without adding power-loss protection.
+- **Directory placement and spacing.** Compare checkpoints at the front with
+  checkpoints among the messages, and compare gaps of 8, 16, 32, and 64 messages.
+- **Language paths.** Measure producing text, acquiring snapshots, reading fields,
+  and constructing native results in all supported languages.
+- **Space and workload range.** Review the proposed 16 KiB minimum and include
+  tiny events, web JSON bundles, large messages, and byte-heavy payloads.
 
-Cooperating Plasmite processes must obey the storage rules. Generic tools can
-inspect a stopped pool or coordinated copy. Anyone who edits a live pool assumes the consequences. Generic live reads carry
-no consistency promise.
+Reference tools checked 63,624 historical lookups and 579 file facts. A Luna quiz
+reached 32/32 after revisions to an earlier description. Those checks establish specific
+properties of saved examples and explanations. They supply no timing or
+runtime-correctness result for this candidate.
 
-## Research record
+## Source and work record
 
-All four tasks in Ergo epic **HLRGBO** have completed reports: NSOGYC covers the
-index, CKDTAF covers language paths, 7DCZ3V covers the format, and 6D6C5N covers
-the quiz. The work lives on `codex/text-pool-design`; main holds production code.
-Completing those research tasks leaves adoption open.
+The work lives on `codex/text-pool-design`. Main holds the production implementation.
+Ergo epic HLRGBO and its four completed research tasks record the index research,
+message paths, format, and quiz. Adoption remains open.
 
-Earlier evidence lives in Lite3's [task census](/Users/brandonharvey/src/lite3/docs/plasmite-task-census.md),
-[usage anatomy](/Users/brandonharvey/src/lite3/docs/usage-anatomy.md),
-[text-prototype report](/Users/brandonharvey/src/lite3/docs/evaluation/indexed-text-pool.md),
-[field-index experiments](/Users/brandonharvey/src/lite3/docs/evaluation/index-only-groundwork.md),
-and [platform goals](/Users/brandonharvey/src/lite3/docs/evaluation/plasmite-platform-direction.md).
-Each report identifies its source version. Current code and specifications settle
-questions about current behavior.
+The research inspected Plasmite at commit `ade14049e99fb71a7417ee42bfa940470cb18d10`.
+Its existing locks, commit markers, snapshots, and missing-history behavior inform this
+design. The research found no new defect in current Plasmite. Earlier Lite3 reports
+supply the [task census](/Users/brandonharvey/src/lite3/docs/plasmite-task-census.md),
+[usage anatomy](/Users/brandonharvey/src/lite3/docs/usage-anatomy.md), [text-prototype
+measurements](/Users/brandonharvey/src/lite3/docs/evaluation/indexed-text-pool.md),
+[field-position
+experiments](/Users/brandonharvey/src/lite3/docs/evaluation/index-only-groundwork.md),
+and [platform
+goals](/Users/brandonharvey/src/lite3/docs/evaluation/plasmite-platform-direction.md).
+Those reports identify the source versions they studied.
