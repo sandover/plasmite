@@ -1007,3 +1007,49 @@
 {"version":1,"task_id":"6D6C5N","kind":"result","at":"2026-11-16T21:19:50.708846Z","agent":"codex@text-design","text":"Designed blind Luna eval and ran pilot: initial 20/24; revised complete input 32/32; truncated runs excluded.","file":{"path":"docs/proposals/text-pool-design/description-eval.md","sha256":"91d98295674abac197414aab0cb20749f73aa340332987db412dea11b1cd96a0","mtime":"2026-11-16T21:17:22.54481595Z","git_commit":"a34e7602625a689d9de5f7382aea5eba96fe2062"}}
 {"version":1,"task_id":"6D6C5N","kind":"done","at":"2026-11-16T21:19:50.744724Z","agent":"codex@text-design","text":"Preserved prompts, independent keys, model answers, scoring and transport failures; no adoption claim."}
 {"version":1,"task_id":"7DCZ3V","kind":"result","at":"2026-11-16T21:43:23.200345Z","text":"Clarified scope: graceful corruption handling; removed power-loss prevention, journal, and extra retirement flushes.","file":{"path":"docs/proposals/text-pool-design/technical-design.md","sha256":"edf7a57c735ff455ed6a10752829345c8d2099e6ab08890e924bf7f2d8a3854c","mtime":"2026-11-16T21:42:27.806958346Z","git_commit":"ee5a6f92b99c4076d2e00c86c3076ca16a0aaed0"}}
+{"version":1,"task_id":"EJKH47","kind":"created","at":"2026-11-16T23:16:15.34922Z"}
+{"version":1,"task_id":"XUDZFV","kind":"created","at":"2026-11-16T23:16:15.349238Z"}
+{"version":1,"task_id":"QA756L","kind":"created","at":"2026-11-16T23:16:15.349241Z"}
+{"version":1,"task_id":"RWNEOC","kind":"created","at":"2026-11-16T23:16:15.349243Z"}
+{"version":1,"task_id":"O64FOD","kind":"created","at":"2026-11-16T23:16:15.349247Z"}
+{"version":1,"task_id":"RNWAVF","kind":"created","at":"2026-11-16T23:16:15.349249Z"}
+{"version":1,"task_id":"Q2J3OO","kind":"created","at":"2026-11-16T23:16:15.349251Z"}
+{"version":1,"task_id":"7BFBME","kind":"created","at":"2026-11-16T23:16:15.349253Z"}
+{"version":1,"task_id":"PE3VMV","kind":"created","at":"2026-11-16T23:16:15.349255Z"}
+{"version":1,"task_id":"6QHVVU","kind":"created","at":"2026-11-16T23:16:15.349257Z"}
+{"version":1,"task_id":"OTHG5F","kind":"created","at":"2026-11-16T23:16:15.349259Z"}
+{"version":1,"task_id":"IPGWW5","kind":"created","at":"2026-11-16T23:16:15.349262Z"}
+{"version":1,"task_id":"7NYDPT","kind":"created","at":"2026-11-16T23:16:15.349264Z"}
+{"version":1,"task_id":"7CN2RR","kind":"created","at":"2026-11-16T23:16:15.349265Z"}
+{"version":1,"task_id":"2ASQN2","kind":"created","at":"2026-11-16T23:16:15.349268Z"}
+{"version":1,"task_id":"GIP5XP","kind":"created","at":"2026-11-16T23:16:15.34927Z"}
+{"version":1,"task_id":"24RCZR","kind":"created","at":"2026-11-16T23:16:15.349272Z"}
+{"version":1,"task_id":"3KDHLO","kind":"created","at":"2026-11-16T23:16:15.349274Z"}
+{"version":1,"task_id":"2KYQF4","kind":"created","at":"2026-11-16T23:16:15.349276Z"}
+{"version":1,"task_id":"XAX7TT","kind":"created","at":"2026-11-16T23:16:15.34928Z"}
+{"version":1,"task_id":"ITYAJV","kind":"created","at":"2026-11-16T23:16:15.349282Z"}
+{"version":1,"task_id":"EAATUY","kind":"created","at":"2026-11-16T23:16:15.349284Z"}
+{"version":1,"task_id":"5QW7AH","kind":"created","at":"2026-11-16T23:16:15.349288Z"}
+{"version":1,"task_id":"XUDZFV","kind":"result","at":"2026-11-16T23:25:26.419911Z","text":"Astra reviewed 22 tasks; incorporated metadata, browser, packaging, guide-order, and shared-build corrections.","file":{"path":"docs/proposals/text-pool-design/implementation-review.md","sha256":"e5cd71b4fe3da9780f644e78be75c6c4c904a0b837865b3690f3634c00a70112","mtime":"2026-11-16T23:25:26.36372159Z","git_commit":"9459b22c4e8280c3d2f017dd49b5a9fa58b8fdd4"}}
+{"version":1,"task_id":"XUDZFV","kind":"open","at":"2026-11-16T23:25:37.849682Z"}
+{"version":1,"task_id":"QA756L","kind":"open","at":"2026-11-16T23:26:20.684876Z"}
+{"version":1,"task_id":"RWNEOC","kind":"open","at":"2026-11-16T23:26:20.725171Z"}
+{"version":1,"task_id":"O64FOD","kind":"open","at":"2026-11-16T23:26:20.762964Z"}
+{"version":1,"task_id":"RNWAVF","kind":"open","at":"2026-11-16T23:26:20.799816Z"}
+{"version":1,"task_id":"Q2J3OO","kind":"open","at":"2026-11-16T23:26:20.83697Z"}
+{"version":1,"task_id":"7BFBME","kind":"open","at":"2026-11-16T23:26:20.87429Z"}
+{"version":1,"task_id":"PE3VMV","kind":"open","at":"2026-11-16T23:26:20.910255Z"}
+{"version":1,"task_id":"6QHVVU","kind":"open","at":"2026-11-16T23:26:20.947528Z"}
+{"version":1,"task_id":"OTHG5F","kind":"open","at":"2026-11-16T23:26:20.986054Z"}
+{"version":1,"task_id":"IPGWW5","kind":"open","at":"2026-11-16T23:26:21.02408Z"}
+{"version":1,"task_id":"7NYDPT","kind":"open","at":"2026-11-16T23:26:21.060731Z"}
+{"version":1,"task_id":"7CN2RR","kind":"open","at":"2026-11-16T23:26:21.097747Z"}
+{"version":1,"task_id":"2ASQN2","kind":"open","at":"2026-11-16T23:26:21.135611Z"}
+{"version":1,"task_id":"GIP5XP","kind":"open","at":"2026-11-16T23:26:21.173257Z"}
+{"version":1,"task_id":"24RCZR","kind":"open","at":"2026-11-16T23:26:21.213405Z"}
+{"version":1,"task_id":"3KDHLO","kind":"open","at":"2026-11-16T23:26:21.250762Z"}
+{"version":1,"task_id":"2KYQF4","kind":"open","at":"2026-11-16T23:26:21.287849Z"}
+{"version":1,"task_id":"XAX7TT","kind":"open","at":"2026-11-16T23:26:21.323798Z"}
+{"version":1,"task_id":"ITYAJV","kind":"open","at":"2026-11-16T23:26:21.360839Z"}
+{"version":1,"task_id":"EAATUY","kind":"open","at":"2026-11-16T23:26:21.396367Z"}
+{"version":1,"task_id":"5QW7AH","kind":"open","at":"2026-11-16T23:26:21.432301Z"}

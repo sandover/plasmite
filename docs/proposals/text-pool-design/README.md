@@ -137,3 +137,6 @@ goals](/Users/brandonharvey/src/lite3/docs/evaluation/plasmite-platform-directio
 Those reports identify the source versions they studied. The [Astra
 review](astra-review.md) records the independent assessment of the rewritten chapters
 and the corrections we made before implementation.
+
+The [implementation backlog](implementation-plan.md) turns the reviewed design into
+Ergo tasks, including the full documentation, API, test, and infrastructure audit.
