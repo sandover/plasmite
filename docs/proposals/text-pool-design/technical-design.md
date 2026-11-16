@@ -6,8 +6,10 @@ We have not adopted that format.
 
 The [saved v2 description](eval/description-v2.md) supplied the successful Luna
 quiz. This rewrite preserves the reference bytes and value rules, explains them
-in a new order, and adds the [journal recommendation](#durability-recommendation-for-review)
-for review. The quiz result applies to the saved description.
+in a new order, and applies the clarified scope: correct ordinary operation and
+[graceful corruption handling](#handle-a-corrupted-pool). Earlier power-loss
+proposals no longer govern the design. The quiz result applies to the saved
+description, including its older publication rules.
 
 ## Understand one file
 
@@ -140,8 +142,8 @@ N, K, encoding, and `offset_origin:"file-start"`. Its embedded guide must fit D.
 Pad unused bytes with ASCII spaces and end the region with LF. Use spaces and LF
 in unused areas throughout the file; never leave NUL-filled holes.
 
-This geometry describes the reference files. A journal or different control
-placement could change the layout and minimum size. The
+This geometry describes the reference files. Choose any later layout change
+for a concrete operation or measured benefit. The
 [index research](index-research.md#size-the-directory-from-a-worst-case) derives the
 checkpoint capacity guarantee.
 
@@ -248,110 +250,84 @@ then copy the payload. Release the lock before checking the snapshot's body
 checksum and full JSON. Expose no value before those checks finish. Keep the
 owner alive for children and borrowed spans.
 
-## Understand the reference publication sequence
+## Publish messages for cooperating readers and writers
 
-The saved description proposes this sequence. It supplies a design to review;
-the fixture generator does not implement or test live publication or recovery.
-
-Writers hold the exclusive pool lock from placement planning through publication.
-They run hooks, encode, validate, and checksum the body before locking. Readers
-hold shared locks for state observation and acquisition. Notify readers after
-unlocking. Every memory update must also follow the host memory model.
+Keep the normal publication sequence small. Writers hold the exclusive pool lock
+from placement planning through publication. They run hooks, encode, validate,
+and checksum the body before locking. Readers hold shared locks for state
+observation and acquisition. Notify readers after unlocking. Follow the host's
+memory model for every shared update.
 
 The writer calculates placement and the next sequence. When it needs space, it
-retires the oldest records or ring-end gap. Before reusing retired bytes, it
-publishes the reduced range in both controls with increasing generations. Flush
-mode waits for both retirement controls to persist before reuse. If all records
-expire, oldest=tail=last=0; newest keeps its sequence counter.
+retires the oldest records or ring-end gap. Before reusing those bytes, it updates
+the retained range in both in-memory control copies with increasing generations.
+Finish one control update before starting the other. A process that stops during
+that step leaves either the earlier range over intact data or a complete reduced
+range. If all records expire, set oldest=tail=last=0 and keep the newest counter.
+This step needs no additional disk flush.
 
-The writer then clears retired records to JSON whitespace, writes the W prefix,
-body, padding, suffix, and checksums, and changes state to C. It updates a
-checkpoint when the new sequence is a multiple of 32. It publishes an alternate
-control with the new positions, bounds, and higher generation.
+Clear retired records to JSON whitespace. Write the W prefix, body, padding,
+suffix, and checksums, then change state to C. Update a checkpoint when the new
+sequence is a multiple of 32. Publish an alternate control with the new positions,
+bounds, and higher generation. Release the lock before notifying readers.
 
-For Flush, the proposed order saves the complete record and affected checkpoint
-before saving the publishing control, then acknowledges success. Fast
-acknowledges coherent in-memory publication and promises no power-loss survival.
+Fast returns after coherent in-memory publication. Flush also asks the operating
+system to flush the changed pool ranges and reports the result. Use the platform's
+documented APIs. Neither mode adds a power-loss recovery promise. A flush error
+can follow publication; report an unknown outcome and avoid automatic retries.
+An interrupted append can expire old history before publishing a replacement.
 
-After process interruption, a reader uses valid controls and ignores unfinished
-or out-of-range records. A writer can clear orphan bytes before reuse. Invalid
-retained data means Corrupt. A repair/export tool works on an explicit copy and
-must not invent missing data. A flush error can follow publication; report an
-unknown outcome and avoid automatic retries.
+The saved v2 description requires extra flushes before reusing retired bytes.
+That requirement served the earlier power-loss proposal and no longer applies.
+The reference file's byte layout stays the same. We have not implemented this
+publication sequence or rerun the description quiz against it.
 
-This sequence can expire old history before an interrupted append publishes a
-replacement. Its additional flush waits also have a cost. The saved description
-does not establish independent writeback of both controls or protection against
-damage to neighboring retained bytes. We must resolve those limits before
-promising durable behavior.
+## Handle a corrupted pool
 
-## Durability recommendation for review
+**Detect damage, explain the failed operation, and preserve the file.** A pool
+can already contain corruption when Plasmite opens it. Its cause does not change
+how Plasmite should handle it. Protection from power outages belongs to the
+operating system and user; it adds no journal, redundant data copies, special
+control spacing, or power-loss tests to this design.
 
-**The latest recommendation uses a recovery journal for durable updates.** We
-have not adopted it. It changes the storage protocol and needs a precise journal
-format, recovery rules, fault tests, and performance measurements.
+Check the metadata needed to open the pool, then the records each operation uses.
+Do not scan every payload on every open. Validate bounds before reading or
+allocating from stored lengths. Expose no value from a message that fails its
+header, body, encoding, or value checks. Bound traversal and fail clearly instead
+of looping through malformed records.
 
-Consider appending message 201 to a pool that retains 100–200. The writer may
-need to overwrite the oldest messages. Power loss can interrupt a message write,
-a control update, or both. The earlier retirement step prevents old controls
-from knowingly pointing at overwritten history. It does not supply replacement
-contents if a physical write damages another part of the affected storage block.
-
-On the inspected Mac, the two reference controls share a 16 KiB memory page.
-Sharing does not demonstrate corruption, and a memory page need not match a
-storage failure boundary. It gives us no reason to assume independent survival.
-A larger gap between controls addresses their placement; retained message bytes
-still need protection. [SQLite's storage assumptions](https://www.sqlite.org/psow.html)
-explain interrupted writes and damage to neighboring bytes.
-
-| Approach | Protection and cost |
+| Damage | Required behavior |
 |---|---|
-| Separate controls and save one before changing the other | Keeps an untouched control under an explicit storage-boundary assumption. Adds little format machinery, but alone supplies no repair copy for affected message data |
-| Keep one update in a recovery journal | Saves replacement contents for affected blocks before touching the pool. Adds a companion file, duplicate writes, ordered waits, and recovery code |
-| Write and replace a complete pool | Keeps a complete previous file until replacement. Copies the whole pool and requires existing readers to switch files |
+| Unrecognized format identity | Report unsupported format; never guess a parser |
+| Invalid geometry, offsets, or lengths | Return Corrupt before following the address or allocating from the length |
+| One invalid control | Use the other control only when its checksum, fields, and geometry validate under the existing selection rules |
+| Neither control validates, or equal generations conflict | Return Corrupt; preserve the file and make no guess about retained history |
+| Invalid or stale checkpoint | Traverse verified record headers from the valid oldest address; report Corrupt if that traversal encounters invalid required data |
+| Invalid message checksum, UTF-8, or JSON | Return Corrupt for that operation and expose no value from the message |
+| Invalid metadata needed to plan an append | Return Corrupt before changing the file |
 
-The journal recommendation follows this outline under the writer lock:
+Include the pool path and, when known, the sequence, byte address, and failed
+check in the error. For example: `message 151 at byte 12288: body checksum mismatch`.
+Every language must preserve the error's meaning. Corruption differs from a
+missing field, normal history expiration, and a request for an unsupported format.
 
-1. Prepare the replacement contents for every affected storage block, including
-   controls, records, index changes, and clearing of expired data.
-2. Save addresses, lengths, checksums, replacement contents, and a complete-update
-   marker in the journal. Wait for durable storage before changing the pool.
-3. Apply those replacements to the pool and wait for the pool to become durable.
-4. Durably clear the journal, then acknowledge success. Finish cleanup before
-   reusing the journal for another update.
+Ordinary reads never silently skip a damaged message, silently reset a pool, or
+rewrite its contents as a repair. A valid control and verified path can still
+permit a read of an unaffected message; detecting one bad record does not require
+rejecting every other record. An append checks the metadata it needs for safe
+placement, without adding a full payload scan.
 
-After a crash, a complete pending journal tells recovery to apply the replacement
-contents again. Repeating that write produces the same result. An incomplete
-journal supplies no permission to have changed the pool. The detailed format must
-make that distinction reliable across journal creation, reuse, clearing, and
-recovery itself. It must protect complete blocks that a write could damage,
-including neighboring retained bytes. It also needs a documented storage contract;
-no software protocol can promise recovery from arbitrary device corruption or
-false durability reports.
+When normal access fails, the caller can preserve the file, attempt an explicit
+export on a copy, or choose a fresh pool. Repair or partial export works on a copy
+and reports damage and omissions. If the controls cannot establish
+retention, individually readable records do not establish the retained history.
+This proposal requires no new automatic repair subsystem or salvage command.
 
-This approach draws on existing page-copy recovery techniques.
-[MySQL's doublewrite buffer](https://dev.mysql.com/doc/refman/8.4/en/innodb-doublewrite-buffer.html)
-saves pages before writing their final locations;
-[SQLite's commit design](https://www.sqlite.org/atomiccommit.html) explains why
-protection must include complete sectors.
-
-A complete pending journal becomes part of the recoverable pool. Copying only the
-main file can omit necessary information. The main file remains UTF-8 JSON; the
-journal's exact encoding, block size, space bound, and self-description remain
-open. Block boundaries can split UTF-8 characters, so an exact block-copy format
-needs an explicit byte-preservation rule. The reference fixtures contain no
-journal and establish none of these properties.
-
-The recommendation also makes durability a pool-level choice. Durable pools
-would protect every update; Fast pools would keep a weaker power-loss promise.
-Allowing an unprotected Fast overwrite in a durable pool would undermine earlier
-promises. This policy needs review before defining API options or mixed-mode
-behavior. It differs from the reference's per-append choice.
-
-The intended durable promise is that a successful append survives restart until
-normal retention expires it. An interrupted append without a success reply can
-still complete during recovery. Neither an I/O error nor a lost reply proves
-rollback. Measure the extra writes and waits before choosing this protocol.
+Test this behavior with small damaged copies: break a control checksum, change a
+length, corrupt a payload, and invalidate a checkpoint. Check the returned error,
+valid fallbacks, bounded traversal, and unchanged source bytes. Keep ordinary
+publication and concurrent-reader tests. We do not need to simulate power failure
+to test how Plasmite handles a corrupted file.
 
 ## Keep reader and platform behavior consistent
 
@@ -367,12 +343,9 @@ Cancellation ends waits and preserves already reported progress. Slow readers
 never prevent ring reuse.
 
 Linux, macOS, and Windows adapters must give fields, byte positions, values, and
-errors the same meaning. Use the host's locks, mapping rules, and durable flush
-operations. On Windows, durable mapped writes need both mapped-view and
-file-handle flush guarantees. Starting writeback alone does not establish
-persistence. [Windows flush requirements](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-flushviewoffile)
-Distinguish API return, process termination, and machine power loss in tests.
-Network filesystems require separate evidence for lock and flush behavior.
+errors the same meaning. Use each host's file locks, mapping rules, and documented
+flush APIs. Report an OS flush failure without claiming rollback. Network
+filesystems require separate evidence for cooperating lock and mapping behavior.
 
 Remote publication sends UTF-8 and an explicit completion request. The receiving
 core checks the request and returns exact identity only after reaching that
@@ -389,8 +362,9 @@ generation. Keep complete valid messages within that control's retained range.
 Sort by sequence and extract `message`. Fixed-width decimal strings sort in the
 same order as their numeric values. Check lengths and header/body checksums.
 `jq` can inspect and sort records but does not perform all integrity checks.
-A future journal design must require recovery or a coordinated copy that includes
-the journal before applying these extraction rules.
+If an integrity check fails, report the damage and preserve the source. An
+explicit partial export must identify omissions instead of presenting itself as
+a complete retained history.
 
 Conformance checks must cover:
 
@@ -398,13 +372,15 @@ Conformance checks must cover:
   exact counters, signed integers, negative zero, duplicates, and byte markers.
 - Minimum and huge-file geometry, checkpoint reuse, lookup bounds, retained
   ranges, newest reads, wrap, and every checksum.
-- Process interruption, overwrite, flush errors, unknown outcomes, and power-loss
-  recovery under the selected storage protocol.
+- Ordinary publication, overwrite, process interruption, OS flush errors, unknown
+  outcomes, and the corruption cases above. Verify clear errors and unchanged
+  source bytes for failed reads and metadata checks.
 - Missing-history policies, retained children, cancellation, and the same value
   meanings in every supported language and platform.
 
 The `eval/` files supply exact examples and navigation checks. A production
-implementation must add concurrency, recovery, lifecycle, and platform tests.
+implementation must add concurrency, corruption-handling, lifecycle, and platform
+tests.
 
 ## Sources and decisions that remain open
 
@@ -417,7 +393,7 @@ UTF-8 follows [JSON's interoperability rule](https://www.rfc-editor.org/rfc/rfc8
 This format uses LF-delimited objects; it does not claim
 [RFC 7464's framing or media type](https://www.rfc-editor.org/rfc/rfc7464.txt).
 
-Before adoption, settle durability, minimum size and guide overhead, checkpoint
+Before adoption, settle minimum size and guide overhead, checkpoint
 spacing and placement, language conversion costs, and byte-heavy workloads.
 The [overview](README.md) links the evidence. A hard cutover would require no
 existing-file migration or dual-format support.

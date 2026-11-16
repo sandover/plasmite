@@ -63,7 +63,7 @@
     "docs/proposals/text-pool-design/eval/artifact-checks.json": "014ba0659aefbf22d65ead358310d0d09f6d58f8afca638bd5505e669011dd32",
     "docs/proposals/text-pool-design/eval/pool-32768.jsonl": "1b108d5dc130052ae0770d33f597216b61fca6a96657a19df438578b5ac67d4f"
   },
-  "scope": "Completed research/design and a blind Luna pilot, no production adoption; control-page/Flush parity and real target-host performance remain explicit review gates.",
+  "scope": "Historical research snapshot. The earlier Flush-placement and power-loss review gate no longer governs the design. Current docs require ordinary correctness and graceful corruption handling; adoption remains undecided.",
   "snapshot_commit": "5e0b73a",
   "files_sha256_scope": "Hashes identify the completed research snapshot at snapshot_commit. The six current design documents have since undergone a writing rewrite. Frozen evaluation inputs, generated files, scripts and results retain their original bytes."
 }

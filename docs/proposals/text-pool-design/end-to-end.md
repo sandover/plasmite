@@ -49,7 +49,7 @@ sequenceDiagram
 | Check preparation | Sender's shared validator | Check the complete JSON and calculate its body checksum. A native addon can borrow the Buffer synchronously; a Wasm backend may need a copy into its memory |
 | Send | Sender's client and operating system | Keep the bytes alive until sending finishes. Protocol headers, kernel buffers, and TLS add backend-specific work |
 | Receive and check | Remote server | Own bounded receive buffers and validate the complete incoming message. Trust in the sender's local checks does not cross this boundary |
-| Publish | Remote pool core | Copy the prepared body into the mapped record, update metadata, and perform the chosen durability sequence. Release the writer lock before notifying readers |
+| Publish | Remote pool core | Copy the prepared body into the mapped record, update metadata, and perform the requested OS flush. Release the writer lock before notifying readers |
 | Return a receipt | Server and sender's adapter | An identity receipt contains only sequence and time. A full native receipt also requires conversion into JS values |
 | Acquire in Go | Go adapter and remote machine's local pool core | Copy the message directly into Go-owned storage under the read lock, then release the lock and check the snapshot |
 | Read `reading` | Go adapter | Navigate to the field and return its scalar value. Requested strings and native containers require their own allocations |
@@ -75,7 +75,7 @@ pool directly.
 | Local pool | Serialize writers, reclaim space, publish messages, and provide independent reader snapshots |
 | Client and server | Authenticate, frame requests, bound buffers, correlate replies, and honor cancellation |
 | Remote core | Apply the same pool rules on the receiving machine |
-| Operating system | Manage mappings, page cache, locks, scheduling, network buffers, and durable flush operations |
+| Operating system | Manage mappings, page cache, locks, scheduling, network buffers, and file flush operations |
 
 Process pointers and virtual addresses never belong in the file or application
 protocol. Storage addresses count file bytes. Field positions point within an
@@ -217,16 +217,21 @@ UDP keeps its best-effort arrival, duplicate, and skip/progress rules.
 Application messages and control envelopes use text. OS, TLS, HTTP/WebSocket,
 and UDP framing retain their own representations and limits.
 
-The [durability recommendation](technical-design.md#durability-recommendation-for-review)
-proposes a recovery journal and a pool-level durability choice. That would change
-the storage waits in this ledger. The reference sequence still describes the
-earlier per-append Fast/Flush candidate. We must settle that choice before fixing
-new API options or claiming an exact copy/flush count.
+Fast completes after in-memory publication. Flush also requests the operating
+system's file flush and reports its result. Both use the same publication and
+validation rules. This design keeps the per-append choice and adds no pool-level
+mode, companion journal, or power-loss protection.
+
+Every language reports corruption consistently. Check the metadata and message
+needed for the operation, return a clear error when they fail, and preserve the
+file. Use a valid checkpoint fallback where the format already permits one.
+The [corruption rules](technical-design.md#handle-a-corrupted-pool) distinguish
+that behavior from normal expiration and missing fields.
 
 ## What adoption requires
 
 Build complete paths, then measure the user's requested task. Exercise hooks,
-value meanings, ownership, cancellation, errors, and scheduling in every binding,
+value meanings, corruption errors, ownership, cancellation, and scheduling in every binding,
 including portable Node and Go-owned acquisition. The research defines the
 behavior we want and the costs we must count; implementation must supply the
 measurements.

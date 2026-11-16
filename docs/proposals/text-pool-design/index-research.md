@@ -137,7 +137,7 @@ That tradeoff motivates 32 as a starting point. A measured comparison of 8, 16,
 The reference files accept F>=16,384 and require R>=M. Their guide occupies 8 KiB
 and their two controls occupy 1 KiB each. The proposed minimum follows from those
 format choices; it does not follow from an operating-system page-size rule.
-A different durability layout could change it.
+Review that space budget against the usefulness of small pools.
 
 The text address fields hold unsigned 64-bit values. This reference format limits
 F to `2^63-1` to match signed operating-system file offsets. Filesystem limits,
@@ -171,15 +171,14 @@ and flush time. Separate navigation from copying, checking, and conversion.
 Use cache and address-translation counters where the platform exposes them;
 missing counters supply no evidence about misses.
 
-## Keep durability separate from index placement
+## Let normal access patterns determine placement
 
-The two reference controls share a 16 KiB memory page on the inspected host.
-Small-file records can share it too. That observation identifies a question about
-write boundaries; it does not demonstrate a failure. Checksums identify damage
-but supply no replacement contents.
+Choose control and index placement for straightforward publication, navigation,
+and measured cache behavior. Sharing an operating-system page creates no new
+power-loss requirement for this design. We will add no padding, companion journal,
+or duplicate data writes to protect against external storage failures.
 
-The [durability review](technical-design.md#durability-recommendation-for-review)
-compares separated controls, a recovery journal, and replacing the whole file.
-The latest recommendation favors a journal that protects affected data and
-controls together. We have not adopted or implemented that change. Its space and
-flush costs must enter the same complete-task measurements as the index choice.
+Checksums and bounds checks support graceful handling when a file already contains
+damage. A bad checkpoint can fall back to verified traversal. Invalid required
+controls or records produce a clear error. The
+[corruption rules](technical-design.md#handle-a-corrupted-pool) define that behavior.

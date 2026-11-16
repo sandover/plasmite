@@ -5,9 +5,9 @@ works. It retains messages 108 through 180. To find message 151, read checkpoint
 128 and follow 23 earlier record headers.
 
 This generated file illustrates the reference layout. The reference tools check its
-addresses and checksums. A live writer still needs concurrency and recovery tests.
+addresses and checksums. A live implementation still needs concurrency and corruption-handling tests.
 The [technical design](technical-design.md) defines the exact rules and separates
-the reference protocol from the newer journal recommendation.
+the current corruption-handling requirements from earlier power-loss proposals.
 
 ## Read the file's map
 

@@ -6,10 +6,11 @@ revisions, another fresh reader answered all 32 correctly, including eight
 additional cases. Two attempts received truncated input; we excluded them.
 
 These results concern the saved descriptions in `eval/`. The current documents
-have since undergone a writing rewrite and include a new durability recommendation.
-We have not quizzed a reader on that rewrite or on a journal design. The pilot
-measures comprehension of its cases; implementation, recovery, and performance
-need their own tests.
+now follow the clarified scope: correct ordinary operation and graceful handling
+of corrupted files. The saved descriptions include earlier power-loss reasoning
+that no longer governs the design. We have not quizzed a reader on this revision.
+The pilot measures comprehension of its saved cases; implementation, corruption
+handling, and performance need their own tests.
 
 ## What the pilot found
 
@@ -120,7 +121,10 @@ The `eval/` directory keeps frozen v1/v2 descriptions, prompts, questions, keys,
 raw answers, hashes, audits, and scores. `eval/evidence.json` records the research
 snapshot at commit `5e0b73a`; its document hashes refer to that snapshot. The
 rewrite preserves those historical inputs and results. Later runs should freeze
-a new description and use new filenames.
+a new description and use new filenames. Replace questions that assume extra
+retirement flushes or power-loss guarantees with corruption cases: an invalid
+control, a bad checkpoint with a valid fallback, a damaged message, an impossible
+length, and a clear error that leaves the file unchanged.
 
 To assemble the saved full-description retest input from this directory, run:
 
@@ -150,6 +154,6 @@ A future attempt should use the same fresh-session, complete-input, and scoring
 rules. This narrower suite asks whether the artifact explains itself. The full
 technical-description pilot answers a different question.
 
-Adoption also requires platform fault tests, value and lifetime conformance, and
+Adoption also requires malformed-file tests, concurrency and lifetime checks, and
 matched complete-task measurements. The [overview](README.md) lists those open
 choices.

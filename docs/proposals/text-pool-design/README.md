@@ -43,18 +43,18 @@ across tiny events, web bundles, large messages, and byte-heavy payloads.
 
 ## Decisions before implementation
 
-**Settle durability first.** The reference puts both controls on one 16 KiB memory
-page on the inspected Mac. Sharing a page does not demonstrate failure or establish
-independent survival. Checksums detect damage but supply no replacement contents.
+**Handle corruption clearly and safely.** Check the metadata and messages an
+operation uses. If required bytes fail validation, return a useful error and
+preserve the file. A damaged checkpoint can fall back to verified traversal;
+an unreadable pool must not trigger guesses about which messages exist.
 
-The latest recommendation saves each durable update in a recovery journal before
-changing the pool. It would protect affected message bytes and controls together,
-at the cost of duplicate writes, ordered disk waits, and a companion file. That
-recommendation remains open. The reference files still use the earlier two-control
-protocol. Read the [durability review](technical-design.md#durability-recommendation-for-review)
-for the failure, alternatives, and proposed sequence.
+Plasmite owns correct publication, cooperating readers and writers, and graceful
+handling of damaged input. The operating system and user own protection against
+power failures. This design adds no recovery journal, storage redundancy, or
+power-loss guarantee. The [corruption rules](technical-design.md#handle-a-corrupted-pool)
+define what callers can expect.
 
-Then settle these choices:
+The remaining choices concern the work users do:
 
 - **Navigation.** Compare front and interleaved checkpoints and spacing of 8,
   16, 32, and 64 messages.
@@ -69,7 +69,7 @@ dual-format operation sit outside this work.
 
 The reference tools checked **63,624 lookups** and **579 file facts**, including
 addresses and checksums. They generate stable examples. A live implementation
-must supply concurrency, recovery, and platform evidence.
+must supply concurrency, corruption-handling, and platform evidence.
 
 A fresh Luna reader answered 20/24 questions correctly, then another answered
 32/32 after clearer examples. We excluded two attempts that received truncated
@@ -95,13 +95,13 @@ At source commit `ade14049e99fb71a7417ee42bfa940470cb18d10`, Plasmite uses file
 locks, record commit markers, Fast/Flush modes, independent snapshots, and explicit
 missing-history policies. Existing tests cover interrupted publication, unpublished
 records, forced termination after Flush acknowledgement, flush errors, and snapshot
-lifetime during overwrite. We inspected those tests; we did not rerun them or test
-power loss. Prior warnings concern gaps in the text prototype. This research found
-no new defect in current Plasmite.
+lifetime during overwrite. We inspected those tests; we did not rerun them.
+This research found no new defect in current Plasmite. The design preserves useful
+ordinary-operation behavior without adding power-loss protection.
 
 Cooperating Plasmite processes must obey the storage rules. Generic tools can
-inspect a stopped pool or coordinated copy. External live edits carry no recovery
-promise, and generic live reads carry no consistency promise.
+inspect a stopped pool or coordinated copy. Anyone who edits a live pool assumes the consequences. Generic live reads carry
+no consistency promise.
 
 ## Research record
 
