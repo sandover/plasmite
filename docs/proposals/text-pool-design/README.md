@@ -12,6 +12,11 @@ reasoning, documentation and evaluation design. It creates no production backend
 - Use `codex/text-pool-design` in this isolated Plasmite worktree. Keep the main
   checkout usable. Record source identities for comparisons and commit design
   results on this branch. Do not merge or adopt the format automatically.
+- Preserve the ordinary CLI unchanged and keep API changes small and mainly
+  simplifying. Inventory representation-specific entry points before promising
+  literal zero changes: existing `lite3`/`lite3-raw` input/output modes require an
+  explicit decision. Do not silently keep binary conversion support, remove modes
+  or change their meaning. This UX goal adds no compatibility or migration work.
 - Treat append and consumption at the newest end as the usual case. Readers
   follow forward from a saved position; occasional historical lookups should be
   fast. No measured traffic percentages follow from these requirements.
