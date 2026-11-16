@@ -1,307 +1,423 @@
-# Candidate text pool contract — description for independent readers
+# Candidate text-pool contract
 
-**Status: proposed design, not adopted or implemented.** This description is
-self-contained enough to interpret its worked fixtures. It specifies one candidate,
-not a compatibility layer. File identity is `plasmite-text-1`; unknown identities
-are rejected. Lite3-specific CLI modes disappear if adoption proceeds. Ordinary
-CLI command syntax, JSON/YAML output schemas, filtering and exit behavior stay.
+This document explains the exact reference format and the choices we still need
+to make before implementation. The reference files use `plasmite-text-1`.
+We have not adopted that format.
 
-## 1. Bytes and values
+The [saved v2 description](eval/description-v2.md) supplied the successful Luna
+quiz. This rewrite preserves the reference bytes and value rules, explains them
+in a new order, and adds the [journal recommendation](#durability-recommendation-for-review)
+for review. The quiz result applies to the saved description.
 
-All file and application-protocol text uses valid UTF-8, without a byte order
-mark. The file uses LF (one byte 0x0a), never host newline translation. Open files
-in byte-preserving mode on Windows. All offsets and lengths count **bytes**, from
-file byte zero unless a field explicitly says relative. `雪` occupies three UTF-8
-bytes; an emoji can occupy four. Character counts and JavaScript string indices
-are not file positions. No Unicode normalization occurs. Reject invalid UTF-8,
-unpaired surrogate escapes and NUL object keys. Strings may contain NUL values
-through JSON escapes. Native objects use their language adapters' documented
-serialization hooks; a native string is not implicit JSON source.
+## Understand one file
 
-Payloads are compact JSON objects `{ "meta": {"tags": [strings]}, "data": object }`.
-Whitespace outside strings is removed before publication. Preserve source key
-order and duplicate occurrences when compacting explicit JSON. Every value must
-validate, including discarded duplicate values. Lookup, enumeration and native
-conversion all use the last occurrence of a duplicate key. Missing, null and a
-wrong type differ. Depth counts the root at zero; containers at depth 32 fail.
-Accept exact signed i64 integer tokens and finite binary64 decimal/exponent
-values. Reject integer tokens outside i64; preserve negative zero as `-0.0`.
+A bounded pool keeps recent messages and reuses space as old messages expire.
+The reference file contains a guide, two controls, a checkpoint directory, and a
+message ring:
 
-Counters/addresses in storage and application-protocol control records are
-**20 ASCII decimal digits inside JSON strings**, representing exact u64 values.
-Payload numbers retain the preceding i64/binary64 policy. Plain JSON.parse may
-round large payload integers; JS adapters use a source-aware exact-number parser
-and return BigInt beyond the safe integer range. Ordinary JSON.parse is sufficient
-only when the application's values fit its native numeric semantics. The CLI
-keeps its existing public JSON schema (including numeric sequence and RFC3339
-`time`); its presenter converts exact internal identity without floating-point
-rounding. That external presentation is separate from file/control field types.
+```text
+Guide: how to read this file
+Controls: which messages exist, where they start, where the next write goes
+Checkpoints: addresses of every 32nd message
+Ring: message records, with whitespace in unused space
+```
 
-`meta.types` is reserved for a map from RFC6901-style JSON pointers under `/data`
-to the string `bytes/base64`. Escape `~` as `~0` and `/` as `~1` in pointer segments.
-Marked values must be canonical padded base64 strings; validate alphabet, padding
-and marker targets, and reject unknown type markers. Native conversion decodes
-marked values to native bytes. Without a marker, `"AP8="` remains a string.
-JSON output retains the marker and base64. No implicit date or object types exist.
-Other application metadata may remain JSON; applications cannot redefine these
-reserved fields. Byte validation counts as real work even for a selective reader.
+Each part uses JSON objects and whitespace. The guide explains fields, encoding,
+checksums, navigation, publication, and extraction without a website or source
+code. Creation writes it once. A URL, application description, units, or schema
+link can add context, but the file must carry its own reading instructions.
+The guide contains data and instructions for humans; it runs no shell or Python.
 
-## 2. Geometry and discovery
+The physical ring can wrap, so messages do not always appear in time order in
+the file. Sequence numbers establish their order. External reformatting or newline
+conversion changes byte addresses. Cooperating Plasmite processes obey file locks;
+generic tools can inspect a stopped pool or a coordinated copy. The design makes
+no consistency promise for generic tools reading or editing a live pool.
 
-A version-1 file has requested size F, 16,384 <= F <= 2^63-1, further limited by
-actual filesystem, mapping and allocation capabilities. Failure to map/allocate
-returns an actionable resource error. No pool-size class or arbitrary smaller
-cap belongs to the format. Huge owned-message results still require memory.
+## Values and encoding
 
-The following constants define the candidate:
+Use valid UTF-8 throughout file and application-protocol text. Omit the byte order
+mark. Use one-byte LF (`0x0a`) line endings and byte-preserving file access on
+Windows. Count every address and length in **bytes**, starting at file byte zero
+unless a field explicitly declares a relative position. For example, `雪` occupies
+three UTF-8 bytes; a character count or JavaScript string index is no substitute.
 
-| Symbol | Meaning | Bytes/value |
+Preserve Unicode without normalization. Reject invalid UTF-8, unpaired surrogate
+escapes, and NUL object keys. Allow NUL in string values through JSON escapes.
+Native strings keep their string meaning; callers must identify JSON source
+explicitly. Language adapters follow the [native-input rules](end-to-end.md#apply-the-same-meaning-in-each-language).
+
+A message body has this shape:
+
+```json
+{"meta":{"tags":["sample"]},"data":{"sensor":"kitchen","reading":21.5}}
+```
+
+`data` must contain an object. Remove whitespace outside strings before
+publication. When compacting explicit JSON, preserve key order and duplicate
+occurrences. Check every value, including duplicate values that lookup later
+ignores. Lookup, enumeration, and native conversion use the last occurrence.
+Keep missing fields, null values, and wrong types distinct.
+
+Count the root at depth zero; reject containers at depth 32. Accept integer tokens
+within signed 64-bit range and decimal/exponent tokens that represent finite
+binary64 values. Reject integer tokens outside that range. Preserve negative
+zero as `-0.0`.
+
+Store counters and addresses as **20 ASCII decimal digits in JSON strings**.
+They hold exact unsigned 64-bit values. Payload numbers follow the separate
+signed-integer/binary64 rules. JavaScript adapters need a source-aware parser to
+return BigInt for payload integers beyond the safe integer range. Plain
+`JSON.parse` suffices only when the application's numbers fit its native meaning.
+
+The ordinary CLI keeps its public JSON schema, including numeric sequence and
+RFC3339 `time`. Its presenter must convert exact internal identity without
+floating-point rounding. Internal string fields do not change that public schema.
+Ordinary command syntax, JSON/YAML output schemas, filtering, and exits stay the
+same. Adoption permits removing Lite3-specific modes.
+
+### Carry native bytes explicitly
+
+Reserve `meta.types` for a map from JSON pointers under `/data` to `bytes/base64`:
+
+```json
+{"meta":{"tags":[],"types":{"/data/blob":"bytes/base64"}},"data":{"blob":"AP8="}}
+```
+
+Follow RFC 6901 pointer escaping: `~` becomes `~0`, and `/` becomes `~1` within a
+segment. Require canonical padded base64, valid targets, and known markers.
+Reject unknown markers. Native conversion decodes marked values into bytes;
+JSON output keeps the strings and markers. Without the marker, `"AP8="` means
+a string. Check the byte convention even when the caller requests one field.
+Applications can add other JSON metadata but cannot redefine reserved fields.
+The format adds no implicit date or object types.
+
+## Lay out the reference file
+
+The reference geometry accepts requested file size F from 16,384 through `2^63-1`
+bytes, subject to filesystem, mapping, address-space, and allocation limits.
+Report resource failures clearly. Large owned messages still need enough memory.
+
+| Symbol | Meaning | Bytes or count |
 |---|---|---:|
-| D | Static self-description region | 8192 |
+| D | Guide region | 8192 |
 | C | Each control slot | 1024 |
-| H | D + two control slots | 10240 |
-| E | Each checkpoint entry | 128 |
-| K | Messages per checkpoint | 32 |
+| H | Guide plus two controls | 10240 |
+| E | Each checkpoint | 128 |
+| K | Messages between checkpoints | 32 |
 | P | Message prefix | 192 |
-| M | Minimum allocated record width | 256 |
+| M | Smallest allocated message record | 256 |
 
-Compute N=`ceil((F-H)/(K*M+E))+1`, index_start=H,
-ring_start=H+N*E, R=`64*floor((F-ring_start)/64)`.
-Reject geometry with N<2 or R<M. Bytes after ring_start+R are whitespace.
-This rule sizes the index for the maximum possible number of minimum-width
-records, not an estimate of average JSON size. A record uses
-`64*ceil((P+body_bytes+2)/64)` bytes. The smallest valid message fits M=256;
-larger messages occupy more space. Each complete record must fit R. Records
-never straddle the physical ring end.
+Calculate:
 
-Worked geometry: for **F=32768**, F-H=22528 and K*M+E=8320.
-`ceil(22528/8320)=3`, then the extra entry makes **N=4**.
-`ring_start=10240+4*128=10752` and **R=22016**.
-The 8192-byte description and two 1024-byte controls total H=10240; do not add
-another description/control area when calculating ring_start.
+```text
+N = ceil((F-H)/(K*M+E)) + 1
+index_start = H
+ring_start = H + N*E
+R = 64 * floor((F-ring_start)/64)
+record_bytes = 64 * ceil((P+body_bytes+2)/64)
+```
 
-The first LF-terminated JSON object identifies the format and records F, all
-region starts/widths, N, K, encoding and `offset_origin:"file-start"`.
-It contains an embedded short readme: region/field meanings, chronological order,
-CRC algorithm, lookup/publication rules, value extension, and offline extraction
-instructions. It must fit D; pad unused space with ASCII spaces and end with LF.
-Creation writes this region once. A website/schema URL may supplement it, never
-replace the embedded instructions. Application descriptions/units/schema links
-are optional and do not impose a schema on arbitrary payloads. The format guide
-is data, not an executable shell/Python preamble. Its authoring target is enough
-information for another programmer to write a reader without source access.
+Reject N<2 or R<M. Each record must fit R and stay entirely on one side of the
+physical ring end. Fill any final bytes after `ring_start+R` with whitespace.
+The formula budgets for the most minimum-size records the ring can hold; it
+makes no average-message assumption.
 
-| Region | Absolute location |
+For F=32,768, subtract H to get 22,528. Divide by K*M+E=8,320 and round up to 3.
+Add the extra checkpoint slot to get N=4. Then ring_start=10,752 and R=22,016.
+The guide and controls together already occupy H; count them once.
+
+| Region | Absolute byte interval |
 |---|---|
-| Description | [0,8192) |
+| Guide | [0,8192) |
 | Control A | [8192,9216) |
 | Control B | [9216,10240) |
-| N checkpoint entries | [10240,ring_start) |
-| Circular records | [ring_start,ring_start+R) |
+| Checkpoints | [10240,ring_start) |
+| Message ring | [ring_start,ring_start+R) |
 
-Unused regions contain spaces and LF, never NUL-filled holes. Stable files are
-streams of JSON objects separated by whitespace. Physical record order can wrap;
-chronological order follows numeric sequence. Text editors that reformat data or
-translate newlines invalidate saved byte addresses; use export/edit/import.
-External modification and atomic live inspection by generic tools are outside
-the contract. Cooperating Plasmite processes always obey pool locks.
+The first LF-terminated JSON object names the format, F, region starts and widths,
+N, K, encoding, and `offset_origin:"file-start"`. Its embedded guide must fit D.
+Pad unused bytes with ASCII spaces and end the region with LF. Use spaces and LF
+in unused areas throughout the file; never leave NUL-filled holes.
 
-## 3. Controls and checksums
+This geometry describes the reference files. A journal or different control
+placement could change the layout and minimum size. The
+[index research](index-research.md#size-the-directory-from-a-worst-case) derives the
+checkpoint capacity guarantee.
 
-A control is one fixed-width padded JSON object with kind `control`, exact string
-fields `generation`, `oldest`, `newest`, `head`, `tail`, `last`, and `crc32c`.
-`head` is the absolute next-write position; `tail` and `last` are absolute oldest
-and newest retained-record positions. `newest` is the highest published sequence
-counter, even if retirement leaves the pool empty. Empty means oldest=0,
-tail=last=0, while head remains a valid ring position. Nonempty retained sequences
-form every integer from oldest through newest. Generation increases on every
-control publication, including retention-only publication; sequence increases
-only for a committed new message. Sequence/generation exhaustion fails explicitly.
+## Read controls and check integrity
 
-CRC32C means Castagnoli CRC: reflected polynomial 0x82f63b78, initial 0xffffffff,
-final xor 0xffffffff, eight lowercase hexadecimal digits. `123456789` has checksum
-`e3069283`. For controls and checkpoint objects, checksum the complete fixed-width
-record including padding and LF, replacing its own eight checksum digits with
-`00000000`. Never assume a 20-digit field or entire JSON line writes atomically.
-CRC detects accidental torn/corrupt records; it is not an adversarial guarantee.
+Each control occupies one fixed-width padded JSON record with these fields:
 
-Readers hold a shared file lock, validate the two control CRCs and geometry, and
-use the valid control with greatest generation. Equal generations must describe
-the same state or the pool is corrupt. One valid control suffices. Neither valid
-means Corrupt; do not guess live bounds by collecting attractive-looking rows.
-A version mismatch produces an unsupported-format error, not an attempted parse.
+| Field | Meaning |
+|---|---|
+| `kind` | `control` |
+| `generation` | Increases on every control publication, including retirement alone |
+| `oldest` | First retained sequence; zero means empty |
+| `newest` | Highest published sequence counter, including when retirement leaves no records |
+| `head` | Absolute next-write position |
+| `tail` | Absolute address of the oldest retained record; zero when empty |
+| `last` | Absolute address of the newest retained record; zero when empty |
+| `crc32c` | Eight lowercase hexadecimal checksum digits |
 
-## 4. Checkpoints and navigation
+Use the 20-digit string representation for all counters and addresses. In an empty
+pool, head remains a valid ring position. In a nonempty pool, every integer from
+oldest through newest identifies a retained record. Increase sequence only when
+publishing a new message. Fail explicitly on sequence or generation exhaustion.
 
-A checkpoint is a fixed 128-byte padded JSON record with kind `checkpoint`,
-20-digit `seq`, 20-digit absolute `at`, and an eight-digit `crc32c`. Empty means
-seq=at=0 with valid CRC. Save checkpoints only for positive sequence multiples
-of 32. Checkpoint c occupies slot `(c/32)%N` at `index_start+slot*128`.
-They accelerate addressing; controls/records establish what is retained.
+Under a shared file lock, validate both controls and their geometry. Choose the
+valid control with the greatest generation. One valid copy suffices. Equal
+generations must describe the same state; conflicting states mean Corrupt.
+If neither control validates, return Corrupt. Reject an unknown format identity
+as unsupported. Never infer authoritative retained bounds from plausible rows.
 
-For a lookup q: reject q outside retained bounds. Newest reads use `last` directly.
-Otherwise compute c=`32*floor(q/32)`. If c<oldest, start at `tail` with sequence
-oldest. Otherwise read and validate the checkpoint for c, then validate that the
-record at `at` identifies c. Skip complete record lengths to reach q. At most 31
-**earlier** record headers precede q in a valid file. A missing/stale/corrupt hint
-never authorizes reading another sequence. Fall back to verified header traversal
-from tail, or report Corrupt on invalid retained records; the normal lookup bound
-does not apply to damaged hints. Do not retry forever.
+Use Castagnoli CRC32C with reflected polynomial `0x82f63b78`, initial value
+`0xffffffff`, and final xor `0xffffffff`. The bytes `123456789` produce `e3069283`.
+For a control or checkpoint, checksum the complete fixed-width record, including
+padding and LF, after replacing its own eight checksum digits with `00000000`.
+A checksum detects accidental damage with its normal error-detection limits;
+it provides no adversarial protection or replacement contents. Neither a JSON
+line nor a 20-digit field has an assumed atomic write.
 
-Worked seek: q=151 uses checkpoint c=128 in slot `(128/32)%N`.
-Headers **128 through 150 inclusive** precede target 151: **151-128=23** skipped
-headers. Header 151 is the target's own header and does not count as an earlier
-header. This is a count of skipped messages, not the difference between the first
-and last skipped sequence. For oldest=108 and q=115, start at 108 and skip seven.
+## Find a message
 
-Record length yields the next position. Reaching ring_start+R wraps to ring_start.
-If a short trailing gap contains whitespace instead of a header, wrap likewise;
-never interpret padding as a message. A continuing follower retains its next
-position and does not consult a checkpoint for each message. After reacquiring a
-lock it verifies expected sequence and current bounds, so reused positions cannot
-masquerade as the old message. No backward pointer is required. To obtain newest
-n records, seek once to max(oldest,newest-n+1), then walk forward.
+A checkpoint occupies 128 bytes and contains `kind:"checkpoint"`, a 20-digit
+`seq`, a 20-digit absolute `at`, and eight checksum digits. An empty checkpoint
+has seq=at=0 and a valid checksum. Store checkpoints only for positive sequence
+multiples of 32. Checkpoint c occupies:
 
-## 5. Message records
+```text
+slot = (c/32) % N
+address = index_start + slot*128
+```
 
-The first P=192 bytes use this exact key order, with no optional fields:
+Controls and records determine retention. Checkpoints help readers navigate.
 
-    {"kind":"message","state":"C","seq":"<20>","time_ns":"<20>","body_bytes":"<20>","body_crc32c":"<8>","header_crc32c":"<8>",  "message":
+For requested sequence q:
 
-Here `<20>` and `<8>` stand for the specified digit strings, not literal text.
-The two spaces before `"message"` make the prefix exactly 192 bytes. `time_ns`
-is an exact u64 Unix-epoch nanosecond timestamp assigned by the publishing pool.
-`body_bytes` counts only the compact message body, not prefix, padding or LF.
-Immediately append body_bytes UTF-8 bytes, then zero or more ASCII spaces,
-then the wrapper's closing `}` and LF to reach the allocated multiple of 64.
-The body's own closing brace belongs to the body, not the wrapper suffix.
+1. Reject q outside the retained range. For newest, use `last` directly.
+2. Calculate c=`32*floor(q/32)`. If c<oldest, start at `tail` and sequence oldest.
+3. Otherwise validate checkpoint c and check that its target record identifies c.
+4. Follow complete record lengths until q. Verify each position and identity.
 
-`body_crc32c` checks the body only. `header_crc32c` checks all 192 prefix bytes,
-replacing its own checksum digits with zeros and treating state as `C`.
-Body checksum/validation happen in preparation outside the writer lock.
-Header checksum covers only fixed metadata and can be calculated inside it.
-An initial implementation may use separate checksum and validation passes;
-count both until an equivalent fused implementation exists.
+A valid file requires at most 31 earlier headers. For q=151 and c=128, skip
+headers 128 through 150 inclusive: 23 earlier messages. Header 151 belongs to the
+target. For oldest=108 and q=115, start at 108 and skip seven.
 
-State W marks an unfinished record; C marks complete contents. Validate prefix
-identity/checksum, sequence, declared lengths, suffix and body checksum before
-exposure. State C alone never proves publication: controls must include its
-sequence in retained bounds. A fully written record beyond newest is unpublished.
-Copy under the shared lock, release it, then check body CRC and full JSON on the
-independent snapshot. Only header/bounds checks and the payload copy need hold
-the read lock. Keep the owner alive for child/borrowed-value access.
+A missing, stale, or corrupt checkpoint never authorizes a different sequence.
+Fall back to verified traversal from tail, or report Corrupt when a retained
+record fails validation. Damaged hints fall outside the normal lookup bound.
+Bound retries.
 
-## 6. Publication, eviction and interruption
+A record's length gives the next position. At `ring_start+R`, wrap to ring_start.
+Wrap likewise when a short trailing gap contains whitespace instead of a header.
+A follower keeps its next position, then checks current bounds and expected
+sequence under the next lock. Reused storage must not masquerade as the old
+message. To obtain newest n messages, seek once to `max(oldest,newest-n+1)` and
+walk forward. These operations need no per-record backward pointer.
 
-All cooperating writers hold the exclusive pool lock from placement planning
-through control publication. User hooks, JSON encoding, full preparation checks
-and body checksum precede the lock. Notifications follow unlock. Readers use
-shared locks only for state observation and independent acquisition.
+## Interpret a message record
 
-The writer calculates the new sequence and placement. If needed, retire a prefix
-of oldest complete records and/or the short ring-end gap. Before overwriting
-retired bytes, publish the reduced retained range in **both** control slots with
-increasing generations. In Flush mode persist both retirement controls before
-reusing any retired bytes. This ordering prevents an old surviving control from
-pointing to overwritten data after an interrupted reuse. If all records retire,
-oldest=tail=last=0 while newest retains its sequence counter. An interrupted or
-failed append may therefore expire old history without publishing a new message;
-failed I/O does not promise rollback. This explicit semantic cost needs adoption
-review and comparison with the current contract.
+The first 192 bytes use this exact key order and spacing:
 
-Clear retired records completely to JSON whitespace. Write the new W prefix,
-body, padding/suffix and checksums; change record state to C. Update its checkpoint
-when sequence is a multiple of 32. Publish an alternate control with new head,
-oldest/newest/tail/last and higher generation. For Flush, persist complete new
-record and affected checkpoint before persisting that publishing control. Only
-then acknowledge Flush. Fast acknowledges after coherent in-memory publication;
-it promises no survival of machine power loss. All memory publication steps must
-respect the host memory model even though file locks serialize processes.
+```text
+{"kind":"message","state":"C","seq":"<20>","time_ns":"<20>","body_bytes":"<20>","body_crc32c":"<8>","header_crc32c":"<8>",  "message":
+```
 
-On restart after process interruption, use valid controls. Disregard unfinished
-or out-of-range records. A writer may clear those orphan bytes before reuse;
-it must never expose them as committed history. A damaged hint can fall back to
-header traversal. Invalid data inside the retained range reports Corrupt. A
-repair/export operation must work on an explicit copy and cannot fabricate data.
-If no control survives, return Corrupt. The candidate does not promise recovery
-from arbitrary filesystem/device failure. Flush I/O errors can follow publication;
-return an unknown-outcome error and do not automatically retry.
+`<20>` and `<8>` stand for the required digit strings. The two spaces before
+`"message"` make the prefix exactly 192 bytes. The publishing pool assigns
+time_ns as unsigned 64-bit Unix-epoch nanoseconds. body_bytes counts only the
+compact message body.
 
-The dual-control/retire-before-reuse mechanism addresses concrete interruption
-while overwriting retained storage. Its additional Flush barriers may dominate
-latency. It is a proposed mechanism requiring fault-injection tests and explicit
-review, not a measured property of the earlier toy or a claim the current pool
-is broken. Preserve the useful current guarantees; do not silently substitute
-dirty-file refusal for equivalent behavior.
+After the prefix, write body_bytes UTF-8 bytes, enough ASCII spaces for alignment,
+then the wrapper's closing `}` and LF. The allocated width is a multiple of 64.
+The body's closing brace belongs to the body, separate from the wrapper suffix.
 
-## 7. Slow readers, transport and platform rules
+body_crc32c covers the body alone. header_crc32c covers all 192 prefix bytes with
+its own checksum digits zeroed and state normalized to C. Leave body_crc32c's
+digits unchanged during that calculation. Prepare and check the body outside the
+writer lock; calculating the small header checksum can happen inside it. Count
+separate checking passes until an implementation combines them correctly.
 
-An acquired snapshot survives overwrite and pool/stream closure. A follower keeps
-expected sequence. If expected<oldest, Continue resumes at oldest; Error reports
-the missing inclusive range expected..oldest-1 and returns no later message for
-that failed call. Detect this before tag/predicate filtering. The first read
-without a requested starting sequence anchors to the documented available start;
-it does not invent a gap before the reader existed. Notifications are hints;
-bounded polling must still discover commits. Cancellation ends waits and retains
-already reported progress. Slow readers never stop ring retirement.
+State W means unfinished; C means complete contents. Publication also requires
+the controls to include the sequence. A complete record beyond newest remains
+unpublished.
 
-The shared contract holds on supported Linux, macOS and Windows targets. Use the
-host's file locks, mapping granularity and correct flush APIs; field encodings,
-byte positions and value/error meanings do not vary by host. Windows durable
-publication requires the mapped-view and file-handle flush guarantees, not merely
-starting dirty-page writeback. Distinguish API completion, process interruption
-and actual device/power-loss guarantees. Network filesystems are not an assumed
-local IPC target; support requires separately established lock/flush behavior.
+Under the read lock, check the header, sequence, lengths, bounds, and suffix,
+then copy the payload. Release the lock before checking the snapshot's body
+checksum and full JSON. Expose no value before those checks finish. Keep the
+owner alive for children and borrowed spans.
 
-Remote publish sends validated UTF-8 with explicit durability. The receiving core
-validates its own boundary before writing and returns exact identity after its
-requested completion point. A disconnect can leave the outcome unknown. Clients
-must not assume rollback or auto-retry. Reliable ordered streams carry explicit
-errors/gaps; UDP remains best-effort with its documented arrival/duplicate rules.
-Native results, JSON text and views are requested adapter outputs. A browser
-cannot mmap a server's file. Network/TLS/OS transport frames need not themselves
-be textual; the canonical application data and control envelopes are text.
+## Understand the reference publication sequence
 
-## 8. Independent extraction and conformance
+The saved description proposes this sequence. It supplies a design to review;
+the fixture generator does not implement or test live publication or recovery.
 
-For a stopped pool or coordinated copy: parse the description and both controls,
-verify checksums, choose highest valid generation, then keep only complete valid
-message records within its retained sequence bounds. Sort by the numeric value
-of seq (fixed-width decimal strings also sort lexically), and extract `message`.
-Validate header/body checksums and lengths for correctness. `jq` alone can inspect
-and sort JSON records but does not establish these integrity guarantees.
-Generic tools reading live bytes bypass locks and have no consistent-view promise.
+Writers hold the exclusive pool lock from placement planning through publication.
+They run hooks, encode, validate, and checksum the body before locking. Readers
+hold shared locks for state observation and acquisition. Notify readers after
+unlocking. Every memory update must also follow the host memory model.
 
-Conformance must include: UTF-8 byte positions, LF/no-BOM, escaped strings/NUL
-values, invalid Unicode, exact counters/i64/-0, duplicate last-wins, reserved byte
-markers, minimum/huge geometry, checkpoint reuse/lookup bound, oldest/newest/wrap,
-header/body/control/checkpoint CRCs, process interruption at each publication
-phase, overwrite retirement, Flush failure/unknown outcome, slow-reader policies,
-retained-child lifetime and cancellation on all supported adapters/platforms.
-`eval/` provides exact navigation/value fixtures and an independent geometry
-oracle. It does not implement or certify the publication protocol.
+The writer calculates placement and the next sequence. When it needs space, it
+retires the oldest records or ring-end gap. Before reusing retired bytes, it
+publishes the reduced range in both controls with increasing generations. Flush
+mode waits for both retirement controls to persist before reuse. If all records
+expire, oldest=tail=last=0; newest keeps its sequence counter.
 
-## 9. Reason and remaining adoption gates
+The writer then clears retired records to JSON whitespace, writes the W prefix,
+body, padding, suffix, and checksums, and changes state to C. It updates a
+checkpoint when the new sequence is a multiple of 32. It publishes an alternate
+control with the new positions, bounds, and higher generation.
 
-Readable text is the canonical durable representation. Private runtime indexes
-can be rebuilt. Keep the static guide off the append hot path. APE/redbean show
-how an artifact can carry context accessible through established tools; NRRD and
-Data Packages show explicit field/encoding/schema descriptions. Borrow those
-principles without embedding executable/polyglot behavior.
-[APE](https://justine.lol/ape.html), [redbean](https://redbean.dev/2.2.html),
+For Flush, the proposed order saves the complete record and affected checkpoint
+before saving the publishing control, then acknowledges success. Fast
+acknowledges coherent in-memory publication and promises no power-loss survival.
+
+After process interruption, a reader uses valid controls and ignores unfinished
+or out-of-range records. A writer can clear orphan bytes before reuse. Invalid
+retained data means Corrupt. A repair/export tool works on an explicit copy and
+must not invent missing data. A flush error can follow publication; report an
+unknown outcome and avoid automatic retries.
+
+This sequence can expire old history before an interrupted append publishes a
+replacement. Its additional flush waits also have a cost. The saved description
+does not establish independent writeback of both controls or protection against
+damage to neighboring retained bytes. We must resolve those limits before
+promising durable behavior.
+
+## Durability recommendation for review
+
+**The latest recommendation uses a recovery journal for durable updates.** We
+have not adopted it. It changes the storage protocol and needs a precise journal
+format, recovery rules, fault tests, and performance measurements.
+
+Consider appending message 201 to a pool that retains 100–200. The writer may
+need to overwrite the oldest messages. Power loss can interrupt a message write,
+a control update, or both. The earlier retirement step prevents old controls
+from knowingly pointing at overwritten history. It does not supply replacement
+contents if a physical write damages another part of the affected storage block.
+
+On the inspected Mac, the two reference controls share a 16 KiB memory page.
+Sharing does not demonstrate corruption, and a memory page need not match a
+storage failure boundary. It gives us no reason to assume independent survival.
+A larger gap between controls addresses their placement; retained message bytes
+still need protection. [SQLite's storage assumptions](https://www.sqlite.org/psow.html)
+explain interrupted writes and damage to neighboring bytes.
+
+| Approach | Protection and cost |
+|---|---|
+| Separate controls and save one before changing the other | Keeps an untouched control under an explicit storage-boundary assumption. Adds little format machinery, but alone supplies no repair copy for affected message data |
+| Keep one update in a recovery journal | Saves replacement contents for affected blocks before touching the pool. Adds a companion file, duplicate writes, ordered waits, and recovery code |
+| Write and replace a complete pool | Keeps a complete previous file until replacement. Copies the whole pool and requires existing readers to switch files |
+
+The journal recommendation follows this outline under the writer lock:
+
+1. Prepare the replacement contents for every affected storage block, including
+   controls, records, index changes, and clearing of expired data.
+2. Save addresses, lengths, checksums, replacement contents, and a complete-update
+   marker in the journal. Wait for durable storage before changing the pool.
+3. Apply those replacements to the pool and wait for the pool to become durable.
+4. Durably clear the journal, then acknowledge success. Finish cleanup before
+   reusing the journal for another update.
+
+After a crash, a complete pending journal tells recovery to apply the replacement
+contents again. Repeating that write produces the same result. An incomplete
+journal supplies no permission to have changed the pool. The detailed format must
+make that distinction reliable across journal creation, reuse, clearing, and
+recovery itself. It must protect complete blocks that a write could damage,
+including neighboring retained bytes. It also needs a documented storage contract;
+no software protocol can promise recovery from arbitrary device corruption or
+false durability reports.
+
+This approach draws on existing page-copy recovery techniques.
+[MySQL's doublewrite buffer](https://dev.mysql.com/doc/refman/8.4/en/innodb-doublewrite-buffer.html)
+saves pages before writing their final locations;
+[SQLite's commit design](https://www.sqlite.org/atomiccommit.html) explains why
+protection must include complete sectors.
+
+A complete pending journal becomes part of the recoverable pool. Copying only the
+main file can omit necessary information. The main file remains UTF-8 JSON; the
+journal's exact encoding, block size, space bound, and self-description remain
+open. Block boundaries can split UTF-8 characters, so an exact block-copy format
+needs an explicit byte-preservation rule. The reference fixtures contain no
+journal and establish none of these properties.
+
+The recommendation also makes durability a pool-level choice. Durable pools
+would protect every update; Fast pools would keep a weaker power-loss promise.
+Allowing an unprotected Fast overwrite in a durable pool would undermine earlier
+promises. This policy needs review before defining API options or mixed-mode
+behavior. It differs from the reference's per-append choice.
+
+The intended durable promise is that a successful append survives restart until
+normal retention expires it. An interrupted append without a success reply can
+still complete during recovery. Neither an I/O error nor a lost reply proves
+rollback. Measure the extra writes and waits before choosing this protocol.
+
+## Keep reader and platform behavior consistent
+
+A snapshot survives ring overwrite and pool or stream closure. A follower tracks
+its expected sequence. When expected<oldest, Continue resumes at oldest; Error
+reports the inclusive range expected..oldest-1 and returns no later message in
+that failed call. Detect the gap before tag or predicate filters. An initial read
+without a requested sequence chooses the documented available start and invents
+no earlier gap.
+
+Notifications prompt a state check; bounded polling must also find commits.
+Cancellation ends waits and preserves already reported progress. Slow readers
+never prevent ring reuse.
+
+Linux, macOS, and Windows adapters must give fields, byte positions, values, and
+errors the same meaning. Use the host's locks, mapping rules, and durable flush
+operations. On Windows, durable mapped writes need both mapped-view and
+file-handle flush guarantees. Starting writeback alone does not establish
+persistence. [Windows flush requirements](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-flushviewoffile)
+Distinguish API return, process termination, and machine power loss in tests.
+Network filesystems require separate evidence for lock and flush behavior.
+
+Remote publication sends UTF-8 and an explicit completion request. The receiving
+core checks the request and returns exact identity only after reaching that
+completion point. A disconnect can leave the outcome unknown. Reliable streams
+carry errors and gaps explicitly; UDP keeps its documented best-effort rules.
+Adapters offer native values, text, and views. Browsers use a remote client.
+Transport framing in the OS, TLS, and network protocols keeps its own format;
+application messages and control envelopes use text.
+
+## Extract and check a stopped reference file
+
+Parse the guide and controls, verify checksums, and choose the greatest valid
+generation. Keep complete valid messages within that control's retained range.
+Sort by sequence and extract `message`. Fixed-width decimal strings sort in the
+same order as their numeric values. Check lengths and header/body checksums.
+`jq` can inspect and sort records but does not perform all integrity checks.
+A future journal design must require recovery or a coordinated copy that includes
+the journal before applying these extraction rules.
+
+Conformance checks must cover:
+
+- Encoding, byte positions, LF, escaped strings and NUL values, invalid Unicode,
+  exact counters, signed integers, negative zero, duplicates, and byte markers.
+- Minimum and huge-file geometry, checkpoint reuse, lookup bounds, retained
+  ranges, newest reads, wrap, and every checksum.
+- Process interruption, overwrite, flush errors, unknown outcomes, and power-loss
+  recovery under the selected storage protocol.
+- Missing-history policies, retained children, cancellation, and the same value
+  meanings in every supported language and platform.
+
+The `eval/` files supply exact examples and navigation checks. A production
+implementation must add concurrency, recovery, lifecycle, and platform tests.
+
+## Sources and decisions that remain open
+
+The file carries its instructions, following the example of
 [NRRD](https://teem.sourceforge.net/nrrd/format.html),
-[Data Package](https://datapackage.org/standard/data-package/).
+[Data Packages](https://datapackage.org/standard/data-package/),
+[APE](https://justine.lol/ape.html), and [redbean](https://redbean.dev/2.2.html).
+Plasmite borrows self-description without adding executable container behavior.
+UTF-8 follows [JSON's interoperability rule](https://www.rfc-editor.org/rfc/rfc8259.txt).
+This format uses LF-delimited objects; it does not claim
+[RFC 7464's framing or media type](https://www.rfc-editor.org/rfc/rfc7464.txt).
 
-UTF-8 follows the interoperable JSON encoding rule. This format uses LF-delimited
-JSON objects rather than RFC7464 record-separator bytes; study that RFC's recovery
-lessons without silently claiming its media type or framing.
-[JSON](https://www.rfc-editor.org/rfc/rfc8259.txt),
-[JSON sequences](https://www.rfc-editor.org/rfc/rfc7464.txt).
-
-The independent workings of mapping and flush matter:
-[Linux mmap](https://man7.org/linux/man-pages/man2/mmap.2.html),
-[Windows durable flush](https://learn.microsoft.com/en-us/windows/win32/api/memoryapi/nf-memoryapi-flushviewoffile).
-A correct paper protocol still needs implementation fault tests and platform
-measurements. Adoption remains undecided. In particular, seek stride, descriptive
-area/minimum overhead, extra Flush work, real binding conversions and base64-heavy
-loads need review. No existing-file migration or dual-format support belongs here.
+Before adoption, settle durability, minimum size and guide overhead, checkpoint
+spacing and placement, language conversion costs, and byte-heavy workloads.
+The [overview](README.md) links the evidence. A hard cutover would require no
+existing-file migration or dual-format support.

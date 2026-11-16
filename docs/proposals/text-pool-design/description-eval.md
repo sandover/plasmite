@@ -1,127 +1,155 @@
-# Does the description let another reader use the file?
+# Can a reader use the format from its description?
 
-**Design a source-limited, answer-key-blind Luna quiz with exact operation results.
-The pilot's first complete attempt passed 20/24. After clearer geometry/counting
-examples and an unambiguous answer shape, a fresh complete-input attempt passed
-32/32, including eight held-out questions. Two truncated-input runs are invalid.**
+The pilot found that clearer examples helped a fresh Luna reader apply the file
+rules. The first complete attempt answered 20 of 24 questions correctly. After
+revisions, another fresh reader answered all 32 correctly, including eight
+additional cases. Two attempts received truncated input; we excluded them.
 
-This evaluates comprehension of a proposed description. It proves no runtime,
-concurrency, durability or performance property. It does not adopt the format.
+These results concern the saved descriptions in `eval/`. The current documents
+have since undergone a writing rewrite and include a new durability recommendation.
+We have not quizzed a reader on that rewrite or on a journal design. The pilot
+measures comprehension of its cases; implementation, recovery, and performance
+need their own tests.
 
-## Inputs and separation
+## What the pilot found
 
-Freeze the candidate description and hash it. The reader receives only that
-text, quiz questions and explicit case inputs such as the file size, selected
-control/checkpoint rows or exact file bytes. Do not provide source code, chat
-history, AGENTS files, other reports, an answer key or hints. Each evaluated
-attempt starts a fresh Luna session. Keep the key and scoring outside its input.
-
-Use `gpt-6-luna` or record the exact available Luna identifier before a later run;
-never silently substitute another model. Record effort/settings and unknown
-sampling/model-build fields. The pilot used medium reasoning and service defaults;
-temperature, exact served build and token cost were not exposed. It did not set
-an invented temperature or claim provider-side tool isolation.
-
-A preferred runner submits the full text directly with tools disabled. The
-pilot used a fresh no-history agent with one permitted `cat` read of a detached
-/private/tmp prompt for delivery, then no authorized tools. This keeps source
-out of the evaluator's input but relies on instructions, not sandbox enforcement.
-Require full-input delivery: both nested command and orchestration output limits
-must exceed the input. If any layer truncates, stop and mark INVALID_INPUT. Do
-not score a partially delivered description as a documentation failure. The
-complete pilot retest requested 20,000 command output tokens and 24,000 wrapper
-output tokens. Preserve the exact frozen prompts, not just paths to mutable docs.
-
-## Question design
-
-The initial 24 cases test derived geometry, minimum size, exact checkpoint/address
-lookup, header count, wrap, UTF-8 byte length, publication bounds, control selection,
-slow-reader policies, snapshot lifetime, bytes/literal strings, pointer escaping,
-validation of discarded duplicates, stale hints, notification fallback, Flush
-retirement ordering, header CRC normalization, unknown outcomes and newline rules.
-The additional eight cases change file geometry/targets and test conflicting
-controls, invalid body CRC and filter/gap ordering.
-
-Use short exact outputs for objective results, including explicit JSON object
-shapes when keys matter. Ask some explanations in a later qualitative suite,
-but do not let fluent prose compensate for an incorrect address or skipped gap.
-For novel operational cases, include only necessary raw facts. Do not include an
-answer-bearing explanation in the question. Questions may require applying a
-rule rather than merely quoting it. The description itself should teach the
-rule; worked examples are legitimate documentation, not answer-key leakage.
-
-The ready [artifact-only questions](eval/artifact-questions.json) and separate
-[artifact key](eval/artifact-key.json) add nested extraction, chronology/retention,
-missing controls, generic-tool limits and unknown application units. They use
-only the embedded guide and explicit record inputs. That suite has not run;
-the pilot tests the full technical description, not that narrower source.
-Build a public-only prompt with `python3 eval/assemble-input.py artifact` from
-this directory (or `retest` for the frozen full-description suite). Submit it in
-a fresh Luna session with tools disabled and save the exact answer/settings.
-This path requires no privileged repository knowledge in the evaluator.
-Avoid testing manual CRC arithmetic over kilobytes as a proxy for comprehension;
-provide checksum validity when the question concerns control selection.
-
-## Independent ground truth
-
-`eval/index-model.py` uses geometric overlap rather than a ring free-space
-formula to determine retained records. It checks 63,624 checkpoint walks against
-actual generated record locations and the 31-earlier-header bound. It verifies
-geometry from 16 KiB through 2^63-1 analytically, allocating only small fixtures.
-`eval/check-artifacts.py` separately locates physical JSON rows, checks 579 CRC,
-address and value cases, and compares retained bounds with actual bytes. The CRC
-helper has the standard 123456789=e3069283 check. These checks share a CRC routine;
-their independence concerns geometry/traversal, not a second CRC implementation.
-Neither is a production storage engine or a crash simulator.
-
-`eval/make-quiz.py` derives concrete checkpoint facts from the actual fixture and
-writes separate question/key files. An author reviews each key before execution.
-Record key corrections separately from description corrections; never silently
-change ground truth to accept an answer. Detect missing/extra ids and wrong JSON
-types. Compare semantic JSON results; ordering of object keys does not matter.
-A required failure is a signal to inspect the explanation, design, question or
-oracle. Label the cause, revise, and use a fresh evaluator. Requesting
-UNSPECIFIED is preferable to fabrication; it still reveals a design/document gap
-when the operation should have been specified.
-
-## Pilot evidence and corrections
-
-| Attempt | Delivery | Result | Interpretation |
+| Attempt | Input delivery | Result | What we learned |
 |---|---|---|---|
-| Initial v1 | Complete, default output limit reported without truncation | 20/24 | Incorrect geometry propagated to wrap answer; off-by-one header count; Q21 answer-shape ambiguity |
-| Held-out v1 | Truncated at 4,000 output tokens | Invalid (8/8 answers happened to match) | Harness defect; exclude score |
-| First v2 retest | Truncated at 5,000 output tokens | Invalid (31/32 answers matched) | Harness defect; excluded. Missing header-CRC normalization text explains UNSPECIFIED |
-| Complete v2 retest | Full input, explicit larger limits, fresh session | 32/32, including 8/8 held-out | Explanation readable for these cases; no broader guarantee |
+| Initial v1 | Complete; the default output limit reported no truncation | 20/24 | Geometry errors affected wrap; the reader miscounted skipped headers; one question left the answer shape ambiguous |
+| Additional v1 cases | The 4,000-token output limit truncated input | Invalid; exclude the eight matching answers | The delivery method needed a larger budget |
+| First v2 retest | The 5,000-token output limit truncated input | Invalid; exclude the 31 matching answers | The omitted checksum-normalization rule made one answer unavailable |
+| Complete v2 retest | Complete input, explicit larger limits, fresh session | 32/32, including all eight additional cases | The revised description supported these operations |
 
-The description now expands F=32768 into N=4, ring_start=10752 and R=22016.
-It states that headers 128 through 150 inclusive are 23 earlier headers before
-151. Q21 now requests an object with named fields; the v1 question failed to
-specify that answer shape. Held-out geometry and targets differ from the worked
-example. Earlier answers and keys never entered the complete retest prompt.
-The evaluator sessions were separate, although the author saw all keys; a larger
-future trial should assign a reviewer to preserve an untouched hold-out set.
+The revised description works through a 32 KiB file: N=4 checkpoint entries,
+ring_start=10,752, and R=22,016. It explains that target 151 requires skipping
+headers 128 through 150 inclusive, or 23 earlier headers. The revised Q21 asks
+for an object with named fields; the first version failed to specify that shape.
 
-Frozen v1/v2 descriptions and prompts, raw answer objects, input hashes, audits
-and scores live in `eval/`. Agents used the instructed source limits; the pilot
-has no API-level audit of every possible side channel. Do not inflate this into
-an adversarial isolation claim. The same model, effort and clear input limits
-should make later comparisons reviewable, not guarantee deterministic answers.
+The additional cases use different geometry and targets from the worked example.
+Earlier answers and keys never entered the successful retest prompt. The author
+had seen all keys, so these cases do not constitute an untouched test set. A
+larger trial should assign another reviewer to preserve one.
 
-## Run and revision policy
+## Give the reader only the description and cases
 
-1. Freeze description, quiz, key and source identity. Independently check exact
-   byte facts; measure input length before sending.
-2. Create a fresh Luna session. Supply only the frozen description and case
-   inputs; ensure complete delivery or mark the attempt invalid.
-3. Save raw output, settings, token/cost data if exposed, and delivery audit.
-4. Score required cases. Any failure triggers diagnosis and an explicit
-   document/design/question/oracle correction, not an improvised hint exchange.
-5. Reevaluate in a new session, including held-out variants. Keep every earlier
-   attempt. A pass permits a comprehension claim for those cases only.
+Freeze a description and record its hash. Start a fresh session for every attempt.
+Supply only that description, the questions, and necessary case facts such as
+file size, selected control rows, or exact bytes. Keep source code, chat history,
+other reports, answer keys, and hints out of the input.
 
-Bound the initial trial to four evaluator sessions, plus transport-only audits.
-If the fourth fails, preserve the remaining failure and recommend the next
-specific revision; do not keep sampling until a green answer appears. A later
-runner should enforce an explicit token/cost cap supported by its provider.
-Adoption still requires implementation tests, platform fault injection, lifecycle
-and value conformance and matched end-to-end measurements.
+Use `gpt-6-luna`, or record the available Luna identifier before a later run.
+Record reasoning effort, settings, and fields the provider does not expose. The
+pilot used medium reasoning and service defaults. It exposed no temperature,
+exact served build, or token cost.
+
+Prefer direct delivery with tools disabled. The pilot instead permitted one read
+of a detached prompt file in `/private/tmp`, followed by no further authorized
+tool use. Fresh sessions received no history. Instructions restricted access;
+the runner did not enforce provider-level tool isolation or audit every possible
+side channel.
+
+Check input delivery before scoring. Both the command and its enclosing tool
+response need enough room for the whole prompt. Any truncation makes the attempt
+`INVALID_INPUT`; it supplies no evidence of a documentation failure. The complete
+retest requested 20,000 command-output tokens and 24,000 enclosing-response tokens.
+Keep the exact prompts so later readers can see what the model received.
+
+## Ask questions that require using the rules
+
+The first 24 cases cover:
+
+- Geometry, minimum size, checkpoint slots, addresses, header counts, and wrap.
+- UTF-8 byte lengths, line endings, checksums, control selection, and publication.
+- Missing history, snapshot lifetime, duplicate keys, byte markers, and pointer
+  escaping.
+- Stale checkpoints, notification fallback, retirement order, and unknown outcomes.
+
+The eight additional cases vary geometry and targets and test conflicting
+controls, a bad body checksum, and missing-history checks before filtering.
+
+Ask for short exact outputs. Specify object keys and JSON types when they matter.
+Provide the raw facts needed to apply the rule without explaining the answer in
+the question. Worked examples in the description help teach the rule. Avoid
+manual checksum arithmetic over kilobytes when the question concerns control
+selection; state which checksums validate.
+
+Explanations can form a later qualitative suite. A fluent explanation cannot
+compensate for a wrong address or a skipped missing-history error.
+
+## Check the answer key against actual bytes
+
+`eval/index-model.py` uses geometric overlap to determine retained records rather
+than sharing the writer's free-space formula. It checked 63,624 walks against
+actual generated positions and the 31-earlier-header limit. It also checked
+geometry through `2^63-1` analytically while allocating only small files.
+
+`eval/check-artifacts.py` separately walks physical JSON rows and checks 579
+address, checksum, and value facts. Both tools share a checksum helper with the
+standard `123456789` → `e3069283` check. Their separate reasoning concerns geometry
+and traversal; they do not provide two independent checksum implementations.
+Neither tool implements live storage or simulates crashes.
+
+`eval/make-quiz.py` derives concrete facts from a generated file and writes
+questions and keys separately. A human author reviews the key. Record a key
+correction separately from a description correction; preserve the earlier result.
+
+The scorer checks required IDs, missing or extra answers, JSON values, and exact
+JSON types, including boolean versus integer. It ignores object-key order and
+only the explicitly allowed audit field. When a required answer fails, inspect
+the description, design, question, and key. Name the cause before revising.
+`UNSPECIFIED` is better than a fabricated answer, but can still expose a missing
+rule that the operation requires.
+
+## Keep each revision reproducible
+
+1. Freeze the description, questions, key, and source identity. Check byte facts
+   and input length before delivery.
+2. Start a fresh Luna session and deliver the frozen inputs completely. Mark
+   incomplete delivery invalid.
+3. Save the raw answer, model settings, delivery audit, and any exposed usage or
+   cost data.
+4. Score the required cases. Diagnose each failure and record the correction.
+5. Retest with a fresh reader and additional cases. Preserve earlier attempts.
+
+The pilot allowed four evaluator sessions plus delivery audits and stopped after
+the fourth complete pass. A later runner should enforce a provider-supported
+usage or cost cap. If the final allowed attempt fails, preserve the failure and
+recommend a specific revision instead of sampling until one passes.
+
+The `eval/` directory keeps frozen v1/v2 descriptions, prompts, questions, keys,
+raw answers, hashes, audits, and scores. `eval/evidence.json` records the research
+snapshot at commit `5e0b73a`; its document hashes refer to that snapshot. The
+rewrite preserves those historical inputs and results. Later runs should freeze
+a new description and use new filenames.
+
+To assemble the saved full-description retest input from this directory, run:
+
+```sh
+python3 eval/assemble-input.py retest
+```
+
+The script supplies the saved v2 description and questions, never the key.
+Submit that prompt to a fresh session; save the new answer and settings separately.
+Repeated runs can differ even with the same model identifier and effort.
+
+## Test the guide inside the file separately
+
+The ready [artifact-only questions](eval/artifact-questions.json) use only the
+[embedded guide](eval/artifact-guide.txt) and explicit record facts. They cover
+nested extraction, retained chronological order, missing controls, generic-tool
+limits, and unknown application units. The [key](eval/artifact-key.json) stays
+separate. We have not run this suite.
+
+Build its input with:
+
+```sh
+python3 eval/assemble-input.py artifact
+```
+
+A future attempt should use the same fresh-session, complete-input, and scoring
+rules. This narrower suite asks whether the artifact explains itself. The full
+technical-description pilot answers a different question.
+
+Adoption also requires platform fault tests, value and lifetime conformance, and
+matched complete-task measurements. The [overview](README.md) lists those open
+choices.

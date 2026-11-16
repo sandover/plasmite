@@ -1,129 +1,119 @@
-# Candidate text-based Plasmite design
+# A text-based Plasmite
 
-Research and specify a possible hard cutover to text-based Plasmite. Brandon has
-not selected this design for implementation. This workstream owns research,
-reasoning, documentation and evaluation design. It creates no production backend.
+Plasmite could store and send UTF-8 JSON while keeping a bounded pool, fast reads,
+and familiar language interfaces. Text would let users inspect and export messages
+with ordinary tools and read the format without a binary decoder. We have completed
+the research and a reference-file design. We have not decided to adopt it.
 
-## Working boundary
+Callers would still send ordinary Python, Rust, Go, C, or JavaScript values.
+Readers could ask for selected fields, native values, or JSON text. Ordinary CLI
+commands would keep their syntax and behavior. API changes would aim to simplify
+use; Lite3-specific modes and constructors could disappear.
 
-- Spend zero effort on backward compatibility, existing-pool migration, old
-  readers/writers, transitional APIs or dual-format operation. Historical
-  specifications describe the current baseline; they do not constrain the new API.
-- Use `codex/text-pool-design` in this isolated Plasmite worktree. Keep the main
-  checkout usable. Record source identities for comparisons and commit design
-  results on this branch. Do not merge or adopt the format automatically.
-- Preserve the ordinary CLI unchanged and keep API changes small and mainly
-  simplifying. Brandon permits removing `lite3`/`lite3-raw` input/output modes if this design
-  proceeds. Preserve ordinary CLI workflows; do not retain binary conversion
-  support as a compatibility project. This UX goal adds no compatibility or migration work.
-- Treat append and consumption at the newest end as the usual case. Readers
-  follow forward from a saved position; occasional historical lookups should be
-  fast. No measured traffic percentages follow from these requirements.
-- Support pool sizes across the practical range of supported operating systems
-  and address widths. Derive and document a minimum size and meaningful upper
-  limits; do not add arbitrary size caps. Keep complete web JSON bundles, tiny
-  events and byte payloads in the workload set.
-- Choose the index layout through research. The research recommends a front ring of 32-message checkpoints for the
-  candidate specification, with newest/follow paths bypassing it. That is a
-  research recommendation, not an adopted production layout or measured optimum.
-- Preserve useful current guarantees for cooperating Plasmite readers/writers:
-  publication of complete records, independent stable snapshots, bounded
-  retention, defined slow-reader behavior and explicit durability semantics.
-  A hard cutover permits different mechanisms and cleaner APIs.
-- External tools that modify a live pool do so outside the supported contract.
-  Do not design atomic live `jq` inspection or protection from arbitrary editor
-  writes. Keep ordinary Plasmite concurrency correct.
-- Treat self-description as a property of the file itself. Describe encoding,
-  field meanings, navigation, publication and interpretation without requiring
-  Plasmite source or a live website. Keep append-time work small.
+## How the pool would work
 
-## Ergo work register
+A pool keeps recent messages within a fixed file size. New messages eventually
+replace the oldest ones. The file contains four parts:
 
-Epic **HLRGBO** owns this proposed-design workstream:
+```text
+File guide → two control copies → checkpoint directory → message ring
+             retained range       occasional addresses    UTF-8 JSON
+             and end positions    into message history     and padding
+```
 
-| Task | Work | Prerequisites |
-|---|---|---|
-| NSOGYC | Research index layout, placement and sizing | None |
-| CKDTAF | Define language-by-operation behavior and hot paths without implementation | None |
-| 7DCZ3V | Specify the self-describing UTF-8 file and platform contract | NSOGYC, CKDTAF |
-| 6D6C5N | Design the blind Luna comprehension evaluation | 7DCZ3V |
+The guide explains the file without source code or a website. The controls
+identify retained messages and their positions. Checkpoints record every 32nd
+message's address. The ring holds message records, with whitespace in unused
+space.
 
-Use `ergo show HLRGBO` in this worktree for the complete task descriptions. All four research/design tasks have reports. The Luna pilot and geometry/fixture
-checks ran; no production format has been chosen or implemented.
-
-## Deliverables
-
-| Work | Markdown output |
+| Reader wants to… | Reader does… |
 |---|---|
-| Index placement and sizing research | `index-research.md` |
-| Top-down behavior and computation/copy ownership across languages | `end-to-end.md` |
-| Candidate self-describing UTF-8 format and platform contract | `technical-design.md` |
-| Blind Luna comprehension evaluation design | `description-eval.md`, quiz inputs and a separate answer key |
+| Read newest | Uses the controls' newest address |
+| Continue following | Uses its saved next position |
+| Find an older sequence | Reads one checkpoint, then skips at most 31 earlier headers |
+| Replay a range | Finds the start once, then walks forward |
 
-Read the completed [index research](index-research.md), [end-to-end design](end-to-end.md),
-[candidate contract](technical-design.md) and [Luna eval design/results](description-eval.md).
-The contract remains a proposal. Its retirement/Flush ordering, adapter work,
-minimum-size overhead and target-host performance need adoption review. The
-illustrative control slots share a 16 KiB page on this host; independent writeback
-and power-loss behavior remain unresolved until placement and flush tests. Two
-CRC copies alone do not establish that guarantee.
+The candidate puts the directory at the front. We still need to measure it against
+checkpoints among the records. The [worked example](worked-example.md) follows
+one historical lookup through actual bytes.
 
-The [worked byte example](worked-example.md) explains a direct lookup.
-The [16 KiB reference artifact](eval/pool-16384.jsonl) and larger `eval/pool-*.jsonl`
-files are generated stable examples, not outputs of a production writer. They
-carry an embedded guide. Models checked 63,624 seeks and 579 artifact facts.
-The complete revised-description Luna retest matched 32/32 answers; two truncated
-runs are invalid and retained as harness failures.
+Text still costs work: serialization, checking, field lookup, and native conversion.
+Binary payloads use explicit metadata and base64. We must measure complete tasks
+across tiny events, web bundles, large messages, and byte-heavy payloads.
 
-The self-description draws on [NRRD](https://teem.sourceforge.net/nrrd/format.html),
-[FITS headers](https://fits.gsfc.nasa.gov/users_guide/users_guide/node20.html),
-[Data Package descriptors](https://datapackage.org/standard/data-package/),
-[APE](https://justine.lol/ape.html) and [redbean](https://redbean.dev/2.2.html).
-The artifact carries instructions and field meanings; no executable/polyglot
-container machinery belongs in this proposal.
+## Decisions before implementation
 
-## Evidence to use
+**Settle durability first.** The reference puts both controls on one 16 KiB memory
+page on the inspected Mac. Sharing a page does not demonstrate failure or establish
+independent survival. Checksums detect damage but supply no replacement contents.
 
-The independent evaluation lives in `/Users/brandonharvey/src/lite3`:
+The latest recommendation saves each durable update in a recovery journal before
+changing the pool. It would protect affected message bytes and controls together,
+at the cost of duplicate writes, ordered disk waits, and a companion file. That
+recommendation remains open. The reference files still use the earlier two-control
+protocol. Read the [durability review](technical-design.md#durability-recommendation-for-review)
+for the failure, alternatives, and proposed sequence.
 
-- `docs/plasmite-task-census.md` and `docs/usage-anatomy.md` define application
-  task families. Refresh the source census against current bindings; it is not
-  production traffic telemetry.
-- `docs/evaluation/indexed-text-pool.md` and `benchmarks/text-pool/` contain the
-  runnable indexed text prototype and its explicit feature gaps.
-- `docs/evaluation/index-only-groundwork.md` separates message addressing from
-  field navigation and records five-language and native-byte experiments.
-- `docs/evaluation/plasmite-platform-direction.md` explains the product goal:
-  callers supply native values under documented JSON semantics, with bytes as
-  an explicit extension. They need not possess JSON text before calling.
+Then settle these choices:
 
-Within this checkout, use the current `spec/`, `docs/record/architecture.md`,
-`docs/performance/language-interfaces.md`, binding reports, cookbook, code and
-tests. Older proposals and measurements describe their pinned sources; check
-current code before labeling a behavior current.
+- **Navigation.** Compare front and interleaved checkpoints and spacing of 8,
+  16, 32, and 64 messages.
+- **Language costs.** Build and measure the required text writers and readers,
+  especially exact JavaScript numbers and Go-owned views.
+- **Space.** Review the proposed 16 KiB minimum, guide overhead, and base64 costs.
 
-## Current robustness baseline
+If we adopt the design, we will make a hard cutover. Migration, old readers, and
+dual-format operation sit outside this work.
 
-At source commit `ade14049e99fb71a7417ee42bfa940470cb18d10`, the storage writer
-uses exclusive locking, writes record contents and a commit marker before
-publishing the header, and offers Fast and Flush durability. Acquired messages
-own stable snapshots. Tails offer continue/error policies when old messages
-have expired; an error identifies missing history.
+## What the evidence establishes
 
-Current tests cover interrupted publication phases, refusal to expose an
-unpublished record, a Flush acknowledgement followed by forced process
-termination, flush failure reporting, and stable snapshots during independent
-writer overwrite. Source/test inspection establishes these existing mechanisms;
-this planning turn did not rerun them or certify all power-loss conditions.
+The reference tools checked **63,624 lookups** and **579 file facts**, including
+addresses and checksums. They generate stable examples. A live implementation
+must supply concurrency, recovery, and platform evidence.
 
-The text prototype's dirty-file refusal is weaker than a complete implementation
-of that baseline. Prior warnings described prototype work still required; they
-did not identify a defect in current Plasmite.
+A fresh Luna reader answered 20/24 questions correctly, then another answered
+32/32 after clearer examples. We excluded two attempts that received truncated
+input. Those scores concern the saved descriptions, before this rewrite. The
+[evaluation report](description-eval.md) preserves their scope and inputs.
 
-## Review boundary
+An earlier working text prototype supplies separate timings. Its layout and
+behavior differ; those timings establish no performance result for this candidate.
 
-The completed tasks should supply a clear design and a body of evidence for a
-human go/no-go decision. A passing documentation quiz demonstrates that a reader
-can understand the file; it does not establish concurrency correctness, crash
-safety or performance. No compatibility work belongs in that decision packet. Current implementation
-and release remain on main; all changes here concern the proposed design.
+## Read the design
+
+| Question | Document |
+|---|---|
+| How should we find messages and size the index? | [Index research](index-research.md) |
+| What happens to a value, including copies and conversions? | [End-to-end behavior](end-to-end.md) |
+| What do the exact bytes and publication rules mean? | [Technical design](technical-design.md) |
+| How does one lookup work? | [Worked example](worked-example.md) |
+| Can a reader use the description? | [Luna evaluation](description-eval.md) |
+
+## Preserve useful current behavior
+
+At source commit `ade14049e99fb71a7417ee42bfa940470cb18d10`, Plasmite uses file
+locks, record commit markers, Fast/Flush modes, independent snapshots, and explicit
+missing-history policies. Existing tests cover interrupted publication, unpublished
+records, forced termination after Flush acknowledgement, flush errors, and snapshot
+lifetime during overwrite. We inspected those tests; we did not rerun them or test
+power loss. Prior warnings concern gaps in the text prototype. This research found
+no new defect in current Plasmite.
+
+Cooperating Plasmite processes must obey the storage rules. Generic tools can
+inspect a stopped pool or coordinated copy. External live edits carry no recovery
+promise, and generic live reads carry no consistency promise.
+
+## Research record
+
+All four tasks in Ergo epic **HLRGBO** have completed reports: NSOGYC covers the
+index, CKDTAF covers language paths, 7DCZ3V covers the format, and 6D6C5N covers
+the quiz. The work lives on `codex/text-pool-design`; main holds production code.
+Completing those research tasks leaves adoption open.
+
+Earlier evidence lives in Lite3's [task census](/Users/brandonharvey/src/lite3/docs/plasmite-task-census.md),
+[usage anatomy](/Users/brandonharvey/src/lite3/docs/usage-anatomy.md),
+[text-prototype report](/Users/brandonharvey/src/lite3/docs/evaluation/indexed-text-pool.md),
+[field-index experiments](/Users/brandonharvey/src/lite3/docs/evaluation/index-only-groundwork.md),
+and [platform goals](/Users/brandonharvey/src/lite3/docs/evaluation/plasmite-platform-direction.md).
+Each report identifies its source version. Current code and specifications settle
+questions about current behavior.
