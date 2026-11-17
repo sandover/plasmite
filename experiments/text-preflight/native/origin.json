@@ -1,0 +1,24 @@
+{
+  "copied": [
+    {
+      "source": "/Users/brandonharvey/src/lite3/benchmarks/index-only/index.c",
+      "sha256": "629612cb7ed94aef3092053bb1bd12772993d8c3509f531b15e85831c2e8108e"
+    },
+    {
+      "source": "/Users/brandonharvey/src/lite3/benchmarks/index-only/index.h",
+      "sha256": "870ae9e4165bec34cbd9cc318c1cae8feccfd5d2e0d9362d1e3bf7d29db82a01"
+    },
+    {
+      "source": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/utf8.c",
+      "sha256": "d20ab78473c787f76578e166ac617a262b4e1d62a31ead989d66f506fa2832e7"
+    }
+  ],
+  "changes": [
+    "Require object root; remove sentinel dependency.",
+    "Reject a real token ending at input length before numeric conversion; a valid object always has a following delimiter.",
+    "Add bounded multi-path selection during complete validation, including duplicate-ancestor reset.",
+    "Return an all-integers-safe-for-JS fact from the same scan."
+  ],
+  "yyjson_source": "/Users/brandonharvey/src/lite3/lib/yyjson/yyjson.c",
+  "yyjson_sha256": "c329032b706ea07f9390f32178097d42d0f4c2783d37b41f9db2cd4bb31515fb"
+}

@@ -98,22 +98,24 @@ marked values into bytes. JSON output keeps the string and marker. Without a mar
 Applications can add other JSON metadata but cannot redefine reserved fields. The format
 adds no implicit date or object types.
 
-## Divide the file into four regions
+## Divide the file into five regions
 
-The file begins with its guide, followed by two control copies, a checkpoint directory,
-and the message ring. The guide describes the layout; controls identify retained
-history; checkpoints record addresses; records hold messages.
+The file begins with its guide, followed by two control copies, a wake hint, a checkpoint
+directory, and the message ring. The guide describes the layout; controls identify
+retained history; the hint helps readers wait; checkpoints record addresses; records
+hold messages. The [focused experiments](preflight-results.md) selected this layout.
 
 The reference uses these constants:
 
 | Symbol | Meaning | Bytes or count |
 |---|---|---:|
 | D | Guide region | 8192 |
-| C | Each control copy | 1024 |
-| H | Guide plus both controls | 10240 |
+| C | Each control copy | 256 |
+| W | Wake-hint record | 64 |
+| H | Guide, controls, and wake hint | 8768 |
 | E | Each checkpoint | 128 |
 | K | Messages between checkpoints | 32 |
-| P | Message prefix | 192 |
+| P | Message prefix | 180 |
 | M | Smallest allocated record | 256 |
 
 For requested file size F, calculate directory capacity N, ring start, and ring size R:
@@ -134,13 +136,14 @@ clearly.
 | Region | Absolute byte interval |
 |---|---|
 | Guide | [0,8192) |
-| Control A | [8192,9216) |
-| Control B | [9216,10240) |
-| Checkpoints | [10240,ring_start) |
+| Control A | [8192,8448) |
+| Control B | [8448,8704) |
+| Wake hint | [8704,8768) |
+| Checkpoints | [8768,ring_start) |
 | Message ring | [ring_start,ring_start+R) |
 
-For F=32,768, F-H=22,528 and K*M+E=8,320. Rounding their quotient up gives 3; the extra
-entry makes N=4. Then ring_start=10,752 and R=22,016. The [index
+For F=32,768, F-H=24,000 and K*M+E=8,320. Rounding their quotient up gives 3; the extra
+entry makes N=4. Then ring_start=9,280 and R=23,488. The [index
 chapter](index-research.md#reserve-enough-slots-for-every-retained-checkpoint) derives
 why this directory can cover every retained checkpoint.
 
@@ -153,6 +156,7 @@ and addresses use the 20-digit strings defined above.
 |---|---|
 | `format` | `plasmite-text-1` |
 | `file_bytes`, `description_bytes`, `control_bytes` | F, D, and C respectively |
+| `wake_at`, `wake_bytes`, `wake_word` | 8704, W, and 8728 respectively |
 | `index_start`, `index_entries`, `entry_bytes` | H, N, and E respectively |
 | `checkpoint_stride` | K |
 | `prefix_bytes`, `minimum_record_bytes` | P and M respectively |
@@ -161,10 +165,10 @@ and addresses use the 20-digit strings defined above.
 | `offset_unit`, `offset_origin` | `byte` and `file-start` |
 | `newline` | `LF; no BOM` |
 | `readme` | Embedded guide text |
-| `crc` | Human-readable description of the checksum rules |
 
 The guide must explain enough for another programmer to write a reader: field meanings,
-logical order, checksums, navigation, publication, the byte convention, and extraction.
+logical order, checksums, navigation, publication, wake hints, the byte convention, and
+extraction. The embedded text supplies the full checksum rules.
 
 The object must fit D. Pad the region with ASCII spaces and end with LF. Creation writes
 the guide once; appends leave it alone. A website, application description, unit, or
@@ -217,41 +221,77 @@ authoritative bounds from plausible-looking records.
 Write the guide and initialize unused ring space as whitespace. Set each empty
 checkpoint's seq and at to zero and calculate its checksum. Initialize both controls
 with generation=0, oldest=newest=tail=last=0, head=ring_start, and valid checksums.
+Initialize the wake hint to the ASCII value `AAAAAAAA`.
 Finish initialization before returning the created pool to callers. The first append
 assigns sequence 1. Subsequent sequences use the checked increment of the published
 newest counter, even after all retained records expire.
 
+## Wake readers through a text hint
+
+The 64-byte record at wake_at contains this object, then spaces and LF:
+
+```json
+{"kind":"wake","value":"AAAAAAAA"}
+```
+
+Its value starts at wake_word=8728, an eight-byte-aligned address. Encode the low 48
+bits of the published control generation as eight characters from the URL-safe base64
+alphabet, most-significant six-bit group first, without padding. This opaque hint
+changes during normal publication. It has no authority over retained history and
+needs no checksum. Keep the rest of the record fixed after creation.
+
+Writers use an aligned atomic eight-byte store after publishing controls and before
+unlocking. They wake waiters after unlocking. Readers atomically capture the hint
+**before** checking their cursor under the read lock. After an empty check and unlock,
+they compare-and-wait on the captured value. This ordering covers publication between
+the state check and wait registration.
+
+macOS 14.4 and later use the shared-address eight-byte wait and wake-all operations.
+Linux uses process-shared futex wait/wake-all on four bytes at wake_word+4; those four
+characters carry the low 24 counter bits. The kernel performs that subword comparison;
+user code loads and stores the eight-byte atomic rather than aliasing it through
+another C atomic type. Windows and unavailable backends retain polling with requested
+wait/sleep intervals of at most 50 ms. OS scheduling can extend observed elapsed time.
+The initial Windows path has no measured fast broadcast path.
+
+Hints can repeat, fail, or remain unchanged after a process stops. Even an available
+backend therefore uses bounded waits and rechecks controls. A repeated low-bit hint can
+delay a recheck until timeout; it cannot change which messages the cursor delivers.
+Malformed hints fall back to polling. Retain the mapping for an active wait independently
+of the pool handle. Add no waiter registry, delivery acknowledgement, or busy-wait loop.
+
 ## Interpret a record
 
-A record starts with this exact 192-byte prefix, including key order and spacing:
+A record starts with this exact 180-byte prefix, including key order and spacing:
 
 ```text
-{"kind":"message","state":"C","seq":"<20>","time_ns":"<20>","body_bytes":"<20>","body_crc32c":"<8>","header_crc32c":"<8>",  "message":
+{"kind":"message","seq":"<20>","time_ns":"<20>","body_bytes":"<20>","body_crc32c":"<8>","header_crc32c":"<8>",  "message":
 ```
 
 `<20>` and `<8>` stand for required digit strings. The two spaces before `"message"`
-make the prefix 192 bytes. The publishing pool assigns time_ns as an unsigned 64-bit
+make the prefix 180 bytes. The publishing pool assigns time_ns as an unsigned 64-bit
 Unix-epoch nanosecond timestamp. body_bytes counts only the compact JSON body.
 
 Write the body after the prefix, followed by enough ASCII spaces, the wrapper's closing
 `}`, and LF. Allocate:
 
 ```text
-record_bytes = 64 * ceil((192 + body_bytes + 2) / 64)
+record_bytes = 64 * ceil((180 + body_bytes + 2) / 64)
 ```
 
 The body's own closing brace belongs to the body. The final `}` closes the record
 wrapper. The smallest valid body fits the minimum 256-byte record.
 
-body_crc32c covers the body alone. header_crc32c covers all 192 prefix bytes after
-zeroing its own checksum digits and treating state as C. Keep body_crc32c's digits
+body_crc32c covers the body alone. header_crc32c covers all 180 prefix bytes after
+zeroing its own checksum digits. Keep body_crc32c's digits
 unchanged during that calculation. Prepare and checksum the body before the writer lock;
 calculate the small header checksum inside it if useful. Count separate passes until an
 implementation combines them correctly.
 
-W means unfinished contents; C means complete contents. A complete record becomes
-published only when the controls include its sequence in the retained range. A C record
-beyond newest remains unpublished.
+The controls publish a complete record by including its sequence in the retained
+range. A record beyond newest remains unpublished even when all its bytes and checksums
+validate. The format needs no per-record state flag: retirement removes every old
+reference before reuse, and publication follows the complete replacement write.
 
 ## Place a record and handle wrap
 
@@ -274,10 +314,10 @@ remaining expired bytes. This produces the same final contents without clearing 
 that the new record immediately overwrites. The skipped suffix can be larger than a
 header. Set the new head to the record's end, or S when that end equals T.
 
-For example, a 16 KiB file has S=10,496 and R=5,888. If head is 2,560 bytes into the
-ring, only 3,328 bytes remain at its end. A 4,096-byte record at S overlaps 1,536 of
-those bytes. The writer clears the 1,792 uncovered bytes and writes the new record.
-The next head is S+4,096=14,592, leaving 1,792 bytes of whitespace at the physical end.
+For example, a 16 KiB file has S=9,024 and R=7,360. If head is 4,096 bytes into the
+ring, only 3,264 bytes remain at its end. A 5,120-byte record at S overlaps 1,024 of
+those bytes. The writer clears the 2,240 uncovered bytes and writes the new record.
+The next head is S+5,120=14,144, leaving 2,240 bytes of whitespace at the physical end.
 The write span and skipped suffix
 together cover the ring, so this case retires all prior records.
 
@@ -343,10 +383,10 @@ Follow the host memory model for shared updates. The writer's sequence is:
    the other, and finish both before reusing retired bytes. If no records remain,
    set oldest=tail=last=0 and keep the newest counter. Add no retirement flush.
 4. Clear expired bytes outside the new record to JSON whitespace. Write the complete
-   new record: W prefix, body, padding, record suffix, and checksums, then change state to C.
+   new record: prefix, body, padding, record suffix, and checksums.
    Update a checkpoint for a multiple of 32.
 5. Publish an alternate control with the new positions, bounds, and generation.
-6. For Flush, request the documented OS flush for changed ranges and report its
+6. Atomically store the new wake hint. For Flush, request the documented OS flush for changed ranges and report its
    result. Release the lock before notifying readers or returning to user code.
 
 Fast completes after coherent in-memory publication. Flush includes the OS request;
@@ -360,10 +400,16 @@ process-publication behavior. It introduces no disk barriers or power-loss claim
 
 ## Acquire and follow messages
 
-Under the read lock, check current bounds, state C, header identity and checksum,
+Under the read lock, check current bounds, header identity and checksum,
 declared lengths, and suffix. Copy the body into an independent snapshot. Release the
 lock, then check the copied body's checksum, UTF-8, and complete JSON before exposing
 any field. Keep the owner alive for children and borrowed spans.
+
+Validation may also return requested byte spans and useful facts, such as whether all
+integer tokens fit JavaScript's exact Number range. These facts describe the immutable
+snapshot; they do not add fields to the file. A binding can use the fact to choose an
+ordinary native parser or exact-number conversion without scanning the message again.
+Any mutable export owns separate bytes.
 
 A snapshot survives ring overwrite and pool or stream closure. A follower keeps its
 expected sequence. For a follower with an established expected sequence, check for
@@ -489,12 +535,15 @@ workloads. We plan no migration or dual-format support.
 ## Provenance and sources
 
 The saved v2 description in `eval/description-v2.md` supplied the successful Luna quiz.
-Its extra retirement flushes served earlier power-loss reasoning and no longer govern
-this design. The current reference bytes stay the same; this revised publication
-description has not undergone that quiz or a live implementation. The guides inside
-generated reference files also preserve historical wording. Use those files to check
-navigation and bytes; use this contract to write the current guide and publication
-behavior.
+Its geometry, record state, and extra retirement flushes describe an earlier draft.
+The files under eval/ remain frozen historical evidence.
+
+The [current artifact](../../../experiments/text-preflight/fixtures/current.pool) and
+[worked example](worked-example.md) use the selected layout and guide. A Python model
+checks its bytes and ordinary interruption states; an independent Go checker verifies
+its record, control, and checkpoint CRCs. This current guide still needs the planned
+blind comprehension evaluation and a live implementation. Supply the complete guide
+object, including its layout fields and readme, when evaluating it.
 
 Self-describing precedents include
 [NRRD](https://teem.sourceforge.net/nrrd/format.html), [Data

@@ -6,8 +6,9 @@ pace. This proposal uses JSON text for the messages Plasmite stores and sends.
 
 The goal is a simple, fast way to move values between Python, Rust, Go, C, and
 JavaScript, with a file people can inspect using ordinary tools. We are still evaluating
-the design. The documents explain the proposed behavior and identify the measurements we
-need before implementation.
+the design. The documents explain the selected candidate behavior, the
+[focused measurements](preflight-results.md) that shaped it, and the implementation
+evidence we still need.
 
 ## Start with one message
 
@@ -93,8 +94,9 @@ Each chapter builds on the concepts in the preceding chapters:
 
 1. [Follow a message from JavaScript to Go](end-to-end.md). Learn where text,
    copies, checks, and native values enter the journey.
-2. [Make the complete journey fast](optimization.md). Choose what each language and
-   operation needs to do, and resolve costly choices before freezing the implementation.
+2. [Read the experiment decisions](preflight-results.md). See the selected language
+   paths, results, layout, and wakeups. The [optimization study](optimization.md) gives
+   the reasoning that led to those comparisons.
 3. [Find messages efficiently](index-research.md). Learn why most reads need no
    directory lookup and how to size the directory for historical reads.
 4. [Walk through an actual file](worked-example.md). Find one message using the
@@ -104,22 +106,22 @@ Each chapter builds on the concepts in the preceding chapters:
 6. [Understand the evidence](description-eval.md). See what the description quiz
    and file checks establish, and how to repeat them.
 
-## What remains to choose
+## What remains to establish
 
-Before implementation freezes interfaces and layout, the
-[optimization study](optimization.md#resolve-the-consequential-choices-before-implementation)
-calls for small experiments on JavaScript writing, Go reading, result construction,
-append receipts, fixed metadata, wakeups, ring work, and forwarding ownership. The
-working constants in the exact contract remain the baseline until those decisions.
+The focused experiments select checked capture and emission in JS, shared coarse
+validation/selection for native bindings, result-specific construction, small append
+receipts, 256-byte controls, a 180-byte state-free prefix, and a text wake hint. The
+exact contract and worked example now use those choices.
 
-The implementation must also test three consequential choices:
+The implementation must establish three further results:
 
-- **Directory placement and spacing.** Compare checkpoints at the front with
-  checkpoints among the messages, and compare gaps of 8, 16, 32, and 64 messages.
-- **Language paths.** Measure producing text, acquiring snapshots, reading fields,
-  and constructing native results in all supported languages.
-- **Space and workload range.** Review the proposed 16 KiB minimum and include
-  tiny events, web JSON bundles, large messages, and byte-heavy payloads.
+- **A working pool and current guide.** Implement publication, following, corruption
+  handling, and the selected byte layout. Evaluate the resulting artifact independently.
+- **Packaged language paths.** Measure complete producer–consumer jobs in every binding,
+  including pure-Go and Wasm paths that the new timing capsules do not measure.
+- **Space and workload range.** Keep front checkpoints every 32 messages and the 16 KiB
+  minimum as the selected baseline. The integrated index task can justify a revision.
+  Include tiny events, web bundles, large/byte-heavy messages, creation, and cold pages.
 
 Reference tools checked 63,624 historical lookups and 579 file facts. A Luna quiz
 reached 32/32 after revisions to an earlier description. Those checks establish specific

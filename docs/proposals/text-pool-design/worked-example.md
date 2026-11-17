@@ -1,31 +1,33 @@
 # Find message 151 in a 32 KiB file
 
-A reader wants message 151 from the [example pool](eval/pool-32768.jsonl). The file
-retains messages 108 through 180, so the reader can start at a checkpoint and walk
-forward to the target. This chapter follows the actual addresses in that file.
+A reader wants message 151 from the [current example pool](../../../experiments/text-preflight/fixtures/current.pool).
+The file retains messages 108 through 180. This chapter follows its actual byte addresses
+under the layout selected by the focused experiments.
 
 ## Read the map before following an address
 
 Every address counts bytes from the start of the file. The first JSON object explains
-the layout and records its sizes. The example uses these byte ranges:
+the layout and records its sizes:
 
 | Region | Start byte | End byte, excluded |
 |---|---:|---:|
 | Guide | 0 | 8192 |
-| Control A | 8192 | 9216 |
-| Control B | 9216 | 10240 |
-| Checkpoint directory | 10240 | 10752 |
-| Message ring | 10752 | 32768 |
+| Control A | 8192 | 8448 |
+| Control B | 8448 | 8704 |
+| Wake hint | 8704 | 8768 |
+| Checkpoint directory | 8768 | 9280 |
+| Message ring | 9280 | 32768 |
 
-The two controls describe which messages remain and where the oldest, newest, and
-next-write positions sit. Each control includes an increasing update number, called its
-**generation**. The reader checks the fields and checksums and chooses the valid control
-with the greatest generation. In this file, that control retains sequences 108–180. The
-requested 151 lies inside the range.
+Check both controls' fields and checksums. Choose the valid one with the greatest
+**generation**, its increasing update number. Here generation 242 retains sequences
+108–180, so it includes 151. The oldest record starts at 26,112; the newest starts at
+21,120; the next-write position is 21,376. Physical order wraps, while sequence order
+remains 108 through 180.
 
-The directory has four entries. Each entry occupies 128 bytes and records the address of
-a sequence divisible by 32. The ring starts at byte 10,752 and has 22,016 bytes for
-records.
+The directory has four 128-byte entries. The ring starts at 9,280 and has 23,488 bytes.
+The wake value occupies eight aligned bytes at 8,728. A historical lookup needs no wake
+operation; the [format chapter](technical-design.md#wake-readers-through-a-text-hint)
+explains its separate role when a reader waits.
 
 ## Choose the checkpoint before 151
 
@@ -34,91 +36,86 @@ Round the requested sequence down to a multiple of 32:
 ```text
 checkpoint = 32 * floor(151/32) = 128
 slot = (128/32) % 4 = 0
-slot_address = 10240 + 0*128 = 10240
+slot_address = 8768 + 0*128 = 8768
 ```
 
-At byte 10,240, slot zero contains this object plus padding:
+At byte 8,768, slot zero contains this object plus padding:
 
 ```json
-{"kind":"checkpoint","seq":"00000000000000000128","at":"00000000000000027456","crc32c":"e71d444b"}
+{"kind":"checkpoint","seq":"00000000000000000128","at":"00000000000000031232","crc32c":"97f0e914"}
 ```
 
-The strings keep exact counters and addresses. Read `at` as the byte address **27,456**.
-After checking the checkpoint's checksum, the reader checks that the record at that
-address identifies message 128.
+Read `at` as byte **31,232**. Check the checkpoint CRC, then check that the record at
+that address identifies sequence 128. Counters and addresses use twenty decimal digits
+inside JSON strings, so ordinary JSON tools preserve their exact values.
 
 ## Read one record's length
 
-A record contains a fixed prefix, a message body, closing syntax, and padding. The
-format rounds each record up to a multiple of 64 bytes so its next address follows a
-consistent alignment rule. The prefix holds identity, lengths, state, and checksums.
-Message 128 has:
+A record contains a fixed prefix, its body, padding, a closing brace, and LF. The prefix
+gives identity, length, and checksums. Controls determine publication; the record needs
+no separate state flag. Message 128 has:
 
 | Part | Size or address |
 |---|---:|
-| Record start | 27,456 |
-| Prefix | 192 bytes |
-| Body start | 27,648 |
+| Record start | 31,232 |
+| Prefix | 180 bytes |
+| Body start | 31,412 |
 | Body length | 58 bytes |
 | Allocated record | 256 bytes |
 
-The body contains:
+Its body contains:
 
 ```json
 {"meta":{"tags":["sample"]},"data":{"i":128,"text":"雪"}}
 ```
 
-The generated examples use `i` to repeat the sequence in application data. The snow
-character takes three UTF-8 bytes. Count encoded bytes when checking the length;
-characters do not determine file addresses.
-
-The next record starts after the current record's allocated width. The reader can repeat
-that calculation without converting the JSON into a native object.
+The snow character takes three UTF-8 bytes. Calculate the next record by its allocated
+width, `64*ceil((180+body_bytes+2)/64)`, rather than by character count. Message 129
+therefore starts at 31,488. This navigation needs no native object tree.
 
 ## Walk through the ring to 151
 
 Skip headers 128 through 150 inclusive: **151−128=23 earlier headers**. Header 151
-belongs to the target and does not count as an earlier header. Record widths can vary,
-so follow each declared length rather than multiplying 23 by a fixed size.
+belongs to the target and does not count as an earlier header. Follow declared lengths,
+since records can have different widths.
 
-The walk reaches the physical ring end and continues at the ring start. Message 151
-begins at byte **12,288**, with its body at **12,480**. Its body uses 85 bytes and its
-allocated record uses 320 bytes:
+After header 133's record reaches byte 32,768, wrap to 9,280. The walk reaches message
+151 at **13,632**, with its body at **13,812**. Its body uses 85 bytes and its allocation
+uses 320:
 
 ```json
 {"meta":{"tags":["sample"]},"data":{"i":151,"text":"雪雪雪雪雪雪雪雪雪雪"}}
 ```
 
-A live reader checks bounds, identity, prefix, and suffix while holding the read lock.
-It copies the body into a private snapshot, releases the lock, then checks the body
-checksum and complete JSON before returning any field. A damaged required record
-produces a clear error and leaves the source unchanged.
+A live reader checks retention, identity, prefix, bounds, and suffix under a shared lock.
+It copies the body into a private snapshot, unlocks, then checks its body checksum and
+complete values before returning any field. Required-data corruption produces an error
+and leaves the source unchanged.
 
 ## Derive the directory size
 
-The example's four slots follow the sizing rule in the [index
-chapter](index-research.md#reserve-enough-slots-for-every-retained-checkpoint). For
-total size F=32,768, guide/control size H=10,240, checkpoint width E=128, minimum record
-width M=256, and checkpoint gap K=32:
+For F=32,768, fixed front size H=8,768, checkpoint width E=128, minimum record width
+M=256, and checkpoint gap K=32:
 
 ```text
-N = ceil((32768 - 10240) / (32*256 + 128)) + 1 = 4
-ring_start = 10240 + 4*128 = 10752
-ring_bytes = 64 * floor((32768 - 10752) / 64) = 22016
+N = ceil((32768 - 8768) / (32*256 + 128)) + 1 = 4
+ring_start = 8768 + 4*128 = 9280
+ring_bytes = 64 * floor((32768 - 9280) / 64) = 23488
 ```
 
-This calculation reserves enough entries for the most minimum-size records the ring can
-hold. It makes no assumption about average JSON size.
+The [index chapter](index-research.md#reserve-enough-slots-for-every-retained-checkpoint)
+derives why this reserves enough slots for every retained checkpoint. The rule depends
+on minimum record width, rather than an assumed average message size.
 
 ## Know what the example checks
 
-The [geometry model](eval/index-model.py) and [artifact
-checker](eval/check-artifacts.py) check generated positions, lengths, and checksums.
-They do not operate a live pool. The [format chapter](technical-design.md) supplies the
-exact reader and writer rules, including corruption behavior.
+The [generator and interruption model](../../../experiments/text-preflight/toy.py)
+checks the selected byte layout and every top-level JSON object. Its
+[recorded facts](../../../experiments/text-preflight/results/toy.json) include actual
+positions, lengths, and checksums. The model also checks 2,311 byte-prefix interruption
+states with and without retirement. It supplies no real-lock, runtime, or power-failure
+result. The [technical design](technical-design.md) defines those ordinary runtime rules.
 
-The guide inside this generated file preserves historical publication wording; use the
-current format chapter for writer behavior. The earlier 4 KiB working prototype uses
-another layout. The [saved v2 description](eval/description-v2.md) supplied the
-successful Luna quiz; its historical publication rules differ from the current scope.
-The [evaluation chapter](description-eval.md) preserves that distinction.
+The frozen files under eval/ and the old Luna quiz describe an earlier layout. They
+remain historical evidence. The implementation's artifact evaluation must use the current
+guide and current rules; an old quiz score cannot validate this new example.

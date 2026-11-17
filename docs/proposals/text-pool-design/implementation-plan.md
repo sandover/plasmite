@@ -1,9 +1,10 @@
 # Implement the text-based Plasmite design
 
-Ergo epic **EJKH47** contains 23 tasks. The work first resolves the performance-sensitive
-choices, then settles one current contract, builds the shared message and pool paths,
-ports the user-facing interfaces, and finishes with cross-boundary checks, measurements, and a repository
-audit. This backlog plans work on `codex/text-pool-design`; it executes none of it.
+Ergo epic **EJKH47** contains 23 tasks. The focused experiments have resolved the
+performance-sensitive choices. The next task settles one current contract; later tasks
+build the shared message and pool paths, port the user-facing interfaces, and finish
+with cross-boundary checks, measurements, and a repository audit. Work stays on
+`codex/text-pool-design`. No production implementation has started.
 
 ## Keep the cutover simple
 
@@ -19,10 +20,12 @@ power-failure test campaign.
 
 ## Build in useful stages
 
-First use the [complete-path study](optimization.md) and small discriminating experiments
-to choose producer algorithms, result construction, Go boundaries, fixed metadata, and
-wakeups. This research precedes the contract freeze. It can use bounded throwaway probes;
-it starts no production backend and authorizes no adoption.
+The [focused experiments](preflight-results.md) select one shared validation/projection
+call, result-specific construction, Go-owned acquired snapshots, and append receipts.
+JavaScript captures source values once and chooses its private emission path from their
+shape. The file uses 256-byte controls, a state-free 180-byte prefix, and a fixed text
+wake hint. These results choose initial paths; they establish no production performance
+or adoption verdict.
 
 Then settle the current value, file, API, and wire examples. Checked text messages and
 file creation can then proceed independently. Append joins them; acquisition and following
@@ -100,7 +103,7 @@ publish, or decide adoption.
 The backlog follows the [overview](README.md), [message journey](end-to-end.md),
 [exact contract](technical-design.md), [index research](index-research.md),
 [description evaluation](description-eval.md), [optimization study](optimization.md),
-and [Astra design review](astra-review.md).
+the [focused decisions](preflight-results.md), and [Astra design review](astra-review.md).
 The source baseline is `9459b22`. Existing language-interface work is complete; unrelated
 Pi installation/support tasks remain untouched.
 
@@ -113,5 +116,7 @@ analysis adds X3IMD5 before the contract task and strengthens 13 task bodies.
 The same review record covers Astra's focused review of those additions and the
 decoder-semantics and producer-choice corrections we incorporated.
 The current graph has 23 tasks and 37 dependency edges.
-All tasks have todo state; X3IMD5 is the initial ready task. No task has a
-claim, and planning has started no implementation work.
+X3IMD5 is done. XUDZFV is ready; the remaining 22 tasks cover the contract and
+implementation. Ergo owns their live state. The selected paths
+leave packaged measurements, real cooperating-process checks, minimum-runtime checks,
+the current-guide comprehension evaluation, and the full audit in their existing tasks.

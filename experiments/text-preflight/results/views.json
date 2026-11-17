@@ -1,0 +1,165 @@
+{
+  "rows": [
+    {
+      "trial": 0,
+      "job": "warm/repeated-scan",
+      "ns": 21015750,
+      "iterations": 1
+    },
+    {
+      "trial": 0,
+      "job": "warm/visited-object-index",
+      "ns": 2925.2471923828125,
+      "iterations": 8192
+    },
+    {
+      "trial": 0,
+      "job": "warm/native-object",
+      "ns": 269.6367950439453,
+      "iterations": 131072
+    },
+    {
+      "trial": 0,
+      "job": "fresh/visited-object-index",
+      "ns": 377787.109375,
+      "iterations": 64
+    },
+    {
+      "trial": 0,
+      "job": "fresh/native-object",
+      "ns": 159248.3671875,
+      "iterations": 128
+    },
+    {
+      "trial": 1,
+      "job": "fresh/native-object",
+      "ns": 158355.14453125,
+      "iterations": 256
+    },
+    {
+      "trial": 1,
+      "job": "fresh/visited-object-index",
+      "ns": 384096.359375,
+      "iterations": 64
+    },
+    {
+      "trial": 1,
+      "job": "warm/native-object",
+      "ns": 265.5194625854492,
+      "iterations": 131072
+    },
+    {
+      "trial": 1,
+      "job": "warm/visited-object-index",
+      "ns": 3174.6978759765625,
+      "iterations": 8192
+    },
+    {
+      "trial": 1,
+      "job": "warm/repeated-scan",
+      "ns": 17428792,
+      "iterations": 2
+    },
+    {
+      "trial": 2,
+      "job": "warm/repeated-scan",
+      "ns": 17235333.5,
+      "iterations": 2
+    },
+    {
+      "trial": 2,
+      "job": "warm/visited-object-index",
+      "ns": 2957.4840087890625,
+      "iterations": 8192
+    },
+    {
+      "trial": 2,
+      "job": "warm/native-object",
+      "ns": 264.8337707519531,
+      "iterations": 131072
+    },
+    {
+      "trial": 2,
+      "job": "fresh/visited-object-index",
+      "ns": 374236.984375,
+      "iterations": 64
+    },
+    {
+      "trial": 2,
+      "job": "fresh/native-object",
+      "ns": 158668.9453125,
+      "iterations": 128
+    },
+    {
+      "trial": 3,
+      "job": "fresh/native-object",
+      "ns": 157732.421875,
+      "iterations": 128
+    },
+    {
+      "trial": 3,
+      "job": "fresh/visited-object-index",
+      "ns": 393430.34375,
+      "iterations": 64
+    },
+    {
+      "trial": 3,
+      "job": "warm/native-object",
+      "ns": 264.0797348022461,
+      "iterations": 131072
+    },
+    {
+      "trial": 3,
+      "job": "warm/visited-object-index",
+      "ns": 3076.105712890625,
+      "iterations": 8192
+    },
+    {
+      "trial": 3,
+      "job": "warm/repeated-scan",
+      "ns": 17285895.5,
+      "iterations": 2
+    },
+    {
+      "trial": 4,
+      "job": "warm/repeated-scan",
+      "ns": 17092521,
+      "iterations": 2
+    },
+    {
+      "trial": 4,
+      "job": "warm/visited-object-index",
+      "ns": 3139.36865234375,
+      "iterations": 8192
+    },
+    {
+      "trial": 4,
+      "job": "warm/native-object",
+      "ns": 258.55763244628906,
+      "iterations": 131072
+    },
+    {
+      "trial": 4,
+      "job": "fresh/visited-object-index",
+      "ns": 373107.421875,
+      "iterations": 64
+    },
+    {
+      "trial": 4,
+      "job": "fresh/native-object",
+      "ns": 156961.265625,
+      "iterations": 128
+    }
+  ],
+  "wide_child_entries": 2050,
+  "array_cursor_entries": 1,
+  "array_index_entries": 0,
+  "array_objects_indexed": 2,
+  "checks": 4,
+  "limits": [
+    "Algorithm capsule in JS, not a native view implementation.",
+    "Warm lanes retain previously checked owners; fresh lanes include snapshot/checking.",
+    "Each lane reads the same 64 wide-object fields.",
+    "The array case checks cursor movement and rewind, not random-access timing."
+  ]
+}

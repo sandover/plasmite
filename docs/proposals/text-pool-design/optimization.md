@@ -6,10 +6,11 @@ several useful shortcuts possible: checked writers, direct JSON forwarding, sele
 decoding, and native runtime parsers. The design must choose those paths before it
 commits to one representation inside every adapter.
 
-This study recommends the initial paths and identifies the few choices that need small
-experiments before we freeze the contract. It changes no runtime code. The
-[technical design](technical-design.md) remains the working file format; the smaller
-headers and notification ideas below remain candidates. Adoption remains open.
+This study records the reasoning that led to the focused experiments. The
+[experiment decisions](preflight-results.md) now settle those choices, and the
+[technical design](technical-design.md) defines the selected file format. Comparisons
+and candidate language below explain what we tested; they do not leave those decisions
+open. The work changes no production runtime. Adoption remains open.
 
 ## Follow the value and the requested result
 
@@ -349,7 +350,7 @@ the text cutover, including cancellation and unrelated filesystem/DNS activity.
 
 ### Reduce fixed metadata before adding caches
 
-The current candidate checks two 1,024-byte controls when reading state. That is
+The initial candidate checked two 1,024-byte controls when reading state. That is
 2 KiB of checksummed metadata before a 63-byte event. Direct parsing of fixed ASCII
 fields can avoid a temporary JSON tree, and smaller records can reduce the scan itself.
 
@@ -367,13 +368,15 @@ the state byte. For the example body:
 Body:   {"meta":{"tags":[]},"data":{"sensor":"kitchen","reading":21.5}}
 Length: 63 UTF-8 bytes
 
-Current 192-byte prefix: round_up_64(192 + 63 + 2) = 320 bytes
-Candidate 180-byte prefix: round_up_64(180 + 63 + 2) = 256 bytes
+Initial 192-byte prefix: round_up_64(192 + 63 + 2) = 320 bytes
+Selected 180-byte prefix: round_up_64(180 + 63 + 2) = 256 bytes
 ```
 
 That candidate saves 20% of this record's allocation. Arithmetic establishes the space
 difference, not a speedup or a correctness proof. Keep the state rule until an explicit
 contract review establishes ordinary interruption behavior and the guide remains clear.
+The focused review and interruption model now support that removal; the selected
+contract uses the state-free prefix.
 Do not add recovery machinery to make the smaller header possible.
 
 ### Clear only the expired bytes the new record leaves behind
@@ -386,7 +389,7 @@ Let D contain the retired spans and skipped suffix, and N contain the new record
 Clear D outside N, then write all of N, including its padding. Retire the required
 history before modifying those bytes, as the publication rules already require.
 
-In the [16 KiB wrap example](technical-design.md#place-a-record-and-handle-wrap),
+In the original 16 KiB wrap example used by the memory-store capsule,
 the ring holds 5,888 bytes and the new record needs 4,096. A literal implementation
 could clear 5,888 bytes of retired records, clear the 3,328-byte suffix again, then
 write 4,096 bytes: 13,312 bytes of stores. Clearing the 1,792 uncovered bytes and
@@ -442,6 +445,9 @@ index experiments tied to actual lookup frequency and pool size. The saved-posit
 follow path should not pay for a larger directory or extra pointer chasing on each event.
 
 ## Resolve the consequential choices before implementation
+
+The [focused experiment report](preflight-results.md) records the completed comparisons
+and selected initial paths. The table below preserves the questions this study posed.
 
 The strongest initial decisions need no new framework: checked writers, immutable
 proof ownership, result-specific decoding, prepared-owner replies, coarse language

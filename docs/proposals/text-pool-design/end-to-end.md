@@ -15,12 +15,12 @@ Go map containing the whole message.
 
 ## 1. Turn the value into an independent message
 
-Plasmite's JavaScript adapter, the code that handles JavaScript values, visits the
-object and serializes its values into private UTF-8 storage. One candidate creates a
-JSON string first, then encodes it into bytes. Another writes checked text directly.
-The [optimization study](optimization.md#javascript-preserve-meaning-before-chasing-stringify-speed)
-explains why ordinary JSON.stringify alone does not preserve all the required values,
-and which comparison must choose the producer path before implementation.
+Plasmite's JavaScript adapter visits the object once and captures checked values in a
+private graph. This step runs getters and hooks, checks numbers and strings, and captures
+bytes before a later hook can change them. It then emits UTF-8 using native stringify
+for ordinary objects and a buffer writer when large scalar content dominates. Neither
+emitter revisits the user's object. The [experiment decisions](preflight-results.md)
+explain the measured rule and its cost.
 
 Plasmite adds metadata around the application data. Its tags let callers label messages
 for filtering; this example leaves the tag list empty:
@@ -71,8 +71,9 @@ ranges and reports the result. These modes make no additional power-loss promise
 flush error or lost network reply can follow publication, so the producer may not know
 whether the append succeeded. It must not retry automatically.
 
-A small receipt returns sequence and time. If the producer asks for the committed
-message as native values, the adapter also pays for that conversion. A returned view can
+The default append returns a small receipt with sequence and time. A producer that
+needs the committed payload asks for a view and converts it to native values when
+needed. A returned view can
 share the prepared message; it need not read the pool back. Readers proceed
 independently once the writer releases its lock.
 
@@ -87,10 +88,12 @@ That independent copy is a **snapshot**. The pool can reuse its old storage whil
 reader still uses the snapshot. Closing a pool or stream also leaves acquired snapshots
 usable.
 
-A view can build a table of positions within the JSON while checking it. The table helps
-later field reads find their values. A reader that requests only JSON or a native result
-need not retain that table. Even a reader that wants one field must check the complete
-acquired message before exposing values.
+A reader that knows its paths can ask the shared checker to return those positions
+during validation. A general view builds direct-child positions for containers it
+visits, rather than a table for every token. An array cursor supports forward traversal
+without a dense element table. JSON export and native results retain no general view
+table. Even a reader that wants one field checks the complete acquired message before
+exposing values.
 
 The Go adapter finds `data.reading` and returns the number. Requested strings need their
 own Go string storage. Converting the whole message into a map or struct requires the
@@ -131,8 +134,11 @@ therefore retain the whole message. Mutable exports own separate copies. Rust an
 borrow suitable spans while keeping the owner alive; escaped strings can require decoded
 storage.
 
-Keep familiar primary append/get/tail operations and existing explicit result choices. A
-native string means a string; a separate input operation identifies JSON source. Exact
+Keep familiar primary append/get/tail operations and explicit result choices. Append's
+default receipt preserves sequence/time access; callers that used its payload request
+the explicit view and conversion. Native get/tail results remain the ordinary default.
+The CLI requests whatever result its existing presentation needs, keeping its behavior.
+A native string means a string; a separate input operation identifies JSON source. Exact
 API spellings remain open. Removing Lite3-specific constructors, exports, and alignment
 requirements should simplify callers' work.
 
@@ -196,7 +202,10 @@ classes and containers.
 
 Target a private UTF-8 builder from native traversal, without cloning a dict first. The
 core borrows the prepared buffer for one pool copy. On acquisition, the extension keeps
-one owned snapshot and constructs only the requested Python values. JSON bytes normally
+one owned snapshot and constructs only the requested Python values. Start full native
+conversion with json.loads after complete checks, then materialize marked bytes. Reuse
+native selected-field helpers for sparse reads. This baseline needs no new Python
+tree builder; packaged measurements must judge its cost. JSON bytes normally
 copy unless the API explicitly returns an owning read-only buffer.
 
 Retain handles before releasing Python's global interpreter lock for blocking storage or
@@ -210,9 +219,11 @@ Reject non-string map keys, out-of-range integers, and nonfinite numbers. Check 
 serializer output like other input.
 
 Own preparation in a Vec and lend it to the core for one pool copy. Acquire one byte
-snapshot. Tie borrowed strings and slices to its owner; escaped strings can require
-decoded storage. Deserialize the requested type or Value when the caller asks for native
-data. Owned exports copy; an explicit checked JSON borrow can share the owner. Keep
+snapshot. Tie borrowed raw JSON and unescaped strings to its owner; escaped strings
+need decoded storage. Native bytes need base64 decoding into owned storage. Adapt the
+existing Serde deserializer to winning text spans when the caller asks for a typed
+result; an ordinary derived struct can reject duplicate source fields. Build Value only
+on request. Owned exports copy; an explicit checked JSON borrow can share the owner. Keep
 blocking storage calls off async executor threads unless the caller schedules them
 explicitly.
 
@@ -223,19 +234,24 @@ MarshalJSON or MarshalText once per occurrence and check its output. Nil maps, s
 pointers, and interfaces become null. Non-nil []byte means bytes; nil []byte means null.
 Reject invalid UTF-8 strings before a serializer can replace them silently.
 
-Build Go-owned UTF-8 and pin it only across a synchronous cgo call. The core copies it
-once into the pool. On acquisition, fill a Go-owned snapshot directly under the read
-lock, avoiding a C buffer followed by GoBytes. Keep field positions in Go-managed
-storage. Requested strings copy into final Go strings; typed decoding can construct the
-requested map or struct without an intermediate native map. Ordinary message owners need
-no Close or finalizer. Let C borrow Go pointers only during the call and support context
-cancellation.
+Keep the existing coarse native-input descriptors: Go captures values and hooks, then
+the shared checked writer emits UTF-8 into a temporary native owner. Pin borrowed Go
+input only during its synchronous foreign call. Prepare outside pool locks. Append
+copies that body into the pool; the default receipt needs no payload copy back to Go.
+An explicit returned view copies the checked body once into Go memory and releases the
+temporary native owner. Copying preserves its proof.
 
-Go view construction still needs a choice. One proposal lets a native validator fill a
-Go-owned, pointer-free position table. If it fills, the validator returns its place and
-parsing stack; Go grows the table and resumes. That avoids rescanning but adds interface
-rules. Compare it with a Go-native reader and the earlier two-pass sizing approach.
-Count both passes in that comparison.
+On acquisition, fill a Go-owned snapshot directly under the read lock. After unlocking,
+the shared checker returns requested scalar/span slots in a coarse call. The caller
+knows the slot count; it needs no whole-document table or resumable parser ABI. Keep
+private positions in Go storage. Requested strings copy into final Go strings; typed
+decoding uses winning members without an intermediate native map. Ordinary message
+owners need no Close or finalizer. C retains no Go pointer; calls support cancellation.
+
+Set the minimum Go toolchain to 1.27. Use its jsontext facilities for Go-only paths,
+with explicit Plasmite value rules rather than library defaults. The cgo path uses the
+shared checker and coarse selectors. The [focused comparisons](preflight-results.md)
+show the tradeoff, including the long-string case.
 
 ### C
 
@@ -262,8 +278,10 @@ those array entries into null. Reject unsupported roots and cycles.
 Create independent UTF-8 bytes using the selected checked producer path, then retain
 their private owner while a worker borrows them for one pool copy. Run source getters
 and hooks on the calling JS thread. Keep an acquired native snapshot behind a JS owner. Field
-getters read its memory synchronously without storage I/O. Requested JS strings and
-object graphs allocate; native results need exact-number parsing. JSON string export
+getters read its memory synchronously without storage I/O. The checker records whether
+every integer token fits the exact Number range. Full native conversion can use plain
+JSON.parse when that fact holds, and a source-aware reviver otherwise. Both paths apply
+byte markers. Requested JS strings and object graphs allocate. JSON string export
 decodes UTF-8. Workers handle blocking storage and waits; the event loop runs JS
 callbacks.
 
@@ -273,10 +291,15 @@ Use the same JavaScript input meaning. Own preparation and UTF-8 request bytes; 
 server writes its pool. The client owns received message bytes. Browsers use the remote
 path because they cannot map the server's file.
 
-A WebAssembly (Wasm) view can require a copy across its memory boundary. Retain both JS
-and Wasm owners for as long as the view needs them, and extract groups of fields to
-avoid a crossing per element. Use JS-native parsing when the caller requests native
-values and no Wasm result needs that copy.
+Use the shared checker through WebAssembly (Wasm) for received input, then choose the
+requested result. A view can require an input copy into Wasm memory; retain only the
+owners it uses and extract groups of fields. For full native output, use the checker's
+facts and the JS parser, then release temporary Wasm input after conversion. Keep its
+copy cost visible. This selects one common value checker; it adds no second browser
+JSON-policy implementation. The current probes do not measure this new Wasm path.
+
+Keep Node's existing minimum of 24; the browser endpoint requires JSON.rawJSON and
+source-aware parse revivers. Verify the selected minimum runtimes in package checks.
 
 The checked text writers still need implementation. A standard serializer
 can serve a fast path only when it preserves the common value and hook rules. Count

@@ -107,3 +107,27 @@ checked final-byte equivalence for uncovered clearing across 9,860 aligned fit/w
 cases; it tests the interval argument, not a runtime pool implementation. Existing
 Ergo log prefixes and frozen evaluation files remain unchanged. This revision changes
 planning documents and backlog entries, with no runtime implementation changes.
+
+## Focused experiments and selected paths
+
+The [experiment report](preflight-results.md) resolves X3IMD5. Astra reviewed the
+capsules, final raw results, current artifact, design changes, and revised Ergo bodies
+without running more builds or experiments. We incorporated these corrections:
+
+- The embedded guide now defines K/N from its layout fields and starts at tail when
+  a checkpoint precedes oldest. It also supplies the exact record prefix. We regenerated
+  the artifact and reran the independent Go checker. The provenance record preserves
+  the initial files and pins the corrected guide and checker output.
+- Report tables now use medians from the final saved trials. The technical contract
+  distinguishes the current artifact from frozen historical quiz files.
+- Wake results describe serialized broadcasts; the probe waits for all readers before
+  each next publication. The 50 ms limit governs requested waits, while OS scheduling
+  can extend elapsed time. Store-byte counts describe source operations; they measure
+  neither executed stores nor hardware traffic.
+
+Astra's closure check verified the guide, artifact, hashes, medians, and selected paths
+across the task bodies. It found no remaining material correction and confirmed that
+X3IMD5 can close. Its verdict permits XUDZFV to consolidate the contract; it supplies
+no production correctness, platform, or adoption verdict. The remaining tasks still
+own real cooperating-process checks, target/runtime checks, the current-guide
+comprehension evaluation, and packaged performance.

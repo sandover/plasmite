@@ -1,0 +1,310 @@
+[
+  {
+    "name": "sensor",
+    "file": "fixtures/sensor.json",
+    "queries": [
+      [
+        "data",
+        "value"
+      ],
+      [
+        "data",
+        "sensor"
+      ]
+    ],
+    "sha256": "8c558bd493e192df533422c8681891a18fe9224dee18abf376a490d8e6995533",
+    "bytes": 97,
+    "expected": [
+      40927,
+      "temp-0"
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/sensor.json"
+  },
+  {
+    "name": "github_issue_bundle",
+    "file": "fixtures/github_issue_bundle.json",
+    "queries": [
+      [
+        "data",
+        "response",
+        "2",
+        "number"
+      ],
+      [
+        "data",
+        "response",
+        "2",
+        "title"
+      ]
+    ],
+    "sha256": "c3999db1b4529c1afa74d2db3167707f0dc2ac69ba91ebeca6e9ea1563f5934a",
+    "bytes": 122653,
+    "expected": [
+      23237,
+      "Add BurntSushi to code quality review allowlist"
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/github_issue_bundle.json"
+  },
+  {
+    "name": "book_search_bundle",
+    "file": "fixtures/book_search_bundle.json",
+    "queries": [
+      [
+        "data",
+        "response",
+        "numFound"
+      ],
+      [
+        "data",
+        "response",
+        "docs",
+        "3",
+        "title"
+      ]
+    ],
+    "sha256": "af2c067f02edafdc47a77e8055cb6788286fea221b619d4bba2d6c29b97e3afb",
+    "bytes": 29105,
+    "expected": [
+      113,
+      "A M\u00e3o Esquerda da Escurid\u00e3o"
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/book_search_bundle.json"
+  },
+  {
+    "name": "earthquake_bundle",
+    "file": "fixtures/earthquake_bundle.json",
+    "queries": [
+      [
+        "data",
+        "response",
+        "metadata",
+        "count"
+      ],
+      [
+        "data",
+        "response",
+        "features",
+        "2",
+        "properties",
+        "place"
+      ]
+    ],
+    "sha256": "1ce8a77ce4a7afe936e6c377a38f68bf07e8e55dc32b0330d52ca0082f4960fe",
+    "bytes": 171680,
+    "expected": [
+      242,
+      "8 km WNW of Cobb, CA"
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/earthquake_bundle.json"
+  },
+  {
+    "name": "width_2048",
+    "file": "fixtures/width_2048.json",
+    "queries": [
+      [
+        "data",
+        "f00000"
+      ],
+      [
+        "data",
+        "f02047"
+      ]
+    ],
+    "sha256": "88a820bc5e130d97b4c35bedb953d7e68586f1f2495239796fcbefa8147c4b3f",
+    "bytes": 27599,
+    "expected": [
+      0,
+      2047
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/width_2048.json"
+  },
+  {
+    "name": "array_65536",
+    "file": "fixtures/array_65536.json",
+    "queries": [
+      [
+        "data",
+        "value"
+      ],
+      [
+        "data",
+        "samples",
+        "65535"
+      ]
+    ],
+    "sha256": "b7bc96f221eb891cb6a2be1c62e7758734aaae0b00a362b67eb5b6f9f89a96d3",
+    "bytes": 382169,
+    "expected": [
+      65536,
+      65535
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/array_65536.json"
+  },
+  {
+    "name": "text_2097152",
+    "file": "fixtures/text_2097152.json",
+    "queries": [
+      [
+        "data",
+        "value"
+      ],
+      [
+        "data",
+        "sensor"
+      ]
+    ],
+    "sha256": "dac765edfd4cd1d3df97c035d680a85dd979f5fb1cdaf1ccc5c88974468b5c5d",
+    "bytes": 2097232,
+    "expected": [
+      2097152,
+      "scale"
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/text_2097152.json"
+  },
+  {
+    "name": "semantics",
+    "file": "fixtures/semantics.json",
+    "queries": [
+      [
+        "data",
+        "min"
+      ],
+      [
+        "data",
+        "max"
+      ],
+      [
+        "data",
+        "large"
+      ],
+      [
+        "data",
+        "negative_zero"
+      ],
+      [
+        "data",
+        "real"
+      ],
+      [
+        "data",
+        "null"
+      ],
+      [
+        "data",
+        "bool"
+      ],
+      [
+        "data",
+        "text"
+      ],
+      [
+        "data",
+        "empty"
+      ]
+    ],
+    "sha256": "46a513ca5d43449e540ee22ae084ad684bc7fb2c26630157e11722b3a98dcf79",
+    "bytes": 212,
+    "expected": [
+      -9223372036854775808,
+      9223372036854775807,
+      9007199254740993,
+      -0.0,
+      1.0,
+      null,
+      true,
+      "h\u00e9llo \u2713\u0000tail",
+      ""
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/evaluation/corpus/semantics.json"
+  },
+  {
+    "name": "escaped",
+    "file": "fixtures/escaped.json",
+    "queries": [
+      [
+        "data",
+        "sensor"
+      ],
+      [
+        "data",
+        "value"
+      ],
+      [
+        "data",
+        "message"
+      ],
+      [
+        "data",
+        "unicode"
+      ],
+      [
+        "data",
+        "empty"
+      ],
+      [
+        "data",
+        "none"
+      ],
+      [
+        "data",
+        "flag"
+      ]
+    ],
+    "sha256": "6bfddf7f8913092ba2d353af2249e19353a349b283d84a29446f9885854bf1b2",
+    "bytes": 187,
+    "expected": [
+      "t\u00e9m\u0000p",
+      -0.0,
+      "line\nbreak \"quote\" \\ slash",
+      "\ud834\udd1e\u96ea",
+      "",
+      null,
+      false
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/index-only/corpus/escaped.json"
+  },
+  {
+    "name": "mixed",
+    "file": "fixtures/mixed.json",
+    "queries": [
+      [
+        "data",
+        "value"
+      ],
+      [
+        "data",
+        "items",
+        "1",
+        "name"
+      ],
+      [
+        "data",
+        "items",
+        "1",
+        "items",
+        "2"
+      ],
+      [
+        "data",
+        "items",
+        "2",
+        "0"
+      ],
+      [
+        "data",
+        "items",
+        "5"
+      ]
+    ],
+    "sha256": "172b256d761e96d65b677dcc3ec33eeef4240f8675d7539cdb4e5b584a701193",
+    "bytes": 142,
+    "expected": [
+      9007199254740993,
+      "nested",
+      "\u00e9",
+      1.5,
+      true
+    ],
+    "origin": "/Users/brandonharvey/src/lite3/benchmarks/index-only/corpus/mixed.json"
+  }
+]

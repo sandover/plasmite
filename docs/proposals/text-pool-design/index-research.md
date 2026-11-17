@@ -100,13 +100,13 @@ The directory needs enough slots even when messages are as small as the format a
 Sizing from that worst case gives every file a predictable lookup bound without guessing
 an average JSON size.
 
-Let F be total file bytes. The reference layout reserves H bytes for the guide and
-controls. Each checkpoint takes E bytes. The ring can hold at most one record per M
+Let F be total file bytes. The reference layout reserves H bytes for the guide,
+controls, and wake hint. Each checkpoint takes E bytes. The ring can hold at most one record per M
 bytes, and a checkpoint covers K messages:
 
 | Symbol | Meaning | Candidate value |
 |---|---|---:|
-| H | Guide and controls together | 10,240 bytes |
+| H | Guide, controls, and wake hint together | 8,768 bytes |
 | E | One checkpoint entry | 128 bytes |
 | M | Smallest allocated message record | 256 bytes |
 | K | Messages between checkpoints | 32 |
@@ -130,7 +130,7 @@ N*K > floor(R/M) >= L
 A slot therefore cannot wrap around and replace a checkpoint that valid retained history
 still needs. The file records N and the resulting ring capacity.
 
-For a 32 KiB file, N=4, ring_start=10,752, and R=22,016. The [worked
+For a 32 KiB file, N=4, ring_start=9,280, and R=23,488. The [worked
 example](worked-example.md) calculates those values and finds an actual message.
 Checkpoint c uses slot `(c/32) % N`; the [format
 contract](technical-design.md#checkpoints-and-forward-navigation) defines validation and
@@ -138,14 +138,20 @@ traversal precisely.
 
 For large files, the directory's reserved fraction approaches `128/(32*256+128)`, or
 about 1.54%. The writer updates one entry every 32 messages. This tradeoff motivates 32
-as a starting point. Compare 8, 16, 32, and 64 before settling the spacing.
+as the selected initial spacing. The integrated index task can compare 8, 16, 32, and
+64 and justify a revision with whole-pool evidence.
 
 ## State the size limits plainly
 
 The reference accepts files from 16,384 through `2^63-1` bytes and requires room for at
-least one minimum-width record. Its guide occupies 8 KiB and its controls occupy 2 KiB.
-Those choices motivate the proposed 16 KiB minimum; an OS page-size rule does not
-require it. Review the minimum against the usefulness of small pools.
+least one minimum-width record. Its guide occupies 8 KiB, its two controls use 512
+bytes, and its wake hint uses 64. At the selected 16 KiB minimum, two checkpoints leave
+7,360 ring bytes, enough for 28 minimum-width records. This gives the minimum a useful
+retention floor; an OS page-size rule does not require it.
+
+Creation fills unused space with whitespace, so its work grows with file size.
+Sparse filesystem holes contain NUL bytes and cannot supply an inspectable JSON file.
+Measure large-pool creation separately from opening and steady append/read operations.
 
 The text fields can express unsigned 64-bit addresses, but signed OS file offsets
 motivate the `2^63-1` limit. Filesystem capacity, address space, and allocation can

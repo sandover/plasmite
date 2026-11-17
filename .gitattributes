@@ -1,2 +1,7 @@
 vendor/lite3/** whitespace=-trailing-space
 vendor/lite3-read-safety.patch -whitespace
+# Pool fixtures require exact padding and LF bytes for offsets and checksums.
+experiments/text-preflight/fixtures/current.pool -text whitespace=-blank-at-eol
+experiments/text-preflight/results/guide-before-review/current.pool -text whitespace=-blank-at-eol
+# Preserve the pinned helper source verbatim.
+experiments/text-preflight/native/utf8.c whitespace=-blank-at-eof
