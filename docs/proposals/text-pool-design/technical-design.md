@@ -268,14 +268,17 @@ the remaining records unchanged. This rule describes which records expire; an
 implementation can use end positions and the headers of records it retires instead of
 scanning every payload.
 
-Clear the complete retired records and skipped suffix to JSON whitespace before
-publishing the new record. The suffix can be larger than a header. Set the new head to
-the record's end, or S when that end equals T.
+Before publishing, clear retired bytes and skipped-suffix bytes outside the new record
+to JSON whitespace. Write the new record completely, including padding; it replaces the
+remaining expired bytes. This produces the same final contents without clearing bytes
+that the new record immediately overwrites. The skipped suffix can be larger than a
+header. Set the new head to the record's end, or S when that end equals T.
 
 For example, a 16 KiB file has S=10,496 and R=5,888. If head is 2,560 bytes into the
-ring, only 3,328 bytes remain at its end. The writer clears the 3,328-byte skipped
-suffix before writing a 4,096-byte record at S. The next head is S+4,096=14,592, leaving
-1,792 bytes of whitespace at the physical end. The write span and skipped suffix
+ring, only 3,328 bytes remain at its end. A 4,096-byte record at S overlaps 1,536 of
+those bytes. The writer clears the 1,792 uncovered bytes and writes the new record.
+The next head is S+4,096=14,592, leaving 1,792 bytes of whitespace at the physical end.
+The write span and skipped suffix
 together cover the ring, so this case retires all prior records.
 
 ## Checkpoints and forward navigation
@@ -330,16 +333,17 @@ file locks can belong to the open file description rather than an individual thr
 
 Follow the host memory model for shared updates. The writer's sequence is:
 
-1. Before locking, run input hooks, encode the body, check all values, and calculate
-   the body checksum. Keep independent prepared bytes.
+1. Before locking, run input hooks, encode the body, enforce all value rules, and
+   calculate the body checksum. A checked writer can enforce the rules during encoding;
+   raw fragments still need validation. Keep independent prepared bytes.
 2. Under the lock, calculate the next sequence and placement using the wrap rule
    above. Check required metadata before changing the file.
 3. If space requires retirement, update the reduced retained range in both
    in-memory controls with increasing generations. Finish one copy before starting
    the other, and finish both before reusing retired bytes. If no records remain,
    set oldest=tail=last=0 and keep the newest counter. Add no retirement flush.
-4. Clear retired records and any skipped ring suffix to JSON whitespace. Write the
-   W prefix, body, padding, record suffix, and checksums, then change state to C.
+4. Clear expired bytes outside the new record to JSON whitespace. Write the complete
+   new record: W prefix, body, padding, record suffix, and checksums, then change state to C.
    Update a checkpoint for a multiple of 32.
 5. Publish an alternate control with the new positions, bounds, and generation.
 6. For Flush, request the documented OS flush for changed ranges and report its

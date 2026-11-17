@@ -1,6 +1,6 @@
 # Astra review of the implementation backlog
 
-Astra reviewed the complete 22-task backlog and its dependencies, then checked
+Astra reviewed the earlier 22-task backlog and its dependencies, then checked
 our revisions. It found no missing major consumer, no dependency cycle, and no
 need to split or merge the tasks. Its follow-up confirmed closure of every
 material finding. The backlog is ready for future implementation; planning has
@@ -75,3 +75,35 @@ Astra also confirmed that this verdict approves the plan's readiness for
 implementation work. It does not approve an implementation, adoption, merge,
 or publication. The [plan](implementation-plan.md) lists the task IDs and their
 dependencies; Ergo owns their current bodies and state.
+
+## Subsequent optimization planning
+
+The [complete-path study](optimization.md) adds an earlier research task, X3IMD5,
+before the contract task and strengthens 13 task bodies. The current graph has 23
+tasks and 37 edges. It brings consequential performance choices ahead of the contract
+freeze and keeps final packaged-candidate measurements in their existing place.
+The review and verdict above describe the earlier 22-task graph.
+
+Astra then reviewed the optimization study, changed design chapters, current task
+bodies, and source evidence. It confirmed the early research task's placement and the
+uncovered-byte clearing rule. It found two material corrections, which we incorporated:
+
+- The Node task still mandated a private JS string while preflight now chooses its
+  producer algorithm. It now requires independent UTF-8 bytes through the selected path.
+- Standard decoder comparisons needed explicit duplicate-winner and native-byte work.
+  The study and affected tasks now require duplicate scalars and ancestor objects,
+  marked bytes beside identical unmarked strings, and user decode hooks. They count
+  the adapter work needed to make a standard decoder obey those rules.
+
+We also incorporated its two task-clarity suggestions: unresolved consequential choices
+keep the early task incomplete unless it explicitly selects the baseline with reasons;
+the append task's original paragraph now specifies uncovered clearing directly. Astra
+found no missing major whole-path opportunity. Its review supports the research and
+implementation plan; it supplies no measurements for a text implementation.
+
+Planning checks found an acyclic 23-task graph with 37 edges and only X3IMD5 initially
+ready. Local links and the stated byte arithmetic check out. A scratch calculation
+checked final-byte equivalence for uncovered clearing across 9,860 aligned fit/wrap
+cases; it tests the interval argument, not a runtime pool implementation. Existing
+Ergo log prefixes and frozen evaluation files remain unchanged. This revision changes
+planning documents and backlog entries, with no runtime implementation changes.

@@ -24,7 +24,9 @@ known oldest record. Replaying a range needs one initial lookup and then follows
 lengths.
 
 The file reuses message space as a ring. When a record cannot fit before the ring end,
-the writer starts it at the beginning and clears the skipped end space to whitespace.
+the writer starts it at the beginning. It clears expired space outside the new record
+to whitespace and writes the replacement completely, including any overlap with the
+skipped end space.
 Readers jump across that gap, even when it is larger than a record header. The
 [placement rule](technical-design.md#place-a-record-and-handle-wrap) defines the exact
 addresses and retirement behavior.

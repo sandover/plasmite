@@ -1,8 +1,8 @@
 # Implement the text-based Plasmite design
 
-Ergo epic **EJKH47** contains 22 implementation tasks. The work starts with one
-current contract, builds the shared message and pool paths, ports the user-facing
-interfaces, and finishes with cross-boundary checks, measurements, and a repository
+Ergo epic **EJKH47** contains 23 tasks. The work first resolves the performance-sensitive
+choices, then settles one current contract, builds the shared message and pool paths,
+ports the user-facing interfaces, and finishes with cross-boundary checks, measurements, and a repository
 audit. This backlog plans work on `codex/text-pool-design`; it executes none of it.
 
 ## Keep the cutover simple
@@ -19,7 +19,12 @@ power-failure test campaign.
 
 ## Build in useful stages
 
-First settle the current value, file, API, and wire examples. Checked text messages and
+First use the [complete-path study](optimization.md) and small discriminating experiments
+to choose producer algorithms, result construction, Go boundaries, fixed metadata, and
+wakeups. This research precedes the contract freeze. It can use bounded throwaway probes;
+it starts no production backend and authorizes no adoption.
+
+Then settle the current value, file, API, and wire examples. Checked text messages and
 file creation can then proceed independently. Append joins them; acquisition and following
 provide the working pool. The Rust API, transports, C interface, and language adapters
 build on that shared behavior. Their own tests and documentation move with them.
@@ -40,7 +45,8 @@ in parallel.
 
 | Task | Outcome | Needs |
 |---|---|---|
-| XUDZFV | Finalize the shared text contract and current conformance examples | — |
+| X3IMD5 | Resolve complete-path performance choices before freezing the contract | — |
+| XUDZFV | Finalize the shared text contract and current conformance examples | X3IMD5 |
 | QA756L | Implement checked UTF-8 messages and immutable field views | XUDZFV |
 | RWNEOC | Create and open self-describing text pool files | XUDZFV |
 | O64FOD | Append and retire text records under the normal writer lock | QA756L, RWNEOC |
@@ -65,6 +71,14 @@ in parallel.
 
 ## Finish with current evidence and current guidance
 
+The early research chooses paths; the final measurements judge the packaged result.
+Every component task must preserve the whole-path reasoning: checked writers need no
+redundant parse, result construction follows the caller's request, prepared owners
+cross internal boundaries without repeated checking, and the pool lock contains no
+user conversion. The append task clears only expired bytes outside the new record.
+Language and transport tasks count crossings, actual copies, retained capacity, and
+thread scheduling rather than assuming an abstraction boundary requires another pass.
+
 **EAATUY** performs the requested full audit. It inspects and fixes prose, code
 comments, Rust/C/Python/Go/Node API documentation and declarations, examples, diagrams,
 fixtures, tests, generators, task recipes, CI, cross-compile lanes, package contents,
@@ -85,7 +99,8 @@ publish, or decide adoption.
 
 The backlog follows the [overview](README.md), [message journey](end-to-end.md),
 [exact contract](technical-design.md), [index research](index-research.md),
-[description evaluation](description-eval.md), and [Astra design review](astra-review.md).
+[description evaluation](description-eval.md), [optimization study](optimization.md),
+and [Astra design review](astra-review.md).
 The source baseline is `9459b22`. Existing language-interface work is complete; unrelated
 Pi installation/support tasks remain untouched.
 
@@ -93,6 +108,10 @@ Astra reviewed the full draft and its source dependencies. The
 [backlog review](implementation-review.md) records the accepted corrections: preserve
 metadata through complete-message pipes, preserve browser payload numbers, exercise
 installed portable packages, and evaluate the guide before building artifacts.
-The graph has 22 tasks and 36 dependency edges. Astra confirmed the revisions.
-All tasks now have todo state; XUDZFV is the initial ready task. No task has a
+That review covered 22 tasks and 36 dependency edges. The subsequent optimization
+analysis adds X3IMD5 before the contract task and strengthens 13 task bodies.
+The same review record covers Astra's focused review of those additions and the
+decoder-semantics and producer-choice corrections we incorporated.
+The current graph has 23 tasks and 37 dependency edges.
+All tasks have todo state; X3IMD5 is the initial ready task. No task has a
 claim, and planning has started no implementation work.

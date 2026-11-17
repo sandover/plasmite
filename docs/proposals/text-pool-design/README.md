@@ -93,18 +93,26 @@ Each chapter builds on the concepts in the preceding chapters:
 
 1. [Follow a message from JavaScript to Go](end-to-end.md). Learn where text,
    copies, checks, and native values enter the journey.
-2. [Find messages efficiently](index-research.md). Learn why most reads need no
+2. [Make the complete journey fast](optimization.md). Choose what each language and
+   operation needs to do, and resolve costly choices before freezing the implementation.
+3. [Find messages efficiently](index-research.md). Learn why most reads need no
    directory lookup and how to size the directory for historical reads.
-3. [Walk through an actual file](worked-example.md). Find one message using the
+4. [Walk through an actual file](worked-example.md). Find one message using the
    proposed byte layout.
-4. [Read the exact contract](technical-design.md). Implement the common value,
+5. [Read the exact contract](technical-design.md). Implement the common value,
    file, publication, and corruption rules.
-5. [Understand the evidence](description-eval.md). See what the description quiz
+6. [Understand the evidence](description-eval.md). See what the description quiz
    and file checks establish, and how to repeat them.
 
 ## What remains to choose
 
-The implementation must test three consequential choices:
+Before implementation freezes interfaces and layout, the
+[optimization study](optimization.md#resolve-the-consequential-choices-before-implementation)
+calls for small experiments on JavaScript writing, Go reading, result construction,
+append receipts, fixed metadata, wakeups, ring work, and forwarding ownership. The
+working constants in the exact contract remain the baseline until those decisions.
+
+The implementation must also test three consequential choices:
 
 - **Directory placement and spacing.** Compare checkpoints at the front with
   checkpoints among the messages, and compare gaps of 8, 16, 32, and 64 messages.

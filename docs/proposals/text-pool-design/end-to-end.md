@@ -16,9 +16,11 @@ Go map containing the whole message.
 ## 1. Turn the value into an independent message
 
 Plasmite's JavaScript adapter, the code that handles JavaScript values, visits the
-object and serializes its values. The first candidate creates a JSON string, then
-encodes that string into a private UTF-8 buffer. JavaScript strings and UTF-8 bytes use
-different representations, so that encoding requires work and memory.
+object and serializes its values into private UTF-8 storage. One candidate creates a
+JSON string first, then encodes it into bytes. Another writes checked text directly.
+The [optimization study](optimization.md#javascript-preserve-meaning-before-chasing-stringify-speed)
+explains why ordinary JSON.stringify alone does not preserve all the required values,
+and which comparison must choose the producer path before implementation.
 
 Plasmite adds metadata around the application data. Its tags let callers label messages
 for filtering; this example leaves the tag list empty:
@@ -27,8 +29,10 @@ for filtering; this example leaves the tag list empty:
 {"meta":{"tags":[]},"data":{"sensor":"kitchen","reading":21.5}}
 ```
 
-It checks the complete message against the shared JSON rules and calculates a body
-checksum. A checksum helps detect accidental changes to the bytes later. The resulting
+It enforces the shared JSON rules and calculates a body checksum. A checked writer can
+enforce the rules while encoding; raw JSON input needs a complete check. The semantic
+requirement does not mandate parsing the writer's own output again. A checksum helps
+detect accidental changes to the bytes later. The resulting
 buffer is the **prepared message**: an independent version of what the producer intends
 to send. Later changes to `event` cannot change it.
 
@@ -139,8 +143,9 @@ encoding, network buffering, the pool write, and the Go snapshot. A relay throug
 sender-side pool adds its own write and acquisition before sending. A remote Go client
 adds its receive path instead of reading the destination machine's local mapping.
 
-The first candidate serializes, validates the complete result, and calculates a
-checksum. Count separate passes unless the implementation combines them. The reader
+The producer serializes, enforces the value rules, and calculates a checksum. A checked
+writer can combine the first two jobs. Count actual passes and buffer movement rather
+than assuming each job needs a new traversal. The reader
 likewise checks the snapshot's checksum and JSON, and may build field positions.
 Grouping those operations in a diagram does not combine their costs.
 
@@ -254,8 +259,9 @@ fit signed 64 bits; preserve negative zero; reject nonfinite numbers and unpaire
 surrogates. Omit undefined, function, and symbol object members. Turn array holes and
 those array entries into null. Reject unsupported roots and cycles.
 
-Create a private JS string and UTF-8 Buffer, then retain the Buffer while a worker
-borrows it for one pool copy. Keep an acquired native snapshot behind a JS owner. Field
+Create independent UTF-8 bytes using the selected checked producer path, then retain
+their private owner while a worker borrows them for one pool copy. Run source getters
+and hooks on the calling JS thread. Keep an acquired native snapshot behind a JS owner. Field
 getters read its memory synchronously without storage I/O. Requested JS strings and
 object graphs allocate; native results need exact-number parsing. JSON string export
 decodes UTF-8. Workers handle blocking storage and waits; the event loop runs JS
@@ -272,7 +278,7 @@ and Wasm owners for as long as the view needs them, and extract groups of fields
 avoid a crossing per element. Use JS-native parsing when the caller requests native
 values and no Wasm result needs that copy.
 
-The direct Python, Go, and C writers still need implementation. A standard serializer
+The checked text writers still need implementation. A standard serializer
 can serve a fast path only when it preserves the common value and hook rules. Count
 input classification as work. Null roots fail the object-root requirement; custom hooks
 and explicit JSON source still need complete checks. The same value must mean the same
