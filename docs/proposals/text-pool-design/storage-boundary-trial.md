@@ -30,7 +30,7 @@ re-encoding and costs one additional retained body per acquired Rust message.
 ## Matched Rust results
 
 Seven alternating pairs per workload ran on one Apple M5 Pro Mac in release
-mode. Both lanes ran from commit `e190cbcb10f3bf32d1c44c369ee2363cc8ca5cd0`,
+mode. Both lanes ran from commit `d1a05834d7570d577a84dbd9f2a0b3e5805f50d4`,
 which includes `main` at `ea9dbd4`. The Lite3 lane uses the ordinary pool
 format. Each run used a fresh disposable file, checked every sequence, and
 checked the requested result. The first three rows match the shapes and
@@ -39,17 +39,20 @@ the five-language figures in the changelog.
 
 | Workload | Messages per run | Lite3 msg/s | Text msg/s | Text share |
 | --- | ---: | ---: | ---: | ---: |
-| Publish heartbeats and receive messages | 25,000 | 389,636 | 357,059 | 92% |
-| Write and read telemetry with 16 readings | 12,000 | 119,951 | 88,072 | 73% |
-| Decode retained messages with 16 KiB of text | 4,000 | 613,811 | 132,238 | 22% |
-| Read one field from the same retained messages | 4,000 | 998,461 | 154,845 | 16% |
-| Forward those messages into another pool | 4,000 | 198,277 | 93,340 | 47% |
+| Publish heartbeats and receive messages | 25,000 | 391,237 | 354,395 | 91% |
+| Write and read telemetry with 16 readings | 12,000 | 120,207 | 91,178 | 76% |
+| Decode retained messages with 16 KiB of text | 4,000 | 605,350 | 157,091 | 26% |
+| Read one field from the same retained messages | 4,000 | 998,886 | 187,525 | 19% |
+| Forward those messages into another pool | 4,000 | 198,475 | 104,471 | 53% |
 
 The first implementation built a checked Lite3 view, copied its bytes and then
 checked them again on ordinary Rust reads. Reusing the first checked view
 raised text full replay from about 124,000 to 133,000 messages/s and selected
 reads from 137,000 to 155,000. Retaining and reusing checked text raised text
 forwarding from about 63,000 to 93,000 messages/s across the next two series.
+Reading the short metadata first let the data parser take the payload without
+an earlier envelope scan. That brought full replay to about 157,000, a selected
+field to 188,000, and forwarding to 104,000 messages/s.
 The raw runs for the final series are in the
 [benchmark results](../../../experiments/text-preflight/results/pool-codecs.json).
 
