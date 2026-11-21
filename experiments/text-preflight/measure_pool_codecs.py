@@ -13,26 +13,29 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--live", action="store_true", help="Measure 1 and 4 paced live readers")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     records = []
-    for repeat in range(7):
-        lanes = LANES if repeat % 2 == 0 else LANES[::-1]
+    workloads = ("live-1", "live-4") if args.live else LANES
+    metric = "p95_ms" if args.live else "messages_per_second"
+    for repeat in range(5 if args.live else 7):
+        lanes = workloads if repeat % 2 == 0 else workloads[::-1]
         codecs = ("lite3", "text") if repeat % 2 == 0 else ("text", "lite3")
         for lane in lanes:
             for codec in codecs:
-                result = subprocess.check_output([str(args.binary.resolve()), lane, codec], text=True)
+                result = subprocess.check_output([str(args.binary.resolve()), lane, codec], text=True, timeout=30)
                 records.append(dict(json.loads(result), repeat=repeat + 1))
     args.output.write_text(json.dumps({
         "source": args.revision,
         "system": platform.platform(),
         "runs": records,
     }, indent=2) + "\n")
-    for lane in LANES:
+    for lane in workloads:
         for codec in ("lite3", "text"):
-            rates = [row["messages_per_second"] for row in records
+            rates = [row[metric] for row in records
                      if row["lane"] == lane and row["codec"] == codec]
-            print(lane, codec, *(round(rate) for rate in (min(rates), statistics.median(rates), max(rates))))
+            print(lane, codec, *(round(rate, 3 if args.live else 0) for rate in (min(rates), statistics.median(rates), max(rates))))
 
 
 if __name__ == "__main__":

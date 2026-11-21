@@ -1,6 +1,7 @@
 //! Matched complete Rust feed/fetch jobs using the existing ring and two payload codecs.
 use std::hint::black_box;
-use std::time::Instant;
+use std::sync::{Arc, Barrier};
+use std::time::{Duration, Instant};
 
 use plasmite::api::{Feed, Pool, PoolOptions, Read};
 use serde_json::{Value, json};
@@ -13,6 +14,9 @@ fn main() {
         "text" => true,
         _ => panic!("codec must be lite3 or text"),
     };
+    if let Some(readers) = lane.strip_prefix("live-") {
+        return live(lane, text, readers.parse().unwrap());
+    }
     let (count, data) = match lane {
         "publish" => (
             25_000,
@@ -105,5 +109,69 @@ fn run(lane: &str, text: bool, count: u64, data: &Value) {
     println!(
         "{}",
         json!({"lane":lane,"codec":if text {"text"} else {"lite3"},"count":count,"seconds":seconds,"messages_per_second": count as f64/seconds})
+    );
+}
+
+fn live(lane: &str, text: bool, readers: usize) {
+    assert!(matches!(readers, 1 | 4));
+    let count = 500;
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("live.plasmite");
+    let mut options = PoolOptions::new(4 * 1024 * 1024);
+    if text {
+        options = options.with_text_payloads();
+    }
+    let mut writer = Pool::create(&path, options).unwrap();
+    let ready = Arc::new(Barrier::new(readers + 1));
+    let epoch = Instant::now();
+    let payload = "x".repeat(1024);
+    let mut longest = vec![0u64; count];
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for _ in 0..readers {
+            let path = &path;
+            let ready = &ready;
+            let payload = &payload;
+            handles.push(scope.spawn(move || {
+                let pool = Pool::open(path).unwrap();
+                let mut reader = pool.follow(Read::default()).unwrap();
+                ready.wait();
+                (1..=count)
+                    .map(|seq| {
+                        let message = reader.next_message().unwrap().unwrap();
+                        let arrived = epoch.elapsed().as_nanos() as u64;
+                        assert_eq!(message.seq, seq as u64);
+                        let data = message.data().unwrap();
+                        assert_eq!(data["payload"].as_str(), Some(payload.as_str()));
+                        arrived - data["sent_ns"].as_u64().unwrap()
+                    })
+                    .collect::<Vec<_>>()
+            }));
+        }
+        ready.wait();
+        let start = Instant::now() + Duration::from_millis(50);
+        let mut data = json!({"payload":payload,"sent_ns":0});
+        for number in 0..count {
+            let due = start + Duration::from_millis(number as u64 * 4);
+            while let Some(remaining) = due.checked_duration_since(Instant::now()) {
+                std::thread::sleep(remaining);
+            }
+            data["sent_ns"] = json!(epoch.elapsed().as_nanos() as u64);
+            assert_eq!(
+                writer.feed(&data, Feed::default()).unwrap().seq,
+                number as u64 + 1
+            );
+        }
+        for handle in handles {
+            for (longest, latency) in longest.iter_mut().zip(handle.join().unwrap()) {
+                *longest = (*longest).max(latency);
+            }
+        }
+    });
+    longest.sort_unstable();
+    let p95 = longest[(95 * count).div_ceil(100) - 1] as f64 / 1e6;
+    println!(
+        "{}",
+        json!({"lane":lane,"codec":if text {"text"} else {"lite3"},"count":count,"deliveries":count*readers,"p95_ms":p95})
     );
 }
