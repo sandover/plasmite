@@ -30,12 +30,12 @@ To check either connection, ask the agent to list pools and read the latest mess
 
 | Tool | What it does |
 |---|---|
-| `plasmite_feed` | Add a message: `pool`, `data`, optional `tags`, and `create` to make the pool if it's missing |
+| `plasmite_feed` | Add a message: `pool`, `data`, optional `tags`, and `create` to make the pool if it's missing. Returns the new message's `seq` and `time` |
 | `plasmite_fetch` | Read what the pool holds and return, from `since` (a sequence, `oldest`, a time or a duration) or `last` |
 | `plasmite_follow` | During a running turn, wait up to `timeout_ms` (default 10 seconds, at most 60) for new messages |
 | `plasmite_pool_list`, `_info`, `_create`, `_delete` | Manage pools |
 
-Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. Pass `next_seq` as `since` on the next call to carry on exactly where the last one stopped. `tags` keeps only messages that carry every listed tag.
+Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. Pass `next_seq` as `since` on the next call to carry on exactly where the last one stopped. `tags` keeps only messages that carry every listed tag. To save tokens, messages leave out their `time` unless you pass `include_time: true`.
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
@@ -67,6 +67,16 @@ async def main():
 
 asyncio.run(main())
 ```
+
+### Ask and wait for an answer
+
+Tag the reply with the question's sequence number, so each question gets its own answer channel. The asking agent posts the question and notes the `seq` that `plasmite_feed` returns, say 41:
+
+```json
+{"pool": "project", "tags": ["question"], "data": {"from": "claude:api", "ask": "Which port does staging use?"}}
+```
+
+The agent that answers tags its reply `answer:41`. The asker waits with `plasmite_follow` and `{"pool": "project", "since": 41, "tags": ["answer:41"]}`. Starting at the question's sequence catches an answer that arrived before the asker began waiting.
 
 ### Start a turn from a pool event in OpenCode
 
@@ -130,7 +140,9 @@ Agents that check for `instruction` messages between steps will see it.
 
 ## Tell your agents how to coordinate
 
-Agents follow their instructions file. Paste something like this into `AGENTS.md` or `CLAUDE.md`, and adjust the names:
+Clients that show MCP prompts offer two from Plasmite: `coordinate`, which gives the agent the instructions below for a pool you name, and `catch_up`, which has it read a pool and summarize it. In Claude Code they appear as `/mcp__plasmite__coordinate` and `/mcp__plasmite__catch_up`.
+
+For a standing setup, put the instructions in the agent's instructions file. Paste something like this into `AGENTS.md` or `CLAUDE.md`, and adjust the names:
 
 ```markdown
 ## Coordination

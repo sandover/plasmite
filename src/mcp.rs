@@ -314,7 +314,7 @@ fn message_output_schema() -> Value {
             },
             "data": {}
         },
-        "required": ["seq", "time", "meta", "data"],
+        "required": ["seq", "meta", "data"],
         "additionalProperties": false
     })
 }
@@ -364,7 +364,8 @@ fn read_tool(live: bool) -> McpTool {
         },
         "last": {"type": "integer", "minimum": 0, "description": "Start this many records back before filtering"},
         "count": {"type": "integer", "minimum": 1, "maximum": MAX_READ_COUNT, "default": DEFAULT_READ_COUNT},
-        "tags": {"type": "array", "items": {"type": "string"}, "description": "Return only messages containing all specified tags"}
+        "tags": {"type": "array", "items": {"type": "string"}, "description": "Return only messages containing all specified tags"},
+        "include_time": {"type": "boolean", "default": false, "description": "Include each message's stored time. Left out by default to save tokens."}
     });
     if live {
         properties["timeout_ms"] = json!({
@@ -581,7 +582,7 @@ impl<H: McpHandler> McpDispatcher<H> {
         match request.method.as_str() {
             "initialize" => Ok(json!({
                 "protocolVersion": LEGACY_MCP_PROTOCOL_VERSION,
-                "capabilities": {"tools": {}, "resources": {}},
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
                 "serverInfo": {"name": self.metadata.name, "version": self.metadata.version},
                 "instructions": MCP_INSTRUCTIONS,
             })),
@@ -614,10 +615,12 @@ impl<H: McpHandler> McpDispatcher<H> {
                 | "resources/list"
                 | "resources/read"
                 | "resources/templates/list"
+                | "prompts/list"
+                | "prompts/get"
         );
         let mut result = match request.method.as_str() {
             "server/discover" => {
-                let mut capabilities = json!({"tools": {}, "resources": {}});
+                let mut capabilities = json!({"tools": {}, "resources": {}, "prompts": {}});
                 if self.handler.event_catalog().is_some() {
                     capabilities["extensions"] = json!({(EVENTS_EXTENSION): {}});
                 }
@@ -673,6 +676,8 @@ impl<H: McpHandler> McpDispatcher<H> {
                 let request = parse_resource_read_params(params)?;
                 to_value(self.handler.read_resource(request)?)
             }
+            "prompts/list" => Ok(prompt_list()),
+            "prompts/get" => prompt_get(params),
             _ => Err(JsonRpcError::method_not_found(format!(
                 "method not found: {method}"
             ))),
@@ -963,14 +968,17 @@ impl PlasmiteMcpHandler {
             Err(err) => return api_error_tool_result("plasmite_feed", err),
         };
 
+        // The caller already holds the data and tags; echoing them back would
+        // only spend its tokens.
         ToolCallResult::success_with_structured(
             format!("Appended message {} to `{pool}`.", message.seq),
-            Value::from_iter([("message", message_json_value(message))]),
+            json!({"seq": message.seq, "time": message.time_rfc3339()}),
         )
     }
 
     fn tool_read(&self, args: &Map<String, Value>, live: bool) -> ToolCallResult {
-        let (tool, pool, mut options, count, wait) = match read_arguments(args, live) {
+        let (tool, pool, mut options, count, wait, include_time) = match read_arguments(args, live)
+        {
             Ok(selection) => selection,
             Err(error) => return error,
         };
@@ -985,7 +993,7 @@ impl PlasmiteMcpHandler {
             }
         };
         match read_batch(&opened, options, live, count, wait) {
-            Ok(payload) => payload.tool_result(&pool),
+            Ok(payload) => payload.tool_result(&pool, include_time),
             Err(error) => api_error_tool_result(tool, error),
         }
     }
@@ -994,16 +1002,24 @@ impl PlasmiteMcpHandler {
 fn read_arguments(
     args: &Map<String, Value>,
     live: bool,
-) -> Result<(&'static str, String, Read, usize, Duration), ToolCallResult> {
+) -> Result<(&'static str, String, Read, usize, Duration, bool), ToolCallResult> {
     let (tool, fields): (&str, &[&str]) = if live {
         (
             "plasmite_follow",
-            &["pool", "since", "last", "tags", "count", "timeout_ms"],
+            &[
+                "pool",
+                "since",
+                "last",
+                "tags",
+                "count",
+                "timeout_ms",
+                "include_time",
+            ],
         )
     } else {
         (
             "plasmite_fetch",
-            &["pool", "since", "last", "tags", "count"],
+            &["pool", "since", "last", "tags", "count", "include_time"],
         )
     };
     if let Some(result) = reject_unknown_args(tool, args, fields) {
@@ -1042,7 +1058,25 @@ fn read_arguments(
         Ok(options) => options,
         Err((field, detail)) => return Err(invalid_argument_result(tool, field, detail)),
     };
-    Ok((tool, pool, options, count, Duration::from_millis(wait_ms)))
+    let include_time = match args.get("include_time") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            return Err(invalid_argument_result(
+                tool,
+                "include_time",
+                "expected a boolean".to_string(),
+            ));
+        }
+    };
+    Ok((
+        tool,
+        pool,
+        options,
+        count,
+        Duration::from_millis(wait_ms),
+        include_time,
+    ))
 }
 
 /// Validate hosted follow calls with the same parsers the dispatcher uses.
@@ -1069,12 +1103,14 @@ impl HostedFollowRequest {
     }
 
     pub fn selection(&self) -> Result<HostedFollowSelection, ToolCallResult> {
-        let (_, name, options, count, wait) = read_arguments(&self.request.arguments, true)?;
+        let (_, name, options, count, wait, include_time) =
+            read_arguments(&self.request.arguments, true)?;
         Ok(HostedFollowSelection {
             name,
             options,
             count,
             wait,
+            include_time,
         })
     }
 
@@ -1094,6 +1130,7 @@ pub struct HostedFollowSelection {
     options: Read,
     count: usize,
     wait: Duration,
+    include_time: bool,
 }
 
 impl HostedFollowSelection {
@@ -1114,6 +1151,7 @@ impl HostedFollowSelection {
             reader,
             name: self.name,
             count: self.count,
+            include_time: self.include_time,
             examined: 0,
             batch: ReadBatch {
                 messages: Vec::new(),
@@ -1129,6 +1167,7 @@ pub struct HostedFollow {
     reader: HostedRead,
     name: String,
     count: usize,
+    include_time: bool,
     examined: usize,
     batch: ReadBatch,
 }
@@ -1185,7 +1224,7 @@ impl HostedFollow {
     }
 
     pub fn finish(self) -> ToolCallResult {
-        self.batch.tool_result(&self.name)
+        self.batch.tool_result(&self.name, self.include_time)
     }
 
     pub fn error(error: Error) -> ToolCallResult {
@@ -1292,7 +1331,15 @@ impl PlasmiteMcpHandler {
                     "required": ["pool", "data"],
                     "additionalProperties": false
                 }),
-                output_schema: property_output_schema("message", message_output_schema()),
+                output_schema: tool_output_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "seq": {"type": "integer", "minimum": 1},
+                        "time": {"type": "string"}
+                    },
+                    "required": ["seq", "time"],
+                    "additionalProperties": false
+                })),
                 annotations: ToolAnnotations::additive(),
                 access: McpToolAccess::Write,
             },
@@ -1379,6 +1426,92 @@ impl McpHandler for PlasmiteMcpHandler {
             }],
         })
     }
+}
+
+/// Ready-made prompts that clients offer as commands, so a person can point an
+/// agent at a pool without pasting coordination instructions by hand.
+fn prompt_list() -> Value {
+    let pool = json!({"name": "pool", "description": "Pool name", "required": true});
+    json!({"prompts": [
+        {
+            "name": "coordinate",
+            "title": "Coordinate through a pool",
+            "description": "Work with other agents and people through a shared Plasmite pool.",
+            "arguments": [pool, {"name": "name", "description": "How to sign your messages, such as claude:api", "required": false}]
+        },
+        {
+            "name": "catch_up",
+            "title": "Catch up on a pool",
+            "description": "Read what happened in a pool and summarize it.",
+            "arguments": [pool, {"name": "since", "description": "A sequence, duration such as 2h, or time to start from; defaults to the last 20 messages", "required": false}]
+        }
+    ]})
+}
+
+fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| JsonRpcError::invalid_params("prompts/get requires a name"))?;
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => &Map::new(),
+        Some(Value::Object(arguments)) => arguments,
+        Some(_) => return Err(JsonRpcError::invalid_params("arguments must be an object")),
+    };
+    let argument = |key: &str| -> Result<Option<&str>, JsonRpcError> {
+        match arguments.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(value)) if value.trim().is_empty() => Ok(None),
+            Some(Value::String(value)) => Ok(Some(value.as_str())),
+            Some(_) => Err(JsonRpcError::invalid_params(format!(
+                "prompt argument {key} must be a string"
+            ))),
+        }
+    };
+    let pool = argument("pool")?
+        .ok_or_else(|| JsonRpcError::invalid_params("prompt argument pool is required"))?;
+    let (description, text) = match name {
+        "coordinate" => {
+            let signing = match argument("name")? {
+                Some(name) => format!("Sign your messages with \"from\": \"{name}\" in data."),
+                None => "Put a short name for yourself in data.from so others know who wrote each message.".to_string(),
+            };
+            (
+                "Coordinate through a shared pool",
+                format!(
+                    "Use the Plasmite tools and the `{pool}` pool to coordinate with other agents and people.\n\
+                     - Before you start, call plasmite_fetch with last 20 to see what others are doing.\n\
+                     - Post progress and results with plasmite_feed. {signing}\n\
+                     - When you finish a piece of work, post a one-line summary tagged handoff.\n\
+                     - Between steps, fetch messages tagged instruction and follow them.\n\
+                     - To wait for another agent, call plasmite_follow with tags [\"handoff\"]; call again with since set to next_seq until something arrives.\n\
+                     - Remember the last next_seq you handled, so you can resume from it after a restart."
+                ),
+            )
+        }
+        "catch_up" => {
+            let start = match argument("since")? {
+                Some(since) => format!("with since set to {since:?}"),
+                None => "with last 20".to_string(),
+            };
+            (
+                "Catch up on a pool",
+                format!(
+                    "Call plasmite_fetch on the `{pool}` pool {start}. If the result ends with limit, call again with since set to next_seq until it ends with complete.\n\
+                     Then summarize what happened: who did what, what was handed off, and any instructions that still need action. If a read reports a RetentionGap, say which messages were lost."
+                ),
+            )
+        }
+        _ => {
+            return Err(JsonRpcError::invalid_params(format!(
+                "unknown prompt: {name}"
+            )));
+        }
+    };
+    Ok(json!({
+        "description": description,
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}]
+    }))
 }
 
 pub fn parse_jsonrpc_line(line: &str) -> Result<Value, JsonRpcError> {
@@ -1633,7 +1766,16 @@ struct ReadBatch {
 }
 
 impl ReadBatch {
-    fn tool_result(self, pool: &str) -> ToolCallResult {
+    /// Message times cost agents about half the tokens of each envelope, so
+    /// tool results leave them out unless the caller asks.
+    fn tool_result(mut self, pool: &str, include_time: bool) -> ToolCallResult {
+        if !include_time {
+            for message in &mut self.messages {
+                if let Some(message) = message.as_object_mut() {
+                    message.remove("time");
+                }
+            }
+        }
         ToolCallResult::success_with_structured(
             format!("Read {} message(s) from `{pool}`.", self.messages.len()),
             self.into_json(),
@@ -1953,7 +2095,7 @@ mod tests {
         );
         assert_eq!(
             result["capabilities"],
-            json!({"tools": {}, "resources": {}})
+            json!({"tools": {}, "resources": {}, "prompts": {}})
         );
         assert_eq!(result["_meta"][SERVER_INFO_KEY]["name"], "plasmite");
         assert!(result["instructions"].as_str().is_some_and(|instructions| {
@@ -2226,7 +2368,6 @@ mod tests {
         let seq = feed_result
             .structured_content
             .as_ref()
-            .and_then(|value| value.get("message"))
             .and_then(|value| value.get("seq"))
             .and_then(Value::as_u64)
             .expect("seq");
@@ -2466,8 +2607,12 @@ mod tests {
                 "pool": "events", "data": {}, "create": true, "tags": [tag]
             })));
             assert!(!fed.is_error);
-            let result = fed.structured_content.expect("feed data");
-            assert_eq!(result["message"]["meta"]["tags"], json!([tag]));
+            let result = fed.structured_content.expect("feed receipt");
+            assert!(result["seq"].as_u64().is_some());
+            assert!(
+                result.get("message").is_none(),
+                "feed must not echo the message"
+            );
         }
         for (seq, tag) in [(1, "sensor A "), (2, "sensor A"), (3, " "), (4, "")] {
             let fetched = handler.tool_read(
@@ -3002,11 +3147,88 @@ mod tests {
         let fetched = handler
             .call_tool(ToolCallRequest {
                 name: "plasmite_fetch".into(),
-                arguments: map_args(json!({"pool": "events", "last": 20})),
+                arguments: map_args(json!({"pool": "events", "last": 20, "include_time": true})),
             })
             .unwrap();
         assert_eq!(Some(&payload), fetched.structured_content.as_ref());
         assert_eq!(fetched.structured_content.unwrap()["next_seq"], json!(4));
+    }
+
+    #[test]
+    fn prompts_list_and_render_for_a_pool() {
+        let listed = prompt_list();
+        let names: Vec<_> = listed["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|prompt| prompt["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["coordinate", "catch_up"]);
+
+        let rendered = prompt_get(&map_args(
+            json!({"name": "coordinate", "arguments": {"pool": "project", "name": "claude:api"}}),
+        ))
+        .expect("coordinate prompt");
+        let text = rendered["messages"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("`project` pool") && text.contains("claude:api"));
+        assert_eq!(rendered["messages"][0]["role"], "user");
+
+        let catch_up = prompt_get(&map_args(
+            json!({"name": "catch_up", "arguments": {"pool": "project", "since": "2h"}}),
+        ))
+        .expect("catch_up prompt");
+        assert!(
+            catch_up["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"2h\"")
+        );
+
+        for bad in [
+            json!({"name": "coordinate"}),
+            json!({"name": "coordinate", "arguments": {"pool": 3}}),
+            json!({"name": "unknown", "arguments": {"pool": "project"}}),
+        ] {
+            assert_eq!(
+                prompt_get(&map_args(bad)).unwrap_err().code,
+                INVALID_PARAMS_CODE
+            );
+        }
+    }
+
+    #[test]
+    fn tool_reads_leave_out_time_unless_asked() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut handler = PlasmiteMcpHandler::new(tmp.path());
+        seed_pool_with_messages(&mut handler, "events", 2, 1_700_000_000_000_000_000);
+        for (live, include_time) in [
+            (false, None),
+            (true, None),
+            (false, Some(true)),
+            (true, Some(true)),
+        ] {
+            let mut args = json!({"pool": "events", "since": 1, "timeout_ms": 0});
+            if !live {
+                args.as_object_mut().unwrap().remove("timeout_ms");
+            }
+            if let Some(value) = include_time {
+                args["include_time"] = json!(value);
+            }
+            let result = handler.tool_read(&map_args(args), live);
+            assert!(!result.is_error);
+            let messages = result.structured_content.expect("read result")["messages"].clone();
+            let messages = messages.as_array().expect("messages");
+            assert_eq!(messages.len(), 2);
+            for message in messages {
+                assert_eq!(message.get("time").is_some(), include_time == Some(true));
+                assert!(message["seq"].is_u64() && message["meta"]["tags"].is_array());
+            }
+        }
+        let rejected = handler.tool_read(
+            &map_args(json!({"pool": "events", "include_time": "yes"})),
+            false,
+        );
+        assert!(rejected.is_error);
     }
 
     #[test]

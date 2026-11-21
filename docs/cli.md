@@ -125,7 +125,7 @@ plasmite pool describe builds --about "Build and deploy results" --example '{"st
 
 ## Pool references
 
-A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--format`, `--color`) go before or after the command.
+A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--format`, `--color`) go before or after the command. Run `plasmite` with no command to list your pools.
 
 Remote pools use a URL in the same place:
 

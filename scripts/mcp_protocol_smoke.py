@@ -22,12 +22,17 @@ async def run(binary: Path) -> None:
                 fed = await client.call_tool(
                     "plasmite_feed", {"pool": pool, "create": True, "data": {"proof": mode}}
                 )
-                assert fed.structured_content["message"]["seq"] == 1
+                assert fed.structured_content["seq"] == 1
                 fetched = await client.call_tool("plasmite_fetch", {"pool": pool})
                 assert fetched.structured_content["messages"][0]["data"]["proof"] == mode
+                assert "time" not in fetched.structured_content["messages"][0]
                 resource = await client.read_resource(f"plasmite:///pools/{pool}")
                 assert resource.contents[0].mime_type == "application/json"
-                print(f"{mode}: tools/list, feed, fetch and resources/read passed")
+                prompts = await client.list_prompts()
+                assert [prompt.name for prompt in prompts.prompts] == ["coordinate", "catch_up"]
+                prompt = await client.get_prompt("coordinate", {"pool": pool})
+                assert f"`{pool}` pool" in prompt.messages[0].content.text
+                print(f"{mode}: tools/list, feed, fetch, resources/read and prompts passed")
 
 
 if __name__ == "__main__":

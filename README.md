@@ -27,7 +27,7 @@ Programs and scripts (shell, Rust, C, Python, Go or JS) send JSON messages into 
 - `fetch` reads what's already in the pool, then stops
 - `follow` waits for new messages (like `tail -f`)
 
-On the command line, `pls` is short for `plasmite`.
+On the command line, `pls` is short for `plasmite`, and `pls` on its own lists your pools.
 
 #### Local message passing
 

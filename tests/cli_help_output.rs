@@ -49,7 +49,7 @@ fn top_level_help_orients_and_routes_readers() {
 #[test]
 fn every_public_command_has_usable_help() {
     let cases: &[(&[&str], &str)] = &[
-        (&["--help"], "plasmite [OPTIONS] <COMMAND>"),
+        (&["--help"], "plasmite [OPTIONS] [COMMAND]"),
         (&["pool", "--help"], "plasmite pool"),
         (&["pool", "create", "--help"], "plasmite pool create"),
         (&["pool", "info", "--help"], "plasmite pool info"),
@@ -85,7 +85,7 @@ fn every_public_command_has_usable_help() {
         (&["doctor", "--help"], "plasmite doctor"),
         (&["version", "--help"], "plasmite version"),
         (&["completion", "--help"], "plasmite completion"),
-        (&["help"], "plasmite [OPTIONS] <COMMAND>"),
+        (&["help"], "plasmite [OPTIONS] [COMMAND]"),
     ];
 
     for (args, usage_path) in cases {
@@ -623,4 +623,20 @@ fn completion_invalid_shell_fails() {
         !output.status.success(),
         "completion with unsupported shell should fail"
     );
+}
+
+#[test]
+fn bare_command_lists_pools() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().to_str().expect("utf8 path");
+    let created = cmd()
+        .args(["--dir", dir, "pool", "create", "project"])
+        .output()
+        .expect("pool create");
+    assert!(created.status.success());
+
+    let output = cmd().args(["--dir", dir]).output().expect("bare plasmite");
+    assert!(output.status.success(), "bare plasmite should list pools");
+    let listed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json pool list");
+    assert_eq!(listed["pools"][0]["name"], "project");
 }

@@ -124,8 +124,13 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
     };
 
     let color_mode = cli.color;
+    // A bare `plasmite` shows your pools, which is more useful than a usage error.
+    let overview = cli.command.is_none();
+    let command = cli.command.unwrap_or(cli::args::Command::Pool {
+        command: PoolCommand::List { server: None },
+    });
     let reading_messages = matches!(
-        cli.command,
+        command,
         cli::args::Command::Fetch { .. }
             | cli::args::Command::Follow { .. }
             | cli::args::Command::Duplex { .. }
@@ -136,7 +141,7 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
     });
     if (output_mode.is_binary() || output_mode == OutputMode::Compact)
         && !reading_messages
-        && !matches!(cli.command, cli::args::Command::Feed { .. })
+        && !matches!(command, cli::args::Command::Feed { .. })
     {
         return Err((
             Error::new(ErrorKind::Usage)
@@ -160,10 +165,14 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
         ));
     }
     let pool_dir = cli.dir.into_iter().next().or_else(default_pool_dir);
-    let result = cli::dispatch(
-        cli.command,
-        CliContext::new(pool_dir, color_mode, output_mode),
-    );
+    let result = cli::dispatch(command, CliContext::new(pool_dir, color_mode, output_mode));
+    if overview && output_mode == OutputMode::Human && result.is_ok() {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stdout(),
+            "\n  Watch one: plasmite follow <pool>    Every command: plasmite --help"
+        );
+    }
 
     result
         .map_err(add_corrupt_hint)

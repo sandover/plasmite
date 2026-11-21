@@ -1091,11 +1091,11 @@ mod tests {
             let result: serde_json::Value = call(Some(&bearer), "server/discover", None, json!({})).unwrap().into_json().unwrap();
             assert!(result["result"]["supportedVersions"].as_array().unwrap().contains(&json!("2026-07-28")));
             let result: serde_json::Value = call(Some(&bearer), "tools/call", Some("plasmite_feed"), feed).unwrap().into_json().unwrap();
-            assert_eq!(result["result"]["structuredContent"]["message"]["seq"], 1, "{result}");
-            assert_eq!(result["result"]["structuredContent"]["message"]["meta"]["sender"], "fixture A");
+            assert_eq!(result["result"]["structuredContent"]["seq"], 1, "{result}");
             let result: serde_json::Value = call(Some(&bearer), "tools/call", Some("plasmite_fetch"),
                 json!({"name":"plasmite_fetch","arguments":{"pool":"fixture","since":"oldest"}})).unwrap().into_json().unwrap();
             assert_eq!(result["result"]["structuredContent"]["messages"][0]["data"]["fixture"], 1);
+            assert_eq!(result["result"]["structuredContent"]["messages"][0]["meta"]["sender"], "fixture A");
             use base64::{Engine as _, engine::general_purpose::STANDARD};
             let uri = "plasmite:///pools/fixture";
             let name = format!("=?base64?{}?=", STANDARD.encode(uri));
@@ -1133,7 +1133,14 @@ mod tests {
                     "jsonrpc":"2.0", "id":4, "method":"tools/call",
                     "params":{"name":"plasmite_feed","arguments":{"pool":"fixture","data":{"legacy":true}}}
                 })).unwrap().into_json().unwrap();
-            assert_eq!(written["result"]["structuredContent"]["message"]["meta"]["sender"], "fixture A");
+            assert!(written["result"]["structuredContent"]["seq"].is_u64(), "{written}");
+            let read: Value = legacy_request()
+                .set("Authorization", &format!("Bearer {bearer}"))
+                .send_json(json!({
+                    "jsonrpc":"2.0", "id":5, "method":"tools/call",
+                    "params":{"name":"plasmite_fetch","arguments":{"pool":"fixture","last":1}}
+                })).unwrap().into_json().unwrap();
+            assert_eq!(read["result"]["structuredContent"]["messages"][0]["meta"]["sender"], "fixture A");
 
             for modern in [true, false] {
                 let read_only_call = |method: &str, tool: Option<(&str, Value)>| -> Value {

@@ -16,6 +16,7 @@ Short recipes for everyday tasks, from the shell and from Python, JavaScript and
 - [Run a collector at boot](#run-a-collector-at-boot)
 - [Record TouchOSC messages](#record-touchosc-messages)
 - [Hand off work between agents](#hand-off-work-between-agents)
+- [Ask a question and wait for the answer](#ask-a-question-and-wait-for-the-answer)
 - [Use Plasmite from Python, JavaScript and Go](#use-plasmite-from-python-javascript-and-go)
 
 ## Log events and watch them
@@ -179,6 +180,21 @@ The adapter turns each OSC message into data such as `{"address": "/fader/1", "a
 ## Hand off work between agents
 
 See [Hand off work](agents.md#hand-off-work) for what the first agent posts and how the next agent reads it.
+
+## Ask a question and wait for the answer
+
+```bash
+q=$(plasmite feed project --tag question '{"from": "deploy-bot", "ask": "Which port does staging use?"}' | jq .seq)
+plasmite follow project --since "$q" --tag "answer:$q" --one | jq -r .data.text
+```
+
+Whoever answers tags the reply with the question's sequence number:
+
+```bash
+plasmite feed project --tag answer:41 '{"from": "alice", "text": "9743"}'
+```
+
+The `answer:<seq>` tag gives each question its own reply channel, so `--one` returns this question's answer and nothing else. Starting at the question's sequence catches a reply that landed before you began waiting. Agents use the same pattern through MCP; see [Ask and wait for an answer](agents.md#ask-and-wait-for-an-answer).
 
 ## Use Plasmite from Python, JavaScript and Go
 

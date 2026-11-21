@@ -14,6 +14,7 @@ use std::path::PathBuf;
     help_template = r#"{about-with-newline}
 {before-help}USAGE
   {usage}
+  Run with no command to list your pools.
 
 COMMANDS
   Send and read
@@ -84,7 +85,6 @@ OPTIONS AND HELP
 GUIDES
   CLI model: https://github.com/sandover/plasmite/blob/main/docs/cli.md
   Recipes:   https://github.com/sandover/plasmite/blob/main/docs/cookbook.md"#,
-    arg_required_else_help = true,
     disable_help_subcommand = false
 )]
 pub(crate) struct Cli {
@@ -116,8 +116,9 @@ pub(crate) struct Cli {
     )]
     pub(crate) format: Option<super::output::OutputMode>,
 
+    /// With no command, list the pools in the pool directory.
     #[command(subcommand)]
-    pub(crate) command: Command,
+    pub(crate) command: Option<Command>,
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]

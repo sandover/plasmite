@@ -1351,7 +1351,7 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
     )
     .expect("feed one");
     let feed_one_json: Value = serde_json::from_str(&feed_one.into_string()?)?;
-    let first_seq = feed_one_json["result"]["structuredContent"]["message"]["seq"]
+    let first_seq = feed_one_json["result"]["structuredContent"]["seq"]
         .as_u64()
         .expect("first seq");
 
@@ -1369,7 +1369,7 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
     )
     .expect("feed two");
     let feed_two_json: Value = serde_json::from_str(&feed_two.into_string()?)?;
-    let second_seq = feed_two_json["result"]["structuredContent"]["message"]["seq"]
+    let second_seq = feed_two_json["result"]["structuredContent"]["seq"]
         .as_u64()
         .expect("second seq");
 

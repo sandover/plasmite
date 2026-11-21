@@ -308,7 +308,7 @@ fn mcp_stdio_uses_modern_requests_without_handshake() {
     );
     assert_eq!(
         discover["result"]["capabilities"],
-        json!({"tools":{}, "resources":{}})
+        json!({"tools":{}, "resources":{}, "prompts":{}})
     );
     assert_eq!(
         discover["result"]["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
@@ -320,7 +320,7 @@ fn mcp_stdio_uses_modern_requests_without_handshake() {
         "tools/call",
         json!({"name":"plasmite_feed", "arguments":{"pool":"project","create":true,"data":{"handoff":"review"}}}),
     );
-    assert_eq!(feed["result"]["structuredContent"]["message"]["seq"], 1);
+    assert_eq!(feed["result"]["structuredContent"]["seq"], 1);
     let fetch = call(
         4,
         "tools/call",
