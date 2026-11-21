@@ -79,9 +79,9 @@ impl MessageView {
     /// Restore checked text into the current message representation.
     #[doc(hidden)]
     pub fn decode_text_body(input: &[u8], seq: u64, time: u64) -> Result<Self, Error> {
-        let StoredBody { data, mut meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
+        let (mut meta, data) = text_parts(input)?;
         let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
-        let view = ParsedJson::parse_view(data.get().as_bytes())
+        let view = ParsedJson::parse_view(data)
             .and_then(|parsed| {
                 parsed.encode_message_view_with_sender(&tags, meta.sender.as_deref())
             })
@@ -105,6 +105,28 @@ impl MessageView {
         }
         Ok(builder.finish()?.with_identity(seq, time, 0))
     }
+}
+
+fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {
+    // The writer puts the short metadata first. Stop after that JSON value
+    // and hand the data bytes straight to the checked parser. A generic
+    // envelope parse would scan the data first just to borrow its span.
+    if let Some(rest) = input.strip_prefix(br#"{"meta":"#) {
+        let mut metadata = serde_json::Deserializer::from_slice(rest).into_iter();
+        let meta = metadata
+            .next()
+            .ok_or_else(corrupt)?
+            .map_err(|_| corrupt())?;
+        if let Some(data) = rest[metadata.byte_offset()..]
+            .strip_prefix(br#","data":"#)
+            .and_then(|data| data.strip_suffix(b"}"))
+        {
+            return Ok((meta, data));
+        }
+    }
+
+    let StoredBody { data, meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
+    Ok((meta, data.get().as_bytes()))
 }
 
 fn append_segment(path: &mut String, key: Option<&str>, index: usize) {
@@ -227,8 +249,10 @@ mod tests {
 
     #[test]
     fn text_decode_rejects_wrong_shapes_and_invalid_byte_markers() {
+        assert!(MessageView::decode_text_body(br#"{"data":{},"meta":{"tags":[]}}"#, 1, 1).is_ok());
         for input in [
             r#"{"meta":{"tags":[]},"data":42}"#,
+            r#"{"meta":{"tags":[]},"data":{},"other":true}"#,
             r#"{"meta":{"tags":[]},"data":{"n":9223372036854775808}}"#,
             r#"{"meta":{"tags":[],"types":{"/data/a":"bytes/base64"}},"data":{"a":"AB=="}}"#,
             r#"{"meta":{"tags":[],"types":{"/data/absent":"bytes/base64"}},"data":{}}"#,
