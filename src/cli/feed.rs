@@ -151,6 +151,18 @@ pub(super) fn fetch(
     match resolve_pool_target(pool, context.optional_pool_dir())? {
         PoolTarget::LocalPath(path) => {
             let handle = Pool::open(&path).map_err(|err| add_missing_pool_hint(err, pool))?;
+            if mode == super::output::OutputMode::Json && seq.is_none() {
+                let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
+                loop {
+                    use plasmite::api::ReadStatus;
+                    match super::output::read_available_json_lines(&mut reader)? {
+                        ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
+                        ReadStatus::Complete | ReadStatus::Cancelled => break,
+                        ReadStatus::Waiting => continue,
+                    }
+                }
+                return Ok(CommandResult::ok());
+            }
             for frame in handle.fetch_lite3(options).map_err(read_error)? {
                 let frame = frame?;
                 if mode.is_binary() {

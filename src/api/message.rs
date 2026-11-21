@@ -959,6 +959,7 @@ impl TailState {
                     }
                     let mut used = frame.payload.len();
                     let mut ahead = cursor.clone();
+                    let header = pool.header_locked()?;
                     while frames.len() + 1 < max_count && used < max_bytes {
                         if cancel
                             .as_ref()
@@ -966,7 +967,7 @@ impl TailState {
                         {
                             break;
                         }
-                        match ahead.next_locked_bounded(pool, max_bytes - used, None) {
+                        match ahead.next_bounded_at_header(pool, header, max_bytes - used, None) {
                             Ok(CursorResult::Message(frame)) => {
                                 if upper.is_some_and(|upper| frame.seq > upper) {
                                     break;
@@ -1078,6 +1079,30 @@ impl Lite3Follow<'_> {
     #[doc(hidden)]
     pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
         self.poll_selected(wait, |frame, required| frame_json(&frame, Some(required)))
+    }
+
+    /// Snapshot a bounded group under one lock and render after releasing it.
+    #[doc(hidden)]
+    pub fn poll_cli_json_batch(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        Ok(
+            match self.0.state.next_batch_wait(
+                self.0.pool,
+                Some(wait),
+                max_count,
+                max_bytes,
+                |frame, required| frame_json_with_order(&frame, Some(required), true),
+            )? {
+                TailOutcome::Item(messages) => ReadStatus::Message(messages),
+                TailOutcome::WaitExpired => ReadStatus::Waiting,
+                TailOutcome::Finished => ReadStatus::Complete,
+                TailOutcome::Cancelled => ReadStatus::Cancelled,
+            },
+        )
     }
 
     pub(crate) fn poll_selected<T>(
@@ -1470,9 +1495,38 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         out.push(b'}');
         Ok(out)
     }
+
+    fn to_cli_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
+        // Preserve the map ordering used by the CLI's JSON value formatter.
+        let mut out = Vec::with_capacity(estimated_size);
+        out.extend_from_slice(b"{\"data\":");
+        self.data.write_json(&mut out)?;
+        out.extend_from_slice(b",\"meta\":{");
+        if let Some(sender) = &self.meta.sender {
+            out.extend_from_slice(b"\"sender\":");
+            serde_json::to_writer(&mut out, sender)?;
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"tags\":");
+        serde_json::to_writer(&mut out, &self.meta.tags)?;
+        out.extend_from_slice(b"},\"seq\":");
+        serde_json::to_writer(&mut out, &self.seq)?;
+        out.extend_from_slice(b",\"time\":");
+        serde_json::to_writer(&mut out, &self.time)?;
+        out.push(b'}');
+        Ok(out)
+    }
 }
 
 fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
+    frame_json_with_order(frame, required, false)
+}
+
+fn frame_json_with_order(
+    frame: &FrameRef,
+    required: Option<&[String]>,
+    cli_order: bool,
+) -> Result<Option<Vec<u8>>, Error> {
     let doc = Lite3DocRef::new(&frame.payload);
     let (tags_offset, count) = meta_tags(doc)?;
     let mut tags = Vec::with_capacity(count as usize);
@@ -1496,9 +1550,12 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
         data,
     )
     .with_sender(meta_sender(doc)?);
-    wire.to_json_bytes(frame.payload.len())
-        .map(Some)
-        .map_err(payload_json_error)
+    let result = if cli_order {
+        wire.to_cli_json_bytes(frame.payload.len())
+    } else {
+        wire.to_json_bytes(frame.payload.len())
+    };
+    result.map(Some).map_err(payload_json_error)
 }
 
 pub(crate) fn message_from_udp_payload(

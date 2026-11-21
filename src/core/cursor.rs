@@ -124,6 +124,16 @@ impl Cursor {
             return self.next_locked(pool);
         }
         let header = pool.header_locked()?;
+        self.next_bounded_at_header(pool, header, bytes, minimum_seq)
+    }
+
+    pub(crate) fn next_bounded_at_header(
+        &mut self,
+        pool: &Pool,
+        header: PoolHeader,
+        bytes: usize,
+        minimum_seq: Option<u64>,
+    ) -> Result<CursorResult, Error> {
         self.seek_expected_locked(pool, header, minimum_seq)?;
         loop {
             let checkpoint = self.clone();

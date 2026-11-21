@@ -443,3 +443,22 @@ fn fetch_reads_all_retained_history_including_empty_and_wrapped_pools() {
         }
     }
 }
+
+#[test]
+fn json_range_keeps_positional_output_bytes_for_a_record_above_batch_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let mut pool = seed(temp.path(), 0, 0);
+    for (seq, size) in [(1, 32), (2, 1_100_000), (3, 16_384)] {
+        append(&mut pool, seq, size, 1_600_000_000_000_000_000 + seq);
+    }
+
+    let batch = history(temp.path(), "history", &["--format", "json"]);
+    assert_success(&batch);
+    let mut expected = Vec::new();
+    for seq in ["1", "2", "3"] {
+        let one = history(temp.path(), "history", &[seq, "--format", "json"]);
+        assert_success(&one);
+        expected.extend(one.stdout);
+    }
+    assert!(batch.stdout == expected, "range and positional JSON differ");
+}

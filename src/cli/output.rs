@@ -94,6 +94,36 @@ pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
         .map_err(stdout_error)
 }
 
+pub(crate) fn read_available_json_lines(
+    reader: &mut plasmite::api::Lite3Follow<'_>,
+) -> Result<plasmite::api::ReadStatus<Vec<Vec<u8>>>, Error> {
+    let wait = std::time::Duration::ZERO;
+    match reader.poll_cli_json_batch(wait, 32, 1024 * 1024) {
+        // A single frame may exceed the prefetch budget.
+        Err(error) if error.kind() == ErrorKind::Usage => {
+            reader.poll_cli_json_batch(wait, 1, usize::MAX)
+        }
+        result => result,
+    }
+}
+
+pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
+    if lines.len() < 2 {
+        let mut stdout = io::stdout().lock();
+        for line in lines {
+            stdout.write_all(line).map_err(stdout_error)?;
+            stdout.write_all(b"\n").map_err(stdout_error)?;
+        }
+        return stdout.flush().map_err(stdout_error);
+    }
+    let mut output = Vec::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
+    for line in lines {
+        output.extend_from_slice(line);
+        output.push(b'\n');
+    }
+    write_stdout(&output)
+}
+
 pub(crate) fn emit_output(value: Value, mode: OutputMode) -> Result<(), Error> {
     write_stdout(render_output(&value, mode).as_bytes())
 }
