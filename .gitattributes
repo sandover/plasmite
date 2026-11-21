@@ -8,4 +8,3 @@ src/interface_wire.rs -text
 src/view.rs -text
 src/view/** -text
 vendor/lite3/** -text whitespace=-trailing-space
-vendor/lite3-read-safety.patch -text -whitespace
