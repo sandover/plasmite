@@ -108,12 +108,20 @@ pub(crate) fn read_available_json_lines(
 }
 
 pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
-    let mut stdout = io::stdout().lock();
-    for line in lines {
-        stdout.write_all(line).map_err(stdout_error)?;
-        stdout.write_all(b"\n").map_err(stdout_error)?;
+    if lines.len() < 2 {
+        let mut stdout = io::stdout().lock();
+        for line in lines {
+            stdout.write_all(line).map_err(stdout_error)?;
+            stdout.write_all(b"\n").map_err(stdout_error)?;
+        }
+        return stdout.flush().map_err(stdout_error);
     }
-    stdout.flush().map_err(stdout_error)
+    let mut output = Vec::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
+    for line in lines {
+        output.extend_from_slice(line);
+        output.push(b'\n');
+    }
+    write_stdout(&output)
 }
 
 pub(crate) fn emit_output(value: Value, mode: OutputMode) -> Result<(), Error> {

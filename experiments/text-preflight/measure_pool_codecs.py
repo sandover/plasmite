@@ -28,6 +28,8 @@ def main():
         workloads = ("json-one", "json-batch")
     elif args.cli:
         workloads = ("cli-json",)
+        for codec in ("lite3", "text"):
+            cli_fetch(args.binary.resolve(), args.cli.resolve(), codec)
     else:
         workloads = LANES
     metric = "p95_ms" if args.live else "messages_per_second"
