@@ -7,7 +7,9 @@
 use crate::core::error::{Error, ErrorKind};
 
 pub const POOL_FORMAT_VERSION: u32 = 3;
-pub const SUPPORTED_POOL_FORMAT_VERSIONS: &[u32] = &[POOL_FORMAT_VERSION];
+pub(crate) const TEXT_PAYLOAD_TRIAL_VERSION: u32 = 4;
+pub const SUPPORTED_POOL_FORMAT_VERSIONS: &[u32] =
+    &[POOL_FORMAT_VERSION, TEXT_PAYLOAD_TRIAL_VERSION];
 
 pub fn pool_version_error(detected: u32) -> Error {
     let supported = SUPPORTED_POOL_FORMAT_VERSIONS

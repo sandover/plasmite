@@ -512,9 +512,9 @@ impl Pool {
         mut view: crate::view::MessageView,
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
-        let receipt = self.append_prepared(view.bytes(), durability)?;
-        view.seq = receipt.seq;
-        view.time = receipt.time;
+        let time = now_ns()?;
+        view.seq = self.append_view_with_options(&view, AppendOptions::new(time, durability))?;
+        view.time = time;
         view.flags = 0;
         Ok(view)
     }
@@ -825,7 +825,7 @@ impl TailState {
                         continue;
                     }
                     let bytes = frame.payload.len();
-                    let item = select(frame, &self.tags)?;
+                    let item = select(frame.into_message_frame()?, &self.tags)?;
                     if let Some(limit) = max_bytes
                         && bytes > limit
                         && item.is_some()
@@ -1002,7 +1002,10 @@ impl TailState {
                 Err(_) => break,
             };
             let item = if process {
-                match select(frame, &self.tags) {
+                match frame
+                    .into_message_frame()
+                    .and_then(|frame| select(frame, &self.tags))
+                {
                     Ok(item) => item,
                     Err(_) => break,
                 }

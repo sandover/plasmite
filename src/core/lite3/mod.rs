@@ -138,10 +138,19 @@ impl ParsedJson {
         &self,
         tags: &[&str],
     ) -> Result<crate::view::MessageView, Error> {
+        self.encode_message_view_with_sender(tags, None)
+    }
+
+    pub(crate) fn encode_message_view_with_sender(
+        &self,
+        tags: &[&str],
+        sender: Option<&str>,
+    ) -> Result<crate::view::MessageView, Error> {
         if self.value().kind() != sys::LITE3_TYPE_OBJECT {
             return Err(Error::new(ErrorKind::Usage).with_message("data must be object"));
         }
-        let mut builder = builder::Builder::new(tags)?;
+        let mut builder = builder::Builder::new_with_sender(tags, sender)?;
+        builder.data = builder.container(0, Some("data"), false)?;
         builder.copy_parsed(unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) })?;
         // Preparation and the copy walk checked text, finite/exact numbers,
         // object shape and envelope-relative depth; setters keep unique keys.

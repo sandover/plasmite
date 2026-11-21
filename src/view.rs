@@ -8,6 +8,7 @@ mod json;
 mod owned;
 #[path = "view/ser.rs"]
 mod ser;
+mod text;
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
 pub use owned::OwnedValue;
