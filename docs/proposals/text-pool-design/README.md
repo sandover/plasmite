@@ -108,6 +108,8 @@ Each chapter builds on the concepts in the preceding chapters:
 
 ## What remains to establish
 
+The [storage-boundary trial](storage-boundary-trial.md) measures actual pool operations on current 2.0 with text message bodies and the existing ring. It records the API direction and the work needed to avoid converting each read to Lite3.
+
 The focused experiments select checked capture and emission in JS, shared coarse
 validation/selection for native bindings, result-specific construction, small append
 receipts, 256-byte controls, a 180-byte state-free prefix, and a text wake hint. The

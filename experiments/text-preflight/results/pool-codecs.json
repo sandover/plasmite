@@ -1,0 +1,566 @@
+{
+  "source": "e190cbcb10f3bf32d1c44c369ee2363cc8ca5cd0",
+  "system": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "runs": [
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 344086.41457785683,
+      "seconds": 0.072656167,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 357373.4447000475,
+      "seconds": 0.069954834,
+      "repeat": 1
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 120931.27116089394,
+      "seconds": 0.099229917,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 88494.65046519389,
+      "seconds": 0.135601417,
+      "repeat": 1
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 611800.0319359617,
+      "seconds": 0.006538084,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 126417.25595543791,
+      "seconds": 0.03164125,
+      "repeat": 1
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 920121.9161538903,
+      "seconds": 0.00434725,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 145509.88683295948,
+      "seconds": 0.027489541,
+      "repeat": 1
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 198277.46452692235,
+      "seconds": 0.02017375,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 93282.58574103849,
+      "seconds": 0.042880458,
+      "repeat": 1
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 93340.1782797405,
+      "seconds": 0.042854,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 200119.66155162477,
+      "seconds": 0.019988041,
+      "repeat": 2
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 148420.2519433777,
+      "seconds": 0.0269505,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 913320.2043553957,
+      "seconds": 0.004379625,
+      "repeat": 2
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 133051.89309892428,
+      "seconds": 0.030063458,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 631570.6039883367,
+      "seconds": 0.006333417,
+      "repeat": 2
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 87959.6660364992,
+      "seconds": 0.136426166,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 119894.69289439007,
+      "seconds": 0.100087833,
+      "repeat": 2
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 345014.16986996226,
+      "seconds": 0.072460792,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 383406.6685492445,
+      "seconds": 0.065204917,
+      "repeat": 2
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 389635.94568026054,
+      "seconds": 0.064162458,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 357058.693308006,
+      "seconds": 0.0700165,
+      "repeat": 3
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 119951.3201557412,
+      "seconds": 0.100040583,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 89284.52382539662,
+      "seconds": 0.134401792,
+      "repeat": 3
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 568397.1470441999,
+      "seconds": 0.007037333,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 116386.06713293835,
+      "seconds": 0.034368375,
+      "repeat": 3
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 998273.9842811779,
+      "seconds": 0.004006916,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 155977.59366269276,
+      "seconds": 0.025644709,
+      "repeat": 3
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 197663.04953169177,
+      "seconds": 0.020236458,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 93591.69695644948,
+      "seconds": 0.042738834,
+      "repeat": 3
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 93813.03062995449,
+      "seconds": 0.042638,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 184019.79464126995,
+      "seconds": 0.021736792,
+      "repeat": 4
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 151577.5911478687,
+      "seconds": 0.026389125,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 998460.8725649411,
+      "seconds": 0.004006166,
+      "repeat": 4
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 132238.14582548308,
+      "seconds": 0.030248458,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 607321.9954414411,
+      "seconds": 0.006586292,
+      "repeat": 4
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 88410.70681066795,
+      "seconds": 0.135730167,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 116271.46480244752,
+      "seconds": 0.10320675,
+      "repeat": 4
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 361866.2874539569,
+      "seconds": 0.069086292,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 394782.2919360727,
+      "seconds": 0.063326042,
+      "repeat": 4
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 391810.63121413614,
+      "seconds": 0.063806334,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 355794.4368892682,
+      "seconds": 0.070265292,
+      "repeat": 5
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 120947.3698628726,
+      "seconds": 0.099216709,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 85887.38990820161,
+      "seconds": 0.139717833,
+      "repeat": 5
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 628687.8435975531,
+      "seconds": 0.006362458,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 132973.1975898608,
+      "seconds": 0.03008125,
+      "repeat": 5
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 1007408.4819764548,
+      "seconds": 0.003970584,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 155566.61288469582,
+      "seconds": 0.025712458,
+      "repeat": 5
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 199257.3578643716,
+      "seconds": 0.020074541,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 93506.5542250352,
+      "seconds": 0.04277775,
+      "repeat": 5
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 86970.30653271587,
+      "seconds": 0.045992709,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 177940.23325651357,
+      "seconds": 0.022479458,
+      "repeat": 6
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 155589.30460449433,
+      "seconds": 0.025708708,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 1001241.2888878987,
+      "seconds": 0.003995041,
+      "repeat": 6
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 133057.79282070047,
+      "seconds": 0.030062125,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 630194.1785812754,
+      "seconds": 0.00634725,
+      "repeat": 6
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 86738.44494650906,
+      "seconds": 0.138346958,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 122284.84089244211,
+      "seconds": 0.098131542,
+      "repeat": 6
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 354652.47731422866,
+      "seconds": 0.070491542,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 388166.61346972623,
+      "seconds": 0.064405333,
+      "repeat": 6
+    },
+    {
+      "codec": "lite3",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 390082.5414657742,
+      "seconds": 0.064089,
+      "repeat": 7
+    },
+    {
+      "codec": "text",
+      "count": 25000,
+      "lane": "publish",
+      "messages_per_second": 357343.0100676962,
+      "seconds": 0.069960792,
+      "repeat": 7
+    },
+    {
+      "codec": "lite3",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 119614.04614187585,
+      "seconds": 0.100322666,
+      "repeat": 7
+    },
+    {
+      "codec": "text",
+      "count": 12000,
+      "lane": "telemetry",
+      "messages_per_second": 88071.96724474365,
+      "seconds": 0.136252208,
+      "repeat": 7
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 613810.7102910122,
+      "seconds": 0.006516667,
+      "repeat": 7
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "replay",
+      "messages_per_second": 132126.57726101606,
+      "seconds": 0.030274,
+      "repeat": 7
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 1015636.4854204115,
+      "seconds": 0.003938417,
+      "repeat": 7
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "selected",
+      "messages_per_second": 154845.20318594004,
+      "seconds": 0.02583225,
+      "repeat": 7
+    },
+    {
+      "codec": "lite3",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 199631.92863158553,
+      "seconds": 0.020036875,
+      "repeat": 7
+    },
+    {
+      "codec": "text",
+      "count": 4000,
+      "lane": "forward",
+      "messages_per_second": 89717.02688987515,
+      "seconds": 0.044584625,
+      "repeat": 7
+    }
+  ]
+}

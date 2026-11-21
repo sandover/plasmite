@@ -52,6 +52,7 @@ docs/
 ├── proposals/text-pool-design/end-to-end.md  — Read when tracing each language/operation's computation, copies and ownership
 ├── proposals/text-pool-design/optimization.md — Read when choosing complete-path optimizations before freezing interfaces and layout
 ├── proposals/text-pool-design/preflight-results.md — Read when implementing the language, result, layout and wakeup choices selected by focused experiments
+├── proposals/text-pool-design/storage-boundary-trial.md — Read when evaluating the 2.0 message API and conversion costs with text on disk
 ├── proposals/text-pool-design/technical-design.md — Read when interpreting the candidate UTF-8 file and its publication/value contract
 ├── proposals/text-pool-design/worked-example.md — Read when checking exact addresses and message bytes in the candidate reference file
 ├── proposals/text-pool-design/description-eval.md — Read when reproducing the blind Luna comprehension evaluation and its limits

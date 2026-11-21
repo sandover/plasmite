@@ -1,0 +1,71 @@
+# Text storage through the 2.0 message API
+
+The trial writes the proposed UTF-8 JSON message body into the current ring. It
+keeps the current file locks, indexes, wake-ups and shared message API. This
+isolates the cost of converting between disk and callers. The authoritative
+headers and index in this trial still use the current binary layout. The
+self-describing file, portable recovery and shipped clients remain to be tested.
+
+## API direction
+
+Keep one owned message. A caller can read its metadata or data, select a field,
+or feed the message to another pool. Neither the reader nor the writer chooses
+a disk encoding on individual calls.
+
+Give byte output a name that tells the caller what they get. Use `to_json()`
+(or the binding's equivalent) for the complete JSON message. Use
+`to_lite3()` for an explicit compatibility export of the Lite3 attachment.
+A caller that wants to forward should pass the message itself. Keep the
+existing binary CLI, HTTP and UDP contracts during the trial. The old
+`raw` name is still present in this code, so the experiment does not decide
+which compatibility exports ship.
+
+On read, verify exact numbers and the distinction between native byte values
+and strings. The latter use explicit JSON pointer markers in the text body.
+The trial keeps the original text only after checking it. A forward to
+another text-backed pool can reuse it when the destination need not remove a
+sender. The destination still assigns its own sequence and time. This saves
+re-encoding and costs one additional retained body per acquired Rust message.
+
+## Matched Rust results
+
+Seven alternating pairs per workload ran on one Apple M5 Pro Mac in release
+mode. Both lanes ran from commit `e190cbcb10f3bf32d1c44c369ee2363cc8ca5cd0`,
+which includes `main` at `ea9dbd4`. The Lite3 lane uses the ordinary pool
+format. Each run used a fresh disposable file, checked every sequence, and
+checked the requested result. The first three rows match the shapes and
+counts of the release comparison. They use new fixtures and do not replace
+the five-language figures in the changelog.
+
+| Workload | Messages per run | Lite3 msg/s | Text msg/s | Text share |
+| --- | ---: | ---: | ---: | ---: |
+| Publish heartbeats and receive messages | 25,000 | 389,636 | 357,059 | 92% |
+| Write and read telemetry with 16 readings | 12,000 | 119,951 | 88,072 | 73% |
+| Decode retained messages with 16 KiB of text | 4,000 | 613,811 | 132,238 | 22% |
+| Read one field from the same retained messages | 4,000 | 998,461 | 154,845 | 16% |
+| Forward those messages into another pool | 4,000 | 198,277 | 93,340 | 47% |
+
+The first implementation built a checked Lite3 view, copied its bytes and then
+checked them again on ordinary Rust reads. Reusing the first checked view
+raised text full replay from about 124,000 to 133,000 messages/s and selected
+reads from 137,000 to 155,000. Retaining and reusing checked text raised text
+forwarding from about 63,000 to 93,000 messages/s across the next two series.
+The raw runs for the final series are in the
+[benchmark results](../../../experiments/text-preflight/results/pool-codecs.json).
+
+The measurements rule out eager conversion as the default read path for a
+2.0 candidate. In the next integrated experiment, let the owned text message
+provide metadata, field reads, JSON export and unchanged forwarding directly.
+Build Lite3 only when a consumer asks for it. Repeat the comparison on a real
+self-describing file, measure live delivery and memory, and test the packaged
+bindings and transports before proposing release. In particular, verify that a
+fresh `follow` starts with new messages, as 2.0 specifies.
+
+To repeat from the repository root:
+
+```sh
+cargo build --locked --release --example bench_text_payloads
+python3 experiments/text-preflight/measure_pool_codecs.py \
+  target/release/examples/bench_text_payloads \
+  --revision "$(git rev-parse HEAD)" --output /tmp/plasmite-pool-codecs.json
+```
