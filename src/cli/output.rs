@@ -94,6 +94,25 @@ pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
         .map_err(stdout_error)
 }
 
+pub(crate) fn read_available_json_lines(
+    reader: &mut plasmite::api::Lite3Follow<'_>,
+) -> Result<plasmite::api::ReadStatus<Vec<Vec<u8>>>, Error> {
+    use plasmite::api::ReadStatus;
+    let wait = std::time::Duration::ZERO;
+    match reader.poll_json_batch(wait, 32, 1024 * 1024) {
+        Err(error) if error.kind() == ErrorKind::Usage => {
+            // A single frame may exceed the prefetch budget.
+            Ok(match reader.poll_json(wait)? {
+                ReadStatus::Message(line) => ReadStatus::Message(vec![line]),
+                ReadStatus::Waiting => ReadStatus::Waiting,
+                ReadStatus::Complete => ReadStatus::Complete,
+                ReadStatus::Cancelled => ReadStatus::Cancelled,
+            })
+        }
+        result => result,
+    }
+}
+
 pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
     let mut stdout = io::stdout().lock();
     for line in lines {

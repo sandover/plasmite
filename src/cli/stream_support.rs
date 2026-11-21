@@ -84,6 +84,23 @@ pub(super) fn follow_local(
         let result = (|| {
             let mut reader = pool.follow_lite3(options)?;
             signal();
+            if pool.stores_text_payloads()
+                && context.output_mode() == super::output::OutputMode::Json
+                && !args.one
+                && (args.last.is_some() || args.since.is_some())
+            {
+                use plasmite::api::ReadStatus;
+                loop {
+                    if watch && stdout_closed() {
+                        return Ok(());
+                    }
+                    match super::output::read_available_json_lines(&mut reader)? {
+                        ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
+                        ReadStatus::Waiting => break,
+                        ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),
+                    }
+                }
+            }
             loop {
                 if watch && stdout_closed() {
                     return Ok(());

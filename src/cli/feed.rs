@@ -158,22 +158,10 @@ pub(super) fn fetch(
                 let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
                 loop {
                     use plasmite::api::ReadStatus;
-                    let wait = std::time::Duration::ZERO;
-                    match reader.poll_json_batch(wait, 32, 1024 * 1024) {
-                        Ok(ReadStatus::Message(lines)) => super::output::write_json_lines(&lines)?,
-                        Ok(ReadStatus::Complete | ReadStatus::Cancelled) => break,
-                        Ok(ReadStatus::Waiting) => continue,
-                        Err(error) if error.kind() == ErrorKind::Usage => {
-                            // An individual frame can exceed the prefetch budget.
-                            match reader.poll_json(wait)? {
-                                ReadStatus::Message(line) => {
-                                    super::output::write_json_lines(&[line])?
-                                }
-                                ReadStatus::Complete | ReadStatus::Cancelled => break,
-                                ReadStatus::Waiting => continue,
-                            }
-                        }
-                        Err(error) => return Err(error),
+                    match super::output::read_available_json_lines(&mut reader)? {
+                        ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
+                        ReadStatus::Complete | ReadStatus::Cancelled => break,
+                        ReadStatus::Waiting => continue,
                     }
                 }
                 return Ok(CommandResult::ok());
