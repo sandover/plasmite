@@ -182,7 +182,7 @@ impl UdpPool {
     ) -> Result<(), Error> {
         let (view, durability) = options.prepare(input.into())?;
         check_udp_durability(durability)?;
-        self.send_payload(view.bytes())
+        self.send_payload(view.to_lite3()?)
     }
 
     /// Validate and send one complete Lite3 message without changing its bytes.

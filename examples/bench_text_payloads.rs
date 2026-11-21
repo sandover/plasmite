@@ -18,12 +18,15 @@ fn main() {
     if let Some(readers) = lane.strip_prefix("live-") {
         return live(lane, text, readers.parse().unwrap());
     }
-    if lane == "seed-json" {
+    if lane == "create-pool" || lane == "seed-json" {
         let mut options = PoolOptions::new(96 * 1024 * 1024);
         if text {
             options = options.with_text_payloads();
         }
         let mut pool = Pool::create(&args[3], options).unwrap();
+        if lane == "create-pool" {
+            return;
+        }
         let data = json!({"value":21,"text":"x".repeat(16 * 1024)});
         for seq in 1..=4000 {
             assert_eq!(pool.feed(&data, Feed::default()).unwrap().seq, seq);
@@ -94,7 +97,7 @@ fn run(lane: &str, text: bool, count: u64, data: &Value) {
         loop {
             let rows = if lane == "json-batch" {
                 reader
-                    .poll_json_batch(Duration::ZERO, 32, 1024 * 1024)
+                    .poll_json_batch(Duration::ZERO, 32, 1024 * 1024, false)
                     .unwrap()
             } else {
                 match reader.poll_json(Duration::ZERO).unwrap() {

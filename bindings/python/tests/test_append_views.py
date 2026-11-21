@@ -77,7 +77,7 @@ class AppendViews(unittest.TestCase):
         )
         forwarded = self.append_view(original)
         self.assertEqual(list(forwarded.tags), ["original", "nul\0tag"])
-        self.assertEqual(bytes(memoryview(forwarded)), bytes(memoryview(original)))
+        self.assertEqual(bytes(plasmite.Message(forwarded).to_lite3()), bytes(plasmite.Message(original).to_lite3()))
         retagged = self.append_view(original.data, [])
         self.assertEqual(list(retagged.tags), [])
         self.assertEqual(

@@ -57,50 +57,53 @@ pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec
             Ok(payload)
         }
         InputRecord::Json(value) => {
-            let (data, tags) = if !is_message_shape(&value) {
-                (value, tags.to_vec())
-            } else {
-                if !tags.is_empty() {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("complete messages supply their own tags")
-                        .with_hint("Remove --tag to preserve the message's original tags."));
-                }
-                let message: MessageInput = serde_json::from_value(value).map_err(|err| {
-                    Error::new(ErrorKind::Usage)
-                        .with_message("invalid complete message")
-                        .with_hint(
-                            "Expected seq, RFC 3339 time, meta.tags strings, and object data.",
-                        )
-                        .with_source(err)
-                })?;
-                if message.seq == 0 {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("source message seq must be positive"));
-                }
-                // The time crate also accepts arbitrary date/time separators.
-                if !matches!(message.time.as_bytes().get(10), Some(b'T' | b't')) {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("invalid source message time")
-                        .with_hint("Use an RFC 3339 timestamp."));
-                }
-                time::OffsetDateTime::parse(
-                    &message.time,
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .map_err(|err| {
-                    Error::new(ErrorKind::Usage)
-                        .with_message("invalid source message time")
-                        .with_hint("Use an RFC 3339 timestamp.")
-                        .with_source(err)
-                })?;
-                (message.data, message.meta.tags)
-            };
+            let (data, tags) = record_data(value, tags)?;
             Ok(lite3::encode_message(&tags, &data)
                 .map_err(|err| err.with_hint("Put message contents in an object."))?
                 .as_slice()
                 .to_vec())
         }
     }
+}
+
+fn record_data(value: Value, tags: &[String]) -> Result<(Value, Vec<String>), Error> {
+    Ok(if !is_message_shape(&value) {
+        (value, tags.to_vec())
+    } else {
+        if !tags.is_empty() {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("complete messages supply their own tags")
+                .with_hint("Remove --tag to preserve the message's original tags."));
+        }
+        let message: MessageInput = serde_json::from_value(value).map_err(|err| {
+            Error::new(ErrorKind::Usage)
+                .with_message("invalid complete message")
+                .with_hint("Expected seq, RFC 3339 time, meta.tags strings, and object data.")
+                .with_source(err)
+        })?;
+        if message.seq == 0 {
+            return Err(
+                Error::new(ErrorKind::Usage).with_message("source message seq must be positive")
+            );
+        }
+        // The time crate also accepts arbitrary date/time separators.
+        if !matches!(message.time.as_bytes().get(10), Some(b'T' | b't')) {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("invalid source message time")
+                .with_hint("Use an RFC 3339 timestamp."));
+        }
+        time::OffsetDateTime::parse(
+            &message.time,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|err| {
+            Error::new(ErrorKind::Usage)
+                .with_message("invalid source message time")
+                .with_hint("Use an RFC 3339 timestamp.")
+                .with_source(err)
+        })?;
+        (message.data, message.meta.tags)
+    })
 }
 
 pub(crate) fn missing_feed_data_error() -> Error {
@@ -156,10 +159,15 @@ fn ingest_with_append(
         // A stdout error stops ingestion after the append has succeeded.
         if options.emit {
             if options.output.is_binary() {
-                emit_lite3(receipt.seq, receipt.time, receipt.raw(), options.output)?;
+                emit_lite3(
+                    receipt.seq,
+                    receipt.time,
+                    receipt.to_lite3()?,
+                    options.output,
+                )?;
             } else {
                 emit_message(
-                    message_from_lite3(receipt.seq, receipt.time, receipt.raw())?,
+                    message_from_lite3(receipt.seq, receipt.time, receipt.to_lite3()?)?,
                     options.output,
                     options.color,
                 )?;
@@ -175,6 +183,41 @@ pub(crate) fn ingest_from_stdin(
     ctx: FeedIngestContext<'_>,
     emit_receipt: bool,
 ) -> Result<u64, Error> {
+    if ctx.pool_handle.stores_text_payloads() {
+        return read_records(reader, ctx.input, |record| {
+            if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+                return Ok(());
+            }
+            let feed = Feed::new().durability(ctx.durability);
+            let message = match record {
+                InputRecord::Json(value) => {
+                    let (data, tags) = record_data(value, ctx.tags)?;
+                    ctx.pool_handle.feed(&data, feed.tags(tags))?
+                }
+                record => {
+                    let payload = record_payload(record, ctx.tags)?;
+                    ctx.pool_handle.feed(FeedInput::Lite3(&payload), feed)?
+                }
+            };
+            if emit_receipt {
+                if ctx.output_mode.is_binary() {
+                    emit_lite3(
+                        message.seq,
+                        message.time,
+                        message.to_lite3()?,
+                        ctx.output_mode,
+                    )?;
+                } else {
+                    super::output::emit_json_line(
+                        message.to_cli_json()?,
+                        ctx.output_mode,
+                        ctx.color_mode,
+                    )?;
+                }
+            }
+            Ok(())
+        });
+    }
     let options = IngestOptions {
         tags: ctx.tags,
         input: ctx.input,

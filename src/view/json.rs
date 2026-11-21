@@ -76,27 +76,77 @@ impl ValueRef<'_> {
 impl MessageView {
     /// Format the complete envelope directly from its immutable data.
     pub fn to_json(&self) -> Result<Vec<u8>, Error> {
-        let tags = self
-            .root()
-            .get("meta")?
-            .ok_or_else(corrupt)?
-            .get("tags")?
-            .ok_or_else(corrupt)?;
-        let tags = tags
-            .iter()?
-            .map(|entry| entry?.1.text().ok_or_else(corrupt))
-            .collect::<Result<Vec<_>, _>>()?;
-        let data = unsafe { JsonValue::from_validated(self.doc(), self.data().offset) };
+        self.to_json_with_order(false)
+    }
+
+    pub(crate) fn to_json_with_order(&self, cli_order: bool) -> Result<Vec<u8>, Error> {
+        let tags = self.tags()?;
         let wire = crate::interface_wire::MessageWire::new(
             self.seq,
             crate::api::format_ts(self.time)?,
-            &tags,
-            data,
+            tags,
+            (),
         )
         .with_sender(self.sender().map(str::to_owned));
-        serde_json::to_vec(&wire).map_err(|_| corrupt())
+        wire.write_json_envelope(self.retained_bytes(), cli_order, |out| {
+            if let Some(body) = self.text_body() {
+                let (_, data) = super::text::text_parts(body).map_err(serde_json::Error::custom)?;
+                out.extend_from_slice(data);
+                return Ok(());
+            }
+            let data = match self.text_snapshot() {
+                Some(text) => text
+                    .parsed
+                    .value()
+                    .child(text.parsed.root() + self.data().offset),
+                None => unsafe { JsonValue::from_validated(self.doc(), self.data().offset) },
+            };
+            data.write_json(out)
+        })
+        .map_err(|_| corrupt())
     }
 }
+impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
+    pub(crate) fn write_json_envelope(
+        &self,
+        estimated_size: usize,
+        cli_order: bool,
+        write_data: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
+    ) -> serde_json::Result<Vec<u8>> {
+        let mut out = Vec::with_capacity(estimated_size);
+        if cli_order {
+            // The CLI has historically written the keys in map order.
+            out.extend_from_slice(b"{\"data\":");
+            write_data(&mut out)?;
+            out.extend_from_slice(b",\"meta\":{");
+            if let Some(sender) = &self.meta.sender {
+                out.extend_from_slice(b"\"sender\":");
+                serde_json::to_writer(&mut out, sender)?;
+                out.push(b',');
+            }
+            out.extend_from_slice(b"\"tags\":");
+            serde_json::to_writer(&mut out, &self.meta.tags)?;
+            out.extend_from_slice(b"},\"seq\":");
+            serde_json::to_writer(&mut out, &self.seq)?;
+            out.extend_from_slice(b",\"time\":");
+            serde_json::to_writer(&mut out, &self.time)?;
+            out.push(b'}');
+            return Ok(out);
+        }
+        // Match the field order of MessageWire's Serde implementation.
+        out.extend_from_slice(b"{\"seq\":");
+        serde_json::to_writer(&mut out, &self.seq)?;
+        out.extend_from_slice(b",\"time\":");
+        serde_json::to_writer(&mut out, &self.time)?;
+        out.extend_from_slice(b",\"meta\":");
+        serde_json::to_writer(&mut out, &self.meta)?;
+        out.extend_from_slice(b",\"data\":");
+        write_data(&mut out)?;
+        out.push(b'}');
+        Ok(out)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

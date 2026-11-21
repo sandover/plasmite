@@ -129,10 +129,13 @@ class Message:
     def sender(self) -> str | None:
         return self._view.meta.get("sender")
 
-    @property
-    def raw(self) -> memoryview:
-        """Read-only access to the stored Lite3 payload."""
-        return memoryview(self._view)
+    def to_lite3(self) -> memoryview:
+        """Export data and metadata as a read-only Lite3 payload."""
+        return self._view._lite3() if hasattr(self._view, "_lite3") else memoryview(self._view)
+
+    def to_json(self) -> str:
+        """Export the complete message envelope as JSON text."""
+        return self._view._json()
 
     @property
     def data(self) -> dict:
@@ -1037,7 +1040,7 @@ class UdpPool:
         if format == "lite3":
             return self._feed_lite3(value, durability)
         if isinstance(value, Message):
-            return self._feed_lite3(value.raw, durability)
+            return self._feed_lite3(value.to_lite3(), durability)
         payload = value if format == "json" else json.dumps(value).encode("utf-8")
         encoded, values = _tag_array([] if tags is None else tags)
         options = plsm_feed_options_t(sizeof(plsm_feed_options_t), int(durability), encoded, len(values))

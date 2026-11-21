@@ -98,8 +98,11 @@ int main(int argc, char **argv) {
     plsm_stream_free(reader);
     plsm_pool_free(pool);
     size_t sent_len = 0, fetched_len = 0;
-    const uint8_t *sent = plsm_message_raw(message, &sent_len);
-    const uint8_t *stored = plsm_message_raw(fetched, &fetched_len);
+    const uint8_t *sent = NULL, *stored = NULL;
+    if (plsm_message_to_lite3(message, &sent, &sent_len, &err) != 0)
+        return fail("export feed Lite3", err);
+    if (plsm_message_to_lite3(fetched, &stored, &fetched_len, &err) != 0)
+        return fail("export fetched Lite3", err);
     if (plsm_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);

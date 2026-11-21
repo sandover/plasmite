@@ -53,7 +53,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.equal(first.data.exact, 9223372036854775807n);
   assert.ok(Object.is(first.data.zero, -0));
   assert.ok(first.time > 0n);
-  const encoded = first.raw;
+  const encoded = first.toLite3();
   encoded.fill(0);
   assert.equal(first.data.exact, 9223372036854775807n);
   const copied = toNative(first.data);

@@ -186,7 +186,7 @@ def worker(args):
                     latencies.append(received - item.pop("sent_ns"))
                 if args.binary:
                     timestamp = item.time if current else item.timestamp_ns
-                    payload = item.raw if single_message else item.payload
+                    payload = item.to_lite3() if single_message else item.payload
                     if item.seq != count + 1 or payload != fixture or timestamp <= 0:
                         raise RuntimeError(f"binary frame mismatch at {count}")
                     checksum += count * 3
@@ -261,7 +261,7 @@ def trial(args, lane, directory, profile=False):
                             if hasattr(seed, 'feed'):
                                 message = seed.feed(value, ['sensor'])
                                 if hasattr(message, 'field'):
-                                    payload = message.raw
+                                    payload = message.to_lite3()
                                 else:
                                     with seed.fetch_lite3(since=message.seq) as reader:
                                         payload = next(reader).payload

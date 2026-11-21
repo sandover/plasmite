@@ -75,7 +75,7 @@ fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> Te
     assert_eq!(received, sent);
     assert_eq!(received.tags()?, ["note"]);
     assert_eq!(received.data()?, &json!({"n":7}));
-    let view = plasmite::view::MessageView::from_bytes(sent.raw(), sent.seq, sent.time)?;
+    let view = plasmite::view::MessageView::from_bytes(sent.to_lite3()?, sent.seq, sent.time)?;
     assert!(view.root().get("meta")?.unwrap().get("custom")?.is_none());
     let mut local = Pool::create(dir.path().join("copy.plasmite"), PoolOptions::new(65536))?;
     let copy = local.feed(&received, Feed::new())?;

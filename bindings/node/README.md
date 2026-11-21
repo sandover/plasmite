@@ -131,11 +131,11 @@ console.log(message.seq, message.field("temp_c"));
 const editable = toNative(message.data);
 console.log(toJson(message));
 await pool.feed(message);
-await pool.feed(message.raw, { format: "lite3" });
+await pool.feed(message.toLite3(), { format: "lite3" });
 await pool.feed(Buffer.from('{"temp_c":21.4}'), { format: "json", tags: ["kitchen"] });
 ```
 
-Forwarding a `Message` or its Lite3 bytes keeps the data and tags and assigns a fresh sequence and time. To change the tags, feed `message.data` with the new tags. Each access to `message.raw` copies the stored Lite3 bytes into a Buffer you can edit.
+Forwarding a `Message` or its Lite3 bytes keeps the data and tags and assigns a fresh sequence and time. To change the tags, feed `message.data` with the new tags. Each access to `message.toLite3()` returns an independent Lite3 buffer into a Buffer you can edit.
 
 `message.data` decodes the payload once and caches an ordinary JavaScript object. Edits to that object leave the stored message, forwarded bytes and fields from `message.field` intact. Objects and arrays from `message.field` are read-only. `toNative` copies a message or field into ordinary mutable containers. Use `toJson` to format a message with exact integer digits. Plasmite reads larger stored integers as `bigint` and accepts `Buffer` or `Uint8Array` byte values inside input objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape.
 

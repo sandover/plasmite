@@ -43,7 +43,7 @@ async function streamTypes(pool: Pool, udp: import('../types').UdpPool) {
   for await (const event of follow.events()) {
     if (event.kind === 'frame') {
       const power: number = event.message.data.metrics.power;
-      const payload: Buffer = event.message.raw;
+      const payload: Buffer = event.message.toLite3();
       void power;
       void payload;
     }

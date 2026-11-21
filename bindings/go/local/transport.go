@@ -34,10 +34,15 @@ func adoptSnapshot(snapshot nativeview.Snapshot) *messageView {
 // forwardView shares immutable Go storage/proof and assigns destination identity.
 func (p *Pool) forwardView(source *messageView, durability Durability) (*messageView, error) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	if p.ptr == nil {
+		p.mu.Unlock()
 		return nil, closedError("pool")
 	}
+	if bool(C.plsm_internal_pool_is_text(p.ptr)) {
+		p.mu.Unlock()
+		return p.feedEncodedWithDurability(C.PLSM_FEED_LITE3, source.bytes(), nil, durability)
+	}
+	defer p.mu.Unlock()
 	result := C.plsm_go_forward_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), C.uint32_t(durability))
 	runtime.KeepAlive(source)
 	if result.status != 0 {

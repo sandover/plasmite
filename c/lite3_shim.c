@@ -421,6 +421,94 @@ void plasmite_json_value_view(uintptr_t node, plasmite_lite3_value *out)
         default: out->type = LITE3_TYPE_INVALID; break;
         }
 }
+static int check_message_json(yyjson_val *node, unsigned depth)
+{
+        if (yyjson_is_obj(node)) {
+                if (depth >= 32) return -1;
+                yyjson_obj_iter iter = yyjson_obj_iter_with(node);
+                yyjson_val *key;
+                while ((key = yyjson_obj_iter_next(&iter)))
+                        if (check_message_json(yyjson_obj_iter_get_val(key), depth + 1)) return -1;
+        } else if (yyjson_is_arr(node)) {
+                if (depth >= 32) return -1;
+                yyjson_arr_iter iter = yyjson_arr_iter_with(node);
+                yyjson_val *item;
+                while ((item = yyjson_arr_iter_next(&iter)))
+                        if (check_message_json(item, depth + 1)) return -1;
+        } else if ((yyjson_is_uint(node) && yyjson_get_uint(node) > INT64_MAX)
+                || (yyjson_is_real(node) && !isfinite(yyjson_get_real(node)))) {
+                return -1;
+        }
+        return 0;
+}
+
+int plasmite_json_check_message(uintptr_t node)
+{
+        yyjson_val *data = (yyjson_val *)node;
+        return yyjson_is_obj(data) ? check_message_json(data, 1) : -1;
+}
+
+size_t plasmite_json_node_count_bytes(void *doc)
+{
+        return yyjson_doc_get_val_count(doc) * sizeof(yyjson_val);
+}
+
+uintptr_t plasmite_json_find(uintptr_t node, const char *key, size_t len)
+{
+        yyjson_obj_iter iter = yyjson_obj_iter_with((yyjson_val *)node);
+        yyjson_val *name, *found = NULL;
+        while ((name = yyjson_obj_iter_next(&iter)))
+                if (yyjson_equals_strn(name, key, len))
+                        found = yyjson_obj_iter_get_val(name);
+        return (uintptr_t)found;
+}
+
+uintptr_t plasmite_json_index(uintptr_t node, size_t index)
+{
+        return (uintptr_t)yyjson_arr_get((yyjson_val *)node, index);
+}
+
+typedef struct {
+        int object;
+        union {
+                yyjson_obj_iter object;
+                yyjson_arr_iter array;
+        } iter;
+} json_cursor;
+
+int plasmite_json_cursor_init(uintptr_t node, void *state, size_t size)
+{
+        if (size < sizeof(json_cursor)) return -1;
+        yyjson_val *value = (yyjson_val *)node;
+        json_cursor *cursor = state;
+        if (yyjson_is_obj(value)) {
+                cursor->object = 1;
+                cursor->iter.object = yyjson_obj_iter_with(value);
+        } else if (yyjson_is_arr(value)) {
+                cursor->object = 0;
+                cursor->iter.array = yyjson_arr_iter_with(value);
+        } else {
+                return -1;
+        }
+        return 0;
+}
+
+int plasmite_json_cursor_next(void *state, plasmite_lite3_entry *out)
+{
+        json_cursor *cursor = state;
+        if (cursor->object) {
+                yyjson_val *name = yyjson_obj_iter_next(&cursor->iter.object);
+                if (!name) return 0;
+                *out = (plasmite_lite3_entry){yyjson_get_str(name), yyjson_get_len(name),
+                    (uintptr_t)yyjson_obj_iter_get_val(name)};
+        } else {
+                yyjson_val *item = yyjson_arr_iter_next(&cursor->iter.array);
+                if (!item) return 0;
+                *out = (plasmite_lite3_entry){NULL, 0, (uintptr_t)item};
+        }
+        return 1;
+}
+
 int plasmite_json_entries(uintptr_t node, plasmite_lite3_entry *out, size_t count)
 {
         yyjson_val *value = (yyjson_val *)node;

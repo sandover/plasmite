@@ -193,7 +193,7 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_clock_steps() {
                         timestamp
                     }
                 );
-                assert_eq!(frame.raw(), original);
+                assert_eq!(frame.to_lite3().unwrap(), original);
                 assert_eq!(frame.tags().unwrap(), ["lab"]);
                 assert_eq!(frame.data().unwrap(), &json!({"temperature": 23}));
             }
@@ -539,7 +539,7 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
                         timestamp
                     }
                 );
-                assert_eq!(frame.bytes(), original);
+                assert_eq!(frame.to_lite3().unwrap(), original);
                 assert_eq!(
                     frame.data().get("temperature").unwrap().unwrap().integer(),
                     Some(23)
@@ -610,7 +610,10 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
             .integer(),
         Some(23)
     );
-    assert_ne!(retained[0].bytes().as_ptr(), retained[1].bytes().as_ptr());
+    assert_ne!(
+        retained[0].to_lite3().unwrap().as_ptr(),
+        retained[1].to_lite3().unwrap().as_ptr()
+    );
 }
 
 #[test]

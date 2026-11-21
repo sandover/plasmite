@@ -45,8 +45,20 @@ func New(seq, time uint64, raw []byte, encoding Encoding) *Message {
 func (m *Message) Seq() uint64  { return m.record.seq }
 func (m *Message) Time() uint64 { return m.record.time }
 
-// Raw returns a mutable copy of the stored Lite3 bytes.
-func (m *Message) Raw() []byte { return slices.Clone(Bytes(m)) }
+// ToLite3 exports a mutable Lite3 payload with the message's data and metadata.
+func (m *Message) ToLite3() ([]byte, error) {
+	if m == nil || m.record == nil {
+		return nil, errors.New("plasmite: empty message")
+	}
+	if encoder, ok := m.record.encoding.(interface{ Lite3Bytes() ([]byte, error) }); ok {
+		bytes, err := encoder.Lite3Bytes()
+		return slices.Clone(bytes), err
+	}
+	return slices.Clone(m.record.raw), nil
+}
+
+// ToJSON exports the complete JSON envelope.
+func (m *Message) ToJSON() ([]byte, error) { return m.MarshalJSON() }
 
 // Bytes gives binding code a read-only borrow for forwarding.
 func Bytes(m *Message) []byte {

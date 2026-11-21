@@ -48,14 +48,18 @@ impl FrameView<'_> {
 
 // This flag belongs to the trial's on-disk frames. Callers still consume Lite3.
 pub(crate) const TEXT_FRAME: u32 = 1 << 31;
-pub(crate) const CANONICAL_TEXT: u32 = 1 << 30;
+pub(crate) use crate::view::text::CANONICAL_TEXT;
 
 impl FrameRef {
     pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
         if self.flags & TEXT_FRAME != 0 {
-            let view =
-                crate::view::MessageView::decode_text_body(&self.payload, self.seq, self.time)?;
-            self.payload = view.bytes().to_vec();
+            let view = crate::view::MessageView::from_text_body(
+                self.payload,
+                self.seq,
+                self.time,
+                self.flags,
+            )?;
+            self.payload = view.to_lite3()?.to_vec();
             self.flags &= !(TEXT_FRAME | CANONICAL_TEXT);
         }
         Ok(self)
@@ -100,13 +104,19 @@ impl Cursor {
         pool: &Pool,
         expected: Option<u64>,
     ) -> Result<CursorResult, Error> {
-        let lock = pool.read_lock()?;
-        let result = self.next_owned_locked(pool, expected)?;
-        drop(lock);
-        match result {
+        match self.next_snapshot(pool, expected)? {
             CursorResult::Message(frame) => frame.into_message_frame().map(CursorResult::Message),
             other => Ok(other),
         }
+    }
+
+    pub(crate) fn next_snapshot(
+        &mut self,
+        pool: &Pool,
+        expected: Option<u64>,
+    ) -> Result<CursorResult, Error> {
+        let _lock = pool.read_lock()?;
+        self.next_owned_locked(pool, expected)
     }
 
     // The caller retains the shared pool lock through the payload copy.

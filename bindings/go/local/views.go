@@ -36,6 +36,7 @@ type messageView struct {
 type valueSnapshot struct {
 	encoded    []byte
 	duplicates []C.size_t
+	text       *textOwner
 }
 
 func (v valueSnapshot) pointer() *C.uint8_t { return (*C.uint8_t)(unsafe.Pointer(&v.encoded[0])) }
@@ -104,6 +105,9 @@ func (v *messageView) Lite3() []byte { return append([]byte(nil), v.bytes()...) 
 
 // Data returns a borrowed reference to the data object.
 func (v *messageView) Data() viewValue {
+	if v != nil && v.text != nil {
+		return viewValue{owner: v.valueSnapshot, node: v.dataNode, kind: kindObject}
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return viewValue{}
 	}
@@ -112,6 +116,9 @@ func (v *messageView) Data() viewValue {
 
 // Meta returns the complete stored metadata, including unknown fields.
 func (v *messageView) Meta() viewValue {
+	if v != nil && v.text != nil {
+		return viewValue{owner: v.valueSnapshot, node: v.metaNode, kind: kindObject}
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return viewValue{}
 	}
@@ -129,6 +136,16 @@ func (v *messageView) message() *api.Message {
 
 // JSON formats the complete message envelope. The returned bytes are mutable.
 func (v *messageView) JSON() ([]byte, error) {
+	if v != nil && v.text != nil {
+		var out C.plsm_buf_t
+		var nativeErr *C.plsm_error_t
+		status := C.plsm_view_to_json(v.text.pointer, &out, &nativeErr)
+		runtime.KeepAlive(v.text)
+		if status != 0 {
+			return nil, fromCError(nativeErr)
+		}
+		return copyNativeJSON(out), nil
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("missing view")
 	}
@@ -203,6 +220,9 @@ func (s *selector) read(v valueSnapshot, root C.size_t) ([]C.plsm_go_value, erro
 	return slots, nil
 }
 func (s *selector) Read(v *messageView) ([]viewValue, error) {
+	if v != nil && v.text != nil {
+		return s.selectText(v)
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("view is required")
 	}
@@ -243,6 +263,7 @@ type viewValue struct {
 	integer        int64
 	real           float64
 	offset, length int
+	textSpan       []byte
 }
 
 func (v viewValue) Kind() viewKind           { return v.kind }
@@ -253,17 +274,37 @@ func (v viewValue) String() (string, bool) {
 	if v.kind != 5 {
 		return "", false
 	}
+	if v.owner.text != nil {
+		result := string(v.textSpan)
+		runtime.KeepAlive(v.owner.text)
+		return result, true
+	}
 	return string(v.owner.bytes()[v.offset : v.offset+v.length]), true
 }
 func (v viewValue) Bytes() ([]byte, bool) {
 	if v.kind != 6 {
 		return nil, false
 	}
+	if v.owner.text != nil {
+		result := append([]byte{}, v.textSpan...)
+		runtime.KeepAlive(v.owner.text)
+		return result, true
+	}
 	output := make([]byte, v.length)
 	copy(output, v.owner.bytes()[v.offset:v.offset+v.length])
 	return output, true
 }
 func (v viewValue) JSON() ([]byte, error) {
+	if v.owner.text != nil && v.kind != kindMissing {
+		var out C.plsm_buf_t
+		var nativeErr *C.plsm_error_t
+		status := C.plsm_value_to_json(C.plsm_value_ref_t{owner: v.owner.text.pointer, offset: v.node}, &out, &nativeErr)
+		runtime.KeepAlive(v.owner.text)
+		if status != 0 {
+			return nil, fromCError(nativeErr)
+		}
+		return copyNativeJSON(out), nil
+	}
 	if len(v.owner.encoded) == 0 || v.kind == 0 {
 		return nil, invalidArgumentError("missing value")
 	}
@@ -280,6 +321,13 @@ func (v viewValue) Decode(destination any) error {
 			*target, _ = v.Bytes()
 			return nil
 		}
+	}
+	if v.owner.text != nil {
+		raw, err := v.JSON()
+		if err != nil {
+			return err
+		}
+		return json.Unmarshal(raw, destination)
 	}
 	if len(v.owner.encoded) == 0 || v.kind == 0 {
 		return invalidArgumentError("missing value")

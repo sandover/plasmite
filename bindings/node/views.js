@@ -12,7 +12,8 @@ class Message {
   constructor() { throw new TypeError("Messages come from a Plasmite pool"); }
   get tags() { return this.meta.tags; }
   get sender() { return this.meta.sender; }
-  get raw() { return toLite3(this); }
+  toLite3() { return toLite3(this); }
+  toJson() { return toJson(this); }
 }
 
 function createMessageView(backend, seq, timestampNs) {

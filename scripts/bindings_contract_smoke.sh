@@ -50,7 +50,7 @@ with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "py
         first = created.feed({"from": "python"}, tags=["test"])
         received = live.next(3)
         assert type(received) is type(first) is plasmite.Message
-        assert received.seq == first.seq and received.raw == first.raw
+        assert received.seq == first.seq and received.to_lite3() == first.to_lite3()
         assert received.sender == first.sender == "binding-test"
         assert received.field("from") == "python"
     with pool.fetch(last=1) as reader:
@@ -81,7 +81,7 @@ const { Message, openPool, createPool } = require(process.argv[2]);
       assert.equal(received.seq, first.seq);
       assert.equal(received.sender, "binding-test");
       assert.equal(received.field("from"), "node");
-      assert.deepEqual(received.raw, first.raw);
+      assert.deepEqual(received.toLite3(), first.toLite3());
     } finally { live.close(); }
     const reader = await pool.fetch({ last: 1 });
     const messages = [];

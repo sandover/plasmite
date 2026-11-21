@@ -192,7 +192,7 @@ def python_jobs(pool, sequences, items, shape, repeat):
         return message
 
     held = [get(seq) for seq in sequences]
-    raw = [message.raw for message in held]
+    raw = [message.to_lite3() for message in held]
     for message in held:
         message.data
     jobs = {
@@ -219,7 +219,7 @@ def python_jobs(pool, sequences, items, shape, repeat):
                 valid = envelope['data'] == item and envelope['seq'] == sequences[i]
             else:
                 forwarded = get(value.seq)
-                valid = forwarded.seq == value.seq and forwarded.raw == raw[i]
+                valid = forwarded.seq == value.seq and forwarded.to_lite3() == raw[i]
             if not valid:
                 raise RuntimeError(f'{job} verification failed at record {i}')
         rows.append(observation('python', shape, repeat, job, timings,

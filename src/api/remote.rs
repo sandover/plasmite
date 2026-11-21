@@ -490,7 +490,7 @@ impl RemotePool {
                 url,
                 "application/x-plasmite-lite3",
                 key,
-                Some(bytes::Bytes::copy_from_slice(view.bytes())),
+                Some(bytes::Bytes::copy_from_slice(view.to_lite3()?)),
             )
             .await?;
             let identity = |name| {

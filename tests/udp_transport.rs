@@ -111,7 +111,7 @@ impl Server {
         self.local()
             .open_pool(&PoolRef::name("events"), false)?
             .append_with_options(
-                plasmite::view::MessageView::encode(&value, &[])?.bytes(),
+                plasmite::view::MessageView::encode(&value, &[])?.to_lite3()?,
                 AppendOptions::new(time, Durability::Fast),
             )?;
         Ok(())
@@ -144,7 +144,7 @@ fn send_live_follow_retains_original_attachment_and_real_identity() -> TestResul
     let received = frame(&mut stream)?;
     assert_eq!(received.seq, 1);
     assert!(received.time > 0);
-    assert_eq!(received.raw(), payload.as_slice());
+    assert_eq!(received.to_lite3().unwrap(), payload.as_slice());
     assert_eq!(*received.data()?, json!({"sample":42}));
     let stored = server
         .local()
@@ -220,8 +220,11 @@ fn maximum_sized_lite3_message_is_stored_and_followed_byte_for_byte() -> TestRes
     udp.feed_lite3(payload.as_slice(), plasmite::api::Feed::new())?;
     let received = frame(&mut stream)?;
     assert_eq!(received.seq, 1);
-    assert_eq!(wire::DATA_HEADER + received.raw().len(), wire::MAX_DATAGRAM);
-    assert_eq!(received.raw(), payload.as_slice());
+    assert_eq!(
+        wire::DATA_HEADER + received.to_lite3().unwrap().len(),
+        wire::MAX_DATAGRAM
+    );
+    assert_eq!(received.to_lite3().unwrap(), payload.as_slice());
     let stored = server
         .local()
         .open_pool(&PoolRef::name("events"), false)?
@@ -243,7 +246,7 @@ fn pool_created_after_server_start_accepts_udp_append_and_follow() -> TestResult
     assert_eq!(received.seq, 1);
     assert_eq!(*received.data()?, value);
     let stored = local.open_pool(&PoolRef::name("later"), false)?.get(1)?;
-    assert_eq!(received.raw(), stored.payload);
+    assert_eq!(received.to_lite3().unwrap(), stored.payload);
     Ok(())
 }
 #[test]
@@ -258,7 +261,8 @@ fn retention_overrun_fails_finite_follow_and_reports_live_gap() -> TestResult {
     for seq in 1..=256 {
         native.append_with_options(
             plasmite::view::MessageView::encode(&json!({"seq":seq,"text":"x".repeat(128)}), &[])?
-                .bytes(),
+                .to_lite3()
+                .unwrap(),
             AppendOptions::new(seq, Durability::Fast),
         )?;
         let bounds = native.info()?.bounds;

@@ -7,10 +7,8 @@ import "C"
 
 import (
 	"context"
-	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
-	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
 // viewStream pulls one independent immutable message at a time. Close releases
@@ -44,11 +42,14 @@ func (s *stream) nextView(wait uint64) (*messageView, int, error) {
 	if status != 1 {
 		return nil, status, nil
 	}
-	snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(result.owner))
+	if bool(result.text) {
+		return adoptText(result.owner), status, nil
+	}
+	view, err := copyBinaryOwner(result.owner)
 	if err != nil {
 		return nil, -1, err
 	}
-	return adoptSnapshot(snapshot), status, nil
+	return view, status, nil
 }
 
 func (s *stream) nextMessage(wait uint64) (*api.Message, int, error) {

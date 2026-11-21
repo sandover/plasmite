@@ -82,7 +82,9 @@ def _configure_unlocked():
         "plsm_view_time": ([c.c_void_p], c.c_uint64),
         "plsm_view_root": ([c.c_void_p], Ref),
         "plsm_view_data": ([c.c_void_p], Ref),
-        "plsm_view_bytes": ([c.c_void_p, c.POINTER(c.c_size_t)], c.c_void_p),
+        "plsm_message_to_lite3": (
+            [c.c_void_p, c.POINTER(c.c_void_p), c.POINTER(c.c_size_t), err], c.c_int
+        ),
         "plsm_value_read": ([Ref, c.POINTER(Info), err], c.c_int),
         "plsm_value_get": ([Ref, c.c_char_p, c.c_size_t, c.POINTER(Ref), err], c.c_int),
         "plsm_value_index": ([Ref, c.c_uint32, c.POINTER(Ref), err], c.c_int),
@@ -201,17 +203,18 @@ def _entries(snapshot, ref):
         lib.plsm_cursor_free(cursor)
 
 
-class MessageView(bytes):
-    def __new__(cls, ptr):
-        try:
-            size = c.c_size_t()
-            address = lib.plsm_view_bytes(ptr, c.byref(size))
-            value = super().__new__(cls, c.string_at(address, size.value))
-            value._ptr = ptr
-            return value
-        except BaseException:
-            lib.plsm_view_release(ptr)
-            raise
+class MessageView:
+    def __init__(self, ptr):
+        self._ptr = ptr
+
+    def _lite3(self):
+        address = c.c_void_p()
+        size = c.c_size_t()
+        _call(lib.plsm_message_to_lite3, self._ptr, c.byref(address), c.byref(size))
+        return memoryview(c.string_at(address, size.value))
+
+    def __bytes__(self):
+        return self._lite3().tobytes()
 
     def __del__(self):
         ptr = getattr(self, "_ptr", None)

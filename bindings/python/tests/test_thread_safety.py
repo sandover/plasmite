@@ -144,7 +144,7 @@ class ThreadSafetyTests(unittest.TestCase):
                 "plsm_stream_free", original,
             )
         self.assertEqual(received.data, message.data)
-        self.assertEqual(received.raw, message.raw)
+        self.assertEqual(received.to_lite3(), message.to_lite3())
 
     def test_tail_yield_does_not_hold_pool_lock(self):
         first = self.pool.feed({"index": 1})

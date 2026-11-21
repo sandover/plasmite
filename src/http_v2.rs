@@ -114,7 +114,7 @@ pub(super) async fn feed(
                 )
             })
             .await?;
-        return Ok(append_view_response(view, true));
+        return Ok(append_view_response(view, true)?);
     }
     let request: AppendRequest = serde_json::from_slice(&body).map_err(|err| {
         Error::new(ErrorKind::Usage)

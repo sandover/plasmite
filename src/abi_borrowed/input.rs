@@ -175,11 +175,16 @@ fn packed_scalars(
     Ok(())
 }
 
-unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error> {
+fn input_root(nodes: &[Node]) -> Result<&Node, Error> {
     let root = nodes.first().ok_or_else(|| usage("data must be object"))?;
     if root.parent != usize::MAX || root.flags >> 8 != 1 {
         return Err(usage("invalid native root"));
     }
+    Ok(root)
+}
+
+unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error> {
+    let root = input_root(nodes)?;
     let tags = unsafe { tags(tag_spans) }?;
     if root.kind == 9 {
         if nodes.len() != 1 {
@@ -310,7 +315,23 @@ pub unsafe extern "C" fn plsm_go_append_nodes(
                 1 => crate::api::Durability::Flush,
                 _ => return Err(usage("invalid durability")),
             };
-            let view = unsafe { build(slice(nodes, count)?, slice(tag_spans, tag_count)?) }?;
+            let nodes = unsafe { slice(nodes, count)? };
+            let tag_spans = unsafe { slice(tag_spans, tag_count)? };
+            if pool.pool.stores_text_payloads() {
+                let root = input_root(nodes)?;
+                if root.kind == 9 {
+                    if nodes.len() != 1 {
+                        return Err(usage("invalid JSON root children"));
+                    }
+                    let payload = unsafe { span(&root.text) }?;
+                    let tags = unsafe { tags(tag_spans) }?;
+                    return publish(
+                        pool.pool.feed_prepared_json(payload, &tags, durability)?,
+                        out,
+                    );
+                }
+            }
+            let view = unsafe { build(nodes, tag_spans) }?;
             publish(pool.pool.feed_prepared_view(view, durability)?, out)
         })(),
         error,

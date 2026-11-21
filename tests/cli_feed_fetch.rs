@@ -645,7 +645,7 @@ fn append_fixture(pool: &mut Pool) -> (Vec<u8>, String) {
     .unwrap();
     let seq = pool
         .append_with_options(
-            view.bytes(),
+            view.to_lite3().unwrap(),
             AppendOptions::new(FIXTURE_TIMESTAMP_NS, Durability::Fast),
         )
         .expect("append fixture");
@@ -659,7 +659,7 @@ fn append_fixture(pool: &mut Pool) -> (Vec<u8>, String) {
 fn append_marker(pool: &mut Pool) {
     let view = plasmite::view::MessageView::encode(&json!({"marker": true}), &[]).unwrap();
     pool.append_with_options(
-        view.bytes(),
+        view.to_lite3().unwrap(),
         AppendOptions::new(FIXTURE_TIMESTAMP_NS - 1, Durability::Fast),
     )
     .expect("append marker");

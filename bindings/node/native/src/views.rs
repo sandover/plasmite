@@ -69,6 +69,8 @@ unsafe extern "C" {
         out: *mut plsm_buf_t,
         error: *mut *mut plsm_error_t,
     ) -> i32;
+    fn plsm_message_to_lite3(owner: *const Owner, out: *mut *const u8, len: *mut usize, err: *mut *mut plsm_error_t) -> i32;
+    fn plsm_internal_views_share_storage(source: *const Owner, destination: *const Owner) -> bool;
     fn plsm_view_bytes(owner: *const Owner, len: *mut usize) -> *const u8;
     fn plsm_value_get(
         value: ValueRef,
@@ -142,10 +144,7 @@ impl NativeView {
     }
     pub(super) fn forwarded(&self, pointer: *const Owner) -> Owned {
         // Replacing sender metadata can produce a different encoding.
-        let mut len = 0;
-        let source = unsafe { plsm_view_bytes(self.owner.0, &mut len) };
-        let destination = unsafe { plsm_view_bytes(pointer, &mut len) };
-        if source != destination {
+        if !unsafe { plsm_internal_views_share_storage(self.owner.0, pointer) } {
             return Owned::new(pointer);
         }
         // Shared bytes point straight to the original allocation's charge.
@@ -277,10 +276,14 @@ impl NativeView {
 #[napi]
 impl NativeView {
     #[napi]
-    pub fn encoded_bytes(&self) -> Buffer {
+    pub fn encoded_bytes(&self, env: Env) -> Result<Buffer> {
         let mut len = 0;
-        let bytes = unsafe { plsm_view_bytes(self.owner.0, &mut len) };
-        Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec())
+        let mut bytes = ptr::null();
+        let mut err = ptr::null_mut();
+        if unsafe { plsm_message_to_lite3(self.owner.0, &mut bytes, &mut len, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
+        }
+        Ok(Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()))
     }
     #[napi]
     pub fn root(&self, env: Env) -> Result<JsUnknown> {

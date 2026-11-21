@@ -42,7 +42,10 @@ fn fetch_view_filters_and_retains_each_snapshot() {
     assert_eq!(first.name, "first");
     assert_eq!(first.exact, i64::MAX);
     assert!(first.negative.is_sign_negative());
-    assert_ne!(retained[0].bytes().as_ptr(), retained[1].bytes().as_ptr());
+    assert_ne!(
+        retained[0].to_lite3().unwrap().as_ptr(),
+        retained[1].to_lite3().unwrap().as_ptr()
+    );
 }
 
 #[test]

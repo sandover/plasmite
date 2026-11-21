@@ -66,7 +66,7 @@ async function smokeLocalStreams() {
   const binary = await pool.fetch({ since: 1n });
   const frame = await binary.next();
   if (frame.value) {
-    const payload: Buffer = frame.value.raw;
+    const payload: Buffer = frame.value.toLite3();
     void payload;
   }
   await binary.return();

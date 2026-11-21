@@ -368,7 +368,7 @@ def _open_network(pool, udp, live, since, last, tags):
 async def _feed_http(pool, value, tags, durability, format):
     value = _feed_input(value, format, tags)
     if isinstance(value, Message):
-        payload, kind = bytes(value.raw), 2
+        payload, kind = bytes(value.to_lite3()), 2
     elif format == "lite3":
         payload, kind = value, 2
     elif format == "json":

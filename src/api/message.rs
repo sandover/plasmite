@@ -65,7 +65,6 @@ impl MessageEnvelope {
 #[derive(Clone)]
 pub struct Message {
     view: crate::view::MessageView,
-    stored_text: Option<Arc<Vec<u8>>>,
     pub seq: u64,
     pub time: u64,
 }
@@ -76,7 +75,6 @@ impl Message {
             seq: view.seq,
             time: view.time,
             view,
-            stored_text: None,
         }
     }
 
@@ -84,9 +82,9 @@ impl Message {
         crate::view::MessageView::from_bytes(bytes, seq, time).map(Self::from_view)
     }
 
-    #[inline]
-    pub fn raw(&self) -> &[u8] {
-        self.view.bytes()
+    /// Export Lite3 with the same data and metadata as this message.
+    pub fn to_lite3(&self) -> Result<&[u8], Error> {
+        self.view.to_lite3()
     }
 
     pub fn tags(&self) -> Result<Vec<&str>, Error> {
@@ -115,15 +113,20 @@ impl Message {
         format_ts(self.time).expect("u64 Unix nanoseconds fit in RFC 3339")
     }
 
-    #[doc(hidden)]
+    /// Export the complete message envelope as UTF-8 JSON.
     pub fn to_json(&self) -> Result<Vec<u8>, Error> {
         self.view.to_json()
+    }
+
+    #[doc(hidden)]
+    pub fn to_cli_json(&self) -> Result<Vec<u8>, Error> {
+        self.view.to_json_with_order(true)
     }
 }
 
 impl PartialEq for Message {
     fn eq(&self, other: &Self) -> bool {
-        self.seq == other.seq && self.time == other.time && self.raw() == other.raw()
+        self.seq == other.seq && self.time == other.time && self.view.same_payload(&other.view)
     }
 }
 
@@ -332,7 +335,7 @@ pub struct FeedReceipt {
 
 pub struct Follow<'a>(TailReader<'a>);
 
-/// A pull-based stream of independent immutable Lite3 snapshots.
+/// A pull-based stream of independent immutable message snapshots.
 ///
 /// Retaining a message keeps only that message alive after this tail or pool closes.
 pub struct ViewFollow<'a>(TailReader<'a>);
@@ -437,6 +440,21 @@ impl LocalPoolTransport for Pool {
         durability: Durability,
         sender: Option<&str>,
     ) -> Result<MessageEnvelope, Error> {
+        if self.stores_text_payloads() {
+            let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
+            let view = crate::view::MessageView::from_text_value(data, &labels)?;
+            let view =
+                self.feed_received_view(&view, Feed::new().durability(durability), sender)?;
+            return Ok(MessageEnvelope {
+                seq: view.seq,
+                time: view.time,
+                meta: Meta {
+                    tags,
+                    sender: view.sender().map(str::to_owned),
+                },
+                data: view.decoded_data()?.clone(),
+            });
+        }
         let Some(sender) = sender else {
             return self.append_json_now(data, &tags, durability);
         };
@@ -447,7 +465,7 @@ impl LocalPoolTransport for Pool {
         })?;
         let prepared =
             self.feed_received_view(&view, Feed::new().durability(durability), Some(sender))?;
-        MessageEnvelope::from_lite3(prepared.seq, prepared.time, prepared.bytes())
+        MessageEnvelope::from_lite3(prepared.seq, prepared.time, prepared.to_lite3()?)
     }
 
     fn follow_view(&self, read: Read) -> Result<ViewFollow<'_>, Error> {
@@ -482,22 +500,23 @@ impl Pool {
         options: Feed,
     ) -> Result<Message, Error> {
         let input = input.into();
-        if let FeedInput::Message(message) = input
-            && self.stores_text_payloads()
-            && let Some(body) = &message.stored_text
-            && message.sender().is_none()
-        {
-            let time = now_ns()?;
-            let seq = self.append_stored(
-                body,
-                AppendOptions::new(time, options.encoded_durability()?),
-            )?;
-            return Ok(Message {
-                view: message.view.with_identity(seq, time, 0),
-                stored_text: Some(Arc::clone(body)),
-                seq,
-                time,
-            });
+        if self.stores_text_payloads() {
+            let tags = options.tags.as_deref().unwrap_or_default();
+            let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+            let view = match input {
+                FeedInput::Json(data) => {
+                    Some(crate::view::MessageView::from_text_json(data, &tags)?)
+                }
+                FeedInput::Data(data) => {
+                    Some(crate::view::MessageView::from_text_value(data, &tags)?)
+                }
+                _ => None,
+            };
+            if let Some(view) = view {
+                return self
+                    .feed_prepared_view(view, options.durability)
+                    .map(Message::from_view);
+            }
         }
         let (view, durability) = options.prepare(input)?;
         self.feed_prepared_view(view, durability)
@@ -527,16 +546,44 @@ impl Pool {
         Ok(FeedReceipt { seq, time })
     }
 
+    pub(crate) fn feed_prepared_json(
+        &mut self,
+        data: &[u8],
+        tags: &[&str],
+        durability: Durability,
+    ) -> Result<crate::view::MessageView, Error> {
+        let view = if self.stores_text_payloads() {
+            crate::view::MessageView::from_text_json(data, tags)?
+        } else {
+            crate::view::MessageView::from_json(data, tags)?
+        };
+        self.feed_prepared_view(view, durability)
+    }
+
     pub(crate) fn feed_prepared_view(
         &mut self,
-        mut view: crate::view::MessageView,
+        view: crate::view::MessageView,
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
         let time = now_ns()?;
-        view.seq = self.append_view_with_options(&view, AppendOptions::new(time, durability))?;
-        view.time = time;
-        view.flags = 0;
-        Ok(view)
+        let options = AppendOptions::new(time, durability);
+        if self.stores_text_payloads() {
+            let view = if view.text_body().is_some() {
+                view
+            } else {
+                crate::view::MessageView::from_text_body(
+                    view.encode_text_body()?,
+                    0,
+                    0,
+                    crate::core::cursor::CANONICAL_TEXT,
+                )?
+            };
+            let seq = self.append_stored(view.text_body().expect("canonical text"), options)?;
+            return Ok(view.with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT));
+        }
+        let view = view.lite3_view()?;
+        let seq = self.append_view_with_options(view, options)?;
+        Ok(view.with_identity(seq, time, 0))
     }
 
     /// Open a reader on new messages unless the caller explicitly selects history.
@@ -690,7 +737,7 @@ impl HostedRead {
                 let Some(left) = remaining.checked_sub(1) else {
                     return Ok(CursorResult::WouldBlock);
                 };
-                match cursor.next_checked(&self.pool, expected)? {
+                match cursor.next_snapshot(&self.pool, expected)? {
                     CursorResult::WouldBlock => Ok(CursorResult::WouldBlock),
                     result => {
                         *remaining = left;
@@ -742,26 +789,6 @@ impl<'a> TailReader<'a> {
     ) -> Result<Option<T>, Error> {
         self.state.next(self.pool, select)
     }
-
-    fn next_snapshot<T>(
-        &mut self,
-        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
-    ) -> Result<Option<T>, Error> {
-        let pool = self.pool;
-        let result = self.state.next_wait_using(
-            None,
-            None,
-            |cursor, expected| {
-                let _lock = pool.read_lock()?;
-                cursor.next_owned_locked(pool, expected)
-            },
-            select,
-        )?;
-        Ok(match result {
-            TailOutcome::Item(view) => Some(view),
-            _ => None,
-        })
-    }
 }
 
 impl TailState {
@@ -795,7 +822,7 @@ impl TailState {
         self.next_wait_using(
             wait,
             None,
-            |cursor, expected| cursor.next_checked(pool, expected),
+            |cursor, expected| cursor.next_snapshot(pool, expected),
             select,
         )
     }
@@ -955,25 +982,12 @@ impl TailState {
                     cursor.next_locked_bounded(pool, max_bytes, expected)
                 }
             },
-            |frame, tags| select(frame.into_message_frame()?, tags),
+            select,
         )
     }
 
     /// Explicitly acquire a bounded group; regular next calls never prefetch.
     pub(crate) fn next_batch_wait<T>(
-        &mut self,
-        pool: &Pool,
-        wait: Option<Duration>,
-        max_count: usize,
-        max_bytes: usize,
-        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
-    ) -> Result<TailOutcome<Vec<T>>, Error> {
-        self.next_batch_using(pool, wait, max_count, max_bytes, |frame, tags| {
-            select(frame.into_message_frame()?, tags)
-        })
-    }
-
-    fn next_batch_using<T>(
         &mut self,
         pool: &Pool,
         wait: Option<Duration>,
@@ -1085,21 +1099,8 @@ impl TailState {
 
 impl Follow<'_> {
     pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
-        self.0.next_snapshot(|frame, tags| {
-            if frame.flags & crate::core::cursor::TEXT_FRAME == 0 {
-                return select_view(frame, tags).map(|view| view.map(Message::from_view));
-            }
-            let view =
-                crate::view::MessageView::decode_text_body(&frame.payload, frame.seq, frame.time)?;
-            if !view_matches_tags(&view, tags)? {
-                return Ok(None);
-            }
-            let mut message = Message::from_view(view);
-            if frame.flags & crate::core::cursor::CANONICAL_TEXT != 0 {
-                message.stored_text = Some(Arc::new(frame.payload));
-            }
-            Ok(Some(message))
-        })
+        self.0
+            .next(|frame, tags| select_view(frame, tags).map(|view| view.map(Message::from_view)))
     }
 }
 
@@ -1113,7 +1114,7 @@ impl Iterator for Follow<'_> {
 
 impl ViewFollow<'_> {
     pub fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
-        self.0.next_snapshot(select_view)
+        self.0.next(select_view)
     }
 }
 
@@ -1142,6 +1143,20 @@ impl Lite3Follow<'_> {
     }
 
     #[doc(hidden)]
+    pub fn next_cli_json(&mut self, wait: Option<Duration>) -> Result<ReadStatus<Vec<u8>>, Error> {
+        let select = |frame: FrameRef, required: &[String]| {
+            frame_json_with_order(&frame, Some(required), true)
+        };
+        match wait {
+            Some(wait) => self.poll_selected(wait, select),
+            None => self
+                .0
+                .next(select)
+                .map(|message| message.map_or(ReadStatus::Complete, ReadStatus::Message)),
+        }
+    }
+
+    #[doc(hidden)]
     pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
         self.poll_selected(wait, |frame, required| frame_json(&frame, Some(required)))
     }
@@ -1156,7 +1171,7 @@ impl Lite3Follow<'_> {
         cli_order: bool,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
         Ok(
-            match self.0.state.next_batch_using(
+            match self.0.state.next_batch_wait(
                 self.0.pool,
                 Some(wait),
                 max_count,
@@ -1226,7 +1241,7 @@ pub(crate) fn select_view(
     tags: &[String],
 ) -> Result<Option<crate::view::MessageView>, Error> {
     let view = if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        crate::view::MessageView::decode_text_body(&frame.payload, frame.seq, frame.time)?
+        crate::view::MessageView::from_text_body(frame.payload, frame.seq, frame.time, frame.flags)?
     } else {
         crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)?
     };
@@ -1264,6 +1279,7 @@ pub(crate) fn select_lite3_frame(
     frame: FrameRef,
     tags: &[String],
 ) -> Result<Option<FrameRef>, Error> {
+    let frame = frame.into_message_frame()?;
     if tags.is_empty() {
         let doc = Lite3DocRef::new(&frame.payload);
         let (ofs, count) = meta_tags(doc)?;
@@ -1555,47 +1571,6 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
             return serde_json::to_vec(self);
         }
         self.write_json_envelope(estimated_size, false, |out| self.data.write_json(out))
-    }
-}
-
-impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
-    pub(crate) fn write_json_envelope(
-        &self,
-        estimated_size: usize,
-        cli_order: bool,
-        write_data: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
-    ) -> serde_json::Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(estimated_size);
-        if cli_order {
-            // The CLI has historically written the keys in map order.
-            out.extend_from_slice(b"{\"data\":");
-            write_data(&mut out)?;
-            out.extend_from_slice(b",\"meta\":{");
-            if let Some(sender) = &self.meta.sender {
-                out.extend_from_slice(b"\"sender\":");
-                serde_json::to_writer(&mut out, sender)?;
-                out.push(b',');
-            }
-            out.extend_from_slice(b"\"tags\":");
-            serde_json::to_writer(&mut out, &self.meta.tags)?;
-            out.extend_from_slice(b"},\"seq\":");
-            serde_json::to_writer(&mut out, &self.seq)?;
-            out.extend_from_slice(b",\"time\":");
-            serde_json::to_writer(&mut out, &self.time)?;
-            out.push(b'}');
-            return Ok(out);
-        }
-        // Match the field order of MessageWire's Serde implementation.
-        out.extend_from_slice(b"{\"seq\":");
-        serde_json::to_writer(&mut out, &self.seq)?;
-        out.extend_from_slice(b",\"time\":");
-        serde_json::to_writer(&mut out, &self.time)?;
-        out.extend_from_slice(b",\"meta\":");
-        serde_json::to_writer(&mut out, &self.meta)?;
-        out.extend_from_slice(b",\"data\":");
-        write_data(&mut out)?;
-        out.push(b'}');
-        Ok(out)
     }
 }
 
@@ -2315,7 +2290,7 @@ mod tests {
                         .next()
                         .unwrap()
                         .unwrap();
-                    assert_eq!(receipt.raw(), stored.raw());
+                    assert_eq!(receipt.to_lite3().unwrap(), stored.to_lite3().unwrap());
                     assert_eq!((receipt.seq, receipt.time), (stored.seq, stored.time));
                     assert_eq!(pool.get(receipt.seq).unwrap().payload, expected.as_slice());
                 }

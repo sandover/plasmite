@@ -290,11 +290,59 @@ pub unsafe extern "C" fn plsm_view_bytes(
     if owner.is_null() || len.is_null() {
         return std::ptr::null();
     }
-    let bytes = unsafe { (*owner).view.bytes() };
+    let Ok(bytes) = (unsafe { &(*owner).view }).to_lite3() else {
+        unsafe { *len = 0 };
+        return std::ptr::null();
+    };
     unsafe {
         *len = bytes.len();
     }
     bytes.as_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_message_to_lite3(
+    owner: *const plsm_message_view,
+    out: *mut *const u8,
+    len: *mut usize,
+    err: *mut *mut plsm_error,
+) -> i32 {
+    finish(
+        (|| {
+            if out.is_null() || len.is_null() {
+                return Err(usage());
+            }
+            let view = unsafe { owner_view(owner) }.ok_or_else(usage)?;
+            let bytes = view.to_lite3()?;
+            unsafe {
+                *out = bytes.as_ptr();
+                *len = bytes.len();
+            }
+            Ok(())
+        })(),
+        err,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_internal_view_is_text(owner: *const plsm_message_view) -> bool {
+    unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_internal_views_share_storage(
+    source: *const plsm_message_view,
+    destination: *const plsm_message_view,
+) -> bool {
+    match unsafe { (owner_view(source), owner_view(destination)) } {
+        (Some(source), Some(destination)) => source.shares_storage(destination),
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_internal_pool_is_text(pool: *mut plsm_pool) -> bool {
+    borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_text_payloads())
 }
 
 /// Paths parsed once for repeated coarse selection from immutable snapshots.
@@ -547,11 +595,12 @@ pub extern "C" fn plsm_pool_feed_json_view(
     finish(
         (|| {
             let (durability, tags) = crate::abi::feed_arguments(options)?;
-            let parsed = crate::core::lite3::ParsedJson::parse_view(unsafe {
-                std::slice::from_raw_parts(bytes, len)
-            })?;
-            let view = parsed.encode_message_view(&tags.unwrap_or_default())?;
-            publish(pool.pool.feed_prepared_view(view, durability)?, out)
+            let data = unsafe { std::slice::from_raw_parts(bytes, len) };
+            publish(
+                pool.pool
+                    .feed_prepared_json(data, &tags.unwrap_or_default(), durability)?,
+                out,
+            )
         })(),
         err,
     )

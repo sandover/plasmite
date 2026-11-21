@@ -483,7 +483,7 @@ class UdpPool {
     try {
       if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), durability);
       else if (format === "lite3") this._inner.feedLite3(bytes);
-      else if (forwarded) this._inner.feedLite3(value.raw);
+      else if (forwarded) this._inner.feedLite3(value.toLite3());
       else this._inner.feedLite3(require("./portable").encodeMessage(value, tags));
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
@@ -553,7 +553,7 @@ class UdpFollow {
       if (result.view) {
         const message = ownedMessage(result.view);
         return Object.freeze({ kind: "frame", seq: message.seq, time: message.time,
-          message, get payload() { return message.raw; } });
+          message, get payload() { return message.toLite3(); } });
       }
       return decorateUdpEvent(result.event);
     } catch (err) {

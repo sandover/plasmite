@@ -60,17 +60,22 @@ Python and JavaScript provide default-directory module functions and explicit cl
 
 Python applications can also use `plasmite.aio` for local, HTTPS, and UDP pools. An async reader opens when code enters its context or requests its first item. A timeout or task cancellation leaves the reader open. A second concurrent read raises `UsageError` and leaves the first pending. Exit the reader's context or call `aclose()` to close it.
 
-A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored Lite3 envelope and survives both reader and pool closure. Access to sequence, time, tags, and sender uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
+A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot and survives both reader and pool closure. Access to sequence, time, tags, and sender uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
 
-| Interface | Explicit encoded input | Raw output |
-| --- | --- | --- |
-| Python | `format="json"` or `format="lite3"` | `message.raw`, a read-only `memoryview` |
-| JavaScript | `format: "json"` or `format: "lite3"` | `message.raw`, an independent byte buffer |
-| Rust | `FeedInput::Json(bytes)` or `FeedInput::Lite3(bytes)` | `message.raw()`, a borrowed byte slice |
-| Go | `api.JSON(bytes)` or `api.Lite3(bytes)` | `message.Raw()`, an independent byte slice |
-| C | `PLSM_FEED_JSON`, `PLSM_FEED_LITE3`, or `PLSM_FEED_MESSAGE` | A byte span borrowed from the owned message |
+| Interface | Explicit encoded input | JSON envelope | Lite3 payload |
+| --- | --- | --- | --- |
+| Python | `format="json"` or `format="lite3"` | `message.to_json()` | `message.to_lite3()`, a read-only `memoryview` |
+| JavaScript | `format: "json"` or `format: "lite3"` | `message.toJson()` | `message.toLite3()`, an independent buffer |
+| Rust | `FeedInput::Json(bytes)` or `FeedInput::Lite3(bytes)` | `message.to_json()` | `message.to_lite3()`, a borrowed byte slice |
+| Go | `api.JSON(bytes)` or `api.Lite3(bytes)` | `message.ToJSON()` | `message.ToLite3()`, an independent byte slice |
+| C | `PLSM_FEED_JSON`, `PLSM_FEED_LITE3`, or `PLSM_FEED_MESSAGE` | `plsm_message_to_json` | `plsm_message_to_lite3`, a borrowed byte span |
 
-Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go offers `Select` for individual paths. Use the message itself to forward it as a new feed. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
+A Lite3 export preserves the message's data, tags and sender. The pool format
+determines whether Plasmite can borrow those bytes or must encode them on demand.
+The exported payload carries no sequence or timestamp. The JSON export includes
+both and uses the same values as CLI JSON output.
+
+Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go offers `Select` for individual paths. Use the message itself to forward it as a new feed. If you only need the sequence or an encoded export, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
 ## Native library
 

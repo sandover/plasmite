@@ -23,14 +23,18 @@ func (p *Pool) feedView(value any, tags []string, options ...FeedOption) (*messa
 	case messageView:
 		return p.feedView(&message, tags, options...)
 	case *messageView:
-		if message == nil || len(message.encoded) == 0 {
+		if message == nil || (len(message.encoded) == 0 && message.text == nil) {
 			return nil, invalidArgumentError("missing message view")
 		}
 		if tags != nil {
 			return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 		}
 		snapshot := *message // options may reassign the caller's view variable
-		return p.forwardView(&snapshot, api.ApplyFeedOptions(options...).Durability)
+		durability := api.ApplyFeedOptions(options...).Durability
+		if snapshot.text != nil {
+			return p.forwardText(&snapshot, durability)
+		}
+		return p.forwardView(&snapshot, durability)
 	}
 	input := nativeInput{}
 	defer input.pin.Unpin()
@@ -69,6 +73,9 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 		return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 	}
 	durability := api.ApplyFeedOptions(options...).Durability
+	if source.text != nil {
+		return p.forwardText(source, durability)
+	}
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
@@ -125,11 +132,7 @@ func (p *Pool) feedEncodedWithDurability(kind C.uint32_t, raw []byte, tags []str
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
-	snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(owner))
-	if err != nil {
-		return nil, err
-	}
-	return adoptSnapshot(snapshot), nil
+	return adoptOwner(owner)
 }
 
 // feedJSONView parses explicit JSON once under the strict integer-token policy.
@@ -174,6 +177,9 @@ func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.plsm_g
 	return result, nil
 }
 func adoptNativeInput(result C.plsm_go_input_result_t) *messageView {
+	if bool(C.plsm_internal_view_is_text(result.owner)) {
+		return adoptText(result.owner)
+	}
 	defer C.plsm_view_release(result.owner)
 	words := make([]uint32, (int(result.len)+3)/4)
 	encoded := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), int(result.len))

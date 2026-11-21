@@ -137,7 +137,7 @@ class BindingTests(unittest.TestCase):
             self.assertIsInstance(message.time, int)
             fetched = get_message(pool, message.seq)
             self.assertEqual(fetched.data, payload)
-            self.assertEqual(fetched.raw, message.raw)
+            self.assertEqual(fetched.to_lite3(), message.to_lite3())
 
     def test_one_message_owns_its_bytes_and_decodes_data_once(self) -> None:
         with self._client_pool("message") as (_, pool):
@@ -145,21 +145,21 @@ class BindingTests(unittest.TestCase):
             source = pool.feed(payload, tags=["tag"], format="json")
             payload.clear()
             self.assertIsInstance(source, Message)
-            self.assertTrue(source.raw.readonly)
+            self.assertTrue(source.to_lite3().readonly)
             self.assertIsNone(source.sender)
             with self.assertRaises(TypeError):
-                pool.feed(source.raw)
+                pool.feed(source.to_lite3())
             with self.assertRaises(plasmite.UsageError):
-                pool.feed(source.raw, tags=[], format="lite3")
+                pool.feed(source.to_lite3(), tags=[], format="lite3")
             forwarded = pool.feed(source)
-            encoded = pool.feed(source.raw, format="lite3")
+            encoded = pool.feed(source.to_lite3(), format="lite3")
             with pool.fetch(tags=["tag"]) as reader:
                 messages = list(reader)
         self.assertEqual([message.seq for message in messages], [source.seq, forwarded.seq, encoded.seq])
         self.assertTrue(all(type(message) is Message for message in messages))
         self.assertEqual(messages[0].time, source.time)
-        self.assertEqual(forwarded.raw, source.raw)
-        self.assertEqual(encoded.raw, source.raw)
+        self.assertEqual(forwarded.to_lite3(), source.to_lite3())
+        self.assertEqual(encoded.to_lite3(), source.to_lite3())
         self.assertEqual(messages[0].field("nested"), {"n": 1})
         self.assertIsNone(messages[0].field("absent"))
         self.assertIs(messages[0].field("absent", source), source)
@@ -199,8 +199,8 @@ class BindingTests(unittest.TestCase):
             payload[:] = b"x" * len(payload)
             expected = {"text": "café", "values": [0, 1, 2]}
             self.assertEqual(message.data, expected)
-            self.assertIn(0, message.raw)
-            self.assertEqual(pool.feed(message.raw, format="lite3").data, expected)
+            self.assertIn(0, message.to_lite3())
+            self.assertEqual(pool.feed(message.to_lite3(), format="lite3").data, expected)
             with self.assertRaises(PlasmiteError):
                 pool.feed(b'{"x":1}\0{"x":2}', format="json")
         self.assertEqual(message.data, expected)
@@ -284,10 +284,10 @@ class BindingTests(unittest.TestCase):
             with pool.fetch(since=first.seq) as reader:
                 self.assertEqual([item.data["kind"] for item in reader], ["one", "two", "three"])
             with pool.follow() as reader:
-                forwarded = pool.feed(first.raw, format="lite3")
+                forwarded = pool.feed(first.to_lite3(), format="lite3")
                 received = next(reader)
                 self.assertIs(type(received), Message)
-                self.assertEqual((received.seq, received.raw), (forwarded.seq, forwarded.raw))
+                self.assertEqual((received.seq, received.to_lite3()), (forwarded.seq, forwarded.to_lite3()))
 
     def test_tail_filters_by_tags(self) -> None:
         with self._client_pool("tail-tags") as (_, pool):
@@ -521,7 +521,7 @@ class BindingTests(unittest.TestCase):
             message = pool.feed(source)
             self.assertEqual(message.data, {"n": 1})
             self.assertEqual(message.tags, ["tag"])
-            self.assertGreater(pool.feed(source.raw, format="lite3").seq, message.seq)
+            self.assertGreater(pool.feed(source.to_lite3(), format="lite3").seq, message.seq)
             with self.assertRaises(plasmite.UsageError):
                 pool.feed(source, tags=[])
             pool.close()
@@ -561,7 +561,7 @@ class BindingTests(unittest.TestCase):
         with self._new_client() as client:
             with self._new_pool(client, "udp-order") as pool:
                 message = pool.feed({"value": 17}, ["tag"])
-                payload = bytes(message.raw)
+                payload = bytes(message.to_lite3())
         base = 1 << 53
         timestamp = 1_700_000_000_000_000_001
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
@@ -609,8 +609,8 @@ class BindingTests(unittest.TestCase):
                 self.assertEqual([frame.seq for frame in frames], [base + 10, base + 12, base + 11, base + 12])
                 for frame in frames:
                     self.assertEqual(frame.time, timestamp)
-                    self.assertEqual(frame.raw, payload)
-                    self.assertTrue(frame.raw.readonly)
+                    self.assertEqual(frame.to_lite3(), payload)
+                    self.assertTrue(frame.to_lite3().readonly)
                     self.assertEqual(frame.data, {"value": 17})
                     self.assertEqual(frame.tags, ["tag"])
                 skips = [event for event in events if isinstance(event, UdpSkip)]
@@ -630,7 +630,7 @@ class BindingTests(unittest.TestCase):
         with self._new_client() as local_client:
             with local_client.create_pool("udp-sdk", TEST_POOL_SIZE_BYTES) as local_pool:
                 original = local_pool.feed({"origin": "lite3", "value": 7}, ["source"])
-                original_lite3 = original.raw
+                original_lite3 = original.to_lite3()
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as held:
                     held.bind(("127.0.0.1", 0))
                     port = held.getsockname()[1]
@@ -685,7 +685,7 @@ class BindingTests(unittest.TestCase):
                                 self.assertIsNone(udp_pool.feed(mutable_lite3, format="lite3"))
                                 mutable_lite3[:] = b"\x00" * len(mutable_lite3)
                                 lite3_frame = follow.next(wait=5)
-                                self.assertEqual(lite3_frame.raw, original_lite3)
+                                self.assertEqual(lite3_frame.to_lite3(), original_lite3)
                                 self.assertEqual(lite3_frame.data, original.data)
                                 self.assertEqual(lite3_frame.tags, ["source"])
                                 stored_lite3 = get_message(local_pool, lite3_frame.seq)

@@ -47,7 +47,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | 1.x | 2.0 |
 | --- | --- |
 | `append`, `append_json`, `append_lite3` | `feed`, with `format="json"` or `format="lite3"` for bytes |
-| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.raw` for the stored Lite3 bytes. |
+| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.to_lite3()` to export Lite3. |
 | `tail(...)`, `open_stream`, `open_lite3_stream` | `follow(...)` or `fetch(...)` |
 | `replay(speed=...)` | `fetch()` and your own timer |
 | `since_seq=N`, `max_messages`, `timeout_ms`, `error_on_gap` | Use `since=N`, count results yourself and use `reader.next(wait=seconds)` for a bounded wait. Retention gaps always raise an error. |
@@ -78,12 +78,12 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `AppendLite3`, `FeedLite3` | `Feed(plasmite.Lite3(payload), nil)` |
 | `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Call `Seq()` and `Time()` on the message from `Feed` |
 | `FeedView` | `Feed(value, tags)` for new data or `Feed(message, nil)` for a forward |
-| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(api.Since(seq))`. Use `json.Marshal(message)` for the JSON envelope or `message.Raw()` for Lite3. |
+| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(api.Since(seq))`. Use `json.Marshal(message)` for the JSON envelope or `message.ToLite3()` for Lite3. |
 | `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream`, `FollowLite3`, `FollowView`, `FetchLite3`, `FetchView` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
 | `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `api.Since`, count results yourself and pass a context deadline to `Next`. |
 | `Client.Pool(ref, size)` | `Client.OpenPool(ref, api.Create(true))` |
 | `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`uint64` nanoseconds), `message.Data()`, `message.Tags()` |
-| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `json.Marshal(message)` for the RFC 3339 envelope or `message.Raw()` for Lite3 |
+| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `json.Marshal(message)` for the RFC 3339 envelope or `message.ToLite3()` for Lite3 |
 | `Prepare` and `selector.Read` | Decode selected fields with `message.Decode(&target)` where `target` is a struct |
 | `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `Feed(plasmite.JSON(payload), tags)` or `Feed(plasmite.Lite3(payload), nil)` |
 | `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(opts...)` or `Fetch(opts...)`. Each `*udp.Frame` carries the record in `frame.Message`. |
@@ -110,7 +110,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `follow_view` / `followView` and `fetch_view` / `fetchView` | `follow` and `fetch` return immutable messages |
 | `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the stored bytes from the message |
 | Python `next_batch` | Iterate the reader or call `reader.next(wait=...)`. Collect messages in your own batch when the next operation takes several at once. |
-| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.raw` for stored bytes. |
+| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.to_lite3()` in Python or `message.toLite3()` in JavaScript to export Lite3. |
 | Rust `MessageView` reads | `Message::field` reads a field, `Message::decode` reads into a Rust type, and `Message::data` reads the full JSON value. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
@@ -185,10 +185,10 @@ Rebuild C programs against the 2.0 header.
 | 1.x C call | 2.0 C call |
 | --- | --- |
 | `plsm_pool_append_json`, `plsm_pool_append_lite3` | `plsm_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` and `plsm_feed_options_t` |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `plsm_pool_fetch` at the sequence and take the first message. Use `plsm_message_raw` for stored bytes. |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `plsm_pool_fetch` at the sequence and take the first message. Use `plsm_message_to_lite3` to export Lite3. |
 | `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `plsm_pool_follow` or `plsm_pool_fetch`, with `plsm_read_options_t` |
 | `plsm_stream_next`, `plsm_lite3_stream_next` | `plsm_stream_next_message`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `plsm_stream_next_message` for one message. Read its bytes with `plsm_message_raw` or use `plsm_message_to_json` for the envelope. |
+| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `plsm_stream_next_message` for one message. Export Lite3 with `plsm_message_to_lite3` or use `plsm_message_to_json` for the envelope. |
 | Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `plsm_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `plsm_message_release`. |
 | `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLSM_ERROR_RETENTION_GAP` |
 | `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `plsm_udp_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` |

@@ -28,7 +28,7 @@ test('foreign checked backends import once and preserve exact subtrees', async t
   const mixed = await pool.feed({ subset: foreign.data, nested: foreign.data.nested });
   assert.deepEqual(toNative(mixed.data), { subset: data, nested: { value: 17 } });
   assert.equal(copies, 1);
-  const exported = source.raw;
+  const exported = source.toLite3();
   exported.fill(0);
   assert.equal(forwarded.data.exact, data.exact);
   assert.equal(foreign.data.nested.value, 17);

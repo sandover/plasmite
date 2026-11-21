@@ -30,6 +30,9 @@ pub unsafe extern "C" fn plsm_go_view_info(
     let Some(view) = (unsafe { crate::abi_views::owner_view(owner) }) else {
         return OwnedInfo::default();
     };
+    if view.is_text_backed() {
+        return OwnedInfo::default();
+    }
     OwnedInfo {
         bytes: view.bytes().as_ptr(),
         len: view.bytes().len(),
@@ -120,7 +123,9 @@ pub unsafe extern "C" fn plsm_go_append_checked_view(
         Ok(handle) => handle,
         Err(code) => return code,
     };
-    if matches!(handle.pool, crate::abi_remote::PoolHandle::Remote(_)) {
+    if handle.pool.stores_text_payloads()
+        || matches!(handle.pool, crate::abi_remote::PoolHandle::Remote(_))
+    {
         return 1;
     }
     let count =

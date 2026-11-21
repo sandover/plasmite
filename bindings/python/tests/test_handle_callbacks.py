@@ -209,7 +209,7 @@ class HandleCallbacks(unittest.TestCase):
         self.assertEqual(value, b"{}")
         sent = self.pool.feed(Payload(b"{}"), format="json")
         with self.pool.fetch(since=sent.seq) as reader:
-            self.assertEqual(next(reader).raw, sent.raw)
+            self.assertEqual(next(reader).to_lite3(), sent.to_lite3())
 
 
 if __name__ == "__main__":

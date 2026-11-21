@@ -72,7 +72,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 sent = await self.pool.feed({"index": 2}, tags=["keep"], durability="flush")
                 received = await asyncio.wait_for(follow.next(), 2)
                 self.assertIsInstance(received, Message)
-                self.assertEqual(received.raw, sent.raw)
+                self.assertEqual(received.to_lite3(), sent.to_lite3())
                 self.assertEqual([message.seq async for message in fetch], [1, 2])
         self.assertEqual([m.field("index") async for m in self.pool.fetch(tags=["keep"])], [0, 2])
 
@@ -280,7 +280,7 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNone(await reader.next(0.02))
                 sent = await pool.feed({"value": b"binary"}, ["keep"], durability="flush")
                 message = await reader.next(3)
-                self.assertEqual(message.raw, sent.raw)
+                self.assertEqual(message.to_lite3(), sent.to_lite3())
                 self.assertEqual(message.sender, "async-test")
             self.assertEqual([m.seq async for m in pool.fetch(last=1)], [sent.seq])
             await pool.feed(sent)

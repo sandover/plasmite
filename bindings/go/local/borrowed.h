@@ -86,7 +86,7 @@ typedef struct {
 static inline plsm_go_input_result_t plsm_go_append_input(plsm_pool_t *pool,const plsm_go_input_node_t *nodes,size_t count,const plsm_go_input_span_t *tags,size_t tag_count,uint32_t durability) {
     plsm_go_input_result_t result={0};
     result.status=plsm_go_append_nodes(pool,nodes,count,tags,tag_count,durability,&result.owner,&result.error);
-    if (result.status) return result;
+    if (result.status || plsm_internal_view_is_text(result.owner)) return result;
     result.bytes=plsm_view_bytes(result.owner,&result.len);
     result.seq=plsm_view_seq(result.owner);result.timestamp=plsm_view_time(result.owner);
     result.data=plsm_view_data(result.owner).offset;
@@ -99,10 +99,12 @@ static inline plsm_go_input_result_t plsm_go_append_input(plsm_pool_t *pool,cons
 
 
 /* Return-by-value adapters keep pointer-free output temporaries off Go's heap. */
-typedef struct { int status; plsm_error_t *error; const plsm_message_t *owner; } plsm_go_view_next_t;
+typedef struct { int status; plsm_error_t *error; const plsm_message_t *owner; bool text; } plsm_go_view_next_t;
 static inline plsm_go_view_next_t plsm_go_next_view(plsm_stream_t *stream,uint64_t wait) {
     plsm_go_view_next_t result={0};
     result.status=plsm_stream_next_message(stream,wait,&result.owner,&result.error);
+    if (result.status == 1)
+        result.text=plsm_internal_view_is_text(result.owner);
     return result;
 }
 int plsm_go_append_sealed(plsm_pool_t *,const uint8_t *,size_t,uint32_t,uint64_t *,uint64_t *,plsm_error_t **);

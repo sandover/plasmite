@@ -41,8 +41,10 @@ export class Message<T = unknown> {
   readonly meta: MessageMeta
   readonly tags: readonly string[]
   readonly sender?: string
-  /** Copy of the stored Lite3 bytes. */
-  readonly raw: Buffer
+  /** Export a complete Lite3 payload. */
+  toLite3(): Buffer
+  /** Export the complete message envelope as JSON text. */
+  toJson(): string
   field<K extends keyof T & string>(name: K): View<T[K]> | undefined
   field(name: string): unknown
 }

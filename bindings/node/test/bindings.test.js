@@ -222,7 +222,7 @@ test("explicit JSON feed returns the shared message type", async () => {
     assert.equal(parsed.data.kind, "alias");
     assert.equal(parsed.data.ok, true);
     assert.deepEqual(parsed.meta.tags, ["alpha"]);
-    assert.ok(Buffer.isBuffer(parsed.raw));
+    assert.ok(Buffer.isBuffer(parsed.toLite3()));
     assert.equal(typeof parsed.time, "bigint");
 
     const fetched = (await (await pool.fetch({ since: parsed.seq })).next()).value;
@@ -293,8 +293,8 @@ test("text and Lite3 fetch readers share finite iteration", async () => {
     const seed = await pool.fetch({ since: first.seq });
     const { value: frameSeed } = await seed.next();
     await seed.return();
-    const liteSeq = (await pool.feed(frameSeed.raw, { format: "lite3" })).seq;
-    await pool.feed(frameSeed.raw, { format: "lite3" });
+    const liteSeq = (await pool.feed(frameSeed.toLite3(), { format: "lite3" })).seq;
+    await pool.feed(frameSeed.toLite3(), { format: "lite3" });
     const frameSeqs = [];
     for await (const frame of await pool.fetch({ since: liteSeq })) frameSeqs.push(frame.seq);
     assert.deepEqual(frameSeqs, [liteSeq, liteSeq + 1n]);
@@ -574,7 +574,7 @@ test("Lite3 feed and fetch round-trip bytes", async () => {
     const { value: next } = await stream.next();
     assert.ok(next);
     assert.equal(next.seq, seq2);
-    assert.deepEqual(next.raw, lite3Frame.payload);
+    assert.deepEqual(next.toLite3(), lite3Frame.payload);
     assert.equal((await stream.next()).done, true);
     stream.close();
   });
@@ -907,7 +907,7 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
     ownedFollow.close();
     assert.equal(ownedFrame.data.origin, "lite3");
     assert.equal(ownedFrame.seq, original.seq);
-    assert.deepEqual(ownedFrame.raw, originalLite3);
+    assert.deepEqual(ownedFrame.toLite3(), originalLite3);
     ownedFrame.data.value = 123;
     assert.equal(ownedFrame.field("value"), 7);
 
@@ -1031,7 +1031,7 @@ test("feed returns the immutable stored message with exact identity", async () =
     assert.ok(first.time > 2n ** 53n);
     value.nested.length = 0;
     assert.deepEqual(toNative(first.data), { nested: [1, { text: "hello" }] });
-    const second = await pool.feed(first.raw, { format: "lite3" });
+    const second = await pool.feed(first.toLite3(), { format: "lite3" });
     assert.equal(second.seq, 2n);
     assert.equal(second.time, pool._getLite3(2n).time);
     await assert.rejects(pool.feed(Buffer.from("bad")), { kind: ErrorKind.Usage });

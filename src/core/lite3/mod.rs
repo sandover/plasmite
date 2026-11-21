@@ -27,12 +27,17 @@ pub struct Lite3Buf {
 }
 
 // YYJSON_READ_NOFLAG gives the document its own storage; it borrows no input.
-// This owner never escapes encoding and frees through the matching C allocator.
+// The document is immutable after parsing and frees through the matching C allocator.
 pub(crate) struct ParsedJson {
     ptr: std::ptr::NonNull<std::ffi::c_void>,
     source_len: usize,
     values: usize,
 }
+
+// SAFETY: parsing finishes all mutations before returning. Reading nodes has
+// no shared mutable state, and the last owner frees the private allocation.
+unsafe impl Send for ParsedJson {}
+unsafe impl Sync for ParsedJson {}
 
 impl Drop for ParsedJson {
     fn drop(&mut self) {
@@ -114,6 +119,14 @@ impl ParsedJson {
             source_len: input.len(),
             values,
         })
+    }
+
+    pub(crate) fn node_bytes(&self) -> usize {
+        unsafe { sys::plasmite_json_node_count_bytes(self.ptr.as_ptr()) }
+    }
+
+    pub(crate) fn root(&self) -> usize {
+        unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) }
     }
 
     pub(crate) fn value(&self) -> JsonValue<'_> {

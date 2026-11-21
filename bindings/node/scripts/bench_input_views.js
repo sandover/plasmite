@@ -108,7 +108,7 @@ async function main() {
           ['foreign-forward/warm-import', async () => (await destination.feed(retained)).field('metrics').power],
         );
       }
-      lanes.push(['encoded-export/copy', async () => source.raw.length]);
+      lanes.push(['encoded-export/copy', async () => source.toLite3().length]);
       const measured = selectedLanes ? lanes.filter(([name]) => selectedLanes.has(name)) : lanes;
       if (!measured.length) throw new Error('selected lanes match no operations');
       for (const [, fn] of measured) for (let i = 0; i < warmup; i++) sink += await fn();

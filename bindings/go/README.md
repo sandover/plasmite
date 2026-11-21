@@ -176,7 +176,7 @@ Clients, pools and readers serialize calls on their own native handle, so gorout
 
 ## Message bytes and forwarding
 
-A message keeps the bytes Plasmite stored and remains valid after the reader closes or the pool overwrites it. `Seq()`, `Time()`, `Tags()` and `Sender()` read metadata. `Sender()` returns the server access key's name when a keyed write supplied one. `Data()` renders the JSON object on first access and returns a copy. `Decode(&reading)` can read selected fields from those bytes directly. `Raw()` copies the stored Lite3 bytes, and `json.Marshal(message)` writes the complete JSON envelope.
+A message keeps the bytes Plasmite stored and remains valid after the reader closes or the pool overwrites it. `Seq()`, `Time()`, `Tags()` and `Sender()` read metadata. `Sender()` returns the server access key's name when a keyed write supplied one. `Data()` renders the JSON object on first access and returns a copy. `Decode(&reading)` can read selected fields from those bytes directly. `ToLite3()` copies the stored Lite3 bytes, and `json.Marshal(message)` writes the complete JSON envelope.
 
 ```go
 reader := must(pool.Fetch(plasmite.Last(1)))

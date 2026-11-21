@@ -2386,18 +2386,19 @@ async fn append_lite3(
         return Ok(append_view_response(
             view,
             accept == Some("application/x-plasmite-lite3"),
-        ));
+        )?);
     }
-    let message = plasmite::api::MessageEnvelope::from_lite3(view.seq, view.time, view.bytes())?;
-    Ok(json_response(Value::from_iter([(
-        "message",
-        message_json(message),
-    )])))
+    let message: Value = serde_json::from_slice(&view.to_json()?)
+        .map_err(|err| Error::new(ErrorKind::Internal).with_source(err))?;
+    Ok(json_response(Value::from_iter([("message", message)])))
 }
 
-fn append_view_response(view: plasmite::view::MessageView, binary: bool) -> Response {
+fn append_view_response(
+    view: plasmite::view::MessageView,
+    binary: bool,
+) -> Result<Response, Error> {
     let mut response = if binary {
-        let mut response = Response::new(Body::from(view.bytes().to_vec()));
+        let mut response = Response::new(Body::from(view.to_lite3()?.to_vec()));
         response.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-plasmite-lite3"),
@@ -2416,7 +2417,7 @@ fn append_view_response(view: plasmite::view::MessageView, binary: bool) -> Resp
         "plasmite-timestamp-ns",
         HeaderValue::from_str(&view.time.to_string()).expect("decimal u64 is a valid header"),
     );
-    response
+    Ok(response)
 }
 
 fn tail_pool_ref_from_request(
@@ -2604,7 +2605,7 @@ mod tests {
             let mut headers = HeaderMap::new();
             headers.insert("accept", HeaderValue::from_static(accept));
             let mut transmitted = vec![0];
-            transmitted.extend_from_slice(view.bytes());
+            transmitted.extend_from_slice(view.to_lite3().unwrap());
             let payload = bytes::Bytes::from(transmitted).slice(1..);
             assert_ne!(
                 payload.as_ptr().align_offset(std::mem::align_of::<u32>()),
@@ -2638,7 +2639,7 @@ mod tests {
                     .unwrap()
                     .get(seq)
                     .unwrap();
-                assert_eq!(frame.payload, view.bytes());
+                assert_eq!(frame.payload, view.to_lite3().unwrap());
                 assert_eq!(frame.time, timestamp);
                 assert!(
                     axum::body::to_bytes(response.into_body(), 65536)
@@ -2899,7 +2900,7 @@ mod tests {
                 )
                 .unwrap();
                 pool.append_with_options(
-                    view.bytes(),
+                    view.to_lite3().unwrap(),
                     AppendOptions::new(1_000_000_000, Durability::Fast),
                 )
                 .unwrap();

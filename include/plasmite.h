@@ -469,7 +469,9 @@ plsm_value_ref_t plsm_message_tags(const plsm_message_t *);
 #define plsm_message_seq plsm_view_seq
 #define plsm_message_time plsm_view_time
 #define plsm_message_data plsm_view_data
-#define plsm_message_raw plsm_view_bytes
+/* Export a borrowed Lite3 payload. Keep the message alive while using it. */
+int plsm_message_to_lite3(const plsm_message_t *, const uint8_t **out, size_t *len,
+                         plsm_error_t **);
 #define plsm_message_to_json plsm_view_to_json
 typedef struct plsm_view_value {
     uint32_t kind; /* plsm_field_kind_t; zero means absent */
@@ -496,7 +498,11 @@ void plsm_view_retain(const plsm_message_view_t *view);
 void plsm_view_release(const plsm_message_view_t *view);
 plsm_value_ref_t plsm_view_root(const plsm_message_view_t *view);
 plsm_value_ref_t plsm_view_data(const plsm_message_view_t *view);
+#ifdef PLSM_INTERNAL_ABI
 const uint8_t *plsm_view_bytes(const plsm_message_view_t *view, size_t *len);
+bool plsm_internal_view_is_text(const plsm_message_view_t *view);
+bool plsm_internal_pool_is_text(plsm_pool_t *pool);
+#endif
 /* Conservative whole-owner property: finite numbers, exact binary64 integers,
  * and no native bytes. False for NULL or an owner whose builder did not track it. */
 bool plsm_view_json_native_safe(const plsm_message_view_t *view);

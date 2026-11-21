@@ -15,17 +15,51 @@ a disk encoding on individual calls.
 Give byte output a name that tells the caller what they get. Use `to_json()`
 (or the binding's equivalent) for the complete JSON message. Use
 `to_lite3()` for an explicit compatibility export of the Lite3 attachment.
-A caller that wants to forward should pass the message itself. Keep the
-existing binary CLI, HTTP and UDP contracts during the trial. The old
-`raw` name is still present in this code, so the experiment does not decide
-which compatibility exports ship.
+A caller that wants to forward should pass the message itself. The existing
+binary CLI, HTTP and UDP formats continue to carry Lite3.
 
-On read, verify exact numbers and the distinction between native byte values
-and strings. The latter use explicit JSON pointer markers in the text body.
-The trial keeps the original text only after checking it. A forward to
-another text-backed pool can reuse it when the destination need not remove a
-sender. The destination still assigns its own sequence and time. This saves
-re-encoding and costs one additional retained body per acquired Rust message.
+CLI input and explicit local JSON feeds can go directly to text storage.
+An owned message from a text pool reads fields from a checked JSON snapshot.
+It keeps the original body for forwarding to another text pool. Both pool
+formats export the same message fields. A request for Lite3 encodes a text
+snapshot once, and the snapshot retains the result for later requests.
+Native byte values use JSON pointer markers in the text body and keep their
+type in field reads and Lite3 exports.
+
+The older results below used eager Lite3 conversion.
+
+## Owned JSON snapshots
+
+The same Mac ran the original eager trial at `24680f5` and the lazy trial.
+Both builds used release libraries, the native CPython 3.12 binding, and
+16 KiB messages. The writer fed explicit JSON bytes. Every reader checked
+every sequence and read the temperature field. Paced latency runs sent 600
+messages at 250 per second. Unpaced runs sent 4,000 and timed through the
+reader's last field read. These are medians of four runs per lane.
+
+| Live Python workload | Eager text | Lazy text | Lazy trial with Lite3 storage |
+| --- | ---: | ---: | ---: |
+| One live reader at 250 msg/s, p95 | 0.161 ms | 0.155 ms | 0.137 ms |
+| Four live readers at 250 msg/s, p95 to the last reader | 0.238 ms | 0.223 ms | 0.208 ms |
+| Unpaced writer and one reader | 44,152 msg/s | 49,704 msg/s | 48,002 msg/s |
+
+Every reader received every message. In the unpaced runs, the median p95
+publish-to-field latency was 0.054 ms for eager text and 0.046 ms for lazy
+text. The unpaced runs measure each end-to-end path at its own rate.
+
+For already-retained messages, the matched Rust one-field workload rose from
+189,569 to 243,799 messages/s. Same-format forwarding rose from 103,981 to
+121,038 messages/s. The Lite3 controls stayed near 984,000 and 196,000
+messages/s respectively. The Rust figures are medians of seven timed runs
+per lane. The benchmark verifies values and sequence order.
+
+The [live Python harness](../../../experiments/text-preflight/measure_live_json.py)
+uses the `create-pool` mode of the `bench_text_payloads` example. Set
+`PLASMITE_LIB_DIR` to the release library directory, select the matching
+Python binding, and pass the path to the release example and the source
+revision. The native bindings' object builders can still use Lite3 when
+converting native language objects on input. The explicit JSON input lanes
+measure the direct path.
 
 ## Matched Rust results
 
@@ -56,13 +90,10 @@ field to 188,000, and forwarding to 104,000 messages/s.
 The raw runs for the final series are in the
 [benchmark results](../../../experiments/text-preflight/results/pool-codecs.json).
 
-The measurements rule out eager conversion as the default read path for a
-2.0 candidate. In the next integrated experiment, let the owned text message
-provide metadata, field reads, JSON export and unchanged forwarding directly.
-Build Lite3 only when a consumer asks for it. Repeat the comparison on a real
-self-describing file, recheck live delivery and measure memory, and test the packaged
-bindings and transports before proposing release. In particular, verify that a
-fresh `follow` starts with new messages, as 2.0 specifies.
+These runs capture the cost of eager conversion. The owned-snapshot results
+above measure the direct read path. The remaining storage work is to check
+the self-describing file and measure the memory cost of retaining both the
+text body and its parsed fields.
 
 To repeat from the repository root:
 

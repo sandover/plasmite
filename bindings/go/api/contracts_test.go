@@ -36,8 +36,8 @@ func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 		t.Fatalf("wrong tags: %v", tags)
 	}
 	tags[0] = "mutated"
-	msg.Raw()[0] = 9
-	if msg.Tags()[0] != "alpha" || msg.Raw()[0] != 1 || source.dataReads != 0 {
+	mustLite3(t, msg)[0] = 9
+	if msg.Tags()[0] != "alpha" || mustLite3(t, msg)[0] != 1 || source.dataReads != 0 {
 		t.Fatal("metadata or raw access changed the snapshot or decoded data")
 	}
 	msg.Data()[0] = 'X'
@@ -55,4 +55,13 @@ func TestDefaultPoolSizeBytesMatchesCoreDefault(t *testing.T) {
 	if DefaultPoolSizeBytes != want {
 		t.Fatalf("expected default pool size %d, got %d", want, DefaultPoolSizeBytes)
 	}
+}
+
+func mustLite3(t testing.TB, m interface{ ToLite3() ([]byte, error) }) []byte {
+	t.Helper()
+	bytes, err := m.ToLite3()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return bytes
 }

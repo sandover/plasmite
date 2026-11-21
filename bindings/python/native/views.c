@@ -39,7 +39,7 @@ static void (*release_view)(const plsm_message_view_t *);
 static uint64_t (*view_seq)(const plsm_message_view_t *), (*view_time)(const plsm_message_view_t *);
 static plsm_value_ref_t (*view_root)(const plsm_message_view_t *),
     (*view_data)(const plsm_message_view_t *);
-static const uint8_t *(*view_bytes)(const plsm_message_view_t *, size_t *);
+static int (*view_lite3)(const plsm_message_view_t *, const uint8_t **, size_t *, plsm_error_t **);
 static int (*value_get)(plsm_value_ref_t, const uint8_t *, size_t, plsm_value_ref_t *,
                         plsm_error_t **);
 static int (*value_index)(plsm_value_ref_t, uint32_t, plsm_value_ref_t *, plsm_error_t **);
@@ -189,7 +189,10 @@ static PyObject *snapshot_root(Snapshot *self, void *closure) {
 }
 static int snapshot_buffer(Snapshot *self, Py_buffer *buffer, int flags) {
     size_t length = 0;
-    const uint8_t *bytes = view_bytes(self->view, &length);
+    const uint8_t *bytes = NULL;
+    plsm_error_t *error = NULL;
+    if (view_lite3(self->view, &bytes, &length, &error))
+        return fail(error);
     return PyBuffer_FillInfo(buffer, (PyObject *)self, (void *)bytes, (Py_ssize_t)length, 1, flags);
 }
 static int bytes_buffer(Value *self, Py_buffer *buffer, int flags) {
@@ -912,7 +915,7 @@ static PyObject *configure(PyObject *module, PyObject *args) {
     LOAD(view_time, "plsm_view_time");
     LOAD(view_root, "plsm_view_root");
     LOAD(view_data, "plsm_view_data");
-    LOAD(view_bytes, "plsm_view_bytes");
+    LOAD(view_lite3, "plsm_message_to_lite3");
     LOAD(value_get, "plsm_value_get");
     LOAD(value_index, "plsm_value_index");
     LOAD(value_read, "plsm_value_read");

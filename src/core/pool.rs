@@ -1132,13 +1132,17 @@ impl Pool {
         options: AppendOptions,
     ) -> Result<u64, Error> {
         if self.header.flags & TEXT_PAYLOADS != 0 {
+            if let Some(body) = view.text_body() {
+                return self.append_stored(body, options);
+            }
             self.append_stored(&view.encode_text_body()?, options)
         } else {
-            self.append_stored(view.bytes(), options)
+            self.append_stored(view.to_lite3()?, options)
         }
     }
 
-    pub(crate) fn stores_text_payloads(&self) -> bool {
+    #[doc(hidden)]
+    pub fn stores_text_payloads(&self) -> bool {
         self.header.flags & TEXT_PAYLOADS != 0
     }
 
