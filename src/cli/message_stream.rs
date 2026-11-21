@@ -6,9 +6,8 @@ use crate::interface_wire::{
 };
 use clap::ValueEnum;
 use plasmite::api::{Error, ErrorKind, lite3};
-use serde_json::{Map, Number, Value};
+use serde_json::Value;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use yaml_serde::Value as YamlValue;
 
 pub(crate) const LITE3_STREAM_MAGIC: &[u8; 4] = b"PLS2";
 const MAX_PAYLOAD_BYTES: usize = lite3::MAX_LITE3_BUF;
@@ -177,7 +176,10 @@ where
                 return Err(input_error("YAML document is missing its ... end marker"));
             }
             if !document.is_empty() {
-                on_record(InputRecord::Json(parse_yaml_document(&document)?))?;
+                on_record(InputRecord::Json(super::yaml_input::parse_document(
+                    &document,
+                    MAX_TEXT_RECORD_BYTES,
+                )?))?;
                 count += 1;
             }
             return Ok(count);
@@ -205,7 +207,10 @@ where
         }
         if marked && marker == b"..." {
             append_bounded(&mut document, &line)?;
-            on_record(InputRecord::Json(parse_yaml_document(&document)?))?;
+            on_record(InputRecord::Json(super::yaml_input::parse_document(
+                &document,
+                MAX_TEXT_RECORD_BYTES,
+            )?))?;
             count += 1;
             document.clear();
             marked = false;
@@ -219,66 +224,6 @@ where
         }
         append_bounded(&mut document, &line)?;
     }
-}
-
-fn parse_yaml_document(bytes: &[u8]) -> Result<Value, Error> {
-    let mut budget = serde_saphyr::Budget::default();
-    budget.max_aliases = 0;
-    budget.max_depth = 128;
-    budget.max_documents = 1;
-    budget.max_inclusion_depth = 0;
-    budget.max_total_scalar_bytes = MAX_TEXT_RECORD_BYTES;
-    budget.max_total_comment_bytes = MAX_TEXT_RECORD_BYTES;
-    budget.max_events = MAX_TEXT_RECORD_BYTES;
-    budget.max_nodes = MAX_TEXT_RECORD_BYTES;
-    let mut options = serde_saphyr::Options::default();
-    options.budget = Some(budget);
-    options.merge_keys = serde_saphyr::options::MergeKeyPolicy::Error;
-    // This pass rejects aliases and duplicate keys before the value parser expands them.
-    let _: Value = serde_saphyr::from_slice_with_options(bytes, options)
-        .map_err(|err| input_error("invalid or unsupported YAML message").with_source(err))?;
-    // This parser retains tagged values and exact numeric types that the budget pass discards.
-    let yaml: YamlValue = yaml_serde::from_slice(bytes)
-        .map_err(|err| input_error("invalid YAML message").with_source(err))?;
-    yaml_to_json(yaml)
-}
-
-fn yaml_to_json(value: YamlValue) -> Result<Value, Error> {
-    Ok(match value {
-        YamlValue::Null => Value::Null,
-        YamlValue::Bool(value) => Value::Bool(value),
-        YamlValue::String(value) => Value::String(value),
-        YamlValue::Number(value) if value.is_f64() => {
-            let number = Number::from_f64(value.as_f64().expect("float"))
-                .ok_or_else(|| input_error("YAML contains a non-finite number"))?;
-            Value::Number(number)
-        }
-        YamlValue::Number(value) => {
-            let number = value
-                .as_i64()
-                .map(Number::from)
-                .or_else(|| value.as_u64().map(Number::from))
-                .ok_or_else(|| input_error("YAML number is outside JSON's range"))?;
-            Value::Number(number)
-        }
-        YamlValue::Sequence(values) => Value::Array(
-            values
-                .into_iter()
-                .map(yaml_to_json)
-                .collect::<Result<_, _>>()?,
-        ),
-        YamlValue::Mapping(values) => {
-            let mut map = Map::new();
-            for (key, value) in values {
-                let YamlValue::String(key) = key else {
-                    return Err(input_error("YAML object keys must be strings"));
-                };
-                map.insert(key, yaml_to_json(value)?);
-            }
-            Value::Object(map)
-        }
-        YamlValue::Tagged(_) => return Err(input_error("YAML tags are not supported")),
-    })
 }
 
 fn read_lite3_records<R, F>(

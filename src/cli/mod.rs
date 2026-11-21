@@ -22,6 +22,7 @@ mod stream;
 pub(crate) mod stream_support;
 pub(crate) mod support;
 mod utility;
+mod yaml_input;
 
 pub(super) use context::CliContext;
 pub(super) use result::CommandResult;
