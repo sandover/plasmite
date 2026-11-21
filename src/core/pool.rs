@@ -1138,7 +1138,15 @@ impl Pool {
         }
     }
 
-    fn append_stored(&mut self, payload: &[u8], options: AppendOptions) -> Result<u64, Error> {
+    pub(crate) fn stores_text_payloads(&self) -> bool {
+        self.header.flags & TEXT_PAYLOADS != 0
+    }
+
+    pub(crate) fn append_stored(
+        &mut self,
+        payload: &[u8],
+        options: AppendOptions,
+    ) -> Result<u64, Error> {
         // Exclusive Rust access excludes same-handle snapshots. Borrowing the
         // held file preserves its lock identity without duplicating a descriptor.
         let lock = lock_for_append_borrowed(&self.file, &self.path)?;

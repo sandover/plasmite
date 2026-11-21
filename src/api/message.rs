@@ -65,6 +65,7 @@ impl MessageEnvelope {
 #[derive(Clone)]
 pub struct Message {
     view: crate::view::MessageView,
+    stored_text: Option<Arc<Vec<u8>>>,
     pub seq: u64,
     pub time: u64,
 }
@@ -75,6 +76,7 @@ impl Message {
             seq: view.seq,
             time: view.time,
             view,
+            stored_text: None,
         }
     }
 
@@ -479,7 +481,25 @@ impl Pool {
         input: impl Into<FeedInput<'a>>,
         options: Feed,
     ) -> Result<Message, Error> {
-        let (view, durability) = options.prepare(input.into())?;
+        let input = input.into();
+        if let FeedInput::Message(message) = input
+            && self.stores_text_payloads()
+            && let Some(body) = &message.stored_text
+            && message.sender().is_none()
+        {
+            let time = now_ns()?;
+            let seq = self.append_stored(
+                body,
+                AppendOptions::new(time, options.encoded_durability()?),
+            )?;
+            return Ok(Message {
+                view: message.view.with_identity(seq, time, 0),
+                stored_text: Some(Arc::clone(body)),
+                seq,
+                time,
+            });
+        }
+        let (view, durability) = options.prepare(input)?;
         self.feed_prepared_view(view, durability)
             .map(Message::from_view)
     }
@@ -723,7 +743,10 @@ impl<'a> TailReader<'a> {
         self.state.next(self.pool, select)
     }
 
-    fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
+    fn next_snapshot<T>(
+        &mut self,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<Option<T>, Error> {
         let pool = self.pool;
         let result = self.state.next_wait_using(
             None,
@@ -732,7 +755,7 @@ impl<'a> TailReader<'a> {
                 let _lock = pool.read_lock()?;
                 cursor.next_owned_locked(pool, expected)
             },
-            select_view,
+            select,
         )?;
         Ok(match result {
             TailOutcome::Item(view) => Some(view),
@@ -1051,7 +1074,19 @@ impl TailState {
 
 impl Follow<'_> {
     pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
-        self.0.next_view().map(|view| view.map(Message::from_view))
+        self.0.next_snapshot(|frame, tags| {
+            if frame.flags & crate::core::cursor::TEXT_FRAME == 0 {
+                return select_view(frame, tags).map(|view| view.map(Message::from_view));
+            }
+            let view =
+                crate::view::MessageView::decode_text_body(&frame.payload, frame.seq, frame.time)?;
+            if !view_matches_tags(&view, tags)? {
+                return Ok(None);
+            }
+            let mut message = Message::from_view(view);
+            message.stored_text = Some(Arc::new(frame.payload));
+            Ok(Some(message))
+        })
     }
 }
 
@@ -1065,7 +1100,7 @@ impl Iterator for Follow<'_> {
 
 impl ViewFollow<'_> {
     pub fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
-        self.0.next_view()
+        self.0.next_snapshot(select_view)
     }
 }
 
@@ -1157,8 +1192,12 @@ pub(crate) fn select_view(
     } else {
         crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)?
     };
+    Ok(view_matches_tags(&view, tags)?.then_some(view))
+}
+
+fn view_matches_tags(view: &crate::view::MessageView, tags: &[String]) -> Result<bool, Error> {
     if tags.is_empty() {
-        return Ok(Some(view));
+        return Ok(true);
     }
     // Use the checked snapshot's lookup, which honors the last duplicate key.
     let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid message tags");
@@ -1172,7 +1211,7 @@ pub(crate) fn select_view(
         .iter()?
         .map(|item| item?.1.text().ok_or_else(corrupt))
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(has_required_tags(&labels, tags).then_some(view))
+    Ok(has_required_tags(&labels, tags))
 }
 
 pub(crate) fn frame_matches_tags(frame: &FrameRef, tags: &[String]) -> Result<bool, Error> {
