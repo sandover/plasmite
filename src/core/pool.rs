@@ -1787,7 +1787,7 @@ fn apply_append(
         if plan.next_header.flags & TEXT_PAYLOADS == 0 {
             0
         } else {
-            crate::core::cursor::TEXT_FRAME
+            crate::core::cursor::TEXT_FRAME | crate::core::cursor::CANONICAL_TEXT
         },
         plan.seq,
         timestamp_ns,

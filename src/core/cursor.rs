@@ -48,6 +48,7 @@ impl FrameView<'_> {
 
 // This flag belongs to the trial's on-disk frames. Callers still consume Lite3.
 pub(crate) const TEXT_FRAME: u32 = 1 << 31;
+pub(crate) const CANONICAL_TEXT: u32 = 1 << 30;
 
 impl FrameRef {
     pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
@@ -55,7 +56,7 @@ impl FrameRef {
             let view =
                 crate::view::MessageView::decode_text_body(&self.payload, self.seq, self.time)?;
             self.payload = view.bytes().to_vec();
-            self.flags &= !TEXT_FRAME;
+            self.flags &= !(TEXT_FRAME | CANONICAL_TEXT);
         }
         Ok(self)
     }

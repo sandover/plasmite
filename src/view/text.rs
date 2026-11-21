@@ -137,13 +137,17 @@ pub(crate) fn text_frame_json(
         .map_err(|_| corrupt());
     }
     let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
-    parsed.value().check_text_data(1)?;
+    let value = parsed.value();
+    value.check_text_data(1)?;
     if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
         return Ok(None);
     }
     crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
         .with_sender(meta.sender)
         .write_json_envelope(frame.payload.len(), cli_order, |output| {
+            if frame.flags & crate::core::cursor::CANONICAL_TEXT == 0 {
+                return value.write_json(output);
+            }
             output.extend_from_slice(data);
             Ok(())
         })

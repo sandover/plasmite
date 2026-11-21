@@ -1095,7 +1095,9 @@ impl Follow<'_> {
                 return Ok(None);
             }
             let mut message = Message::from_view(view);
-            message.stored_text = Some(Arc::new(frame.payload));
+            if frame.flags & crate::core::cursor::CANONICAL_TEXT != 0 {
+                message.stored_text = Some(Arc::new(frame.payload));
+            }
             Ok(Some(message))
         })
     }
