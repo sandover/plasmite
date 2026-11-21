@@ -722,6 +722,23 @@ impl<'a> TailReader<'a> {
     ) -> Result<Option<T>, Error> {
         self.state.next(self.pool, select)
     }
+
+    fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
+        let pool = self.pool;
+        let result = self.state.next_wait_using(
+            None,
+            None,
+            |cursor, expected| {
+                let _lock = pool.read_lock()?;
+                cursor.next_owned_locked(pool, expected)
+            },
+            select_view,
+        )?;
+        Ok(match result {
+            TailOutcome::Item(view) => Some(view),
+            _ => None,
+        })
+    }
 }
 
 impl TailState {
@@ -825,7 +842,7 @@ impl TailState {
                         continue;
                     }
                     let bytes = frame.payload.len();
-                    let item = select(frame.into_message_frame()?, &self.tags)?;
+                    let item = select(frame, &self.tags)?;
                     if let Some(limit) = max_bytes
                         && bytes > limit
                         && item.is_some()
@@ -915,7 +932,7 @@ impl TailState {
                     cursor.next_locked_bounded(pool, max_bytes, expected)
                 }
             },
-            select,
+            |frame, tags| select(frame.into_message_frame()?, tags),
         )
     }
 
@@ -983,7 +1000,7 @@ impl TailState {
                 }
                 Ok(first)
             },
-            &select,
+            |frame, tags| select(frame.into_message_frame()?, tags),
         )?;
         let first = match first {
             TailOutcome::Item(first) => first,
@@ -1034,9 +1051,7 @@ impl TailState {
 
 impl Follow<'_> {
     pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
-        self.0
-            .next(select_view)
-            .map(|view| view.map(Message::from_view))
+        self.0.next_view().map(|view| view.map(Message::from_view))
     }
 }
 
@@ -1050,7 +1065,7 @@ impl Iterator for Follow<'_> {
 
 impl ViewFollow<'_> {
     pub fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
-        self.0.next(select_view)
+        self.0.next_view()
     }
 }
 
@@ -1137,8 +1152,11 @@ pub(crate) fn select_view(
     frame: FrameRef,
     tags: &[String],
 ) -> Result<Option<crate::view::MessageView>, Error> {
-    let view =
-        crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)?;
+    let view = if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
+        crate::view::MessageView::decode_text_body(&frame.payload, frame.seq, frame.time)?
+    } else {
+        crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)?
+    };
     if tags.is_empty() {
         return Ok(Some(view));
     }
