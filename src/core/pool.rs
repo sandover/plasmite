@@ -1138,8 +1138,7 @@ impl Pool {
         }
     }
 
-    #[doc(hidden)]
-    pub fn stores_text_payloads(&self) -> bool {
+    pub(crate) fn stores_text_payloads(&self) -> bool {
         self.header.flags & TEXT_PAYLOADS != 0
     }
 

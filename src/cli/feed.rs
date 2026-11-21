@@ -151,10 +151,7 @@ pub(super) fn fetch(
     match resolve_pool_target(pool, context.optional_pool_dir())? {
         PoolTarget::LocalPath(path) => {
             let handle = Pool::open(&path).map_err(|err| add_missing_pool_hint(err, pool))?;
-            if handle.stores_text_payloads()
-                && mode == super::output::OutputMode::Json
-                && seq.is_none()
-            {
+            if mode == super::output::OutputMode::Json && seq.is_none() {
                 let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
                 loop {
                     use plasmite::api::ReadStatus;

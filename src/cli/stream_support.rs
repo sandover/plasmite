@@ -84,8 +84,7 @@ pub(super) fn follow_local(
         let result = (|| {
             let mut reader = pool.follow_lite3(options)?;
             signal();
-            if pool.stores_text_payloads()
-                && context.output_mode() == super::output::OutputMode::Json
+            if context.output_mode() == super::output::OutputMode::Json
                 && !args.one
                 && (args.last.is_some() || args.since.is_some())
             {

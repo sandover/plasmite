@@ -1151,6 +1151,7 @@ impl Lite3Follow<'_> {
         wait: Duration,
         max_count: usize,
         max_bytes: usize,
+        cli_order: bool,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
         Ok(
             match self.0.state.next_batch_using(
@@ -1158,7 +1159,7 @@ impl Lite3Follow<'_> {
                 Some(wait),
                 max_count,
                 max_bytes,
-                |frame, required| frame_json(&frame, Some(required)),
+                |frame, required| frame_json_with_order(&frame, Some(required), cli_order),
             )? {
                 TailOutcome::Item(messages) => ReadStatus::Message(messages),
                 TailOutcome::WaitExpired => ReadStatus::Waiting,
@@ -1551,7 +1552,7 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         if estimated_size < 4096 {
             return serde_json::to_vec(self);
         }
-        self.write_json_envelope(estimated_size, |out| self.data.write_json(out))
+        self.write_json_envelope(estimated_size, false, |out| self.data.write_json(out))
     }
 }
 
@@ -1559,10 +1560,30 @@ impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
     pub(crate) fn write_json_envelope(
         &self,
         estimated_size: usize,
+        cli_order: bool,
         write_data: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
     ) -> serde_json::Result<Vec<u8>> {
-        // Keep the same field order as MessageWire's Serde implementation.
         let mut out = Vec::with_capacity(estimated_size);
+        if cli_order {
+            // The CLI has historically written the keys in map order.
+            out.extend_from_slice(b"{\"data\":");
+            write_data(&mut out)?;
+            out.extend_from_slice(b",\"meta\":{");
+            if let Some(sender) = &self.meta.sender {
+                out.extend_from_slice(b"\"sender\":");
+                serde_json::to_writer(&mut out, sender)?;
+                out.push(b',');
+            }
+            out.extend_from_slice(b"\"tags\":");
+            serde_json::to_writer(&mut out, &self.meta.tags)?;
+            out.extend_from_slice(b"},\"seq\":");
+            serde_json::to_writer(&mut out, &self.seq)?;
+            out.extend_from_slice(b",\"time\":");
+            serde_json::to_writer(&mut out, &self.time)?;
+            out.push(b'}');
+            return Ok(out);
+        }
+        // Match the field order of MessageWire's Serde implementation.
         out.extend_from_slice(b"{\"seq\":");
         serde_json::to_writer(&mut out, &self.seq)?;
         out.extend_from_slice(b",\"time\":");
@@ -1577,8 +1598,16 @@ impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
 }
 
 fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
+    frame_json_with_order(frame, required, false)
+}
+
+fn frame_json_with_order(
+    frame: &FrameRef,
+    required: Option<&[String]>,
+    cli_order: bool,
+) -> Result<Option<Vec<u8>>, Error> {
     if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        return crate::view::text::text_frame_json(frame, required.unwrap_or_default());
+        return crate::view::text::text_frame_json(frame, required.unwrap_or_default(), cli_order);
     }
     let doc = Lite3DocRef::new(&frame.payload);
     let (tags_offset, count) = meta_tags(doc)?;
@@ -1603,9 +1632,14 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
         data,
     )
     .with_sender(meta_sender(doc)?);
-    wire.to_json_bytes(frame.payload.len())
-        .map(Some)
-        .map_err(payload_json_error)
+    let result = if cli_order {
+        wire.write_json_envelope(frame.payload.len(), true, |output| {
+            wire.data.write_json(output)
+        })
+    } else {
+        wire.to_json_bytes(frame.payload.len())
+    };
+    result.map(Some).map_err(payload_json_error)
 }
 
 pub(crate) fn message_from_udp_payload(

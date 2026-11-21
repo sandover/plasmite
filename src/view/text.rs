@@ -113,6 +113,7 @@ impl MessageView {
 pub(crate) fn text_frame_json(
     frame: &crate::core::cursor::FrameRef,
     required: &[String],
+    cli_order: bool,
 ) -> Result<Option<Vec<u8>>, Error> {
     let (meta, data) = text_parts(&frame.payload)?;
     let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
@@ -121,7 +122,19 @@ pub(crate) fn text_frame_json(
         if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
             return Ok(None);
         }
-        return view.to_json().map(Some);
+        let data = unsafe { JsonValue::from_validated(view.doc(), view.data().offset) };
+        return crate::interface_wire::MessageWire::new(
+            frame.seq,
+            crate::api::format_ts(frame.time)?,
+            tags,
+            (),
+        )
+        .with_sender(meta.sender)
+        .write_json_envelope(frame.payload.len(), cli_order, |output| {
+            data.write_json(output)
+        })
+        .map(Some)
+        .map_err(|_| corrupt());
     }
     let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
     parsed.value().check_text_data(1)?;
@@ -130,7 +143,7 @@ pub(crate) fn text_frame_json(
     }
     crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
         .with_sender(meta.sender)
-        .write_json_envelope(frame.payload.len(), |output| {
+        .write_json_envelope(frame.payload.len(), cli_order, |output| {
             output.extend_from_slice(data);
             Ok(())
         })

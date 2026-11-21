@@ -83,7 +83,10 @@ fn json_range_matches_the_one_message_formatter_after_wrap() {
     }
     let mut actual = Vec::new();
     loop {
-        match batch.poll_json_batch(Duration::ZERO, 4, 4096).unwrap() {
+        match batch
+            .poll_json_batch(Duration::ZERO, 4, 4096, false)
+            .unwrap()
+        {
             ReadStatus::Message(rows) => {
                 for mut row in rows {
                     row.push(b'\n');
@@ -104,7 +107,17 @@ fn json_range_matches_the_one_message_formatter_after_wrap() {
         .output()
         .unwrap();
     assert!(cli.status.success(), "{:?}", cli.stderr);
-    assert_eq!(cli.stdout, expected);
+    let canonical_cli = expected
+        .split(|&byte| byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .flat_map(|line| {
+            let value: serde_json::Value = serde_json::from_slice(line).unwrap();
+            let mut row = serde_json::to_vec(&value).unwrap();
+            row.push(b'\n');
+            row
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(cli.stdout, canonical_cli);
 }
 
 #[test]
@@ -133,9 +146,70 @@ fn json_range_delivers_valid_prefix_then_reports_corruption() {
     let pool = Pool::open(&path).unwrap();
     let mut reader = pool.fetch_lite3(Read::default().tags(["keep"])).unwrap();
     let result = reader
-        .poll_json_batch(Duration::ZERO, 32, 1024 * 1024)
+        .poll_json_batch(Duration::ZERO, 32, 1024 * 1024, false)
         .unwrap();
     assert!(matches!(result, ReadStatus::Message(rows) if rows.len() == 1));
-    let result = reader.poll_json_batch(Duration::ZERO, 32, 1024 * 1024);
+    let result = reader.poll_json_batch(Duration::ZERO, 32, 1024 * 1024, false);
     assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Corrupt));
+}
+
+#[test]
+fn json_follow_finishes_lookback_and_continues_on_the_same_reader() {
+    use std::io::{BufRead, BufReader};
+    use std::process::{Command, Stdio};
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    for text in [false, true] {
+        let path = path.with_extension(if text { "text" } else { "binary" });
+        let mut options = PoolOptions::new(1 << 20);
+        if text {
+            options = options.with_text_payloads();
+        }
+        let mut writer = Pool::create(&path, options).unwrap();
+        for seq in 1..=40 {
+            writer.feed(&json!({"id":seq}), Feed::default()).unwrap();
+        }
+        let mut child = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+            .args(["--format", "json", "follow"])
+            .arg(&path)
+            .args(["--last", "40"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let output = child.stdout.take().unwrap();
+        let (send, receive) = mpsc::channel();
+        let drain = std::thread::spawn(move || {
+            for line in BufReader::new(output).lines() {
+                if send.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let get = || {
+            receive
+                .recv_timeout(Duration::from_secs(5))
+                .ok()
+                .and_then(Result::ok)
+        };
+        let checked = (|| {
+            for seq in 1..=41 {
+                if seq == 41 {
+                    writer.feed(&json!({"id":seq}), Feed::default()).ok()?;
+                }
+                let message: serde_json::Value = serde_json::from_str(&get()?).ok()?;
+                if message["seq"] != seq || message["data"]["id"] != seq {
+                    return None;
+                }
+            }
+            Some(())
+        })();
+        let _ = child.kill();
+        let _ = child.wait();
+        drop(receive);
+        drain.join().unwrap();
+        assert_eq!(checked, Some(()));
+    }
 }
