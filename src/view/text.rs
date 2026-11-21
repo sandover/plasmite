@@ -6,20 +6,14 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::{MessageView, ValueRef, json::Ordered, ser::copy_serialized};
+use super::{MessageView, ValueRef, ser::copy_serialized};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{ParsedJson, builder::Builder, sys};
+use crate::core::lite3::{JsonValue, ParsedJson, builder::Builder, sys};
 
 const BASE64: &str = "bytes/base64";
 
 fn corrupt() -> Error {
     Error::new(ErrorKind::Corrupt).with_message("invalid text message body")
-}
-
-#[derive(Serialize)]
-struct Body<'a> {
-    meta: Metadata<'a>,
-    data: Ordered<'a>,
 }
 
 #[derive(Serialize)]
@@ -62,18 +56,24 @@ impl MessageView {
         if !self.json_native_safe() {
             collect_types(self.data(), &mut String::from("/data"), &mut types)?;
         }
-        serde_json::to_vec(&Body {
-            meta: Metadata {
+        let mut body = Vec::with_capacity(self.bytes().len());
+        body.extend_from_slice(br#"{"meta":"#);
+        serde_json::to_writer(
+            &mut body,
+            &Metadata {
                 tags,
                 sender: self.sender(),
                 types,
             },
-            data: Ordered {
-                value: self.data(),
-                native_bytes: false,
-            },
-        })
-        .map_err(|_| corrupt())
+        )
+        .map_err(|_| corrupt())?;
+        body.extend_from_slice(br#","data":"#);
+        // The view proved this subtree before publication. Store the same
+        // canonical JSON used by the output path, including exact numbers.
+        let data = unsafe { JsonValue::from_validated(self.doc(), self.data().offset) };
+        data.write_json(&mut body).map_err(|_| corrupt())?;
+        body.push(b'}');
+        Ok(body)
     }
 
     /// Restore checked text into the current message representation.
@@ -105,6 +105,37 @@ impl MessageView {
         }
         Ok(builder.finish()?.with_identity(seq, time, 0))
     }
+}
+
+/// Render a stored text record through the same envelope formatter used for
+/// binary pools. Byte markers take the full decoder so bad pointers can't
+/// disappear from the output without being checked.
+pub(crate) fn text_frame_json(
+    frame: &crate::core::cursor::FrameRef,
+    required: &[String],
+) -> Result<Option<Vec<u8>>, Error> {
+    let (meta, data) = text_parts(&frame.payload)?;
+    let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
+    if !meta.types.is_empty() {
+        let view = MessageView::decode_text_body(&frame.payload, frame.seq, frame.time)?;
+        if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
+            return Ok(None);
+        }
+        return view.to_json().map(Some);
+    }
+    let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+    parsed.value().check_text_data(1)?;
+    if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
+        return Ok(None);
+    }
+    crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
+        .with_sender(meta.sender)
+        .write_json_envelope(frame.payload.len(), |output| {
+            output.extend_from_slice(data);
+            Ok(())
+        })
+        .map(Some)
+        .map_err(|_| corrupt())
 }
 
 fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {

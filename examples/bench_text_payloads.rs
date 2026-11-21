@@ -3,7 +3,8 @@ use std::hint::black_box;
 use std::sync::{Arc, Barrier};
 use std::time::{Duration, Instant};
 
-use plasmite::api::{Feed, Pool, PoolOptions, Read};
+use plasmite::api::internal::LocalPoolTransport;
+use plasmite::api::{Feed, Pool, PoolOptions, Read, ReadStatus};
 use serde_json::{Value, json};
 
 fn main() {
@@ -17,6 +18,18 @@ fn main() {
     if let Some(readers) = lane.strip_prefix("live-") {
         return live(lane, text, readers.parse().unwrap());
     }
+    if lane == "seed-json" {
+        let mut options = PoolOptions::new(96 * 1024 * 1024);
+        if text {
+            options = options.with_text_payloads();
+        }
+        let mut pool = Pool::create(&args[3], options).unwrap();
+        let data = json!({"value":21,"text":"x".repeat(16 * 1024)});
+        for seq in 1..=4000 {
+            assert_eq!(pool.feed(&data, Feed::default()).unwrap().seq, seq);
+        }
+        return;
+    }
     let (count, data) = match lane {
         "publish" => (
             25_000,
@@ -26,7 +39,7 @@ fn main() {
             12_000,
             json!({"kind":"telemetry","value":21,"readings":(0..16).map(|i| json!({"sensor":i,"value":21.5})).collect::<Vec<_>>()}),
         ),
-        "replay" | "selected" | "forward" => {
+        "replay" | "selected" | "forward" | "json-one" | "json-batch" => {
             (4_000, json!({"value":21,"text":"x".repeat(16 * 1024)}))
         }
         _ => panic!("unknown workload"),
@@ -47,7 +60,10 @@ fn run(lane: &str, text: bool, count: u64, data: &Value) {
     };
     let mut pool = Pool::create(dir.path().join("source.plasmite"), options()).unwrap();
     let feed = Feed::default();
-    if matches!(lane, "replay" | "selected" | "forward") {
+    if matches!(
+        lane,
+        "replay" | "selected" | "forward" | "json-one" | "json-batch"
+    ) {
         for _ in 0..count {
             pool.feed(data, feed.clone()).unwrap();
         }
@@ -71,6 +87,36 @@ fn run(lane: &str, text: bool, count: u64, data: &Value) {
             assert_eq!(message.seq, seq);
             assert_eq!(black_box(message.data().unwrap()), data);
         }
+    } else if matches!(lane, "json-one" | "json-batch") {
+        let mut reader = pool.fetch_lite3(Read::default()).unwrap();
+        let mut returned = 0;
+        let mut digest = 0;
+        loop {
+            let rows = if lane == "json-batch" {
+                reader
+                    .poll_json_batch(Duration::ZERO, 32, 1024 * 1024)
+                    .unwrap()
+            } else {
+                match reader.poll_json(Duration::ZERO).unwrap() {
+                    ReadStatus::Message(line) => ReadStatus::Message(vec![line]),
+                    ReadStatus::Complete => ReadStatus::Complete,
+                    _ => panic!("finite replay must finish"),
+                }
+            };
+            match rows {
+                ReadStatus::Message(rows) => {
+                    for line in rows {
+                        returned += 1;
+                        digest += line.len();
+                        black_box(line);
+                    }
+                }
+                ReadStatus::Complete => break,
+                _ => panic!("finite replay must finish"),
+            }
+        }
+        assert_eq!(returned, count);
+        assert!(digest > data.to_string().len() * count as usize);
     } else {
         let mut reader = pool.fetch(Read::default()).unwrap();
         for seq in 1..=count {

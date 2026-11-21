@@ -94,6 +94,15 @@ pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
         .map_err(stdout_error)
 }
 
+pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
+    let mut stdout = io::stdout().lock();
+    for line in lines {
+        stdout.write_all(line).map_err(stdout_error)?;
+        stdout.write_all(b"\n").map_err(stdout_error)?;
+    }
+    stdout.flush().map_err(stdout_error)
+}
+
 pub(crate) fn emit_output(value: Value, mode: OutputMode) -> Result<(), Error> {
     write_stdout(render_output(&value, mode).as_bytes())
 }

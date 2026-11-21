@@ -968,6 +968,19 @@ impl TailState {
         max_bytes: usize,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<Vec<T>>, Error> {
+        self.next_batch_using(pool, wait, max_count, max_bytes, |frame, tags| {
+            select(frame.into_message_frame()?, tags)
+        })
+    }
+
+    fn next_batch_using<T>(
+        &mut self,
+        pool: &Pool,
+        wait: Option<Duration>,
+        max_count: usize,
+        max_bytes: usize,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<TailOutcome<Vec<T>>, Error> {
         if max_count == 0 || max_bytes == 0 {
             return Err(Error::new(ErrorKind::Usage).with_message("batch bounds must be positive"));
         }
@@ -999,6 +1012,7 @@ impl TailState {
                     }
                     let mut used = frame.payload.len();
                     let mut ahead = cursor.clone();
+                    let header = pool.header_locked()?;
                     while frames.len() + 1 < max_count && used < max_bytes {
                         if cancel
                             .as_ref()
@@ -1006,7 +1020,7 @@ impl TailState {
                         {
                             break;
                         }
-                        match ahead.next_locked_bounded(pool, max_bytes - used, None) {
+                        match ahead.next_bounded_at_header(pool, header, max_bytes - used, None) {
                             Ok(CursorResult::Message(frame)) => {
                                 if upper.is_some_and(|upper| frame.seq > upper) {
                                     break;
@@ -1023,7 +1037,7 @@ impl TailState {
                 }
                 Ok(first)
             },
-            |frame, tags| select(frame.into_message_frame()?, tags),
+            &select,
         )?;
         let first = match first {
             TailOutcome::Item(first) => first,
@@ -1042,10 +1056,7 @@ impl TailState {
                 Err(_) => break,
             };
             let item = if process {
-                match frame
-                    .into_message_frame()
-                    .and_then(|frame| select(frame, &self.tags))
-                {
+                match select(frame, &self.tags) {
                     Ok(item) => item,
                     Err(_) => break,
                 }
@@ -1131,6 +1142,30 @@ impl Lite3Follow<'_> {
     #[doc(hidden)]
     pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
         self.poll_selected(wait, |frame, required| frame_json(&frame, Some(required)))
+    }
+
+    /// Snapshot a bounded group under one lock and render after releasing it.
+    #[doc(hidden)]
+    pub fn poll_json_batch(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        Ok(
+            match self.0.state.next_batch_using(
+                self.0.pool,
+                Some(wait),
+                max_count,
+                max_bytes,
+                |frame, required| frame_json(&frame, Some(required)),
+            )? {
+                TailOutcome::Item(messages) => ReadStatus::Message(messages),
+                TailOutcome::WaitExpired => ReadStatus::Waiting,
+                TailOutcome::Finished => ReadStatus::Complete,
+                TailOutcome::Cancelled => ReadStatus::Cancelled,
+            },
+        )
     }
 
     pub(crate) fn poll_selected<T>(
@@ -1516,8 +1551,17 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         if estimated_size < 4096 {
             return serde_json::to_vec(self);
         }
+        self.write_json_envelope(estimated_size, |out| self.data.write_json(out))
+    }
+}
+
+impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
+    pub(crate) fn write_json_envelope(
+        &self,
+        estimated_size: usize,
+        write_data: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
+    ) -> serde_json::Result<Vec<u8>> {
         // Keep the same field order as MessageWire's Serde implementation.
-        // The direct writer scans long strings in blocks.
         let mut out = Vec::with_capacity(estimated_size);
         out.extend_from_slice(b"{\"seq\":");
         serde_json::to_writer(&mut out, &self.seq)?;
@@ -1526,13 +1570,16 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         out.extend_from_slice(b",\"meta\":");
         serde_json::to_writer(&mut out, &self.meta)?;
         out.extend_from_slice(b",\"data\":");
-        self.data.write_json(&mut out)?;
+        write_data(&mut out)?;
         out.push(b'}');
         Ok(out)
     }
 }
 
 fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
+    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
+        return crate::view::text::text_frame_json(frame, required.unwrap_or_default());
+    }
     let doc = Lite3DocRef::new(&frame.payload);
     let (tags_offset, count) = meta_tags(doc)?;
     let mut tags = Vec::with_capacity(count as usize);

@@ -237,6 +237,31 @@ impl<'a> JsonValue<'a> {
         }
     }
 
+    // The parser checks Unicode and key names. Apply the message envelope's
+    // depth and signed-integer rules without building a second encoding.
+    pub(crate) fn check_text_data(&self, depth: usize) -> Result<(), Error> {
+        let value = self.view();
+        match value.kind {
+            sys::LITE3_TYPE_ARRAY | sys::LITE3_TYPE_OBJECT => {
+                if depth >= 32 || (depth == 1 && value.kind != sys::LITE3_TYPE_OBJECT) {
+                    return Err(corrupt("invalid text message shape or depth"));
+                }
+                for entry in self.entries()? {
+                    self.child(entry.offset).check_text_data(depth + 1)?;
+                }
+            }
+            _ if depth == 1 => return Err(corrupt("text message data must be an object")),
+            sys::JSON_TYPE_U64 if value.integer < 0 => {
+                return Err(corrupt("text message integer exceeds signed 64-bit range"));
+            }
+            sys::LITE3_TYPE_F64 if !value.real.is_finite() => {
+                return Err(corrupt("text message number is not finite"));
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     pub(super) fn kind(&self) -> u8 {
         self.view().kind
     }

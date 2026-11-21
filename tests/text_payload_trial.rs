@@ -48,3 +48,94 @@ fn text_payloads_survive_reopen_and_forward_through_the_shared_message_api() {
     );
     assert_eq!(reopened.bounds().unwrap().newest_seq, Some(3));
 }
+
+#[test]
+fn json_range_matches_the_one_message_formatter_after_wrap() {
+    use plasmite::api::ReadStatus;
+    use plasmite::api::internal::LocalPoolTransport;
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    let options = PoolOptions::new(16 * 1024)
+        .with_index_capacity(0)
+        .with_text_payloads();
+    let mut writer = Pool::create(&path, options).unwrap();
+    for seq in 1..=70 {
+        let tag = if seq % 2 == 0 { "keep" } else { "skip" };
+        let data = json!({"text":"雪".repeat(240),"n":i64::MAX,"seq":seq,"zero":-0.0});
+        writer.feed(&data, Feed::default().tags([tag])).unwrap();
+    }
+    assert!(writer.bounds().unwrap().oldest_seq.unwrap() > 1);
+    let options = Read::default().tags(["keep"]);
+    let mut old = writer.fetch_lite3(options.clone()).unwrap();
+    let mut batch = writer.fetch_lite3(options).unwrap();
+    let mut expected = Vec::new();
+    loop {
+        match old.poll_json(Duration::ZERO).unwrap() {
+            ReadStatus::Message(mut row) => {
+                row.push(b'\n');
+                expected.extend_from_slice(&row);
+            }
+            ReadStatus::Complete => break,
+            _ => panic!("finite reader must finish"),
+        }
+    }
+    let mut actual = Vec::new();
+    loop {
+        match batch.poll_json_batch(Duration::ZERO, 4, 4096).unwrap() {
+            ReadStatus::Message(rows) => {
+                for mut row in rows {
+                    row.push(b'\n');
+                    actual.extend_from_slice(&row);
+                }
+            }
+            ReadStatus::Complete => break,
+            _ => panic!("finite reader must finish"),
+        }
+    }
+    assert!(!expected.is_empty());
+    assert_eq!(actual, expected);
+
+    let cli = std::process::Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .args(["--format", "json", "fetch"])
+        .arg(path)
+        .args(["--tag", "keep"])
+        .output()
+        .unwrap();
+    assert!(cli.status.success(), "{:?}", cli.stderr);
+    assert_eq!(cli.stdout, expected);
+}
+
+#[test]
+fn json_range_delivers_valid_prefix_then_reports_corruption() {
+    use plasmite::api::internal::LocalPoolTransport;
+    use plasmite::api::{ErrorKind, ReadStatus};
+    use std::time::Duration;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(1 << 20).with_text_payloads()).unwrap();
+    pool.feed(&json!({"value":1}), Feed::default().tags(["keep"]))
+        .unwrap();
+    pool.feed(&json!({"value":2}), Feed::default().tags(["skip"]))
+        .unwrap();
+    drop(pool);
+
+    let mut bytes = std::fs::read(&path).unwrap();
+    let needle = b"\"value\":2";
+    let at = bytes
+        .windows(needle.len())
+        .position(|span| span == needle)
+        .unwrap();
+    bytes[at + needle.len() - 1] = b']';
+    std::fs::write(&path, bytes).unwrap();
+    let pool = Pool::open(&path).unwrap();
+    let mut reader = pool.fetch_lite3(Read::default().tags(["keep"])).unwrap();
+    let result = reader
+        .poll_json_batch(Duration::ZERO, 32, 1024 * 1024)
+        .unwrap();
+    assert!(matches!(result, ReadStatus::Message(rows) if rows.len() == 1));
+    let result = reader.poll_json_batch(Duration::ZERO, 32, 1024 * 1024);
+    assert!(matches!(result, Err(error) if error.kind() == ErrorKind::Corrupt));
+}
