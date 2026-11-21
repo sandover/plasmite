@@ -92,3 +92,49 @@ independent processes and more messages per run. Use the matched comparisons
 within each report. The [live samples](../../../experiments/text-preflight/results/pool-codecs-live.json)
 record the measured source revision and all runs. Repeat with the same
 command above plus `--live`.
+
+## Fetch a range as a stream of JSON
+
+The CLI snapshots available records in groups of up to 32 messages or 1 MiB of
+stored payload. It releases the shared pool lock before checking and rendering
+the JSON, then writes all complete lines from the group as one block. A record
+larger than the batch budget still goes through on its own. JSON lookback in
+`follow` uses the same path while retained messages are available and keeps
+its reader position when it starts waiting for new messages. `follow --one`
+keeps its single-record path.
+
+New text records store canonical JSON data. For ordinary text records the
+formatter checks the data in place and copies those bytes into the public
+envelope. Earlier trial records use the canonical formatter. Records with
+native byte markers use the checked decoder so an invalid marker still
+produces an error.
+
+The same Apple M5 Pro ran seven alternating pairs per row. Each run fetched
+4,000 retained messages with a 16 KiB string. CLI runs include process startup
+and writing to a temporary file. The harness warms each codec once and checks
+every returned message after timing. The formatter-only runs exclude stdout.
+
+| Output path | Lite3 msg/s | Text msg/s |
+| --- | ---: | ---: |
+| Format JSON one record at a time through the compatibility reader | 441,597 | 131,865 |
+| Snapshot and format JSON 32 records at a time | 545,064 | 225,411 |
+| Complete CLI fetch, both codecs using the same batch output | 203,022 | 132,274 |
+
+The text reader produces 71% more messages per second in the formatter test
+once it can copy checked JSON data directly and acquire several records per
+lock. In an intermediate CLI run, buffering each batch into one output block
+raised text throughput from about 85,000 to 132,000 messages/s and Lite3 from
+about 110,000 to 203,000. The matched figures above give Lite3 the same
+improved output path.
+
+The trial writes one output block per batch but still snapshots individual
+payloads from the binary ring. A contiguous on-disk snapshot or a validator
+that works on text spans without making a parsed tree could remove more of the
+remaining read cost. The `Message` API's native-object reads still use the
+compatibility path. The real self-describing layout remains to be measured.
+
+Run the [measurement harness](../../../experiments/text-preflight/measure_pool_codecs.py)
+with `--json-range` for the first two rows or `--cli target/release/plasmite`
+for the full CLI. The [formatter runs](../../../experiments/text-preflight/results/pool-json-range.json)
+and [CLI runs](../../../experiments/text-preflight/results/pool-json-cli.json)
+record the source revision, platform and individual samples.
