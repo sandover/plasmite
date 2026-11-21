@@ -36,4 +36,15 @@ fn text_payloads_survive_reopen_and_forward_through_the_shared_message_api() {
     assert_eq!(second.seq, 2);
     assert_eq!(second.data().unwrap(), &data);
     assert_eq!(second.tags().unwrap(), ["handoff"]);
+
+    let same_codec = reopened.feed(&fetched, Feed::default()).unwrap();
+    assert_eq!(same_codec.seq, 3);
+    assert_eq!(same_codec.data().unwrap(), &data);
+    assert_eq!(same_codec.tags().unwrap(), ["handoff"]);
+    let rejected = reopened.feed(&same_codec, Feed::default().tags(["other"]));
+    assert_eq!(
+        rejected.unwrap_err().kind(),
+        plasmite::api::ErrorKind::Usage
+    );
+    assert_eq!(reopened.bounds().unwrap().newest_seq, Some(3));
 }

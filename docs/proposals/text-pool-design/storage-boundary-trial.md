@@ -60,7 +60,7 @@ The measurements rule out eager conversion as the default read path for a
 2.0 candidate. In the next integrated experiment, let the owned text message
 provide metadata, field reads, JSON export and unchanged forwarding directly.
 Build Lite3 only when a consumer asks for it. Repeat the comparison on a real
-self-describing file, measure live delivery and memory, and test the packaged
+self-describing file, recheck live delivery and measure memory, and test the packaged
 bindings and transports before proposing release. In particular, verify that a
 fresh `follow` starts with new messages, as 2.0 specifies.
 
@@ -72,3 +72,23 @@ python3 experiments/text-preflight/measure_pool_codecs.py \
   target/release/examples/bench_text_payloads \
   --revision "$(git rev-parse HEAD)" --output /tmp/plasmite-pool-codecs.json
 ```
+
+## Live delivery at 250 messages per second
+
+Five alternating pairs ran the same release executable with one or four readers,
+each using its own pool handle in a separate thread on the same Mac. The
+publisher sent 500 messages per run with a 1 KiB string payload and a monotonic
+timestamp. Each reader checked every sequence and full payload. Latency ends
+when the last reader receives its owned message, before payload verification.
+
+| Readers | Lite3 p95 | Text p95 | Delivered per codec across five runs |
+| ---: | ---: | ---: | ---: |
+| 1 | 0.067 ms | 0.070 ms | 2,500 / 2,500 |
+| 4 | 0.093 ms | 0.104 ms | 10,000 / 10,000 |
+
+The columns show medians of each run's p95. This same-process test measures
+the two codecs in the current ring. The earlier release benchmark used
+independent processes and more messages per run. Use the matched comparisons
+within each report. The [live samples](../../../experiments/text-preflight/results/pool-codecs-live.json)
+record the measured source revision and all runs. Repeat with the same
+command above plus `--live`.
