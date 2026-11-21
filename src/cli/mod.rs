@@ -5,6 +5,7 @@
 
 mod access;
 pub(crate) mod args;
+mod compact_output;
 mod context;
 mod doctor;
 pub(crate) mod doctor_support;
@@ -20,8 +21,8 @@ mod server;
 mod stream;
 pub(crate) mod stream_support;
 pub(crate) mod support;
-mod tap;
 mod utility;
+mod yaml_input;
 
 pub(super) use context::CliContext;
 pub(super) use result::CommandResult;
@@ -40,12 +41,8 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
             pool,
             tag,
             data,
-            file,
             durability,
             create,
-            create_size,
-            retry,
-            retry_delay,
             input,
             ..
         } => feed::run(
@@ -53,82 +50,49 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
                 pool,
                 tags: tag,
                 data,
-                file,
                 durability,
                 create,
-                create_size,
-                retry,
-                retry_delay,
                 input,
             },
             &context,
         ),
-        Command::Fetch { pool, seq, .. } => feed::fetch(&pool, seq, &context),
+        Command::Fetch {
+            pool,
+            seq,
+            since,
+            last,
+            tags,
+        } => feed::fetch(&pool, seq, since.as_deref(), last, tags, &context),
         Command::Follow {
             pool,
             create,
-            tail,
+            last,
             one,
-            timeout,
             since,
-            where_expr,
             tags,
-            quiet_drops,
-            no_notify,
-            replay,
-            no_follow,
-            ..
         } => stream::follow(
             stream::FollowArgs {
                 pool,
                 create,
-                tail,
+                last,
                 one,
-                timeout,
                 since,
-                where_expr,
                 tags,
-                quiet_drops,
-                no_notify,
-                replay,
-                no_follow,
             },
             &context,
         ),
         Command::Duplex {
             pool,
             create,
-            tail,
-            timeout,
+            last,
             since,
             ..
         } => stream::duplex(
             stream::DuplexArgs {
                 pool,
                 create,
-                tail,
-                timeout,
+                last,
                 since,
-            },
-            &context,
-        ),
-        Command::Tap {
-            pool,
-            create,
-            create_size,
-            tag,
-            quiet,
-            durability,
-            command,
-        } => tap::run(
-            tap::TapArgs {
-                pool,
-                create,
-                create_size,
-                tags: tag,
-                quiet,
-                durability,
-                command,
             },
             &context,
         ),

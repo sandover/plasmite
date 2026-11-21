@@ -989,6 +989,302 @@
 {"version":1,"task_id":"Q63O3Y","kind":"result","at":"2026-11-16T20:30:01.392915Z","agent":"codex-debian-check","text":"Measured bounded history: a 64 KiB pool retained the latest 74 of 1,000 readings.","file":{"path":"docs/record/debian-vm-validation.md","sha256":"40c18c36f6453b23b0c4e0118903970f8519c46ab9f3ca843a48d11304a9d0de","mtime":"2026-11-16T20:29:22.845060936Z","git_commit":"69cafd7c28e3300dae1dda296ada22108a1dac83"}}
 {"version":1,"task_id":"Q63O3Y","kind":"done","at":"2026-11-16T20:30:01.432778Z","agent":"codex-debian-check","text":"User authorized VM tests and closure of applicable tickets. Size pools from representative readings and sampling rate; cookbook records the measured example."}
 {"version":1,"task_id":"VIKZVO","kind":"result","at":"2026-11-16T20:30:01.468214Z","text":"Corrected ARM preview support premise; physical Pi/OS installation choice remains open.","file":{"path":"docs/record/debian-vm-validation.md","sha256":"40c18c36f6453b23b0c4e0118903970f8519c46ab9f3ca843a48d11304a9d0de","mtime":"2026-11-16T20:29:22.845060936Z","git_commit":"69cafd7c28e3300dae1dda296ada22108a1dac83"}}
+{"version":1,"task_id":"CFOZUW","kind":"created","at":"2026-11-17T00:20:22.659486Z"}
+{"version":1,"task_id":"ILCEHR","kind":"created","at":"2026-11-17T00:20:22.659502Z"}
+{"version":1,"task_id":"O5YM7X","kind":"created","at":"2026-11-17T00:20:22.659505Z"}
+{"version":1,"task_id":"ZVPEFS","kind":"created","at":"2026-11-17T00:20:22.659508Z"}
+{"version":1,"task_id":"VUX7X4","kind":"created","at":"2026-11-17T00:20:22.65951Z"}
+{"version":1,"task_id":"H4RTLR","kind":"created","at":"2026-11-17T00:20:22.659512Z"}
+{"version":1,"task_id":"VEFFOZ","kind":"created","at":"2026-11-17T00:20:22.659514Z"}
+{"version":1,"task_id":"L3DJKZ","kind":"created","at":"2026-11-17T00:20:22.659517Z"}
+{"version":1,"task_id":"YY4ABT","kind":"created","at":"2026-11-17T00:20:22.697874Z"}
+{"version":1,"task_id":"ILCEHR","kind":"open","at":"2026-11-17T00:21:13.46822Z"}
+{"version":1,"task_id":"O5YM7X","kind":"open","at":"2026-11-17T00:21:29.165355Z"}
+{"version":1,"task_id":"ZVPEFS","kind":"open","at":"2026-11-17T00:21:29.211849Z"}
+{"version":1,"task_id":"VUX7X4","kind":"open","at":"2026-11-17T00:21:29.250525Z"}
+{"version":1,"task_id":"H4RTLR","kind":"open","at":"2026-11-17T00:21:29.287796Z"}
+{"version":1,"task_id":"VEFFOZ","kind":"open","at":"2026-11-17T00:21:29.325129Z"}
+{"version":1,"task_id":"L3DJKZ","kind":"open","at":"2026-11-17T00:21:29.361713Z"}
+{"version":1,"task_id":"YY4ABT","kind":"open","at":"2026-11-17T00:21:29.399894Z"}
+{"version":1,"task_id":"YY4ABT","kind":"claim","at":"2026-11-17T00:22:58.825218Z","agent":"codex"}
+{"version":1,"task_id":"YY4ABT","kind":"done","at":"2026-11-17T00:25:44.564642Z","agent":"codex","text":"Completed consistency audit and recorded prioritized recommendations in the task body."}
+{"version":1,"task_id":"ILCEHR","kind":"claim","at":"2026-11-17T00:25:44.602088Z","agent":"codex"}
+{"version":1,"task_id":"YY4ABT","kind":"result","at":"2026-11-17T00:26:18.153563Z","text":"Completed API consistency matrix and verified Node create result mismatch; see task body."}
+{"version":1,"task_id":"ILCEHR","kind":"result","at":"2026-11-17T00:57:38.429569Z","agent":"codex","text":"Specified shared follow names, opening boundaries, explicit selection, finite reads and the 1.x exception."}
+{"version":1,"task_id":"ILCEHR","kind":"done","at":"2026-11-17T00:57:38.461715Z","agent":"codex","text":"Specified shared follow names, opening boundaries, explicit selection, finite reads and the 1.x exception."}
+{"version":1,"task_id":"O5YM7X","kind":"claim","at":"2026-11-17T00:57:38.584626Z","agent":"codex"}
+{"version":1,"task_id":"O5YM7X","kind":"result","at":"2026-11-17T00:57:38.623815Z","agent":"codex","text":"Shared Rust/C follow implementation passes Rust and C integration checks; legacy C openings remain compatible."}
+{"version":1,"task_id":"O5YM7X","kind":"done","at":"2026-11-17T00:57:38.657994Z","agent":"codex","text":"Shared Rust/C follow implementation passes Rust and C integration checks; legacy C openings remain compatible."}
+{"version":1,"task_id":"ZVPEFS","kind":"claim","at":"2026-11-17T00:57:38.723382Z","agent":"codex"}
+{"version":1,"task_id":"ZVPEFS","kind":"result","at":"2026-11-17T00:57:38.763362Z","agent":"codex","text":"HTTP follows use shared selection; startup precedes headers and remote regression tests pass."}
+{"version":1,"task_id":"ZVPEFS","kind":"done","at":"2026-11-17T00:57:38.843127Z","agent":"codex","text":"HTTP follows use shared selection; startup precedes headers and remote regression tests pass."}
+{"version":1,"task_id":"VUX7X4","kind":"claim","at":"2026-11-17T00:57:38.912024Z","agent":"codex"}
+{"version":1,"task_id":"VUX7X4","kind":"result","at":"2026-11-17T00:57:38.949792Z","agent":"codex","text":"Python follow methods, views, selections and finite reads pass binding tests and integration."}
+{"version":1,"task_id":"VUX7X4","kind":"done","at":"2026-11-17T00:57:38.980847Z","agent":"codex","text":"Python follow methods, views, selections and finite reads pass binding tests and integration."}
+{"version":1,"task_id":"H4RTLR","kind":"claim","at":"2026-11-17T00:57:39.064195Z","agent":"codex"}
+{"version":1,"task_id":"H4RTLR","kind":"result","at":"2026-11-17T00:57:39.100872Z","agent":"codex","text":"JavaScript local/HTTP/UDP follow APIs, types, packaging and native/portable tests pass integration."}
+{"version":1,"task_id":"H4RTLR","kind":"done","at":"2026-11-17T00:57:39.134873Z","agent":"codex","text":"JavaScript local/HTTP/UDP follow APIs, types, packaging and native/portable tests pass integration."}
+{"version":1,"task_id":"VEFFOZ","kind":"claim","at":"2026-11-17T00:57:39.204089Z","agent":"codex"}
+{"version":1,"task_id":"VEFFOZ","kind":"result","at":"2026-11-17T00:57:39.241268Z","agent":"codex","text":"Go follow APIs and zero-value defaults pass integration; readers open before channels return."}
+{"version":1,"task_id":"VEFFOZ","kind":"done","at":"2026-11-17T00:57:39.275152Z","agent":"codex","text":"Go follow APIs and zero-value defaults pass integration; readers open before channels return."}
+{"version":1,"task_id":"L3DJKZ","kind":"claim","at":"2026-11-17T00:57:39.311705Z","agent":"codex"}
+{"version":1,"task_id":"VUX7X4","kind":"result","at":"2026-11-17T01:01:18.786095Z","text":"Final callback guard check: 7 tests pass; current follow symbols reject callback-closed handles before native calls."}
+{"version":1,"task_id":"L3DJKZ","kind":"result","at":"2026-11-17T01:01:18.820625Z","agent":"codex","text":"Passed just release-gate: strict lint, Rust, integration, C, Node packages and Python wheel runtime checks."}
+{"version":1,"task_id":"L3DJKZ","kind":"done","at":"2026-11-17T01:01:18.863871Z","agent":"codex","text":"Implemented and verified the follow migration across Rust, C, Python, JavaScript, Go and HTTP. The release gate and focused Python callback tests pass. No release published."}
+{"version":1,"task_id":"MV5OSD","kind":"created","at":"2026-11-17T20:29:54.428039Z"}
+{"version":1,"task_id":"TFVUFT","kind":"created","at":"2026-11-17T20:29:54.428054Z"}
+{"version":1,"task_id":"QLYP5O","kind":"created","at":"2026-11-17T20:29:54.428059Z"}
+{"version":1,"task_id":"VQOVNR","kind":"created","at":"2026-11-17T20:29:54.428063Z"}
+{"version":1,"task_id":"ZLX2TK","kind":"created","at":"2026-11-17T20:29:54.428065Z"}
+{"version":1,"task_id":"RHVV3L","kind":"created","at":"2026-11-17T20:29:54.428067Z"}
+{"version":1,"task_id":"OO2N5C","kind":"created","at":"2026-11-17T20:29:54.467794Z"}
+{"version":1,"task_id":"UMHTRO","kind":"created","at":"2026-11-17T20:29:54.467808Z"}
+{"version":1,"task_id":"IKAB6R","kind":"created","at":"2026-11-17T20:29:54.46781Z"}
+{"version":1,"task_id":"KPQG5M","kind":"created","at":"2026-11-17T20:29:54.467812Z"}
+{"version":1,"task_id":"XQAFBQ","kind":"created","at":"2026-11-17T20:29:54.467814Z"}
+{"version":1,"task_id":"FLWSV6","kind":"created","at":"2026-11-17T20:29:54.467815Z"}
+{"version":1,"task_id":"HLPBQV","kind":"created","at":"2026-11-17T20:29:54.504666Z"}
+{"version":1,"task_id":"EYM3IB","kind":"created","at":"2026-11-17T20:29:54.504685Z"}
+{"version":1,"task_id":"YHYKSA","kind":"created","at":"2026-11-17T20:29:54.504688Z"}
+{"version":1,"task_id":"EWBWTJ","kind":"created","at":"2026-11-17T20:29:54.504693Z"}
+{"version":1,"task_id":"CNQL3U","kind":"created","at":"2026-11-17T20:29:54.541435Z"}
+{"version":1,"task_id":"AJN6IX","kind":"created","at":"2026-11-17T20:29:54.541479Z"}
+{"version":1,"task_id":"ZJQFWJ","kind":"created","at":"2026-11-17T20:29:54.541482Z"}
+{"version":1,"task_id":"RRVSHR","kind":"created","at":"2026-11-17T20:29:54.541484Z"}
+{"version":1,"task_id":"46ZO3V","kind":"created","at":"2026-11-17T20:29:54.541486Z"}
+{"version":1,"task_id":"T2QQ6P","kind":"created","at":"2026-11-17T20:29:54.541488Z"}
+{"version":1,"task_id":"TFVUFT","kind":"open","at":"2026-11-17T20:41:56.272076Z"}
+{"version":1,"task_id":"KPQG5M","kind":"open","at":"2026-11-17T20:41:56.315523Z"}
+{"version":1,"task_id":"TFVUFT","kind":"claim","at":"2026-11-17T20:41:56.353732Z","agent":"codex"}
+{"version":1,"task_id":"KPQG5M","kind":"claim","at":"2026-11-17T20:41:56.392773Z","agent":"codex"}
+{"version":1,"task_id":"TFVUFT","kind":"result","at":"2026-11-17T20:46:22.223149Z","agent":"codex","text":"Draft contract ready for review; it defines the API, native library and HTTP cutover.","file":{"path":"spec/v2/SPEC.md","sha256":"d69f2bc27f026b62b5ba63cbb4860ebf1faf91b167292cbac9a6d47111b2712d","mtime":"2026-11-17T20:46:04.183273663Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"KPQG5M","kind":"result","at":"2026-11-17T20:46:31.191933Z","agent":"codex","text":"Nine pipe tests pass on macOS and Debian. Windows native pipe closes; PowerShell 7 Select-Object keeps it open."}
+{"version":1,"task_id":"TFVUFT","kind":"result","at":"2026-11-17T20:46:46.26077Z","agent":"codex","text":"Brandon approved the v2 contract review fixes: PLS2 records, UDP fetch, versioned native library names","file":{"path":"spec/v2/SPEC.md","sha256":"d69f2bc27f026b62b5ba63cbb4860ebf1faf91b167292cbac9a6d47111b2712d","mtime":"2026-11-17T20:46:04.183273663Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"TFVUFT","kind":"done","at":"2026-11-17T20:46:59.161813Z","agent":"codex","text":"Reviewed contract covers the approved cutover. Track the portable stop decision separately in KPQG5M."}
+{"version":1,"task_id":"QLYP5O","kind":"open","at":"2026-11-17T20:46:59.206067Z"}
+{"version":1,"task_id":"QLYP5O","kind":"claim","at":"2026-11-17T20:46:59.246627Z","agent":"codex"}
+{"version":1,"task_id":"QLYP5O","kind":"result","at":"2026-11-17T20:51:14.009595Z","agent":"codex","text":"Shared cases cover Brygg, finite reads, gaps, writes, pools and the 1.3.0 file. CLI runner awaits CLI cutover.","file":{"path":"tests/fixtures/conformance/reads.json","sha256":"b81d586ce20bfedde78f77ab5fc6d3013e2a2634f98ed688f2a18e15ab783ffe","mtime":"2026-11-17T20:47:03.444291051Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"QLYP5O","kind":"done","at":"2026-11-17T20:51:14.050665Z","agent":"codex"}
+{"version":1,"task_id":"VQOVNR","kind":"open","at":"2026-11-17T20:51:14.091566Z"}
+{"version":1,"task_id":"VQOVNR","kind":"claim","at":"2026-11-17T20:51:14.13219Z","agent":"codex"}
+{"version":1,"task_id":"KPQG5M","kind":"block","at":"2026-11-17T20:54:21.724073Z","agent":"codex","text":"Native Windows pipes close correctly. PowerShell 7 cmdlet pipelines can keep them open. Awaiting the decision on --one."}
+{"version":1,"task_id":"VQOVNR","kind":"result","at":"2026-11-17T20:54:21.764503Z","agent":"codex","text":"Shared Rust reads pass for Brygg, finite snapshots, gap fields, tags and the 1.3.0 fixture.","file":{"path":"tests/conformance_v2.rs","sha256":"16edadebd04d45bb56af6b204bcb0321234c95d09c6617c4ce95eaf0073e2f84","mtime":"2026-11-17T20:54:01.032483987Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"RHVV3L","kind":"result","at":"2026-11-17T20:55:00.723618Z","text":"C read, feed and create probes pass. Exact exported names await versioned-library packaging.","file":{"path":"src/abi_v2.rs","sha256":"0b964b931eb34365c193aaa179e8274c49a9fb879d8169303e2654fa84d70053","mtime":"2026-11-17T20:54:41.254446762Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"XQAFBQ","kind":"result","at":"2026-11-17T20:55:00.766383Z","text":"Loopback tests pass for finite and live reads, terminal gaps, cutoff continuation and broken connections.","file":{"path":"src/http_v2.rs","sha256":"3296c2cb223ec256d90b7dc56296854e08248b8e48f7613587127749b6770d51","mtime":"2026-11-17T20:52:29.417861212Z","git_commit":"80a92f1f1db50b83f52c2b7005366c6e69a6071b"}}
+{"version":1,"task_id":"KPQG5M","kind":"open","at":"2026-11-17T20:57:44.140774Z"}
+{"version":1,"task_id":"KPQG5M","kind":"done","at":"2026-11-17T20:57:44.178115Z","text":"Keep --one across shells. The Linux, macOS and Windows probes established why."}
+{"version":1,"task_id":"YHYKSA","kind":"result","at":"2026-11-17T20:59:48.368843Z","text":"macOS npm pack/install passed with versioned dylib. Node rejected an ABI 1 test library at load."}
+{"version":1,"task_id":"UMHTRO","kind":"result","at":"2026-11-17T20:59:48.407841Z","text":"CLI fetch conformance runner enabled. Local and HTTP follow use core selectors and preserve --one."}
+{"version":1,"task_id":"VQOVNR","kind":"done","at":"2026-11-17T22:16:41.652555Z","agent":"codex","text":"Rust, CLI, and binding conformance pass for opening position, finite snapshots, cancellation, and filtered retention gaps. The installed Python wheel test also verifies that a finite batch keeps the opening boundary."}
+{"version":1,"task_id":"ZLX2TK","kind":"open","at":"2026-11-17T22:16:48.820539Z"}
+{"version":1,"task_id":"ZLX2TK","kind":"done","at":"2026-11-17T22:16:48.860258Z","text":"Rust feed, pool lifecycle, numeric receipts, and exact message time pass conformance. Public Rust and UDP operations use feed, follow, and fetch."}
+{"version":1,"task_id":"RHVV3L","kind":"open","at":"2026-11-17T22:16:48.89891Z"}
+{"version":1,"task_id":"RHVV3L","kind":"done","at":"2026-11-17T22:16:48.939473Z","text":"ABI 2 smoke and adversarial tests pass. macOS rejects mixed 1.3.0 and 2.0 libraries in both directions. Debian checks the versioned ELF dependency, and a Windows C consumer links and loads ABI 2 through plasmite2.lib."}
+{"version":1,"task_id":"EWBWTJ","kind":"open","at":"2026-11-17T22:16:48.979717Z"}
+{"version":1,"task_id":"EWBWTJ","kind":"done","at":"2026-11-17T22:16:49.018472Z","text":"Go contract cases and the full binding suite pass. Readers take a context for each pull, including owned views and Lite3."}
+{"version":1,"task_id":"EYM3IB","kind":"open","at":"2026-11-17T22:16:49.055238Z"}
+{"version":1,"task_id":"EYM3IB","kind":"done","at":"2026-11-17T22:16:49.092496Z","text":"Python contract, cancellation, and thread-safety tests pass. Fresh installs of the ABI3, CPython 3.10, and fallback wheels also pass."}
+{"version":1,"task_id":"YHYKSA","kind":"open","at":"2026-11-17T22:16:49.131378Z"}
+{"version":1,"task_id":"YHYKSA","kind":"done","at":"2026-11-17T22:16:49.169531Z","text":"Shared Node cases pass against native local and real HTTP pools. Native, portable and remote-only checks and TypeScript declarations pass. The native add-on imports the staged ABI 2 library by its versioned name."}
+{"version":1,"task_id":"FLWSV6","kind":"open","at":"2026-11-17T22:16:49.256785Z"}
+{"version":1,"task_id":"FLWSV6","kind":"done","at":"2026-11-17T22:16:49.296761Z","text":"MCP tests pass for feed, follow, fetch, and finite progress, including direct HTTPS and stdio paths."}
+{"version":1,"task_id":"UMHTRO","kind":"open","at":"2026-11-17T22:16:49.336503Z"}
+{"version":1,"task_id":"UMHTRO","kind":"done","at":"2026-11-17T22:16:49.37533Z","text":"CLI conformance and integration tests pass for default starts, explicit history, gap handling, and quiet downstream exit. The packaged Windows CLI passes the PowerShell 7 follow --one test."}
+{"version":1,"task_id":"IKAB6R","kind":"open","at":"2026-11-17T22:16:49.41598Z"}
+{"version":1,"task_id":"IKAB6R","kind":"done","at":"2026-11-17T22:16:49.454084Z","text":"CLI feeds, complete-message pipes, line capture, duplex, and cookbook checks pass with the 2.0 options."}
+{"version":1,"task_id":"XQAFBQ","kind":"open","at":"2026-11-17T22:16:49.492565Z"}
+{"version":1,"task_id":"XQAFBQ","kind":"done","at":"2026-11-17T22:16:49.533413Z","text":"HTTP tests pass for 2.0 routes, JSON and binary endings, cutoff and continuation, and 1.x upgrade errors. Shared Node cases cover HTTP snapshots, cancellation, and retention."}
+{"version":1,"task_id":"RRVSHR","kind":"open","at":"2026-11-17T22:16:49.578647Z"}
+{"version":1,"task_id":"RRVSHR","kind":"done","at":"2026-11-17T22:16:49.623244Z","text":"Moved the design decisions into architecture and the contract. The 2.0 upgrade guide retains the transition table and Brygg example. Retired the proposal."}
+{"version":1,"task_id":"46ZO3V","kind":"open","at":"2026-11-17T22:16:49.661394Z"}
+{"version":1,"task_id":"46ZO3V","kind":"done","at":"2026-11-17T22:16:49.702683Z","text":"Measured local Rust feed and fetch before and after the cutover using alternating release builds. Documented the medians, ranges, and commands. The measured Lite3 and view lanes overlap their prior ranges."}
+{"version":1,"task_id":"AJN6IX","kind":"open","at":"2026-11-17T22:16:49.80977Z"}
+{"version":1,"task_id":"ZJQFWJ","kind":"open","at":"2026-11-17T22:16:49.865649Z"}
+{"version":1,"task_id":"T2QQ6P","kind":"open","at":"2026-11-17T22:16:49.909752Z"}
+{"version":1,"task_id":"AJN6IX","kind":"result","at":"2026-11-17T22:16:53.646341Z","text":"Updated browser, examples, cookbook checks, and Windows workflow. Hosted CI remains."}
+{"version":1,"task_id":"ZJQFWJ","kind":"result","at":"2026-11-17T22:16:53.686031Z","text":"Updated the README, CLI guide, cookbook, serving guide, and recording. Brandon’s review remains."}
+{"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-11-17T22:16:53.721Z","text":"Both VMs passed before the final Node HTTP fix. Local retest passed. The locked Mac blocks the final VM repack."}
+{"version":1,"task_id":"MBDOON","kind":"created","at":"2026-11-18T17:23:03.511497Z"}
+{"version":1,"task_id":"QT4TZR","kind":"created","at":"2026-11-18T17:23:03.511514Z"}
+{"version":1,"task_id":"WDHKKQ","kind":"created","at":"2026-11-18T17:23:03.511518Z"}
+{"version":1,"task_id":"PU3I2X","kind":"created","at":"2026-11-18T17:23:03.51152Z"}
+{"version":1,"task_id":"PK2WTN","kind":"created","at":"2026-11-18T17:23:03.511523Z"}
+{"version":1,"task_id":"ZIU2PH","kind":"created","at":"2026-11-18T17:23:03.511525Z"}
+{"version":1,"task_id":"TKAGXH","kind":"created","at":"2026-11-18T17:23:03.511528Z"}
+{"version":1,"task_id":"K4YNA7","kind":"created","at":"2026-11-18T17:23:03.51153Z"}
+{"version":1,"task_id":"VJTFS6","kind":"created","at":"2026-11-18T17:23:03.511533Z"}
+{"version":1,"task_id":"HNEFLL","kind":"created","at":"2026-11-18T17:23:03.511536Z"}
+{"version":1,"task_id":"WVTZQO","kind":"created","at":"2026-11-18T17:23:03.51154Z"}
+{"version":1,"task_id":"CB5GMA","kind":"created","at":"2026-11-18T17:23:03.511544Z"}
+{"version":1,"task_id":"K4YNA7","kind":"claim","at":"2026-11-18T17:28:12.901486Z","agent":"codex@mac"}
+{"version":1,"task_id":"QT4TZR","kind":"claim","at":"2026-11-18T17:28:12.938912Z","agent":"codex@mac"}
+{"version":1,"task_id":"WDHKKQ","kind":"claim","at":"2026-11-18T17:28:12.976175Z","agent":"codex@mac"}
+{"version":1,"task_id":"K4YNA7","kind":"done","at":"2026-11-18T18:25:00.382436Z","agent":"codex@mac","text":"Make terminal read errors repeat, support unlimited C waits, and validate C feed arguments. ABI smoke and adversarial checks pass."}
+{"version":1,"task_id":"QT4TZR","kind":"done","at":"2026-11-18T18:25:00.482581Z","agent":"codex@mac","text":"Keep messages collected before a read failure and have MCP pool resources use the same fetch shape. Rust MCP and HTTPS integration tests pass."}
+{"version":1,"task_id":"WDHKKQ","kind":"done","at":"2026-11-18T18:25:00.567111Z","agent":"codex@mac","text":"Send one gap with both sequence fields. Verify dropped datagrams, a stale cursor, CLI resume, and exact UDP fetch."}
+{"version":1,"task_id":"HNEFLL","kind":"claim","at":"2026-11-18T18:25:00.681338Z","agent":"codex@mac"}
+{"version":1,"task_id":"WVTZQO","kind":"claim","at":"2026-11-18T18:25:00.775259Z","agent":"codex@mac"}
+{"version":1,"task_id":"HNEFLL","kind":"done","at":"2026-11-18T18:25:00.896372Z","agent":"codex@mac","text":"Remove duplex timeout, preserve follow --one, and align CLI notices. Complete input accepts RFC 3339 times and positive source sequences."}
+{"version":1,"task_id":"WVTZQO","kind":"done","at":"2026-11-18T18:25:01.116913Z","agent":"codex@mac","text":"Use one HTTP stream transport and server read worker. Verify cutoff continuation, revocation, quiet close, old servers, and browser replacement."}
+{"version":1,"task_id":"VJTFS6","kind":"claim","at":"2026-11-18T18:32:29.9766Z","agent":"codex@mac"}
+{"version":1,"task_id":"VJTFS6","kind":"done","at":"2026-11-18T18:32:30.022718Z","agent":"codex@mac","text":"Remove legacy readers and duplicate C entries. Unify the feed path. Rust and C conformance pass, and recorded local read and feed benchmarks hold."}
+{"version":1,"task_id":"PK2WTN","kind":"claim","at":"2026-11-18T18:32:30.065256Z","agent":"codex@mac"}
+{"version":1,"task_id":"PK2WTN","kind":"done","at":"2026-11-18T18:32:30.108227Z","agent":"codex@mac","text":"Forward messages and views with original tags. Unify Go feed options and Usage errors. Go and Python suites pass."}
+{"version":1,"task_id":"ZIU2PH","kind":"claim","at":"2026-11-18T18:32:30.153069Z","agent":"codex@mac"}
+{"version":1,"task_id":"ZIU2PH","kind":"done","at":"2026-11-18T18:32:30.197253Z","agent":"codex@mac","text":"Use seconds for Python and Node waits, coordinate cancellation, and make Node feeds return promises. Binding suites and type checks pass."}
+{"version":1,"task_id":"TKAGXH","kind":"claim","at":"2026-11-18T18:32:30.238946Z","agent":"codex@mac"}
+{"version":1,"task_id":"TKAGXH","kind":"done","at":"2026-11-18T18:32:30.281976Z","agent":"codex@mac","text":"Load only the ABI 2 library name. Reject a wrong major in Python, Go and Node. Retain the standard-library shim for supported Go versions."}
+{"version":1,"task_id":"PU3I2X","kind":"claim","at":"2026-11-18T18:32:30.326132Z","agent":"codex@mac"}
+{"version":1,"task_id":"PU3I2X","kind":"done","at":"2026-11-18T18:32:30.36747Z","agent":"codex@mac","text":"Open and create HTTPS pools with the same calls as local pools. Shared HTTPS smoke passes in Python, Go and Node."}
+{"version":1,"task_id":"CB5GMA","kind":"claim","at":"2026-11-18T18:32:30.408527Z","agent":"codex@mac"}
+{"version":1,"task_id":"CB5GMA","kind":"done","at":"2026-11-18T18:32:30.449968Z","agent":"codex@mac","text":"Update the CLI and migration guides, changelog, specs and install examples for 2.0. Preserve historical examples in dated material."}
+{"version":1,"task_id":"VJTFS6","kind":"result","at":"2026-11-18T18:38:41.140714Z","text":"32-byte ASCII validation cut a 64 KiB cold view from 5.9 to 2.1 µs. Small-message timing ranges overlap."}
+{"version":1,"task_id":"TKAGXH","kind":"result","at":"2026-11-18T18:38:41.186655Z","text":"Final npm tarballs passed on Debian arm64 and Windows x64. Both load Plasmite by its ABI 2 library name."}
+{"version":1,"task_id":"PTQ6XF","kind":"created","at":"2026-11-19T00:47:14.605215Z"}
+{"version":1,"task_id":"QKS3RF","kind":"created","at":"2026-11-19T00:47:14.605241Z"}
+{"version":1,"task_id":"J4QABG","kind":"created","at":"2026-11-19T00:47:14.605243Z"}
+{"version":1,"task_id":"B3JY54","kind":"created","at":"2026-11-19T00:47:14.605245Z"}
+{"version":1,"task_id":"C6O5VQ","kind":"created","at":"2026-11-19T00:47:14.605247Z"}
+{"version":1,"task_id":"V6WP4D","kind":"created","at":"2026-11-19T00:47:14.605248Z"}
+{"version":1,"task_id":"QKS3RF","kind":"open","at":"2026-11-19T00:48:40.740205Z","text":"Reviewed by Astra 6.2"}
+{"version":1,"task_id":"J4QABG","kind":"open","at":"2026-11-19T00:48:40.77952Z","text":"Reviewed by Astra 6.2"}
+{"version":1,"task_id":"B3JY54","kind":"open","at":"2026-11-19T00:48:40.818132Z","text":"Reviewed by Astra 6.2"}
+{"version":1,"task_id":"C6O5VQ","kind":"open","at":"2026-11-19T00:48:40.856962Z","text":"Reviewed by Astra 6.2"}
+{"version":1,"task_id":"V6WP4D","kind":"open","at":"2026-11-19T00:48:40.895516Z","text":"Reviewed by Astra 6.2"}
+{"version":1,"task_id":"QKS3RF","kind":"claim","at":"2026-11-19T00:48:41.125984Z","agent":"codex"}
+{"version":1,"task_id":"J4QABG","kind":"claim","at":"2026-11-19T00:48:41.16593Z","agent":"codex"}
+{"version":1,"task_id":"B3JY54","kind":"claim","at":"2026-11-19T00:48:41.205419Z","agent":"codex"}
+{"version":1,"task_id":"C6O5VQ","kind":"claim","at":"2026-11-19T00:48:41.245416Z","agent":"codex"}
+{"version":1,"task_id":"J4QABG","kind":"result","at":"2026-11-19T01:01:05.979464Z","agent":"codex","text":"macOS passed crash recovery; 4-reader p95 0.40 ms, quiet CLI wake-ups 152→8 over 8 s.","file":{"path":"docs/performance/language-boundary-results/wakeups/README.md","sha256":"a92c5dc78064f0c0f3a157ede7941f84cc83779221227b8ed57beba7e184fa89","mtime":"2026-11-19T00:57:31.510114962Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"J4QABG","kind":"done","at":"2026-11-19T01:01:06.033699Z","agent":"codex","text":"Kept conditional wake-all after matched macOS runs and weak-link verification"}
+{"version":1,"task_id":"C6O5VQ","kind":"result","at":"2026-11-19T01:04:04.872924Z","agent":"codex","text":"Debian ARM64 full suite; x64 and ARMv7 emulated recovery/timeout pass. Physical power still unmeasured.","file":{"path":"docs/performance/language-boundary-results/wakeups/README.md","sha256":"a92c5dc78064f0c0f3a157ede7941f84cc83779221227b8ed57beba7e184fa89","mtime":"2026-11-19T00:57:31.510114962Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"C6O5VQ","kind":"done","at":"2026-11-19T01:04:04.920409Z","agent":"codex","text":"Verified all three Linux architectures with native ARM64 and functional x64 and ARMv7 emulation"}
+{"version":1,"task_id":"B3JY54","kind":"result","at":"2026-11-19T01:07:33.237602Z","agent":"codex","text":"Win x64: 4-reader p95 49.96→2.53 ms; saturated drain 11–15% lower. All 279 library tests passed.","file":{"path":"docs/performance/language-boundary-results/wakeups/README.md","sha256":"b4593685051dab13a9403a04bd97a3b678c65707d20043313c408e51d653fb09","mtime":"2026-11-19T01:07:05.407732076Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"B3JY54","kind":"done","at":"2026-11-19T01:07:33.282955Z","agent":"codex","text":"Generation events verified in the Windows VM; kept the measured latency/throughput tradeoff"}
+{"version":1,"task_id":"J4QABG","kind":"result","at":"2026-11-19T01:07:57.930827Z","text":"Quieter rerun: +16–17% writes with zero readers; four-reader p95 0.44 ms; peak RSS change \u003c=0.33 MiB.","file":{"path":"docs/performance/language-boundary-results/wakeups/README.md","sha256":"0d4ff498b65032251d60cd681fba1e3612beea50ddae1830d45ce2d6c9da7af3","mtime":"2026-11-19T01:07:57.880271165Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"QKS3RF","kind":"result","at":"2026-11-19T01:07:57.999769Z","agent":"codex","text":"Ran matched one/four-reader delivery, idle, cancellation, drain and per-worker peak memory on three OSes.","file":{"path":"docs/performance/language-boundary-results/wakeups/native-follow.py","sha256":"d960bbbfe285b95c7c618ea9ff0a14b7ebb0acc93d914cf66b09fb5a8856ecca","mtime":"2026-11-19T01:01:36.333914332Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"QKS3RF","kind":"done","at":"2026-11-19T01:07:58.055805Z","agent":"codex","text":"Portable harness verified on macOS, Debian ARM64 and Windows x64"}
+{"version":1,"task_id":"V6WP4D","kind":"claim","at":"2026-11-19T01:07:58.105505Z","agent":"codex"}
+{"version":1,"task_id":"J4QABG","kind":"result","at":"2026-11-19T01:08:23.532346Z","text":"The x86-64 macOS release crash-recovery test also passed under Rosetta."}
+{"version":1,"task_id":"V6WP4D","kind":"result","at":"2026-11-19T01:08:23.572661Z","agent":"codex","text":"7 matched runs per build across 5 bindings and 3 workloads; Node replay remains responsive, with 44% less peak memory.","file":{"path":"CHANGELOG.md","sha256":"162ec9512dc748e8067b7ed49d7ff79378bb41b8b313bbf9a372c6df28d0363b","mtime":"2026-11-19T01:07:05.40813212Z","git_commit":"97442cff981bc84d5c37554dbbde6d92cbf6f9df"}}
+{"version":1,"task_id":"V6WP4D","kind":"done","at":"2026-11-19T01:08:23.616986Z","agent":"codex","text":"Published matched measurements in the draft notes and native performance report"}
+{"version":1,"task_id":"RUJFQ6","kind":"created","at":"2026-11-20T17:36:03.415454Z"}
+{"version":1,"task_id":"ELZ7QS","kind":"created","at":"2026-11-20T17:36:03.41547Z"}
+{"version":1,"task_id":"IVQ245","kind":"created","at":"2026-11-20T17:36:03.415473Z"}
+{"version":1,"task_id":"CTUS4Y","kind":"created","at":"2026-11-20T17:36:03.415475Z"}
+{"version":1,"task_id":"H4H3MD","kind":"created","at":"2026-11-20T17:36:03.415477Z"}
+{"version":1,"task_id":"KJH6JX","kind":"created","at":"2026-11-20T17:36:03.415479Z"}
+{"version":1,"task_id":"ELZ7QS","kind":"open","at":"2026-11-20T17:36:16.228876Z"}
+{"version":1,"task_id":"IVQ245","kind":"open","at":"2026-11-20T17:36:16.269339Z"}
+{"version":1,"task_id":"CTUS4Y","kind":"open","at":"2026-11-20T17:36:16.307576Z"}
+{"version":1,"task_id":"H4H3MD","kind":"open","at":"2026-11-20T17:36:16.344454Z"}
+{"version":1,"task_id":"KJH6JX","kind":"open","at":"2026-11-20T17:36:16.382619Z"}
+{"version":1,"task_id":"ELZ7QS","kind":"cancel","at":"2026-11-20T18:57:19.010926Z","text":"Brandon chose to wait for standard MCP agent wake-up support. The Claude Code Monitor path is out of scope."}
+{"version":1,"task_id":"CTUS4Y","kind":"result","at":"2026-11-20T18:57:19.049266Z","text":"Core MCP tests passed on stdio and HTTPS. Python SDK 2.3.0 passed stdio discovery, feed, fetch, and resource reads.","file":{"path":"spec/v2/SPEC.md","sha256":"b0ac9fea41e413f0c04c1b65b1d424de6024bebc872aec74ad4da06921d5f842","mtime":"2026-11-20T18:53:17.101924692Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"CTUS4Y","kind":"done","at":"2026-11-20T18:57:19.089681Z","text":"The modern-only server landed in 8a20eda. Real-host browser sign-in remains in H4H3MD."}
+{"version":1,"task_id":"IVQ245","kind":"result","at":"2026-11-20T18:57:19.128596Z","text":"The SDK received a scoped resource update and caught up by reading. Idle wake-up remains unverified in both hosts.","file":{"path":"docs/validation/mcp-wake-up.md","sha256":"8260d60a076351cf97d5e3c1dcdf3d0f0c4f70e90c0717a9c2a559e5171a3973","mtime":"2026-11-20T18:56:49.673295716Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"IVQ245","kind":"done","at":"2026-11-20T18:57:19.172432Z","text":"Recorded the SDK control, host limits, and the decision to wait for standard MCP wake-up support."}
+{"version":1,"task_id":"H4H3MD","kind":"result","at":"2026-11-20T18:57:19.212641Z","text":"Synthetic CIMD approval, HTTPS pool calls, refresh, and revocation pass. Claude Code and Codex login remain open.","file":{"path":"docs/record/serving.md","sha256":"abaab25e02261e1440d5c8512d4f72e6076fe172010b656c3da29932541e0df4","mtime":"2026-11-20T18:56:49.673115591Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"H4H3MD","kind":"claim","at":"2026-11-20T18:58:53.071802Z","agent":"codex@mac"}
+{"version":1,"task_id":"H4H3MD","kind":"result","at":"2026-11-20T19:04:25.423612Z","agent":"codex@mac","text":"Claude Code 2.1.323 and Codex 0.171.0-alpha.13 signed in over trusted HTTPS, listed pools, and read a message.","file":{"path":"docs/record/serving.md","sha256":"20ec8a68277e0101a7ea15eea008c868767736852953d7446997e2e861cf22fb","mtime":"2026-11-20T19:04:16.772362413Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"H4H3MD","kind":"done","at":"2026-11-20T19:04:25.466756Z","agent":"codex@mac","text":"Verified automatic CIMD in both clients and linked the required client settings from access connect."}
+{"version":1,"task_id":"KJH6JX","kind":"claim","at":"2026-11-20T19:04:25.507848Z","agent":"codex@mac"}
+{"version":1,"task_id":"KJH6JX","kind":"result","at":"2026-11-20T19:04:25.547322Z","agent":"codex@mac","text":"Documented verified HTTPS builds, local stdio setup, handoffs during a turn, and saved-sequence catch-up.","file":{"path":"docs/agents.md","sha256":"a7d471b77b9cef618fbe3dbb41a50dad3086899dd95f104de45c4f496b11fe3a","mtime":"2026-11-20T19:03:38.041262579Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"KJH6JX","kind":"done","at":"2026-11-20T19:04:25.588289Z","agent":"codex@mac","text":"The SDK stdio smoke and both real-client HTTPS checks passed. The docs describe the available handoff and restart behavior."}
+{"version":1,"task_id":"CTUS4Y","kind":"result","at":"2026-11-20T19:23:50.864688Z","text":"Both MCP revisions pass stdio SDK and HTTP tests. Plasmite 2.0 accepts either on the same endpoints.","file":{"path":"spec/v2/SPEC.md","sha256":"eca37a3d3b28c8ac0cec917bdbb25169550f018eddd44fd39a20d8c1f71a6314","mtime":"2026-11-20T19:23:16.007789996Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"H4H3MD","kind":"result","at":"2026-11-20T19:23:50.906459Z","text":"Claude Code and Codex signed in and read a pool with default protocol settings. Both used CIMD.","file":{"path":"docs/agents.md","sha256":"4f9e090773fea5946c32ad735c6eb7ed8d3bfc57f4c037f53c4efc32a69e668b","mtime":"2026-11-20T19:23:16.00641149Z","git_commit":"8a20edaa714027f903ff80072def6e71b826e887"}}
+{"version":1,"task_id":"APYPDY","kind":"created","at":"2026-11-20T21:20:22.985057Z"}
+{"version":1,"task_id":"S6SY42","kind":"created","at":"2026-11-20T21:20:22.985072Z"}
+{"version":1,"task_id":"KCY6GR","kind":"created","at":"2026-11-20T21:20:22.985075Z"}
+{"version":1,"task_id":"ULIAYQ","kind":"created","at":"2026-11-20T21:20:22.985077Z"}
+{"version":1,"task_id":"S6SY42","kind":"result","at":"2026-11-20T21:21:40.418697Z","text":"OpenCode 2.3.2 started a turn after a matching append and fetched the message. A wrong tag stayed quiet.","file":{"path":"docs/validation/mcp-wake-up.md","sha256":"571da5be4779b0a0c9d26976db48a7207cd69272f15e6fd901a2655304b3426f","mtime":"2026-11-20T21:20:46.976652078Z","git_commit":"037dac3e090a78cff57bf4bf8f15c59b84972d7c"}}
+{"version":1,"task_id":"S6SY42","kind":"done","at":"2026-11-20T21:21:40.461219Z","text":"Verified native automation with a scripted model, plus authenticated HTTP streams, retained replay, and retention gaps."}
+{"version":1,"task_id":"ULIAYQ","kind":"result","at":"2026-11-20T21:21:40.500153Z","text":"Codex CLI 0.171.0-alpha.13 rejects custom MCP event streams. OpenCode 2.3.2 passed its native automation check.","file":{"path":"docs/validation/mcp-wake-up.md","sha256":"571da5be4779b0a0c9d26976db48a7207cd69272f15e6fd901a2655304b3426f","mtime":"2026-11-20T21:20:46.976652078Z","git_commit":"037dac3e090a78cff57bf4bf8f15c59b84972d7c"}}
+{"version":1,"task_id":"ULIAYQ","kind":"result","at":"2026-11-20T22:28:42.970786Z","text":"Claude Code 2.1.329 fetched over modern MCP with defaults. No Events requests appeared in the HTTP trace.","file":{"path":"docs/validation/mcp-wake-up.md","sha256":"d1c01d796f6c224a51b6b2947f779877bc2eda25b2e2bf3a35ac509fac1eed22","mtime":"2026-11-20T22:28:42.910292436Z","git_commit":"037dac3e090a78cff57bf4bf8f15c59b84972d7c"}}
+{"version":1,"task_id":"MZEOO7","kind":"created","at":"2026-11-20T22:52:08.821084Z"}
+{"version":1,"task_id":"YBWWNO","kind":"created","at":"2026-11-20T22:52:08.8211Z"}
+{"version":1,"task_id":"KH2B6R","kind":"created","at":"2026-11-20T22:52:08.821102Z"}
+{"version":1,"task_id":"XJUNGH","kind":"created","at":"2026-11-20T22:52:08.821105Z"}
+{"version":1,"task_id":"YOOHZK","kind":"created","at":"2026-11-20T22:52:08.821106Z"}
+{"version":1,"task_id":"V62ZWS","kind":"created","at":"2026-11-20T22:52:08.821109Z"}
+{"version":1,"task_id":"KH2B6R","kind":"open","at":"2026-11-20T22:52:18.356088Z"}
+{"version":1,"task_id":"XJUNGH","kind":"open","at":"2026-11-20T22:52:18.405601Z"}
+{"version":1,"task_id":"YOOHZK","kind":"open","at":"2026-11-20T22:52:18.446467Z"}
+{"version":1,"task_id":"V62ZWS","kind":"open","at":"2026-11-20T22:52:18.4861Z"}
+{"version":1,"task_id":"YBWWNO","kind":"open","at":"2026-11-20T22:52:18.526375Z"}
+{"version":1,"task_id":"3PQ7DF","kind":"created","at":"2026-11-20T23:01:14.477101Z"}
+{"version":1,"task_id":"LMI5QV","kind":"created","at":"2026-11-20T23:01:14.520843Z"}
+{"version":1,"task_id":"WFOLLY","kind":"created","at":"2026-11-20T23:01:14.564769Z"}
+{"version":1,"task_id":"WFOLLY","kind":"done","at":"2026-11-20T23:10:31.188869Z","text":"On the macOS release build, 1,000 event streams on separate HTTP/1.1 connections and on shared HTTP/2 connections each left room for ordinary MCP calls. Recorded client traces and socket costs in docs/validation/mcp-wake-up.md."}
+{"version":1,"task_id":"YBWWNO","kind":"done","at":"2026-11-20T23:10:31.259249Z","text":"Recorded the 234cc5b release baseline. Verified shared notifications, recovery polling, writes between reading and waiting, bounded tag scans, pool replacement, and waiter cleanup on macOS."}
+{"version":1,"task_id":"3PQ7DF","kind":"done","at":"2026-11-20T23:10:31.345567Z","text":"Events replay and retention tests pass. OpenCode 2.3.2 woke over HTTPS and fetched only the matching message. Revoking a stream with a full queue freed its slot before the next write."}
+{"version":1,"task_id":"KH2B6R","kind":"done","at":"2026-11-20T23:10:31.410693Z","text":"Verified JSON and Lite3 reads, fetch continuation, and successful fetch and feed beside a stalled large follow. The browser pool view displayed a new message."}
+{"version":1,"task_id":"LMI5QV","kind":"done","at":"2026-11-20T23:10:31.494404Z","text":"A test with one blocking worker delivered a datagram to 48 idle followers. UDP integration tests passed for renewal, expiry, replacement and arrival order."}
+{"version":1,"task_id":"XJUNGH","kind":"done","at":"2026-11-20T23:10:31.583082Z","text":"Verified that hosted MCP follows waiting for a tagged message leave the short-request slot available. Existing MCP tool and protocol tests pass."}
+{"version":1,"task_id":"YOOHZK","kind":"result","at":"2026-11-20T23:10:37.084444Z","text":"Tested old saved settings and regenerated service commands. A native reinstall needs an administrator."}
+{"version":1,"task_id":"CDXHSH","kind":"created","at":"2026-11-20T23:11:36.250696Z"}
+{"version":1,"task_id":"WVGFMX","kind":"created","at":"2026-11-20T23:11:36.250722Z"}
+{"version":1,"task_id":"OF2HT7","kind":"created","at":"2026-11-20T23:11:36.250725Z"}
+{"version":1,"task_id":"2EWZ55","kind":"created","at":"2026-11-20T23:11:36.250728Z"}
+{"version":1,"task_id":"OHXPST","kind":"created","at":"2026-11-20T23:11:36.25073Z"}
+{"version":1,"task_id":"SZT2UX","kind":"created","at":"2026-11-20T23:11:36.250731Z"}
+{"version":1,"task_id":"GUM2S3","kind":"created","at":"2026-11-20T23:11:36.250733Z"}
+{"version":1,"task_id":"HNLJEO","kind":"created","at":"2026-11-20T23:11:36.300302Z"}
+{"version":1,"task_id":"4KQOVN","kind":"created","at":"2026-11-20T23:11:36.300327Z"}
+{"version":1,"task_id":"2AB6D6","kind":"created","at":"2026-11-20T23:11:36.30034Z"}
+{"version":1,"task_id":"5W7UHD","kind":"created","at":"2026-11-20T23:11:36.347446Z"}
+{"version":1,"task_id":"UGRP3Z","kind":"created","at":"2026-11-20T23:11:36.347474Z"}
+{"version":1,"task_id":"TEZNC7","kind":"created","at":"2026-11-20T23:11:36.347478Z"}
+{"version":1,"task_id":"7N4U6N","kind":"created","at":"2026-11-20T23:11:36.391298Z"}
+{"version":1,"task_id":"FXJ3GC","kind":"created","at":"2026-11-20T23:11:36.391319Z"}
+{"version":1,"task_id":"YOOHZK","kind":"block","at":"2026-11-20T23:13:38.418238Z","text":"Automated checks cover loading old settings and writing the replacement startup command. A real launchd or systemd update needs an administrator. Both available hosts require a password."}
+{"version":1,"task_id":"VF2NUJ","kind":"created","at":"2026-11-20T23:16:43.770143Z"}
+{"version":1,"task_id":"5SB7N4","kind":"created","at":"2026-11-20T23:16:43.770172Z"}
+{"version":1,"task_id":"YUH2ZP","kind":"created","at":"2026-11-20T23:16:43.770175Z"}
+{"version":1,"task_id":"SUVAUA","kind":"created","at":"2026-11-20T23:16:43.817866Z"}
+{"version":1,"task_id":"3LUQQT","kind":"created","at":"2026-11-20T23:16:43.817887Z"}
+{"version":1,"task_id":"AEKQS7","kind":"created","at":"2026-11-20T23:16:43.817889Z"}
+{"version":1,"task_id":"IXYDRJ","kind":"created","at":"2026-11-20T23:16:43.865454Z"}
+{"version":1,"task_id":"TWPCPC","kind":"created","at":"2026-11-20T23:16:43.865474Z"}
+{"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-11-20T23:16:45.935479Z","text":"Mixed 1,032-reader tests delivered every matching message on macOS and Debian ARM64. Native x64 runs remain.","file":{"path":"docs/performance/watcher-capacity/README.md","sha256":"3463e9eadbc862f2e8b3866d56699f063dd467494b3720b6ff8302adb445fdfa","mtime":"2026-11-20T23:16:45.892474761Z","git_commit":"106509e5a6fbfa0863a8dabb80b67e1de69f5e32"}}
+{"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-11-20T23:21:13.609486Z","text":"Quiet macOS p95 rose 0.30 ms for Events and 0.68 ms for HTTP follow. Native x64 capacity checks remain.","file":{"path":"docs/performance/watcher-capacity/README.md","sha256":"63a7518f82756aa56b5e2042823ba02cd97d31ccbf6452f39f1c8f5fac4ee9ee","mtime":"2026-11-20T23:21:13.565946056Z","git_commit":"62d632178610cec4c8b3c910dd6e4e196c29d4a5"}}
+{"version":1,"task_id":"WVGFMX","kind":"done","at":"2026-11-20T23:36:30.981536Z","text":"Brandon approved one owned Message and explicit feed input formats. The 2.0 specification and migration guide describe the interface."}
+{"version":1,"task_id":"4KQOVN","kind":"claim","at":"2026-11-20T23:37:48.192735Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"4KQOVN","kind":"result","at":"2026-11-20T23:38:34.541717Z","agent":"codex@plasmite","text":"Drafted the asyncio surface and measured callback and socket handoff with 1 and 100 local followers.","file":{"path":"bindings/python/async-design.md","sha256":"00d7e93b2c17e78092d428a21f5f36d9d5b935186fb9b6f74a67195645593eb7","mtime":"2026-11-20T23:38:27.719741127Z","git_commit":"94dd55a5e35ee11e9965b441849aa9ff7dde52b6"}}
+{"version":1,"task_id":"3LUQQT","kind":"done","at":"2026-11-20T23:39:26.771469Z","text":"Verified unversioned pool routes, version headers and 426 responses for old paths. Headless Chrome listed a pool and showed a message fed after its live view opened."}
+{"version":1,"task_id":"TWPCPC","kind":"done","at":"2026-11-20T23:39:26.861103Z","text":"Passed terminal width, no-color, pipe JSON and CLI help checks. Verified the README, CLI guide and cookbook show the compact display."}
+{"version":1,"task_id":"FXJ3GC","kind":"done","at":"2026-11-20T23:39:56.76691Z","text":"Verified old keys load as full access, read-only keys can fetch and follow, HTTP and both MCP versions reject writes, and the browser hides Feed."}
+{"version":1,"task_id":"5SB7N4","kind":"done","at":"2026-11-20T23:39:56.81093Z","text":"Verified forwarding keeps data and tags, drops extra metadata in text and Lite3, and treats an object without meta.tags as data."}
+{"version":1,"task_id":"UGRP3Z","kind":"done","at":"2026-11-20T23:40:09.491819Z","text":"Verified CLI creation, replacement, clearing, list and info, including preservation through append. HTTP round-trip passes and MCP exposes the description in pool resources."}
+{"version":1,"task_id":"AEKQS7","kind":"done","at":"2026-11-20T23:40:26.349984Z","text":"Go and Python suites, Node remote tests, and cookbook smoke pass on the unversioned API. Markdown has no old pool API paths."}
+{"version":1,"task_id":"YUH2ZP","kind":"done","at":"2026-11-20T23:40:26.397184Z","text":"Verified sender stamping for HTTPS, browser and both MCP versions, local and UDP omission, spoofed metadata stripping, and the replacement key name after revocation."}
+{"version":1,"task_id":"4KQOVN","kind":"block","at":"2026-11-20T23:40:43.856207Z","agent":"codex@plasmite","text":"The proposed API and measured local wake-up comparison are ready for Brandon's approval before implementation."}
+{"version":1,"task_id":"TEZNC7","kind":"done","at":"2026-11-20T23:40:43.899582Z","text":"Verified create, read, and update through the bindings. Added the Rust example alongside the Python, JavaScript, Go, and agent guidance."}
+{"version":1,"task_id":"OF2HT7","kind":"result","at":"2026-11-20T23:40:50.892792Z","text":"Conformance and C ABI smoke pass. Some legacy exports still have binding callers, and performance checks remain."}
+{"version":1,"task_id":"OHXPST","kind":"done","at":"2026-11-20T23:49:06.090224Z","text":"Node returns one Message for local, HTTPS and UDP. The 142-test suite, type checks, native and portable package smoke, and direct-field benchmarks passed."}
+{"version":1,"task_id":"SZT2UX","kind":"done","at":"2026-11-20T23:49:06.136507Z","text":"Go returns one Message for local, HTTPS and UDP. The Go and race suites, HTTPS and cookbook smoke, and selected-field and forwarding benchmarks passed."}
+{"version":1,"task_id":"OF2HT7","kind":"result","at":"2026-11-20T23:49:16.315065Z","text":"Rust and C checks pass. Raw-byte and full-JSON reads add about 0.14 microseconds per message."}
+{"version":1,"task_id":"2EWZ55","kind":"result","at":"2026-11-20T23:49:16.356535Z","text":"Native, fallback and HTTPS tests pass. Python forwarding adds 0.25 to 0.42 microseconds in debug runs."}
+{"version":1,"task_id":"GUM2S3","kind":"result","at":"2026-11-20T23:49:16.396712Z","text":"The docs and benchmark record are current. Rust read and Python forwarding timings keep this task open."}
+{"version":1,"task_id":"4KQOVN","kind":"result","at":"2026-11-21T00:02:53.039909Z","text":"Native wake probe measured one waiter at 100 followers. Revised reader lifetime, timeout, and shared Rust design.","file":{"path":"bindings/python/async-design.md","sha256":"df2f96622b46280e0030b97e1ac1a3ce9e1595d2a967bfd80b3274eed447f2db","mtime":"2026-11-21T00:02:53.000136338Z","git_commit":"94dd55a5e35ee11e9965b441849aa9ff7dde52b6"}}
+{"version":1,"task_id":"OF2HT7","kind":"result","at":"2026-11-21T00:02:53.327207Z","text":"Release catch-up is slower for raw bytes and full JSON at both sizes. Selected-field and typed reads held."}
+{"version":1,"task_id":"2EWZ55","kind":"result","at":"2026-11-21T00:02:53.421574Z","text":"Release read-and-forward took 6.8% longer in paired small-message runs. Wide-message times overlapped."}
+{"version":1,"task_id":"GUM2S3","kind":"result","at":"2026-11-21T00:02:53.461631Z","text":"Recorded 12 paired release catch-up and relay runs in the language interface performance guide."}
+{"version":1,"task_id":"4KQOVN","kind":"done","at":"2026-11-21T00:05:46.9019Z","text":"Brandon approved the asyncio API and the shared waiter design."}
+{"version":1,"task_id":"OF2HT7","kind":"claim","at":"2026-11-21T00:07:22.501519Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"OF2HT7","kind":"result","at":"2026-11-21T00:16:26.31939Z","agent":"codex@plasmite","text":"Shortened fixed field lookups. Raw and full-JSON reads still trail the earlier API in matched release runs.","file":{"path":"docs/performance/language-interfaces.md","sha256":"ee9c0e371969d5c07730874903f40536f4c31d683f986bdbe6dd9b0e1421191d","mtime":"2026-11-21T00:12:06.045245628Z","git_commit":"94dd55a5e35ee11e9965b441849aa9ff7dde52b6"}}
+{"version":1,"task_id":"OF2HT7","kind":"block","at":"2026-11-21T00:16:26.363574Z","agent":"codex@plasmite","text":"The byte-only and full-JSON reads still miss the performance target. The unified reader validates the Lite3 lookup index for later field access."}
+{"version":1,"task_id":"2EWZ55","kind":"result","at":"2026-11-21T00:16:26.408472Z","text":"Native and fallback suites and cookbook smoke passed. Small read-and-forward took 4.73 to 3.40 microseconds.","file":{"path":"docs/performance/language-boundary-results/owned-views/python/README.md","sha256":"aa90b918ac542fd2133c85a35d789bebba2f06358a6c36dc7099ac4e0d6b8b78","mtime":"2026-11-21T00:14:52.632069127Z","git_commit":"94dd55a5e35ee11e9965b441849aa9ff7dde52b6"}}
+{"version":1,"task_id":"2EWZ55","kind":"done","at":"2026-11-21T00:16:26.454786Z","text":"Python uses one Message across local, HTTPS and UDP pools. Read and feed performance checks passed."}
+{"version":1,"task_id":"2AB6D6","kind":"result","at":"2026-11-21T00:16:26.49725Z","text":"Local, HTTPS and UDP tests passed. One hundred readers on one pool shared one waiter and used 0.011% of one core.","file":{"path":"bindings/python/async-design.md","sha256":"3ca8f9473dab5591f4085ff37874c15a6c15ef456ca0c8eb465f58b48640d0fd","mtime":"2026-11-21T00:14:52.631129831Z","git_commit":"94dd55a5e35ee11e9965b441849aa9ff7dde52b6"}}
+{"version":1,"task_id":"2AB6D6","kind":"done","at":"2026-11-21T00:16:26.54007Z","text":"The asyncio integration tests, runtime benchmark, Python quick start and handoff example are complete."}
+{"version":1,"task_id":"A6ZYSU","kind":"created","at":"2026-11-21T00:27:36.359662Z"}
+{"version":1,"task_id":"A6ZYSU","kind":"block","at":"2026-11-21T00:27:36.403113Z","text":"Waiting for Lite3 PDTJH6 to record the reviewed upstream commit. Open this task when the SHA and test evidence are available."}
+{"version":1,"task_id":"AJN6IX","kind":"result","at":"2026-11-21T00:27:36.997337Z","text":"Browser, OSC, cookbook and bindings passed locally. The Windows smoke job uses --last and a one-minute job bound.","file":{"path":".github/workflows/ci.yml","sha256":"07d193580f1d9c0386e624d0b7b028b2479df69c6c1938dad796b5dc14654ebf","mtime":"2026-11-20T19:12:25.419973724Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
+{"version":1,"task_id":"ZJQFWJ","kind":"result","at":"2026-11-21T00:27:37.043934Z","text":"The README explains pools and resuming by sequence. CLI, cookbook, and serving examples follow the new API.","file":{"path":"README.md","sha256":"5bd5a62b998792b9d1e2b6c76b29bbe7a340c949866e1c9bedfbbc03713eca7f","mtime":"2026-11-21T00:26:46.888582999Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
+{"version":1,"task_id":"ZJQFWJ","kind":"block","at":"2026-11-21T00:27:37.088825Z","text":"The docs and local example checks are complete. Brandon still needs to read the README opening and CLI guide."}
+{"version":1,"task_id":"GUM2S3","kind":"result","at":"2026-11-21T00:27:37.129683Z","text":"Updated the migration map and repeated both Rust workloads. Raw bytes and full JSON still miss the prior timings.","file":{"path":"docs/performance/language-interfaces.md","sha256":"a693d5c5d3f29a7ec58748cb0f8592df7bc919efabff03f8836daf8f6c694fc7","mtime":"2026-11-21T00:27:16.390189125Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
+{"version":1,"task_id":"2AB6D6","kind":"result","at":"2026-11-21T00:27:37.209608Z","text":"The asyncio benchmark and its reproduction instructions now live under the Python benchmarks.","file":{"path":"bindings/python/benchmarks/asyncio.md","sha256":"d769750d11da96ebc7d914e91717e3ab8d67fe9264c68e3fa9aed643693c6fe4","mtime":"2026-11-21T00:17:07.294508932Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
 {"version":1,"task_id":"HLRGBO","kind":"created","at":"2026-11-16T20:40:51.510742Z"}
 {"version":1,"task_id":"NSOGYC","kind":"created","at":"2026-11-16T20:40:51.510759Z"}
 {"version":1,"task_id":"CKDTAF","kind":"created","at":"2026-11-16T20:40:51.510764Z"}

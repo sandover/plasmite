@@ -1,61 +1,50 @@
 /*
 Purpose: Stable TypeScript declarations for the public Node bindings API.
-Key Exports: Client, Pool, Stream, Lite3Stream, parseMessage, and remote client types.
+Key Exports: Client, Pool, Message, Reader, and remote client types.
 Role: Preserve complete JS + native type surface independently of generated files.
 Invariants: Public runtime exports from index.js are represented here.
 Invariants: Numeric sequence fields accept number or bigint input.
 Notes: Canonical declaration source for package typing (`package.json#types`).
 */
 
-export const enum Durability {
-  Fast = 0,
-  Flush = 1,
+export const Durability: {
+  readonly Fast: 0
+  readonly Flush: 1
 }
+export type Durability = typeof Durability[keyof typeof Durability]
 
-export const enum ErrorKind {
-  Internal = 1,
-  Usage = 2,
-  NotFound = 3,
-  AlreadyExists = 4,
-  Busy = 5,
-  Permission = 6,
-  Corrupt = 7,
-  Io = 8,
-  RetentionGap = 9,
+export const ErrorKind: {
+  readonly Internal: 1
+  readonly Usage: 2
+  readonly NotFound: 3
+  readonly AlreadyExists: 4
+  readonly Busy: 5
+  readonly Permission: 6
+  readonly Corrupt: 7
+  readonly Io: 8
+  readonly RetentionGap: 9
 }
+export type ErrorKind = typeof ErrorKind[keyof typeof ErrorKind]
 export const DEFAULT_POOL_DIR: string | undefined
 export const DEFAULT_POOL_SIZE_BYTES: number
-export const DEFAULT_POOL_SIZE: number
-
-export interface Lite3Frame {
-  seq: bigint
-  timestampNs: bigint
-  flags: number
-  payload: Buffer
-  time: Date
-}
 
 export interface MessageMeta {
-  tags: string[]
+  readonly tags: readonly string[]
+  readonly sender?: string
 }
 
-export class Message {
+export class Message<T = unknown> {
+  private constructor()
   readonly seq: bigint
-  readonly time: Date
-  readonly timeRfc3339: string
-  readonly data: unknown
+  readonly time: bigint
+  readonly data: T
   readonly meta: MessageMeta
+  readonly tags: readonly string[]
+  readonly sender?: string
+  /** Copy of the stored Lite3 bytes. */
   readonly raw: Buffer
-  get tags(): string[]
-}
-
-export interface MessageEnvelope {
-  seq: number | bigint | string
-  time: string
-  data: unknown
-  meta?: {
-    tags?: unknown[]
-  }
+  field<K extends keyof T & string>(name: K): View<T[K]> | undefined
+  field(name: string): unknown
 }
 
 export class PlasmiteNativeError extends Error {
@@ -63,26 +52,61 @@ export class PlasmiteNativeError extends Error {
   path?: string
   seq?: bigint
   offset?: bigint
+  missing?: bigint
+  nextSeq?: bigint
   cause?: unknown
+}
+
+export interface OpenPoolOptions { create?: boolean }
+export interface PoolDescription {
+  about?: string
+  example?: Record<string, unknown>
+}
+export interface CreatePoolOptions extends PoolDescription {
+  sizeBytes?: number | bigint
+}
+export interface PoolInfo extends PoolDescription {
+  name: string
+  path: string
+  file_size: bigint
+  bounds: { oldest?: bigint; newest?: bigint }
+}
+export interface ReadOptions {
+  since?: number | bigint | string | Instant
+  last?: number | bigint
+  tags?: readonly string[]
+  signal?: AbortSignal
+}
+export interface FeedOptions { tags?: readonly string[]; durability?: Durability }
+type RemoteFeedOptions = Omit<FeedOptions, "durability"> & { durability?: Durability | "fast" | "flush" }
+type ForwardOptions<Options> = Omit<Options, "tags">
+type BytesOptions<Options> = (Options & { format: "json" }) | (ForwardOptions<Options> & { format: "lite3" })
+declare const instantType: unique symbol
+export interface Instant { readonly [instantType]: true }
+export function at(time: number | bigint): Instant
+export function createPool(poolRef: string, options?: number | bigint | CreatePoolOptions): Pool
+export function openPool(poolRef: string, options?: OpenPoolOptions): Pool
+export function listPools(): PoolInfo[]
+export function deletePool(poolRef: string): void
+
+export interface Reader<T = Message> extends AsyncIterableIterator<T> {
+  next(): Promise<IteratorResult<T, undefined>>
+  next(wait: number): Promise<IteratorResult<T | undefined, undefined>>
+  return(): Promise<IteratorResult<T, undefined>>
+  close(): void
 }
 
 export class Client {
   constructor(poolDir?: string)
-  createPool(poolRef: string, sizeBytes?: number | bigint): Pool
-  openPool(poolRef: string): Pool
-  pool(poolRef: string, sizeBytes?: number | bigint): Pool
+  createPool(poolRef: string, options?: number | bigint | CreatePoolOptions): Pool
+  openPool(poolRef: string, options?: OpenPoolOptions): Pool
+  listPools(): PoolInfo[]
+  deletePool(poolRef: string): void
   close(): void
   [Symbol.dispose](): void
 }
 
-/** Committed identity; timestampNs is unsigned Unix time in nanoseconds. */
-export interface AppendReceipt {
-  seq: bigint
-  timestampNs: bigint
-}
-
 declare const byteViewType: unique symbol
-declare const messageViewType: unique symbol
 
 export interface BytesView extends Iterable<number> {
   readonly [byteViewType]: true
@@ -91,123 +115,49 @@ export interface BytesView extends Iterable<number> {
 }
 export type View<T> = T extends Uint8Array ? BytesView
   : T extends object ? { readonly [K in keyof T]: View<T[K]> } : T
-export interface MessageView<T = unknown> {
-  readonly [messageViewType]: true
-  readonly seq: bigint
-  readonly timestampNs: bigint
-  readonly timeRfc3339: string
-  readonly meta: View<{ tags: string[] }>
-  readonly data: View<T>
-}
-export type Native<T> = T extends MessageView<infer D>
-  ? { seq: bigint; time: string; meta: { tags: string[] }; data: Native<View<D>> }
+export type Native<T> = T extends Message<infer D>
+  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string }; data: Native<View<D>> }
   : T extends BytesView ? Uint8Array
+  : T extends Uint8Array ? T
   : T extends object ? { -readonly [K in keyof T]: Native<T[K]> } : T
-/** Build independent mutable containers from a view or supported scalar. */
+/** Build independent mutable containers from a message, a field, or a supported scalar. */
 export function toNative<T>(value: T): Native<T>
-/** Format directly from a view, preserving exact stored integer digits. */
+/** Format a message, a field, or a scalar, preserving exact stored integer digits. */
 export function toJson(value: unknown): string
-/** Copy one complete message's encoded payload into an independent mutable Buffer. */
-export function toLite3(message: MessageView): Buffer
 
 export class Pool {
-  /** Acquire an independent immutable snapshot without blocking JavaScript. */
-  getView<T = unknown>(seq: number | bigint): Promise<MessageView<T>>
-  /** Encode native input once; T asserts the resulting data shape without validation. */
-  appendView<T = unknown>(payload: unknown, tags?: readonly string[], durability?: Durability): Promise<MessageView<T>>
-  appendIdentity(payload: unknown, tags?: string[], durability?: Durability): AppendReceipt
-  appendLite3Identity(payload: Buffer, durability?: Durability): AppendReceipt
-  append(payload: unknown, tags?: string[], durability?: Durability): Message
-  appendJson(payload: unknown, tags?: string[], durability?: Durability): Buffer
-  appendLite3(payload: Buffer, durability?: Durability): bigint
-  get(seq: number | bigint): Message
-  getJson(seq: number | bigint): Buffer
-  getLite3(seq: number | bigint): Lite3Frame
-  tail(options?: LocalTailOptions): AsyncGenerator<Message, void, unknown>
-  tailViews<T = unknown>(options?: LocalTailOptions): AsyncGenerator<MessageView<T>, void, unknown>
-  openStream(
-    sinceSeq?: number | bigint | null,
-    maxMessages?: number | bigint | null,
-    timeoutMs?: number | bigint | null,
-    errorOnGap?: boolean,
-  ): Stream
-  openLite3Stream(
-    sinceSeq?: number | bigint | null,
-    maxMessages?: number | bigint | null,
-    timeoutMs?: number | bigint | null,
-    errorOnGap?: boolean,
-  ): Lite3Stream
+  info(): PoolInfo
+  setDescription(description: PoolDescription): void
+  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Message<T>>
+  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<Message<T>>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Message<T>>
+  fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
+  follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   close(): void
   [Symbol.dispose](): void
-}
-
-export class Stream {
-  [Symbol.iterator](): Iterator<Buffer>
-  nextJson(): Buffer | null
-  nextJsonWait(timeoutMs: number | bigint): Promise<{ status: 0 | 1 | 2 | 3; message?: Buffer | null }>
-  cancel(): void
-  close(): void
-  [Symbol.dispose](): void
-}
-
-export class Lite3Stream {
-  [Symbol.iterator](): Iterator<Lite3Frame>
-  next(): Lite3Frame | null
-  nextWait(timeoutMs: number | bigint): Promise<{ status: 0 | 1 | 2 | 3; frame?: Lite3Frame | null }>
-  cancel(): void
-  close(): void
-  [Symbol.dispose](): void
-}
-
-export interface LocalTailOptions {
-  sinceSeq?: number | bigint
-  maxMessages?: number | bigint
-  timeoutMs?: number | bigint
-  tags?: string[]
-  errorOnGap?: boolean
-  signal?: AbortSignal
-}
-
-export type UdpStart =
-  | { kind: "new" }
-  | { kind: "last"; count: number | bigint }
-  | { kind: "since"; timestampNs: number | bigint }
-  | { kind: "sequence"; seq: number | bigint }
-
-export interface UdpFollowOptions {
-  start?: UdpStart
-  live?: boolean
 }
 
 export interface UdpWaitOptions {
   signal?: AbortSignal
 }
 
-export type UdpEvent =
+export type UdpEvent<T = unknown> =
   | {
       kind: "frame"
       seq: bigint
-      timestampNs: bigint
+      time: bigint
       payload: Buffer
-      message: Message
+      message: Message<T>
     }
-  // "gap" is the compatibility name for a server skip; "unknown" is reserved.
-  | { kind: "gap"; first: bigint; last: bigint; reason: "unknown" | "oversized" | "retention" | "pressure" }
+  // "unknown" is reserved.
+  | { kind: "skip"; first: bigint; last: bigint; reason: "unknown" | "oversized" | "retention" | "pressure" }
   | {
       kind: "progress"
       startSeq: bigint
       nextSeq: bigint
       endSeq: bigint | null
       terminal: boolean
-      retentionGap: boolean
     }
-
-export const UdpStart: {
-  new: () => UdpStart
-  last(count: number | bigint): UdpStart
-  since(timestampNs: number | bigint): UdpStart
-  sequence(seq: number | bigint): UdpStart
-}
 
 export class UdpClient {
   constructor(endpoint: string)
@@ -217,81 +167,44 @@ export class UdpClient {
 }
 
 export class UdpPool {
-  sendJson(payload: unknown, tags?: string[]): void
-  sendLite3(payload: Buffer): void
-  follow(options?: UdpFollowOptions): Promise<UdpFollow>
-  followViews<T = unknown>(options?: UdpFollowOptions): Promise<UdpViewFollow<T>>
+  feed(message: Message, options?: ForwardOptions<FeedOptions>): Promise<void>
+  feed(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<void>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<void>
+  fetch<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
+  follow<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
   close(): void
   [Symbol.dispose](): void
 }
 
-export class UdpFollow {
+export class UdpFollow<T = unknown> implements Reader<Message<T>> {
   readonly finished: boolean
-  nextEvent(timeoutMs?: number | bigint, options?: UdpWaitOptions): Promise<UdpEvent | null>
-  events(options?: { pollIntervalMs?: number | bigint; signal?: AbortSignal }): AsyncGenerator<UdpEvent, void, unknown>
+  nextEvent(timeoutMs?: number, options?: UdpWaitOptions): Promise<UdpEvent<T> | null>
+  next(): Promise<IteratorResult<Message<T>, undefined>>
+  next(wait?: number): Promise<IteratorResult<Message<T> | undefined, undefined>>
+  return(): Promise<IteratorResult<Message<T>, undefined>>
+  events(options?: { signal?: AbortSignal }): AsyncGenerator<UdpEvent<T>, void, unknown>
   cancel(): void
   close(): void
   [Symbol.dispose](): void
-  [Symbol.asyncIterator](): AsyncGenerator<UdpEvent, void, unknown>
+  [Symbol.asyncIterator](): UdpFollow<T>
 }
-
-export type UdpViewEvent<T = unknown> =
-  | { kind: "frame"; seq: bigint; timestampNs: bigint; message: MessageView<T> }
-  | Exclude<UdpEvent, { kind: "frame" }>
-
-export interface UdpViewFollow<T = unknown> {
-  readonly finished: boolean
-  nextEvent(timeoutMs?: number | bigint, options?: UdpWaitOptions): Promise<UdpViewEvent<T> | null>
-  events(options?: { pollIntervalMs?: number | bigint; signal?: AbortSignal }): AsyncGenerator<UdpViewEvent<T>, void, unknown>
-  cancel(): void
-  close(): void
-  [Symbol.dispose](): void
-  [Symbol.asyncIterator](): AsyncGenerator<UdpViewEvent<T>, void, unknown>
-}
-
-export function parseMessage(payload: Buffer | Message | MessageEnvelope): Message
 
 export interface RemoteClientOptions {
   token?: string
 }
 
-export interface RemotePoolInfo {
-  pool: string
-  path: string
-  file_size: number
-  ring_size: number
-  bounds: {
-    oldest_seq: number | null
-    newest_seq: number | null
-  }
-  write_cursor: number
-  index_inline: boolean
-}
-
-export interface RemoteTailOptions {
-  sinceSeq?: number | bigint
-  maxMessages?: number | bigint
-  timeoutMs?: number
-  tags?: string[]
-  errorOnGap?: boolean
-  signal?: AbortSignal
-}
-
-/** One binary HTTP observation; requires current-server frame identity headers. */
-export interface RemoteLite3Frame {
-  seq: bigint
-  timestampNs: bigint
-  payload: Buffer
-  time: Date
-}
+export type RemotePoolInfo = PoolInfo
 
 export class RemoteError extends Error {
   status: number
+  cause?: unknown
   kind: ErrorKind
   hint?: string
   path?: string
   seq?: bigint
   offset?: bigint
+  missing?: bigint
+  nextSeq?: bigint
 }
 
 export class RemoteClient {
@@ -299,10 +212,10 @@ export class RemoteClient {
   baseUrl: URL
   token: string | null
   withToken(token: string): RemoteClient
-  createPool(pool: string, sizeBytes: number | bigint): Promise<string>
-  openPool(pool: string): Promise<RemotePool>
+  createPool(pool: string, options?: number | bigint | CreatePoolOptions): Promise<RemotePool>
+  openPool(pool: string, options?: OpenPoolOptions): Promise<RemotePool>
   poolInfo(pool: string): Promise<RemotePoolInfo>
-  listPools(): Promise<string[]>
+  listPools(): Promise<PoolInfo[]>
   deletePool(pool: string): Promise<void>
 }
 
@@ -311,17 +224,11 @@ export class RemotePool {
   client: RemoteClient
   pool: string
   poolRef(): string
-  appendView<T = unknown>(data: unknown, tags?: readonly string[], durability?: Durability): Promise<MessageView<T>>
-  getView<T = unknown>(seq: number | bigint, options?: { signal?: AbortSignal }): Promise<MessageView<T>>
-  tailViews<T = unknown>(options?: RemoteTailOptions): AsyncGenerator<MessageView<T>, void, unknown>
-  append(
-    data: unknown,
-    tags?: string[],
-    durability?: Durability,
-  ): Promise<Message>
-  get(seq: number | bigint): Promise<Message>
-  appendLite3(payload: Buffer, durability?: Durability): Promise<bigint>
-  getLite3(seq: number | bigint, options?: { signal?: AbortSignal }): Promise<RemoteLite3Frame>
-  tailLite3(options?: RemoteTailOptions): AsyncGenerator<RemoteLite3Frame, void, unknown>
-  tail(options?: RemoteTailOptions): AsyncGenerator<Message, void, unknown>
+  info(): Promise<PoolInfo>
+  setDescription(description: PoolDescription): Promise<void>
+  feed<T>(message: Message<T>, options?: ForwardOptions<RemoteFeedOptions>): Promise<Message<T>>
+  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<RemoteFeedOptions>): Promise<Message<T>>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: RemoteFeedOptions): Promise<Message<T>>
+  fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
+  follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
 }

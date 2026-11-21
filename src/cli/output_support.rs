@@ -162,7 +162,18 @@ pub(crate) fn emit_message(
         return emit_lite3(seq, ns, payload.as_slice(), output_mode);
     }
     let is_tty = io::stdout().is_terminal();
-    let json = if color_mode.use_color(is_tty) {
+    let color = color_mode.use_color(is_tty);
+    if output_mode == OutputMode::Compact {
+        let width = if is_tty {
+            super::compact_output::terminal_width()
+        } else {
+            None
+        };
+        let line =
+            super::compact_output::render(&value, time::OffsetDateTime::now_utc(), width, color);
+        return super::output::write_stdout(line.as_bytes());
+    }
+    let json = if color {
         colorize_json(&value, true)
     } else {
         serde_json::to_string_pretty(&value).expect("JSON serializes")
@@ -265,6 +276,10 @@ pub(crate) fn error_json(err: &Error) -> Value {
     if let Some(offset) = err.offset() {
         inner.insert("offset".to_string(), json!(offset));
     }
+    if let Some((missing, next_seq)) = err.missing().zip(err.next_seq()) {
+        inner.insert("missing".to_string(), json!(missing));
+        inner.insert("next_seq".to_string(), json!(next_seq));
+    }
     let causes = error_causes(err);
     if !causes.is_empty() {
         inner.insert("causes".to_string(), json!(causes));
@@ -320,12 +335,6 @@ pub(crate) fn error_text(err: &Error, use_color: bool) -> String {
     }
 
     lines.join("\n")
-}
-
-pub(crate) fn emit_follow_timeout_human(timeout_label: &str) {
-    if io::stderr().is_terminal() {
-        eprintln!("No messages received (timed out after {timeout_label}).");
-    }
 }
 
 pub(crate) fn clap_error_summary(err: &clap::Error) -> String {

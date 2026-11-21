@@ -6,60 +6,30 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/sandover/plasmite/bindings/go/api"
+	"github.com/sandover/plasmite/bindings/go/v2/api"
 )
 
-// Tail owns a hidden goroutine that reads an independent stream. Applications cannot
-// serialize its pool access with foreground native calls or Close themselves.
-func TestPoolTailConcurrentNativeCallsAndClose(t *testing.T) {
+func TestPoolConcurrentNativeCallsAndClose(t *testing.T) {
 	client := newTestClient(t)
 	pool := newTestPool(t, client, "concurrent")
-	seed, err := pool.Append(map[string]any{"seed": true}, nil)
+	seed, err := pool.Feed(map[string]any{"seed": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame, err := pool.GetLite3(seed.Seq)
+	frame, err := pool.getLite3(seed.Seq())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	opts := TailOptions{SinceSeq: uint64Ptr(seed.Seq), Timeout: 2 * time.Millisecond, Buffer: 8}
-	out, tailErrors := pool.Tail(ctx, opts)
-	lite3Out, lite3Errors := pool.TailLite3(ctx, opts)
-	select {
-	case message := <-out:
-		if message == nil || message.Seq != seed.Seq {
-			t.Fatalf("JSON tail did not read seed: %#v", message)
-		}
-	case <-ctx.Done():
-		t.Fatal("JSON tail did not start")
-	}
-	select {
-	case received := <-lite3Out:
-		if received == nil || received.Seq != seed.Seq || !bytes.Equal(received.Payload, frame.Payload) {
-			t.Fatalf("Lite3 tail did not read seed: %#v", received)
-		}
-	case <-ctx.Done():
-		t.Fatal("Lite3 tail did not start")
-	}
-	go func() {
-		for range out {
-		}
-	}()
-	go func() {
-		for range lite3Out {
-		}
-	}()
-
-	// A stream that has already opened retains its independent native handle.
-	timeout := uint64(500)
-	independent, err := pool.OpenStream(uint64Ptr(seed.Seq), uint64Ptr(1), &timeout)
+	// A reader that has already opened retains its independent native handle.
+	independent, err := pool.Fetch(Since(seed.Seq()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +46,7 @@ func TestPoolTailConcurrentNativeCallsAndClose(t *testing.T) {
 			<-start
 			for i := 0; i < 1000; i++ {
 				if err := operation(); err != nil {
-					if !errors.Is(err, ErrClosed) {
+					if !isUsage(err) {
 						workerErrors <- err
 					}
 					return
@@ -86,36 +56,36 @@ func TestPoolTailConcurrentNativeCallsAndClose(t *testing.T) {
 	}
 	var firstAppend sync.Once
 	work(func() error {
-		message, err := pool.Append(map[string]any{"foreground": true}, nil)
+		message, err := pool.Feed(map[string]any{"foreground": true}, nil)
 		if err != nil {
 			return err
 		}
 		firstAppend.Do(func() { close(readyToClose) })
-		read, err := pool.Get(message.Seq)
-		if err == nil && read.Seq != message.Seq {
-			return fmt.Errorf("JSON read changed sequence: %d != %d", read.Seq, message.Seq)
+		read, err := getTestMessage(pool, message.Seq())
+		if err == nil && read.Seq() != message.Seq() {
+			return fmt.Errorf("JSON read changed sequence: %d != %d", read.Seq(), message.Seq())
 		}
 		return err
 	})
 	work(func() error {
-		seq, err := pool.AppendLite3(frame.Payload, DurabilityFast)
+		seq, err := feedLite3Sequence(pool, frame.Payload, DurabilityFast)
 		if err != nil {
 			return err
 		}
-		read, err := pool.GetLite3(seq)
+		read, err := pool.getLite3(seq)
 		if err == nil && (read.Seq != seq || !bytes.Equal(read.Payload, frame.Payload)) {
 			return fmt.Errorf("Lite3 read changed appended frame")
 		}
 		return err
 	})
 	work(func() error {
-		stream, err := pool.OpenLite3Stream(uint64Ptr(seed.Seq), uint64Ptr(1), &timeout)
+		stream, err := pool.fetchLite3(Since(seed.Seq()))
 		if err != nil {
 			return err
 		}
 		defer stream.Close()
-		read, err := stream.Next()
-		if err == nil && read.Seq != seed.Seq {
+		read, err := stream.Next(ctx)
+		if err == nil && read.Seq != seed.Seq() {
 			return fmt.Errorf("independent Lite3 stream changed sequence")
 		}
 		return err
@@ -139,101 +109,40 @@ func TestPoolTailConcurrentNativeCallsAndClose(t *testing.T) {
 	for err := range workerErrors {
 		t.Fatalf("foreground native operation: %v", err)
 	}
-	for _, errs := range []<-chan error{tailErrors, lite3Errors} {
-		select {
-		case err := <-errs:
-			if !errors.Is(err, ErrClosed) {
-				t.Fatalf("tail after pool close: expected ErrClosed, got %v", err)
-			}
-		case <-ctx.Done():
-			t.Fatal("tail did not stop after pool close")
-		}
+	message, err := independent.Next(ctx)
+	if err != nil || message.Seq() != seed.Seq() {
+		t.Fatalf("existing stream after pool close: %#v, %v", message, err)
 	}
-	raw, err := independent.NextJSON()
-	if err != nil {
-		t.Fatalf("existing stream invalidated by pool close: %v", err)
-	}
-	message, err := api.DecodeMessage(raw)
-	if err != nil || message.Seq != seed.Seq {
-		t.Fatalf("existing stream changed message: %#v, %v", message, err)
-	}
-	if _, err := pool.Get(seed.Seq); !errors.Is(err, ErrClosed) {
+
+	if _, err := getTestMessage(pool, seed.Seq()); !isUsage(err) {
 		t.Fatalf("read after close: expected ErrClosed, got %v", err)
-	}
-}
-
-func TestTailBoundedWaitsCancelAndCountMatches(t *testing.T) {
-	client := newTestClient(t)
-	pool := newTestPool(t, client, "bounded-tail")
-	for i := 0; i < 5; i++ {
-		tag := "skip"
-		if i == 3 || i == 4 {
-			tag = "keep"
-		}
-		if _, err := pool.Append(map[string]any{"i": i}, []string{tag}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
-	defer stop()
-	out, errs := pool.Tail(ctx, TailOptions{Tags: []string{"keep"}, MaxMessages: uint64Ptr(2), Timeout: time.Millisecond})
-	var sequences []uint64
-	for message := range out {
-		sequences = append(sequences, message.Seq)
-	}
-	for err := range errs {
-		t.Fatal(err)
-	}
-	if fmt.Sprint(sequences) != "[4 5]" {
-		t.Fatalf("matching limit returned %v", sequences)
-	}
-
-	for _, raw := range []bool{false, true} {
-		ctx, cancel := context.WithCancel(context.Background())
-		opts := TailOptions{SinceSeq: uint64Ptr(6), Timeout: 10 * time.Second}
-		var errs <-chan error
-		if raw {
-			_, errs = pool.TailLite3(ctx, opts)
-		} else {
-			_, errs = pool.Tail(ctx, opts)
-		}
-		cancel()
-		select {
-		case err := <-errs:
-			if !errors.Is(err, context.Canceled) {
-				t.Fatalf("cancel: %v", err)
-			}
-		case <-time.After(time.Second):
-			t.Fatal("quiet tail ignored cancellation")
-		}
 	}
 }
 
 func TestNativeWaitExpiryKeepsTheCursor(t *testing.T) {
 	client := newTestClient(t)
 	pool := newTestPool(t, client, "wait-position")
-	stream, err := pool.(*Pool).openStream(uint64Ptr(1), uint64Ptr(1), nil, true)
+	stream, err := pool.openRead(false, []api.ReadOption{Since(uint64(1))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer stream.Close()
-	if _, status, err := stream.nextWait(0); err != nil || status != 0 {
+	if _, status, err := stream.nextMessage(0); err != nil || status != 0 {
 		t.Fatalf("initial poll: %d %v", status, err)
 	}
-	seed, err := pool.Append(map[string]any{"waited": true}, nil)
+	seed, err := pool.Feed(map[string]any{"waited": true}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, status, err := stream.nextWait(0)
+	message, status, err := stream.nextMessage(0)
 	if err != nil || status != 1 {
 		t.Fatalf("next poll: %d %v", status, err)
 	}
-	message, err := api.DecodeMessage(raw)
-	if err != nil || message.Seq != seed.Seq {
+	if err != nil || message.Seq() != seed.Seq() {
 		t.Fatalf("checkpoint changed: %v %v", message, err)
 	}
-	if _, status, err := stream.nextWait(0); err != nil || status != 2 {
-		t.Fatalf("completion: %d %v", status, err)
+	if _, status, err := stream.nextMessage(0); err != nil || status != 0 {
+		t.Fatalf("quiet follow: %d %v", status, err)
 	}
 }
 
@@ -253,7 +162,7 @@ func TestClientConcurrentOpenAndClose(t *testing.T) {
 			for i := 0; i < 1000; i++ {
 				pool, err := client.OpenPool(PoolRefName("existing"))
 				if err != nil {
-					if !errors.Is(err, ErrClosed) {
+					if !isUsage(err) {
 						failures <- err
 					}
 					return
@@ -281,8 +190,20 @@ func TestClientConcurrentOpenAndClose(t *testing.T) {
 	for err := range failures {
 		t.Fatalf("concurrent client operation: %v", err)
 	}
-	if _, err := client.CreatePool(PoolRefName("closed"), testPoolSizeBytes); !errors.Is(err, ErrClosed) {
+	if _, err := client.CreatePool(PoolRefName("closed"), testPoolSizeBytes); !isUsage(err) {
 		t.Fatalf("create after close: expected ErrClosed, got %v", err)
+	}
+}
+
+func TestReadNextWithBackgroundWaitsWithoutDeadline(t *testing.T) {
+	_, err := readNext(context.Background(), func(wait uint64) (*int, int, error) {
+		if wait != math.MaxUint64 {
+			t.Fatalf("idle read asked to wake after %d ms", wait)
+		}
+		return nil, 2, nil
+	})
+	if err != io.EOF {
+		t.Fatalf("read completion: got %v, want EOF", err)
 	}
 }
 
@@ -291,22 +212,22 @@ func TestStreamsConcurrentReadAndClose(t *testing.T) {
 		t.Run(fmt.Sprintf("lite3=%v", lite3), func(t *testing.T) {
 			client := newTestClient(t)
 			pool := newTestPool(t, client, "idle")
-			timeout := uint64(30)
+			ctx := context.Background()
 			var next func() error
 			var closeStream func()
 			if lite3 {
-				stream, err := pool.OpenLite3Stream(nil, nil, &timeout)
+				stream, err := pool.followLite3()
 				if err != nil {
 					t.Fatal(err)
 				}
-				next = func() error { _, err := stream.Next(); return err }
+				next = func() error { _, err := stream.Next(ctx); return err }
 				closeStream = stream.Close
 			} else {
-				stream, err := pool.OpenStream(nil, nil, &timeout)
+				stream, err := pool.Follow()
 				if err != nil {
 					t.Fatal(err)
 				}
-				next = func() error { _, err := stream.NextJSON(); return err }
+				next = func() error { _, err := stream.Next(ctx); return err }
 				closeStream = stream.Close
 			}
 			defer closeStream()
@@ -318,7 +239,7 @@ func TestStreamsConcurrentReadAndClose(t *testing.T) {
 				go func() {
 					defer workers.Done()
 					<-start
-					if err := next(); !errors.Is(err, io.EOF) && !errors.Is(err, ErrClosed) {
+					if err := next(); !errors.Is(err, io.EOF) && !isUsage(err) {
 						failures <- fmt.Errorf("idle read: expected EOF or ErrClosed, got %v", err)
 					}
 				}()
@@ -333,15 +254,104 @@ func TestStreamsConcurrentReadAndClose(t *testing.T) {
 			select {
 			case <-completed:
 			case <-time.After(2 * time.Second):
-				t.Fatal("finite-timeout stream did not finish reads and close")
+				t.Fatal("idle stream did not finish reads and close")
 			}
 			close(failures)
 			for err := range failures {
 				t.Fatal(err)
 			}
-			if err := next(); !errors.Is(err, ErrClosed) {
+			if err := next(); !isUsage(err) {
 				t.Fatalf("read after close: expected ErrClosed, got %v", err)
 			}
 		})
+	}
+}
+
+func TestConcurrentReadObservesDeadlineWhileQueued(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "busy-readers")
+	json, err := pool.Follow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer json.Close()
+	lite3, err := pool.followLite3()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lite3.Close()
+	view, err := pool.followView()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer view.Close()
+	for _, tc := range []struct {
+		name    string
+		reading chan struct{}
+		read    func(context.Context) error
+	}{
+		{"json", json.(*stream).reading, func(ctx context.Context) error { _, err := json.Next(ctx); return err }},
+		{"lite3", lite3.reading, func(ctx context.Context) error { _, err := lite3.Next(ctx); return err }},
+		{"view", view.stream.reading, func(ctx context.Context) error { _, err := view.Next(ctx); return err }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.reading <- struct{}{}
+			defer func() { <-tc.reading }()
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Millisecond)
+			defer cancel()
+			result := make(chan error, 1)
+			go func() { result <- tc.read(ctx) }()
+			select {
+			case err := <-result:
+				if !errors.Is(err, context.DeadlineExceeded) {
+					t.Fatalf("overlapping read: %v", err)
+				}
+			case <-time.After(time.Second):
+				t.Fatal("overlapping read waited for the active read")
+			}
+		})
+	}
+}
+
+func TestHandleOptionsCanCallBackIntoHandle(t *testing.T) {
+	client, err := NewClient(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := client.CreatePool("option-callback", testPoolSizeBytes)
+	if err != nil {
+		client.Close()
+		t.Fatal(err)
+	}
+	result := make(chan error, 1)
+	go func() {
+		other, err := client.OpenPool("option-callback", func(*api.OpenConfig) {
+			_, err := client.ListPools()
+			if err != nil {
+				t.Error(err)
+			}
+		})
+		if err != nil {
+			result <- err
+			return
+		}
+		other.Close()
+		reader, err := pool.Fetch(func(*api.ReadConfig) error {
+			_, err := pool.Info()
+			return err
+		})
+		if err == nil {
+			reader.Close()
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		pool.Close()
+		client.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("option callback could not use the same handle")
 	}
 }

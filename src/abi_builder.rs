@@ -232,11 +232,11 @@ pub extern "C" fn plsm_builder_copy_value(
     )
 }
 #[cfg(not(target_arch = "wasm32"))]
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_append_builder(
+#[unsafe(export_name = "plsm_internal_pool_feed_builder_view")]
+pub extern "C" fn plsm_pool_feed_builder_view(
     pool: *mut plsm_pool,
     builder: *mut plsm_builder,
-    durability: u32,
+    options: *const crate::abi::plsm_feed_options,
     out: *mut *const plsm_message_view,
     err: *mut *mut plsm_error,
 ) -> i32 {
@@ -249,23 +249,32 @@ pub extern "C" fn plsm_pool_append_builder(
     };
     finish(
         (|| {
-            let durability = match durability {
-                0 => crate::api::Durability::Fast,
-                1 => crate::api::Durability::Flush,
-                _ => return Err(usage("invalid durability")),
-            };
-            let mut view = unsafe { &mut *builder }.take_view()?;
-            let time = crate::api::now_ns()?;
-            view.seq = pool.pool.append_with_options(
-                view.bytes(),
-                crate::api::AppendOptions::new(time, durability),
-            )?;
-            view.timestamp_ns = time;
-            publish(view, out)
+            let feed = crate::abi::parse_feed(options)?;
+            let durability = feed.encoded_durability()?;
+            let view = unsafe { &mut *builder }.take_view()?;
+            publish(pool.pool.feed_prepared_view(view, durability)?, out)
         })(),
         err,
     )
 }
+#[cfg(not(target_arch = "wasm32"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_internal_builder_finish(
+    builder: *mut plsm_builder,
+    out: *mut *const plsm_message_view,
+    err: *mut *mut plsm_error,
+) -> i32 {
+    if out.is_null() || builder.is_null() {
+        return fail(err, usage("null builder finish argument"));
+    }
+    finish(
+        unsafe { &mut *builder }
+            .take_view()
+            .and_then(|view| publish(view, out)),
+        err,
+    )
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plsm_builder_free(builder: *mut plsm_builder) {
     if !builder.is_null() {
@@ -487,7 +496,8 @@ mod tests {
                 temp.path().join("native.plasmite"),
                 PoolOptions::new(1024 * 1024),
             )
-            .unwrap(),
+            .unwrap()
+            .into(),
         }));
         let mut tag = b"sensor\0a".to_vec();
         let tags = Text {
@@ -548,7 +558,7 @@ mod tests {
         bytes[0] = b'X';
         let mut view = std::ptr::null();
         assert_eq!(
-            plsm_pool_append_builder(pool, builder, 0, &mut view, &mut err),
+            plsm_pool_feed_builder_view(pool, builder, std::ptr::null(), &mut view, &mut err),
             0
         );
         assert_eq!(unsafe { plsm_view_seq(view) }, 1);

@@ -19,13 +19,13 @@ export const enum ErrorKind {
   Io = 8,
   RetentionGap = 9
 }
-export interface AppendReceipt {
+export interface FeedReceipt {
   seq: bigint
-  timestampNs: bigint
+  time: bigint
 }
 export interface Lite3Frame {
   seq: bigint
-  timestampNs: bigint
+  time: bigint
   flags: number
   payload: Buffer
 }
@@ -39,7 +39,7 @@ export interface StreamWait {
 export interface UdpEvent {
   kind: string
   seq?: bigint
-  timestampNs?: bigint
+  time?: bigint
   payload?: Buffer
   message?: Buffer
   first?: bigint
@@ -49,7 +49,6 @@ export interface UdpEvent {
   nextSeq?: bigint
   endSeq?: bigint
   terminal?: boolean
-  retentionGap?: boolean
 }
 export interface UdpWait {
   /** 0=timeout, 1=event, 2=finished, 3=cancelled. */
@@ -63,14 +62,15 @@ export declare class NativeAppendTarget {
   writeCopy(source: NativeView, node: number, key: string | undefined | null, root: boolean): void
   finish(ops: unknown, numbers: unknown, strings: Array<string>, count: number, tags?: Array<string> | undefined | null): Promise<unknown>
   copy(source: NativeView, node: number, tags: Array<string>): Promise<unknown>
-  json(value: unknown, tags: Array<string>): Promise<unknown>
+  json(value: string | Buffer, tags: Array<string>): Promise<unknown>
+  lite3(bytes: Buffer): Promise<unknown>
   forward(source: NativeView): Promise<unknown>
 }
 export declare class NativeView {
   encodedBytes(): Buffer
   root(): unknown
   get seq(): bigint
-  get timestampNs(): bigint
+  get time(): bigint
   lookup(node: number, key: string): unknown
   has(node: number, key: string): boolean
   at(node: number, index: number): unknown
@@ -86,21 +86,22 @@ export declare class NativeCursor {
 }
 export declare class Client {
   constructor(poolDir: string)
-  createPool(poolRef: string, sizeBytes: number | bigint): Pool
-  openPool(poolRef: string): Pool
+  createPool(poolRef: string, sizeBytes: number | bigint, description?: Buffer | undefined | null): Pool
+  openPool(poolRef: string, create?: boolean | undefined | null): Pool
+  listPoolsJson(): Buffer
+  deletePool(poolRef: string): void
   close(): void
 }
 export declare class Pool {
   prepareAppend(durability: Durability): NativeAppendTarget
-  appendJson(payload: Buffer, tags: Array<string>, durability: Durability): Buffer
-  appendLite3(payload: Buffer, durability: Durability): bigint
-  appendJsonIdentity(payload: Buffer, tags: Array<string>, durability: Durability): AppendReceipt
-  appendLite3Identity(payload: Buffer, durability: Durability): AppendReceipt
-  getJson(seq: number | bigint): Buffer
-  getLite3(seq: number | bigint): Lite3Frame
-  openStream(sinceSeq: number | bigint | undefined | null, maxMessages: number | bigint | undefined | null, timeoutMs: number | bigint | undefined | null, errorOnGap: boolean): Stream
-  openLite3Stream(sinceSeq: number | bigint | undefined | null, maxMessages: number | bigint | undefined | null, timeoutMs: number | bigint | undefined | null, errorOnGap: boolean): Lite3Stream
-  openViewStream(sinceSeq: number | bigint | undefined | null, maxMessages: number | bigint | undefined | null, timeoutMs: number | bigint | undefined | null, errorOnGap: boolean, tags: Array<string>): Stream
+  infoJson(): Buffer
+  setDescription(description: Buffer): void
+  feedJson(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
+  openRead(finite: boolean, kind: number, value: bigint, tags: Array<string>, view?: boolean | undefined | null): Stream
+  openLite3Read(finite: boolean, kind: number, value: bigint, tags: Array<string>): Lite3Stream
+  feedLite3(payload: Buffer, durability: Durability): Promise<unknown>
+  feedJsonReceipt(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
+  feedLite3Receipt(payload: Buffer, durability: Durability): Promise<unknown>
   getView(seq: number | bigint): Promise<unknown>
   close(): void
 }
@@ -122,9 +123,9 @@ export declare class UdpClient {
   close(): void
 }
 export declare class UdpPool {
-  sendJson(payload: Buffer, tags: Array<string>): void
-  sendLite3(payload: Buffer): void
-  follow(startKind: number, startValue: number | bigint, live: boolean, owned?: boolean | undefined | null): Promise<UdpFollow>
+  feedLite3(payload: Buffer): void
+  feedJson(payload: Buffer, tags: Array<string>, durability: Durability): void
+  follow(startKind: number, startValue: number | bigint, live: boolean, owned: boolean, tags: Array<string>): Promise<UdpFollow>
   close(): void
 }
 export declare class UdpFollow {

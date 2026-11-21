@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -19,9 +18,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sandover/plasmite/bindings/go/api"
-	"github.com/sandover/plasmite/bindings/go/local"
+	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/local"
 )
+
+func fetchStored(pool *local.Pool, seq uint64) (*api.Message, error) {
+	reader, err := pool.Fetch(api.Since(seq))
+	if err != nil {
+		return nil, err
+	}
+	defer reader.Close()
+	return reader.Next(context.Background())
+}
 
 const testPoolSizeBytes uint64 = 1024 * 1024
 
@@ -70,14 +78,11 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		t.Fatalf("create test pool: %v", err)
 	}
 	t.Cleanup(localPool.Close)
-	original, err := localPool.Append(map[string]any{"origin": "lite3", "value": 7}, []string{"source"})
+	original, err := localPool.Feed(map[string]any{"origin": "lite3", "value": 7}, []string{"source"})
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
-	originalLite3, err := localPool.GetLite3(original.Seq)
-	if err != nil {
-		t.Fatalf("read original Lite3: %v", err)
-	}
+	originalLite3 := original.Raw()
 
 	port, err := reserveUDPPort()
 	if err != nil {
@@ -143,98 +148,61 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		t.Fatalf("open UDP pool: %v", err)
 	}
 	t.Cleanup(udpPool.Close)
-	options := NewFollowOptions()
-	options.Start = Sequence(original.Seq + 1)
-	follow, err := udpPool.Follow(options)
+	since := Since(original.Seq() + 1)
+	follow, err := udpPool.Follow(since)
 	if err != nil {
 		t.Fatalf("open UDP follow: %v", err)
 	}
 	t.Cleanup(follow.Close)
-	rawFollow, err := udpPool.FollowRaw(options)
-	if err != nil {
-		t.Fatalf("open raw UDP follow: %v", err)
-	}
-	t.Cleanup(rawFollow.Close)
-
-	if err := udpPool.SendJSON(map[string]any{"origin": "json", "value": 8}, []string{"sensor"}); err != nil {
+	if err := udpPool.Feed(JSON(`{"origin":"json","value":8}`), []string{"sensor"}); err != nil {
 		t.Fatalf("send JSON: %v", err)
 	}
-	jsonFrame := nextFrame(t, follow)
-	rawJSON := nextFrame(t, rawFollow)
-	if rawJSON.Message != nil || rawJSON.Seq != jsonFrame.Seq || rawJSON.TimestampNs != jsonFrame.TimestampNs || !bytes.Equal(rawJSON.Payload, jsonFrame.Payload) {
-		t.Fatalf("raw follow must retain exact frame bytes/identity without a decoded message")
-	}
+	fromJSON := nextFrame(t, follow).Message
 	var jsonData map[string]any
-	if err := json.Unmarshal(jsonFrame.Message.Data, &jsonData); err != nil {
+	if err := fromJSON.Decode(&jsonData); err != nil {
 		t.Fatalf("decode followed JSON: %v", err)
 	}
 	if jsonData["origin"] != "json" || jsonData["value"] != float64(8) {
-		t.Fatalf("unexpected JSON message: %s", jsonFrame.Message.Data)
+		t.Fatalf("unexpected JSON message: %s", fromJSON.Data())
 	}
-	if got := jsonFrame.Message.Tags(); len(got) != 1 || got[0] != "sensor" {
+	if got := fromJSON.Tags(); len(got) != 1 || got[0] != "sensor" {
 		t.Fatalf("unexpected JSON tags: %#v", got)
 	}
-	jsonTime, err := localPool.GetLite3(jsonFrame.Seq)
-	if err != nil {
-		t.Fatalf("read JSON timestamp: %v", err)
-	}
-	if jsonFrame.TimestampNs != jsonTime.TimestampNs || jsonFrame.TimestampNs <= 1<<53 {
-		t.Fatalf("timestamp lost uint64 precision: followed=%d stored=%d", jsonFrame.TimestampNs, jsonTime.TimestampNs)
-	}
-	storedJSON, err := localPool.Get(jsonFrame.Seq)
+	storedJSON, err := fetchStored(localPool, fromJSON.Seq())
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
 	}
-	if !bytes.Equal(storedJSON.Data, jsonFrame.Message.Data) {
-		t.Fatalf("followed JSON differs from stored message")
+	if !bytes.Equal(storedJSON.Raw(), fromJSON.Raw()) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time() <= 1<<53 {
+		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
-	if err := udpPool.SendLite3(originalLite3.Payload); err != nil {
-		t.Fatalf("send Lite3: %v", err)
+	for _, input := range []any{Lite3(originalLite3), original} {
+		if err := udpPool.Feed(input, []string{}); !isUsage(err) {
+			t.Fatalf("expected Usage for a tag override, got %v", err)
+		}
+		if err := udpPool.Feed(input, nil); err != nil {
+			t.Fatalf("forward %T: %v", input, err)
+		}
+		forwarded := nextFrame(t, follow).Message
+		if !bytes.Equal(forwarded.Raw(), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
+			t.Fatal("forwarded record differs from source")
+		}
 	}
-	lite3Frame := nextFrame(t, follow)
-	rawLite3 := nextFrame(t, rawFollow)
-	if rawLite3.Message != nil || rawLite3.Seq != lite3Frame.Seq || !bytes.Equal(rawLite3.Payload, originalLite3.Payload) {
-		t.Fatalf("raw Lite3 frame differs from the original")
-	}
-	rawFollow.Close()
-	if !bytes.Equal(rawJSON.Payload, jsonFrame.Payload) {
-		t.Fatal("owned raw bytes changed after follow close")
-	}
-	if !bytes.Equal(lite3Frame.Payload, originalLite3.Payload) {
-		t.Fatalf("followed Lite3 bytes differ from submitted bytes")
-	}
-	if !bytes.Equal(lite3Frame.Message.Data, original.Data) {
-		t.Fatalf("followed Lite3 message differs from source message")
-	}
-	storedLite3, err := localPool.Get(lite3Frame.Seq)
-	if err != nil {
-		t.Fatalf("read stored Lite3 message: %v", err)
-	}
-	if !bytes.Equal(storedLite3.Data, original.Data) {
-		t.Fatalf("followed Lite3 message differs from stored message")
+	follow.Close()
+	if !bytes.Equal(storedJSON.Raw(), fromJSON.Raw()) {
+		t.Fatal("owned bytes changed after follow close")
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	largeStart := (uint64(1) << 53) + 1
-	largeFollow, err := udpPool.Follow(FollowOptions{Start: Sequence(largeStart), Live: false})
-	if err != nil {
-		t.Fatalf("open follow above JavaScript's safe integer range: %v", err)
-	}
-	defer largeFollow.Close()
-	progressEvent, err := largeFollow.Next(ctx)
-	if err != nil {
-		t.Fatalf("read large-sequence progress: %v", err)
-	}
-	progress, ok := progressEvent.(*api.UDPProgress)
-	if !ok || progress.StartSeq != largeStart {
-		t.Fatalf("large sequence changed in binding: got %#v, want %d", progressEvent, largeStart)
+	_, err = udpPool.Fetch(Since(largeStart))
+	var usage *Error
+	if !errors.As(err, &usage) || usage.Kind != api.ErrorUsage {
+		t.Fatalf("future sequence must report Usage, got %v", err)
 	}
 
-	// A canceled wait must return promptly, while a live context still follows
-	// progress and messages through the same native handle.
-	cancelFollow, err := udpPool.Follow(NewFollowOptions())
+	cancelFollow, err := udpPool.Follow()
 	if err != nil {
 		t.Fatalf("open cancellation follow: %v", err)
 	}
@@ -255,6 +223,21 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("follow did not start reading")
 	}
+	overlap := make(chan error, 1)
+	queued, cancelQueued := context.WithTimeout(context.Background(), 10*time.Millisecond)
+	defer cancelQueued()
+	go func() {
+		_, err := cancelFollow.Next(queued)
+		overlap <- err
+	}()
+	select {
+	case err := <-overlap:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("overlapping read: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("overlapping read blocked")
+	}
 	cancelWait()
 	select {
 	case err := <-done:
@@ -266,7 +249,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	}
 
 	t.Run("concurrent close cancels a read and leaves the handle closed", func(t *testing.T) {
-		follow, err := udpPool.Follow(NewFollowOptions())
+		follow, err := udpPool.Follow()
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -313,7 +296,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 			}
 		}
 		follow.Cancel()
-		if _, err := follow.Next(context.Background()); !errors.Is(err, api.ErrClosed) {
+		if _, err := follow.Next(context.Background()); !isUsage(err) {
 			t.Fatalf("read after close returned %v, want ErrClosed", err)
 		}
 	})
@@ -358,11 +341,6 @@ func repositoryRoot(t *testing.T) string {
 }
 
 func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
-	for _, mode := range []string{"json", "raw", "views"} {
-		t.Run(mode, func(t *testing.T) { checkNativeFramesRetainArrivalOrder(t, mode) })
-	}
-}
-func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 	localClient, err := local.NewClient(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -373,21 +351,11 @@ func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	defer localPool.Close()
-	original, err := localPool.Append(map[string]any{"value": 17}, []string{"tag"})
+	original, err := localPool.Feed(map[string]any{"value": 17, "exact": int64(math.MaxInt64), "negative": math.Copysign(0, -1), "blob": []byte{0, 255}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := localPool.GetLite3(original.Seq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if mode == "views" {
-		native, e := localPool.(*local.Pool).AppendView(map[string]any{"value": 17, "exact": int64(math.MaxInt64), "negative": math.Copysign(0, -1), "blob": []byte{0, 255}}, nil)
-		if e != nil {
-			t.Fatal(e)
-		}
-		stored.Payload = native.Lite3()
-	}
+	stored := original.Raw()
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -422,7 +390,7 @@ func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 				body := make([]byte, 16)
 				binary.BigEndian.PutUint64(body, seq)
 				binary.BigEndian.PutUint64(body[8:], timestamp)
-				return send(7, append(body, stored.Payload...))
+				return send(7, append(body, stored...))
 			}
 			progress := func(terminal bool) error {
 				return send(4, []byte(fmt.Sprintf(`{"start_seq":%d,"next_seq":%d,"end_seq":%d,"lease_ms":30000,"terminal":%t}`, base+10, base+13, base+12, terminal)))
@@ -454,25 +422,16 @@ func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	options := FollowOptions{Start: Last(4), Live: false}
-	var follow *Follow
-	switch mode {
-	case "raw":
-		follow, err = pool.FollowRaw(options)
-	case "views":
-		follow, err = pool.FollowViews(options)
-	default:
-		follow, err = pool.Follow(options)
-	}
+	follow, err := pool.Fetch(Last(4))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer follow.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	var retained []*local.MessageView
+	var retained []*Message
 	var sequences []uint64
-	var skips []*Gap
+	var skips []*Skip
 	var progress []*Progress
 	for {
 		event, err := follow.Next(ctx)
@@ -484,24 +443,13 @@ func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 		}
 		switch event := event.(type) {
 		case *Frame:
-			sequences = append(sequences, event.Seq)
-			if event.TimestampNs != timestamp || !bytes.Equal(event.Payload, stored.Payload) {
-				t.Fatal("frame bytes or timestamp changed")
+			message := event.Message
+			sequences = append(sequences, message.Seq())
+			if message.Time() != timestamp || !bytes.Equal(message.Raw(), stored) {
+				t.Fatal("message identity or bytes changed")
 			}
-			if mode == "raw" {
-				if event.Message != nil {
-					t.Fatal("raw follow materialized JSON")
-				}
-			} else if event.Message.Seq != event.Seq {
-				t.Fatal("decoded sequence changed")
-			}
-		case *ViewFrame:
-			sequences = append(sequences, event.Seq)
-			if event.View.Seq() != event.Seq || event.TimestampNs != timestamp || event.View.TimestampNs() != timestamp || !bytes.Equal(event.View.Lite3(), stored.Payload) {
-				t.Fatal("view identity/bytes changed")
-			}
-			retained = append(retained, event.View)
-		case *Gap:
+			retained = append(retained, message)
+		case *Skip:
 			skips = append(skips, event)
 		case *Progress:
 			progress = append(progress, event)
@@ -536,7 +484,7 @@ func checkNativeFramesRetainArrivalOrder(t *testing.T, mode string) {
 	}
 }
 
-func TestViewFollowCancelsAndClosesWhileIdle(t *testing.T) {
+func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -568,7 +516,7 @@ func TestViewFollowCancelsAndClosesWhileIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	follow, err := pool.FollowViews(NewFollowOptions())
+	follow, err := pool.Follow()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -594,10 +542,15 @@ func TestViewFollowCancelsAndClosesWhileIdle(t *testing.T) {
 	follow.Close()
 	select {
 	case err = <-done:
-		if !errors.Is(err, context.Canceled) && !errors.Is(err, ErrClosed) {
+		if !errors.Is(err, context.Canceled) && !isUsage(err) {
 			t.Fatalf("wrong close: %v", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("close blocked")
 	}
+}
+
+func isUsage(err error) bool {
+	var typed *api.Error
+	return errors.As(err, &typed) && typed.Kind == api.ErrorUsage
 }

@@ -1,7 +1,7 @@
 /*
 Purpose: Exercise the Go cookbook snippet path in smoke automation.
 Key Exports: main (command entrypoint).
-Role: Validate local client.pool(), typed append return fields, and not-found handling.
+Role: Validate create-on-open, the feed result, and missing-pool errors.
 Invariants: Runs against local pool directories only; no network usage.
 Invariants: Produces deterministic JSON output for shell assertions.
 Notes: Designed for scripts/cookbook_smoke.sh integration.
@@ -14,7 +14,7 @@ import (
 	"fmt"
 	"os"
 
-	plasmite "github.com/sandover/plasmite/bindings/go/local"
+	plasmite "github.com/sandover/plasmite/bindings/go/v2/local"
 )
 
 func main() {
@@ -42,28 +42,28 @@ func run() error {
 	}
 	defer client.Close()
 
-	pool, err := client.Pool(plasmite.PoolRefName("cookbook-smoke"), 0)
+	pool, err := client.OpenPool(plasmite.PoolRefName("cookbook-smoke"), plasmite.Create(true))
 	if err != nil {
 		return fmt.Errorf("pool open/create: %w", err)
 	}
 	defer pool.Close()
 
-	msg, err := pool.Append(
+	msg, err := pool.Feed(
 		map[string]any{"task": "resize", "id": 1},
 		[]string{"cookbook"},
 		plasmite.WithDurability(plasmite.DurabilityFast),
 	)
 	if err != nil {
-		return fmt.Errorf("append: %w", err)
+		return fmt.Errorf("feed: %w", err)
 	}
-	if msg.Seq < 1 {
+	if msg.Seq() < 1 {
 		return errors.New("expected positive seq")
 	}
-	if len(msg.Meta.Tags) != 1 || msg.Meta.Tags[0] != "cookbook" {
-		return fmt.Errorf("unexpected tags: %#v", msg.Meta.Tags)
+	if len(msg.Tags()) != 1 || msg.Tags()[0] != "cookbook" {
+		return fmt.Errorf("unexpected tags: %#v", msg.Tags())
 	}
 	var payload map[string]any
-	if err := json.Unmarshal(msg.Data, &payload); err != nil {
+	if err := json.Unmarshal(msg.Data(), &payload); err != nil {
 		return fmt.Errorf("decode payload: %w", err)
 	}
 	if payload["task"] != "resize" {
@@ -80,8 +80,8 @@ func run() error {
 	}
 
 	out, err := json.Marshal(map[string]any{
-		"seq":  msg.Seq,
-		"tags": msg.Meta.Tags,
+		"seq":  msg.Seq(),
+		"tags": msg.Tags(),
 		"data": payload,
 	})
 	if err != nil {

@@ -1,345 +1,169 @@
-# CLI operating model
+# CLI guide
 
-This guide explains the behavior shared across Plasmite commands. Use
-`plasmite --help` to choose a command, `plasmite <command> --help` for its
-exact arguments, and the [cookbook](cookbook.md) for complete workflows.
+This guide explains how `plasmite` reads, writes and reports errors, so you can predict what a script will do. `plasmite COMMAND --help` lists every option, the [cookbook](cookbook.md) has complete recipes, and the [2.0 contract](../spec/v2/SPEC.md#cli) specifies the edge cases.
+
+## The model
+
+A pool is a file that keeps the most recent messages, up to a fixed size, and overwrites the oldest when it fills. Three commands do the work: `feed` writes, `follow` waits for new messages, and `fetch` reads what the pool holds and exits.
+
+Every message has four fields:
+
+```json
+{"seq":42,"time":"2026-11-19T09:00:00.123456789Z","meta":{"tags":["deploy"]},"data":{"service":"api"}}
+```
+
+The pool assigns `seq`, which starts at 1, never repeats, and defines the order. `time` records the clock when the pool stored the message. Clocks can step backward, so keep a measurement's own time in `data` when it matters. `meta.tags` holds labels for filtering, and `data` is your JSON object. If you write through a server with an access key, `meta.sender` holds the key name.
+
+## Reading
+
+Every read starts at a position. With none, `follow` waits for the next new message and `fetch` starts at the oldest message the pool holds.
+
+```bash
+plasmite follow events                   # the next new message onward
+plasmite fetch events                    # everything the pool holds, then exit
+plasmite follow events --since oldest    # everything, then keep waiting
+plasmite fetch events --since 42         # sequence 42 onward
+plasmite fetch events --since 5m         # the last five minutes
+plasmite fetch events --since 2026-11-19T09:00:00Z
+plasmite follow events --last 20         # the 20 newest, then keep waiting
+```
+
+`--since` takes a sequence, `oldest`, a duration such as `5m` or `2h`, or an RFC 3339 time. `--last N` (or `-n N`) starts N messages back. A read takes one position, so `--since` with `--last` fails.
+
+`--tag` filters after the position is set. `--last 100 --tag error` looks at the 100 newest messages and keeps those tagged `error`, so it can print fewer than 100. Repeat `--tag` to require several tags. To filter on fields inside `data`, pipe to `jq`:
+
+```bash
+plasmite follow events --tag deploy | jq -c 'select(.data.service == "api")'
+```
+
+`fetch` stops at the newest message present when it started, even while writers keep going. `follow` runs until you stop it, with two exceptions that make it useful in scripts:
+
+- `follow --one` exits after the first matching message: `plasmite follow builds --tag ci --one && ./deploy.sh`.
+- On Linux and macOS, `follow` exits when the command it pipes into closes, as in `plasmite follow events | head -1`. PowerShell can leave the pipe open, so use `--one` in scripts that must run there too.
+
+To read one message by sequence, pass it after the pool name:
+
+| `plasmite fetch events 42`, when 42 is | Result | Exit code |
+| --- | --- | --- |
+| still in the pool | prints the message | 0 |
+| already overwritten | `RetentionGap` | 9 |
+| the next sequence, not yet written | `NotFound` | 3 |
+| further ahead, or zero | `Usage` | 2 |
+
+### When a reader falls behind
+
+A reader can ask for messages the pool has already overwritten: a `--since` sequence that is too old, or a `follow` that can't keep up with fast writers. Plasmite never skips them silently. It reports `RetentionGap` with `missing`, the first sequence lost, and `next_seq`, the oldest one still held:
+
+```json
+{"error":{"hint":"Reopen at the next available sequence or rebuild from an authoritative source.","kind":"RetentionGap","message":"messages 1-187 are no longer retained; the next available message is 188","missing":1,"next_seq":188,"seq":1}}
+```
+
+`fetch` prints the error on stderr and exits 9. `follow` prints it on stderr and carries on from `next_seq`. A filter can't hide a gap, because Plasmite checks for loss before it applies `--tag`. A time or duration start never reports a gap: the pool can't know whether the messages it dropped fell inside your window, so the read starts at the oldest message it holds.
+
+To resume after a restart, save the `seq` of the last message you handled and start the next run at `--since` that number plus one. The [cookbook](cookbook.md#resume-after-a-restart) shows the pattern.
+
+## Writing
+
+`feed` stores a JSON object, given as an argument or piped on stdin, and prints the stored message:
+
+```bash
+plasmite feed events '{"step": "test", "status": "ok"}'
+plasmite feed events --tag deploy --tag api '{"sha": "f4e5d6c"}'
+jq -c '.[]' readings.json | plasmite feed sensors
+```
+
+`data` must be an object. `--create` makes a missing pool at the default 1 MiB; `plasmite pool create sensors --size 64M` chooses a size. If one input in a stream is invalid, `feed` stops with an error, and the messages before it stay stored.
+
+By default `feed` returns once the message is in the pool. `--durability flush` also waits for the disk. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
+
+**Command output.** `--input-format lines` stores each line of text as `{"line": "..."}`:
+
+```bash
+make 2>&1 | plasmite feed builds --input-format lines
+```
+
+**Forwarding.** An object with exactly `seq`, `time`, `meta` and `data` counts as a message when `meta` is an object with `tags`. `feed` keeps its data and tags. The destination assigns a new sequence and time and supplies any sender name. That makes copying a pool one pipe:
+
+```bash
+plasmite follow events | plasmite feed archive
+```
+
+A forwarded message brings its own tags, so adding `--tag` fails.
+
+**Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `lite3`, `lite3-raw` or `lines`.
+
+**Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB.
+
+## Output
+
+In a terminal, `follow`, `fetch`, and `duplex` show one line per message with its local time, sequence, sender when available, tags, and JSON data. The display includes the date for messages from other days and trims the line to the terminal width. `feed` shows indented JSON in a terminal. Pipes and files receive one complete JSON message per line by default. Choose a format with `--format` or `-o`.
+
+| `--format` | Output |
+| --- | --- |
+| `compact` | one readable line per message |
+| `pretty` | readable, indented JSON |
+| `json` | one compact message per line |
+| `yaml` | one YAML document per message |
+| `lite3` | a binary stream for fast copies between pools |
+| `lite3-raw` | one message's raw binary, with `fetch POOL SEQ` |
+
+`--color auto` uses color in a terminal unless you set `NO_COLOR` to a nonempty value. Use `--color always` or `--color never` to choose explicitly.
+
+`feed` reads JSON, YAML and `lite3` output back directly. Bash and Zsh pass binary through pipes unchanged, and so does [PowerShell 7.4 and later](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection#example-7-redirecting-binary-data-from-a-native-command); with older PowerShell, run binary pipelines in `cmd.exe`. Keep stderr out of a binary pipe. The [binary stream contract](../spec/v2/SPEC.md#binary-stream) gives the byte layout.
+
+## Describe a pool
+
+Give readers a short description and an example of the data the pool carries.
+
+```bash
+plasmite pool create builds --about "Build results" --example '{"status":"passed"}'
+plasmite pool info builds
+plasmite pool describe builds --about "Build and deploy results" --example '{"status":"deployed"}'
+```
+
+`pool describe` replaces both fields. Leave out a field to clear it. Each field allows up to 1,024 bytes. `pool info` and structured `pool list` output show both fields. The terminal list shows the description.
 
 ## Pool references
 
-Local commands accept a pool name such as `events` or an explicit
-`.plasmite` path. Names resolve beneath the pool directory, which defaults to
-`~/.plasmite/pools`. Global `--dir` and `--color` work before or after a
-command. One directory applies to the entire invocation, including `mcp`;
-conflicting repeated directory values are rejected:
+A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--format`, `--color`) go before or after the command. Run `plasmite` with no command to list your pools.
 
-```console
-plasmite --dir ./pools follow events
+Remote pools use a URL in the same place:
+
+- `https://host:port/events` reaches a pool on a shared server, using the key you saved with `plasmite access connect`.
+- `http://127.0.0.1:9700/events` reaches a running local server from the same machine, with no key.
+- `udp://host:port/events` sends and receives datagrams that may be lost, duplicated or reordered.
+
+| Command | Local | HTTPS | UDP |
+| --- | --- | --- | --- |
+| `feed`, `fetch`, `follow`, `duplex` | yes | yes | yes |
+| `pool info`, `pool list`, `pool describe` | yes | yes | no |
+| `pool create`, `pool delete`, `doctor` | yes | no | no |
+
+The [serving guide](record/serving.md) covers starting a server, access keys and [UDP](record/serving.md#send-and-read-over-udp).
+
+## Duplex
+
+`duplex POOL` feeds what you type and follows the pool in one session, which makes a two-way chat:
+
+```bash
+plasmite duplex chat --create --last 20
 ```
 
-Commands with remote support accept `https://host:port/pool`. This shorthand
-names a pool; do not append remote API paths. The loopback-only HTTP listener
-is for credential-free use on the server machine.
+You see your own messages along with everyone else's. When your input ends, duplex stops sending and keeps listening until you press Ctrl+C or the downstream command closes.
 
-`feed`, `follow`, and `duplex` also accept `udp://HOST:PORT/POOL`. Give an
-explicit port and one pool name. UDP sends confirm only that the local operating
-system accepted the datagram. The
-[UDP receive policy](../spec/udp/v1/SPEC.md#receive-ordering-and-notices) requires
-follow to deliver matching messages in arrival order, including late messages
-and duplicates, and report only explicit server skips. Sequence/progress jumps
-never justify dropping a packet or inferring a gap. This source change awaits
-a major release. A finite follow ends on terminal progress and can leave DATA
-in flight. It never repairs data or switches to HTTP. The maximum datagram size
-is 65,507 bytes, including routing and application framing. Other commands
-reject UDP URLs.
+## Errors and exit codes
 
-| Command | Local name/path | Remote URL |
+Errors go to stderr, as readable text in a terminal and JSON in a pipe.
+
+| Exit code | Error kind | Typical cause |
 | --- | --- | --- |
-| `pool create/delete` | yes | no |
-| `pool info` | yes | yes |
-| `pool list [SERVER]` | yes | yes (server origin) |
-| `feed` | yes | yes |
-| `fetch` | yes | yes |
-| `follow` | yes | yes |
-| `tap` | yes | no |
-| `duplex` | yes | yes |
-| `doctor` | yes | no |
-
-## Serving and startup
-
-`plasmite --dir ./shared serve https://pools.example.net:9743` runs in the
-foreground. The positional URL names the public HTTPS origin and sets the
-default remote listener port. Without a URL, the HTTPS listener remains at
-`0.0.0.0:9743`. A URL without an explicit port uses HTTPS port 443.
-`--remote-bind` overrides the listener when a proxy uses a different
-backend port or a specific interface. The URL hostname never selects the
-bind interface. The local administration listener stays on loopback.
-
-For small messages whose senders accept possible loss, `--udp` adds an
-append-only UDP listener alongside HTTP and HTTPS. It binds to
-`127.0.0.1:9701` by default; use `--udp=IP:PORT` to choose another address.
-`--udp-follow` enables both input and follow at that address. Existing `--udp`
-settings keep input only until you opt into reads. Both capabilities apply to
-all pools in the selected directory. A reachable sender can append without
-credentials; with follow enabled it can also read those pools. Bind only on a
-network whose rules limit access. See
-[UDP messages](record/serving.md#send-udp-messages) for the access and delivery
-contract.
-
-The older `--shared-address SERVER` form still names the public origin but
-keeps the 1.0 listener default of `0.0.0.0:9743`. Use `--remote-bind` to
-change its listener. Supply the public origin through one form only.
-
-The command below installs startup before login and starts the server for
-the selected pool:
-
-```console
-plasmite --dir ./shared serve install https://pools.example.net:9743
-```
-
-On Linux and macOS, the service runs under the account that owns the pool.
-On Windows, Plasmite registers an automatic Windows service under a
-pool-specific virtual account. Install, update, and uninstall need approval
-through User Account Control (UAC) from the administrator who owns the pool. Plasmite stores
-no login password. The executable and service setup live under
-`Program Files\Plasmite\Services`; shared service state and retained logs
-live in `.plasmite-serve` inside the pool directory. Saved client credentials
-remain private to the account that saved them.
-
-The service can list parent-folder names along its pool path so Windows can
-prevent those folders from moving during private-state access.
-
-The service can start before an interactive sign-in when Windows can access
-the pool and its storage at boot. If the server uses Tailscale, enable
-Tailscale unattended mode for network access before sign-in. An encrypted or
-removable volume that unlocks or mounts only after sign-in delays the server.
-Pool paths may contain spaces or Unicode. Use an absolute `--dir` path for
-lifecycle commands run from another working directory:
-
-```console
-plasmite --dir ./shared serve start
-plasmite --dir ./shared serve stop
-plasmite --dir ./shared serve restart
-plasmite --dir ./shared serve logs
-plasmite --dir ./shared serve uninstall
-```
-
-`stop` leaves startup enabled. `uninstall` stops the service and removes
-startup without deleting pools, access keys, or certificates. On Windows,
-updates stop the service before replacing its executable and setup; a failed
-update restores the prior service while preserving its identity, certificates,
-and keys. These commands target the installed setup; they do not control a
-foreground server. Run
-`serve install` with new options to update a saved setup. The positional
-URL chooses the default listener port on first install. Later URL changes
-keep the saved listener unless you supply `--remote-bind`. With no new
-options, `install` keeps the saved settings, installs the current Plasmite
-executable, and starts the service. Updates retain the installed listener
-addresses unless `--remote-bind` changes them. UDP settings also persist across
-updates and restarts. Use `serve install --no-udp` to remove the saved UDP
-listener and follow capability; leaving UDP options off an update keeps the
-saved settings. `serve install --udp-follow` enables reads;
-`serve install --no-udp-follow` removes reads and keeps input.
-
-## Server status
-
-`plasmite serve status` shows Plasmite servers running for your current OS
-user, including the pool directory and local and remote addresses. It finds
-servers started with different `--dir` values, so the top-level `--dir` option
-does not narrow this list. If no server is running, it prints
-`No Plasmite servers running.`
-
-Only servers started with this version register. Restart older running servers
-to make them appear. Stopped servers do not appear in the list.
-
-```console
-plasmite serve status
-plasmite serve status --format json
-```
-
-The JSON form is an array. Each object has `pid`, `pool_dir` (an absolute
-path), `local_url`, and `remote_url`. `remote_url` uses the positional server
-URL, `--shared-address`, or a loopback HTTPS bind. It is `null` when the
-client-facing HTTPS address is unknown. Secure serving still has a remote
-listener.
-
-`serve status --all` also lists installed setups that stopped or failed.
-It remains global: `--dir` does not narrow it. Its JSON rows have
-`pool_dir`, nullable `pid`, `local_url`, nullable `remote_url`,
-`managed`, `startup`, `state`, nullable `problem`, and nullable `setup`.
-States include `running`, `starting`, `stopped`, and `failed`.
-The setup object holds the saved directory, executable, account, home, and
-serve options. An installed setup's addresses may describe saved settings
-rather than live listeners.
-
-## Saved connections
-
-`access list` lists this user's saved server destinations without contacting
-them. Use `access list --format json` for an array of objects with a `destination`
-field. `access status SERVER_URL` checks one destination's reachability and
-authorization. It prints the report and exits nonzero when the server is
-unreachable or rejects access.
-
-An access key grants full access to every pool in the server’s pool directory:
-it can list, read, and append messages, and create or delete pools. For native
-remote access, the owner creates a key with `access invite NAME`; the recipient runs
-`access connect SERVER_URL` and enters the key at the hidden prompt. The client
-saves the connection for the current OS user. Remote `feed`, `follow`, and
-`duplex`, remote `fetch`, and remote pool inspection use saved credentials
-selected by destination. Use
-`access status SERVER_URL` to check the connection and `access disconnect SERVER_URL` to
-forget it locally, even while the server is offline. Disconnect does not
-revoke the server key. See [Share your first pool](record/serving.md#share-your-first-pool)
-for setup, and the [serving guide](record/serving.md) for access recovery and
-browser or MCP connections.
-
-For shared pools, configure the harness to connect directly to the server's
-HTTPS `/mcp` address. The harness completes OAuth authorization in the browser;
-the local Plasmite CLI and its saved native connections are not involved. Local
-and direct HTTPS MCP follow the 2025-11-25 handshake and share the same tools
-and resources. See the [serving guide](record/serving.md#connect-an-ai-client)
-for setup and the [MCP contract](../spec/mcp/2025-11-25/SPEC.md) for message
-and HTTP details.
-
-## Messages and pipes
-
-`feed`, `fetch`, `follow`, and `duplex` use complete messages. A JSON message
-contains an object `data` and `meta.tags`, a list of strings. Stored messages
-also contain `seq` and `time`. When `feed` copies a message, it preserves the
-contents and tags and assigns a new destination sequence and time.
-
-```bash
-# Copy new messages, including their tags.
-plasmite follow source | plasmite feed destination
-
-# Change one field and preserve the rest.
-plasmite follow source |
-  jq -c '.data.temperature += 1' |
-  plasmite feed destination
-
-# Save retained messages and load them later.
-plasmite follow source --tail 100 --no-follow > messages.jsonl
-plasmite feed destination < messages.jsonl
-```
-
-`feed` writes the complete newly appended message to stdout. This makes
-`feed first | feed second` a copying chain. Errors and notices go to stderr.
-A successful append remains stored if stdout later fails; Plasmite stops
-without retrying that append.
-
-## Creating messages
-
-Ordinary JSON or YAML objects are application data; no flag is needed:
-
-```bash
-plasmite feed events '{"temperature":21}'
-plasmite feed events --tag sensor '{"temperature":21}'
-jq -c '.[]' readings.json | plasmite feed events
-```
-
-Choose one source: a positional argument, `--file PATH`, or stdin.
-`--file -` reads stdin. All sources follow the same message rule. Only objects
-with exactly `seq`, `time`, `meta`, and `data`, where `meta` has exactly `tags`,
-are recognized as complete messages. That shape is reserved, even when intended
-as application data. Source `seq` must be an unsigned integer, `time` an RFC 3339
-string, `meta.tags` a list of strings, and `data` an object. Invalid reserved
-messages fail. Partial envelopes, extra fields, and a field named `data` alone
-remain application data.
-
-`--tag` adds tags to application objects; complete messages supply their own
-tags and reject `--tag`. Non-object application data is rejected. `--data` has
-been removed; delete it from existing commands. There is no override for the
-reserved message shape.
-
-
-For local `feed` and `tap`, `--create-size SIZE` creates a missing pool without
-requiring `--create`. Existing pools are opened unchanged; the option never resizes
-or recreates them. Without either creation option, a missing pool remains an error.
-
-## Formats
-
-Global `--format pretty|json|yaml|lite3|lite3-raw` chooses output before or
-after a command. With no flag, a terminal gets readable output and a pipe
-or file gets compact JSON. `--format` controls output only.
-
-| Format | Output and input |
-| --- | --- |
-| `pretty` | Readable JSON messages; JSON input accepts them |
-| `json` | One compact JSON message per line; input also accepts multiline objects |
-| `yaml` | One YAML document per message, starting with `---` and ending with `...` |
-| `lite3` | A binary stream with a versioned prefix and a length for each message |
-| `lite3-raw` | One raw attachment through EOF; fetch output only |
-
-`feed` detects JSON, marked YAML, and framed Lite3 from their syntax as soon
-as the first message arrives. It never guesses a message's meaning from
-application keys. `--input-format auto|json|yaml|lite3|lite3-raw` selects an
-explicit input encoding. Explicit YAML also accepts one unmarked document
-through EOF. YAML input accepts JSON-compatible values and rejects custom
-tags, aliases, non-string keys, and non-finite numbers.
-
-```bash
-plasmite follow source --format yaml | plasmite feed destination
-plasmite follow source --format lite3 | plasmite feed destination
-plasmite fetch source 1 --format lite3-raw > heartbeat.lite3
-plasmite feed destination --input-format lite3-raw < heartbeat.lite3
-```
-
-Framed Lite3 starts with the four bytes `PLS1`. Each record then contains
-an eight-byte source sequence, an eight-byte timestamp in nanoseconds,
-a four-byte payload length, and that many Lite3 bytes. Header integers use
-big-endian byte order, matching the existing HTTP binary stream records.
-The prefix belongs to the CLI stream. Raw attachments have no prefix or
-record header. Copying preserves the original Lite3 payload bytes.
-
-Each Lite3 payload may occupy at most 256 MiB and must fit the destination
-pool. The text reader permits encoding overhead rather than imposing the
-old 1 MiB record limit. Remote servers keep their configured request-body
-limit (1 MiB by default); use `serve --max-body-bytes` when larger messages
-need remote delivery. Truncated or malformed input stops the command and
-returns nonzero. Earlier successful appends remain. Empty input streams
-succeed without appending anything.
-
-Reports use the same JSON/YAML formatting rule but remain reports.
-Binary formats require message commands; raw output requires `fetch`.
-Help and completion remain text. `tap` passes through its child's output;
-`mcp` keeps JSON-RPC. `duplex` accepts the same messages as `feed` on terminal
-and piped stdin and streams received complete messages, including its own appends.
-Input EOF closes sending while reception continues. Choose `--timeout` for a
-bounded receive session; use `feed` for finite copying. See the
-[next major upgrade guide](record/upgrading-next-major.md) for migration.
-
-Bash and Zsh preserve binary pipes. PowerShell 7.4 and later preserves
-native binary redirection; earlier versions need `cmd.exe` redirection.
-
-## History and playback
-
-`follow POOL` waits for new messages. `--tail N` adds the last N retained
-messages, and `--since TIME` adds messages since an RFC 3339 or relative time
-such as `5m`. Local and remote reads follow these same rules.
-
-UDP uses the same history selection and filters with its separate
-[arrival-order delivery policy](../spec/udp/v1/SPEC.md#receive-ordering-and-notices).
-Its finite completion gives no assurance that every selected message arrived.
-
-Use `--no-follow` alone to read all currently retained history and exit, or add
-`--tail` or `--since` to select a smaller history:
-
-```console
-plasmite follow events --no-follow
-plasmite follow https://pools.example.net:9743/events --since 5m --no-follow --format json
-```
-
-A finite read fixes its upper sequence boundary when it starts. Later writes
-cannot keep it running. Relative times use that same starting point. `--tail`
-counts retained messages before filters; `--tag` and `--where` then select
-matches within that history and use the same filters for new messages.
-If retention overtakes a live reader, it reports dropped messages and
-continues. A finite history read reports the loss and exits nonzero. `--one` exits at the first
-match; a timeout exits 124.
-
-`--replay SPEED` controls local history timing and implies a finite read.
-It requires `--tail` or `--since`. Speed `1` preserves timing, `2` doubles it,
-and `0` emits immediately. Remote replay timing remains unsupported.
-
-## Errors and exits
-
-Errors and notices go to stderr. They follow the selected text format: readable
-text in a terminal, compact JSON in a pipe or file, or marked YAML with
-`--format yaml`. Binary output uses readable diagnostics. Help stays readable text.
-General exit codes are mapped by error kind; these command workflows
-also have specific meanings:
-
-- `follow` and `duplex` return 124 on timeout.
-- `feed` stops on invalid input; earlier successful appends remain stored.
-- `tap` returns the child process's status, including a signal-derived status.
-- `pool delete` is nonzero if any requested deletion fails.
-- `doctor` is nonzero if any inspected pool is corrupt.
-
-For examples, see the [cookbook](cookbook.md). For stable scripting contracts,
-see the [CLI specification](../spec/v0/SPEC.md).
-
-### Retrying writes
-
-With `feed --retry`, local and remote appends retry `Busy` errors.
-An I/O failure ends the command: a local flush or remote connection can fail
-while the message already exists in the pool. Check the pool before sending
-it again.
+| 0 | | success, including an empty `fetch` |
+| 1 | `Internal` | an unexpected failure |
+| 2 | `Usage` | bad arguments or invalid input |
+| 3 | `NotFound` | a missing pool, or a sequence not yet written |
+| 4 | `AlreadyExists` | `pool create` for a pool that exists |
+| 5 | `Busy` | another process holds the pool or resource |
+| 6 | `Permission` | the system or server refused access |
+| 7 | `Corrupt` | a damaged pool file |
+| 8 | `Io` | a disk or network failure |
+| 9 | `RetentionGap` | the read needed messages the pool already overwrote |

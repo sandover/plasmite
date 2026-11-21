@@ -5,7 +5,7 @@
 //! Invariants: All FFI interaction is confined to this module + `sys`.
 #[cfg(test)]
 use std::cell::Cell;
-use std::ffi::CString;
+use std::ffi::{CStr, CString};
 use std::io;
 
 use serde::Serialize;
@@ -273,6 +273,10 @@ impl<'a> Lite3DocRef<'a> {
         get_key_offset_at(self.bytes, ofs, key)
     }
 
+    pub(crate) fn key_offset_cstr_at(&self, ofs: usize, key: &CStr) -> Result<usize, Error> {
+        get_key_offset_cstr_at(self.bytes, ofs, key)
+    }
+
     pub fn count_at(&self, ofs: usize) -> Result<u32, Error> {
         array_count(self.bytes, ofs)
     }
@@ -310,6 +314,26 @@ impl<'a> Lite3DocRef<'a> {
                 .with_source(err)
         })?;
         Ok(text)
+    }
+
+    pub(crate) fn str_at_key(&self, ofs: usize, key: &CStr) -> Result<&'a str, Error> {
+        let mut ptr = std::ptr::null();
+        let mut len = 0;
+        let result = unsafe {
+            sys::plasmite_lite3_get_str(
+                self.bytes.as_ptr(),
+                self.bytes.len(),
+                ofs,
+                key.as_ptr(),
+                &mut ptr,
+                &mut len,
+            )
+        };
+        if result < 0 {
+            return Err(Error::new(ErrorKind::Corrupt).with_message("missing or invalid string"));
+        }
+        let bytes = unsafe { std::slice::from_raw_parts(ptr.cast(), len) };
+        std::str::from_utf8(bytes).map_err(|err| Error::new(ErrorKind::Corrupt).with_source(err))
     }
 
     pub fn bool_at_key(&self, ofs: usize, key: &str) -> Result<bool, Error> {
@@ -370,7 +394,7 @@ impl<'a> Lite3DocRef<'a> {
         }
     }
 
-    fn validate_shape(&self) -> Result<usize, Error> {
+    fn validate_shape(&self, data_kind: ErrorKind) -> Result<usize, Error> {
         let root_type =
             unsafe { sys::plasmite_lite3_get_root_type(self.bytes.as_ptr(), self.bytes.len()) };
         if root_type != sys::LITE3_TYPE_OBJECT {
@@ -384,14 +408,7 @@ impl<'a> Lite3DocRef<'a> {
             return Err(Error::new(ErrorKind::Corrupt).with_message("meta is not object"));
         }
 
-        let data_type = unsafe {
-            sys::plasmite_lite3_get_type(self.bytes.as_ptr(), self.bytes.len(), 0, c"data".as_ptr())
-        };
-        if data_type != sys::LITE3_TYPE_OBJECT {
-            return Err(Error::new(ErrorKind::Corrupt).with_message("data is not object"));
-        }
-
-        let meta_ofs = match get_key_offset(self.bytes, "meta") {
+        let meta_ofs = match get_key_offset_cstr_at(self.bytes, 0, c"meta") {
             Ok(ofs) => ofs,
             Err(err) => return Err(err.with_message("missing meta")),
         };
@@ -408,7 +425,7 @@ impl<'a> Lite3DocRef<'a> {
             return Err(Error::new(ErrorKind::Corrupt).with_message("meta.tags must be array"));
         }
 
-        let tags_ofs = get_key_offset_at(self.bytes, meta_ofs, "tags")
+        let tags_ofs = get_key_offset_cstr_at(self.bytes, meta_ofs, c"tags")
             .map_err(|err| err.with_message("missing meta.tags"))?;
 
         let count = array_count(self.bytes, tags_ofs)?;
@@ -419,17 +436,30 @@ impl<'a> Lite3DocRef<'a> {
 
         // Outer fields can be valid while nested data cannot produce a readable
         // message. Check that data before any append can commit its bytes.
-        self.key_offset("data")
+        self.message_data_offset(data_kind)
+    }
+
+    pub(crate) fn message_data_offset(&self, data_kind: ErrorKind) -> Result<usize, Error> {
+        let offset = self
+            .key_offset_cstr_at(0, c"data")
+            .map_err(|err| err.with_message("missing data"))?;
+        match self.bytes.get(offset) {
+            Some(&sys::LITE3_TYPE_OBJECT) => Ok(offset),
+            Some(&kind) if kind < sys::LITE3_TYPE_INVALID => {
+                Err(Error::new(data_kind).with_message("data is not object"))
+            }
+            _ => Err(Error::new(ErrorKind::Corrupt).with_message("invalid data")),
+        }
     }
 
     pub fn validate(&self) -> Result<(), Error> {
-        let data = self.validate_shape()?;
+        let data = self.validate_shape(ErrorKind::Corrupt)?;
         self.validate_readability_at(data)
     }
 
     /// Establish readability for an immutable view, including the whole envelope.
     pub(crate) fn validate_view(&self) -> Result<(), Error> {
-        self.validate_shape()?;
+        self.validate_shape(ErrorKind::Corrupt)?;
         match unsafe { sys::plasmite_lite3_verify_json(self.bytes.as_ptr(), self.bytes.len(), 0) } {
             0 | 1 => Ok(()),
             _ => Err(Error::new(ErrorKind::Corrupt).with_message("invalid lite3 message view")),
@@ -470,6 +500,12 @@ pub fn validate_bytes(buf: &[u8]) -> Result<(), Error> {
     Lite3DocRef::new(buf).validate()
 }
 
+pub(crate) fn validate_feed_bytes(buf: &[u8]) -> Result<(), Error> {
+    let doc = Lite3DocRef::new(buf);
+    let data = doc.validate_shape(ErrorKind::Usage)?;
+    doc.validate_readability_at(data)
+}
+
 fn c_key(key: &str) -> Result<CString, Error> {
     CString::new(key).map_err(|err| {
         Error::new(ErrorKind::Usage)
@@ -483,13 +519,17 @@ fn get_key_offset(bytes: &[u8], key: &str) -> Result<usize, Error> {
 }
 
 fn get_key_offset_at(bytes: &[u8], ofs: usize, key: &str) -> Result<usize, Error> {
+    get_key_offset_cstr_at(bytes, ofs, &c_key(key)?)
+}
+
+fn get_key_offset_cstr_at(bytes: &[u8], ofs: usize, key: &CStr) -> Result<usize, Error> {
     let mut out_ofs: usize = 0;
     let ret = unsafe {
         sys::plasmite_lite3_get_val_ofs(
             bytes.as_ptr(),
             bytes.len(),
             ofs,
-            c_key(key)?.as_ptr(),
+            key.as_ptr(),
             &mut out_ofs as *mut usize,
         )
     };
@@ -778,6 +818,32 @@ mod tests {
                     "{prefix:x?}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn long_ascii_runs_still_validate_multibyte_boundaries() {
+        for offset in [7, 8, 31, 32, 39, 40, 63, 64, 95, 96] {
+            let text = format!("{}🜁{}", "x".repeat(offset), "y".repeat(128 - offset));
+            let encoded = encode_message(&[], &json!({"text": text})).unwrap();
+            let mut bytes = encoded.as_slice().to_vec();
+            let data = Lite3DocRef::new(&bytes).key_offset("data").unwrap();
+            assert!(
+                Lite3DocRef::new(&bytes)
+                    .validate_readability_at(data)
+                    .is_ok()
+            );
+            let marker = "🜁".as_bytes();
+            let start = bytes
+                .windows(marker.len())
+                .position(|p| p == marker)
+                .unwrap();
+            bytes[start + 1] = 0xff;
+            assert!(
+                Lite3DocRef::new(&bytes)
+                    .validate_readability_at(data)
+                    .is_err()
+            );
         }
     }
 

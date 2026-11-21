@@ -595,8 +595,13 @@ mod windows_upgrade {
 
     fn check_remote(row: &Value, key: &str) -> TestResult<()> {
         let client = RemoteClient::with_access_key(row["remote_url"].as_str().unwrap(), key)?;
-        let message = client.open_pool(&PoolRef::name("events"))?.get_message(1)?;
-        assert_eq!(message.data, serde_json::json!({"probe": "retained"}));
+        let message = client
+            .open_pool(&PoolRef::name("events"), false)?
+            .fetch(plasmite::api::Read::since(plasmite::api::Since::Seq(1)))?
+            .next_message()?
+            .ok_or("missing retained message after service upgrade")?;
+        assert_eq!(message.seq, 1);
+        assert_eq!(message.data()?, &serde_json::json!({"probe": "retained"}));
         Ok(())
     }
 

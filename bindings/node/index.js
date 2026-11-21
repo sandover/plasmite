@@ -1,17 +1,18 @@
+const { at, readStart, normalizeWait } = require("./follow");
 /*
 Purpose: JavaScript entry point for the Plasmite Node binding.
-Key Exports: Client, Pool, Message, Stream, Durability, ErrorKind.
+Key Exports: Client, Pool, Message, Durability, ErrorKind.
 Role: Thin wrapper around the native N-API addon.
-Invariants: Exports align with native symbols and v0 API semantics.
+Invariants: Exports align with native symbols and 2.0 API semantics.
 Notes: Requires libplasmite to be discoverable at runtime.
 */
 
 const { RemoteClient, RemoteError, RemotePool } = require("./remote");
-const { Message, parseMessage, parseNativeMessage } = require("./message");
+const { parsePoolInfo } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind } = require("./mappings");
 
-const { createNativeMessage: ownedMessage, toNative, toJson, toLite3, messageReference, valueReference } = require("./views");
-const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput } = require("./input");
+const { Message, createNativeMessage: ownedMessage, toNative, toJson, messageReference, valueReference } = require("./views");
+const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError } = require("./input");
 
 const path = require("node:path");
 const os = require("node:os");
@@ -61,8 +62,7 @@ function defaultPoolDir() {
 // An unavailable default must not prevent remote-only or explicit-directory use.
 let DEFAULT_POOL_DIR;
 try { DEFAULT_POOL_DIR = defaultPoolDir(); } catch {}
-const DEFAULT_POOL_SIZE = 1024 * 1024;
-const DEFAULT_POOL_SIZE_BYTES = DEFAULT_POOL_SIZE;
+const DEFAULT_POOL_SIZE_BYTES = 1024 * 1024;
 const UINT64_MAX = (1n << 64n) - 1n;
 let native = null;
 let nativeLoadError = null;
@@ -100,6 +100,8 @@ class PlasmiteNativeError extends Error {
     this.path = details.path;
     this.seq = details.seq;
     this.offset = details.offset;
+    this.missing = details.missing;
+    this.nextSeq = details.nextSeq;
     this.cause = cause;
   }
 }
@@ -113,18 +115,13 @@ function parseNativeError(err) {
     path: err.path,
     seq: err.seq,
     offset: err.offset,
+    missing: err.missing,
+    nextSeq: err.nextSeq,
   }, err);
 }
 
 function wrapNativeError(err) {
   return parseNativeError(err) ?? err;
-}
-
-function isNativeNotFoundError(err) {
-  if (!(err instanceof PlasmiteNativeError)) {
-    return false;
-  }
-  return err.kind === ErrorKind.NotFound;
 }
 
 class Client {
@@ -143,12 +140,19 @@ class Client {
   /**
    * Create a new pool.
    * @param {string} poolRef
-   * @param {number|bigint} [sizeBytes]
+   * @param {number|bigint|object} [options]
    * @returns {Pool}
    */
-  createPool(poolRef, sizeBytes = DEFAULT_POOL_SIZE_BYTES) {
+  createPool(poolRef, options = DEFAULT_POOL_SIZE_BYTES) {
+    const { sizeBytes = DEFAULT_POOL_SIZE_BYTES, about, example } =
+      options !== null && typeof options === "object" ? options : { sizeBytes: options };
+    let size;
+    try { size = normalizeUint64(sizeBytes, "sizeBytes"); }
+    catch (err) { throw usageError(err.message); }
     try {
-      return new Pool(this._inner.createPool(poolRef, sizeBytes));
+      const description = about === undefined && example === undefined ? undefined
+        : Buffer.from(JSON.stringify({ about, example }));
+      return new Pool(this._inner.createPool(poolRef, size, description));
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -159,28 +163,27 @@ class Client {
    * @param {string} poolRef
    * @returns {Pool}
    */
-  openPool(poolRef) {
+  openPool(poolRef, { create = false } = {}) {
     try {
-      return new Pool(this._inner.openPool(poolRef));
+      return new Pool(this._inner.openPool(poolRef, create));
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /**
-   * Open a pool if it exists, otherwise create it.
-   * @param {string} poolRef
-   * @param {number|bigint} [sizeBytes]
-   * @returns {Pool}
-   */
-  pool(poolRef, sizeBytes = DEFAULT_POOL_SIZE_BYTES) {
+  listPools() {
     try {
-      return this.openPool(poolRef);
+      return parsePoolInfo(this._inner.listPoolsJson());
     } catch (err) {
-      if (isNativeNotFoundError(err)) {
-        return this.createPool(poolRef, sizeBytes);
-      }
-      throw err;
+      throw wrapNativeError(err);
+    }
+  }
+
+  deletePool(poolRef) {
+    try {
+      this._inner.deletePool(poolRef);
+    } catch (err) {
+      throw wrapNativeError(err);
     }
   }
 
@@ -209,65 +212,19 @@ class Pool {
     this._inner = inner;
   }
 
-  /**
-   * Append JSON bytes and return raw message bytes.
-   * @param {unknown} payload
-   * @param {string[]} [tags]
-   * @param {number} [durability]
-   * @returns {Buffer}
-   */
-  appendJson(payload, tags, durability) {
-    const input = Buffer.isBuffer(payload)
-      ? payload
-      : Buffer.from(JSON.stringify(payload));
+  // Keep the historical controls available to the boundary benchmarks.
+  async _feedJsonReceipt(payload, { tags = [], durability = Durability.Fast } = {}) {
     try {
-      return this._inner.appendJson(input, tags ?? [], durability ?? Durability.Fast);
+      return await this._inner.feedJsonReceipt(payload, tags, durability);
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /**
-   * Append payload and return parsed Message.
-   * @param {unknown} payload
-   * @param {string[]} [tags]
-   * @param {number} [durability]
-   * @returns {Message}
-   */
-  append(payload, tags, durability) {
-    return parseNativeMessage(this.appendJson(payload, tags, durability));
-  }
-
-  /**
-   * Append a Lite3 frame payload.
-   * @param {Buffer} payload
-   * @param {number} [durability]
-   * @returns {bigint}
-   */
-  appendLite3(payload, durability) {
+  async _feedLite3Receipt(payload, { tags, durability = Durability.Fast } = {}) {
+    if (tags !== undefined) throw usageError("cannot supply tags when forwarding a message");
     try {
-      return this._inner.appendLite3(payload, durability ?? Durability.Fast);
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  /** Return the committed sequence and Unix timestamp in nanoseconds. */
-  appendIdentity(payload, tags, durability) {
-    const input = Buffer.isBuffer(payload)
-      ? payload
-      : Buffer.from(JSON.stringify(payload));
-    try {
-      return this._inner.appendJsonIdentity(input, tags ?? [], durability ?? Durability.Fast);
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  /** Append binary data and return its committed numeric identity. */
-  appendLite3Identity(payload, durability) {
-    try {
-      return this._inner.appendLite3Identity(payload, durability ?? Durability.Fast);
+      return await this._inner.feedLite3Receipt(payload, durability);
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -278,48 +235,50 @@ class Pool {
    * @param {number|bigint} seq
    * @returns {Buffer}
    */
-  getJson(seq) {
+  _getJson(seq) {
     try {
-      return this._inner.getJson(seq);
+      const stream = this._inner.openRead(true, 2, normalizeUint64(seq, "seq"), [], false);
+      try { return stream.nextJson() ?? missingMessage(seq); } finally { stream.close(); }
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /** Encode native input once and return its immutable committed view. */
-  async appendView(data, tags, durability) {
+  async feed(data, { tags, durability = Durability.Fast, format } = {}) {
+    const bytes = checkedFeedBytes(data, format);
+    const message = messageReference(data);
+    if ((message || format === "lite3") && tags !== undefined) {
+      throw usageError("cannot supply tags when forwarding a message");
+    }
     let target;
-    try { target = this._inner.prepareAppend(durability ?? Durability.Fast); }
+    try { target = this._inner.prepareAppend(durability); }
     catch (error) { throw wrapNativeError(error); }
-    // Keep this target separate from Pool before invoking any input hooks.
+    // Keep the target alive when input hooks close the Pool.
     let pending;
     try {
-      const tagSnapshot = snapshotTags(tags);
-      const message = messageReference(data);
-      if (message && tags === undefined) pending = target.forward(nativeOwner(message.backend));
+      if (message) pending = target.forward(nativeOwner(message.backend));
+      else if (format === "lite3") pending = target.lite3(bytes);
+      else if (format === "json") pending = target.json(bytes, snapshotTags(tags));
       else {
-        const payload = message ? data.data : data;
-        const ref = valueReference(payload);
-        if (ref) pending = target.copy(nativeOwner(ref.backend), ref.node, tagSnapshot);
-        else pending = captureNativeInput(target, payload, tagSnapshot);
+        const labels = snapshotTags(tags);
+        const ref = valueReference(data);
+        if (ref) pending = target.copy(nativeOwner(ref.backend), ref.node, labels);
+        else pending = captureNativeInput(target, data, labels);
       }
-    } catch (error) { target.discard(); throw error; }
-    let owner;
-    try { owner = await pending; }
+    } catch (error) {
+      target.discard();
+      throw error instanceof InputShapeError ? usageError(error.message) : error;
+    }
+    try { return ownedMessage(await pending); }
     catch (error) { throw wrapNativeError(error); }
-    return ownedMessage(owner);
   }
 
   /** Acquire an immutable snapshot by sequence. */
-  async getView(seq) {
+  async _getView(seq) {
     try {
       const owner = await this._inner.getView(normalizeUint64(seq, "seq"));
       return ownedMessage(owner);
     } catch (err) { throw wrapNativeError(err); }
-  }
-
-  get(seq) {
-    return parseNativeMessage(this.getJson(seq));
   }
 
   /**
@@ -327,120 +286,60 @@ class Pool {
    * @param {number|bigint} seq
    * @returns {import("./types").Lite3Frame}
    */
-  getLite3(seq) {
+  _getLite3(seq) {
     try {
-      return decorateLite3Frame(this._inner.getLite3(seq));
+      const stream = this._inner.openLite3Read(true, 2, normalizeUint64(seq, "seq"), []);
+      try { return stream.next() ?? missingMessage(seq); } finally { stream.close(); }
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /**
-   * Open a raw JSON stream.
-   * @param {number|bigint|null} sinceSeq
-   * @param {number|bigint|null} maxMessages
-   * @param {number|bigint|null} timeoutMs
-   * @param {boolean} [errorOnGap]
-   * @returns {Stream}
-   */
-  openStream(sinceSeq, maxMessages, timeoutMs, errorOnGap = false) {
+  follow(options = {}) {
+    return this._read(false, options);
+  }
+
+  fetch(options = {}) {
+    return this._read(true, options);
+  }
+
+  async _read(finite, options = {}) {
+    const { since, last, tags, signal, ...extra } = options;
+    if (Object.keys(extra).length) throw usageError("read options are since, last, tags and signal");
+    let start;
+    try { start = readStart(since, last); } catch (err) { throw usageError(err.message); }
+    const [kind, value] = start;
+    if (signal?.aborted) throw abortError(signal);
     try {
-      return new Stream(
-        this._inner.openStream(sinceSeq, maxMessages, timeoutMs, errorOnGap),
-      );
+      const labels = normalizeTagFilter(tags);
+      return new Reader(this._inner.openRead(finite, kind, value, labels, true), signal);
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /**
-   * Open a raw Lite3 stream.
-   * @param {number|bigint|null} sinceSeq
-   * @param {number|bigint|null} maxMessages
-   * @param {number|bigint|null} timeoutMs
-   * @param {boolean} [errorOnGap]
-   * @returns {Lite3Stream}
-   */
-  openLite3Stream(sinceSeq, maxMessages, timeoutMs, errorOnGap = false) {
+  info() {
     try {
-      return new Lite3Stream(
-        this._inner.openLite3Stream(
-          sinceSeq,
-          maxMessages,
-          timeoutMs,
-          errorOnGap,
-        ),
-      );
+      return parsePoolInfo(this._inner.infoJson());
     } catch (err) {
       throw wrapNativeError(err);
     }
   }
 
-  /**
-   * Tail parsed messages with optional filtering.
-   * @param {{sinceSeq?: number|bigint, maxMessages?: number|bigint, timeoutMs?: number|bigint, tags?: string[], errorOnGap?: boolean, signal?: AbortSignal}} [options]
-   * @returns {AsyncGenerator<Message, void, unknown>}
-   */
-  async *tail(options = {}) {
-    const { sinceSeq, maxMessages, timeoutMs, tags, errorOnGap = false, signal } = options;
-    const requiredTags = normalizeTagFilter(tags);
-    const limit = normalizeOptionalCount(maxMessages, "maxMessages");
-    const waitMs = BigInt(Math.floor(normalizePollingTimeout(timeoutMs)));
-    if (limit === 0 || signal?.aborted) return;
-    const stream = this.openStream(sinceSeq ?? null, requiredTags.length ? null : limit, null, errorOnGap);
-    const abort = () => stream.cancel();
-    signal?.addEventListener("abort", abort, { once: true });
-    let delivered = 0;
+  setDescription({ about, example } = {}) {
     try {
-      while (!signal?.aborted) {
-        const result = await stream.nextJsonWait(waitMs);
-        if (signal?.aborted || result.status === 2 || result.status === 3) return;
-        if (result.status === 0) {
-          if (limit !== null) return;
-          continue;
-        }
-        const message = parseNativeMessage(result.message);
-        if (messageHasTags(message, requiredTags)) {
-          delivered++;
-          yield message;
-          if (limit !== null && delivered >= limit) return;
-        }
-      }
-    } finally {
-      signal?.removeEventListener("abort", abort);
-      stream.close();
+      this._inner.setDescription(Buffer.from(JSON.stringify({ about, example })));
+    } catch (err) {
+      throw wrapNativeError(err);
     }
   }
 
-  /** Pull independent immutable snapshots; no next item starts until demand. */
-  tailViews(options = {}) {
-    const pool = this;
-    let stream;
-    let stopped = false;
-    async function* read() {
-      const { sinceSeq, maxMessages, timeoutMs, errorOnGap = false, signal } = options;
-      const limit = normalizeOptionalCount(maxMessages, "maxMessages");
-      const finiteWait = BigInt(Math.floor(normalizePollingTimeout(timeoutMs)));
-      // An unlimited tail keeps one native read pending across quiet periods.
-      const waitMs = limit === null ? 18446744073709551615n : finiteWait;
-      if (signal?.aborted || stopped || limit === 0) return;
-      const tags = snapshotTags(options.tags);
-      try { stream = pool._inner.openViewStream(sinceSeq ?? null, maxMessages ?? null, null, errorOnGap, tags); }
-      catch (error) { throw wrapNativeError(error); }
-      const abort = () => stream.cancel();
-      signal?.addEventListener("abort", abort, { once: true });
-      try {
-        while (!signal?.aborted && !stopped) {
-          let result;
-          try { result = await stream.nextJsonWait(waitMs); }
-          catch (error) { throw wrapNativeError(error); }
-          if (stopped || signal?.aborted || result.status === 2 || result.status === 3) return;
-          if (result.status === 0) { if (limit !== null) return; continue; }
-          if (result.status === 1) yield ownedMessage(result.view);
-        }
-      } finally { signal?.removeEventListener("abort", abort); stream.close(); }
+  async _feedJson(payload, { tags = [], durability = Durability.Fast } = {}) {
+    try {
+      return await this._inner.feedJson(payload, tags, durability);
+    } catch (err) {
+      throw wrapNativeError(err);
     }
-    return cancelOnReturn(read(), () => { stopped = true; stream?.cancel(); });
   }
 
   /**
@@ -456,200 +355,86 @@ class Pool {
   }
 }
 
+function missingMessage(seq) {
+  throw new PlasmiteNativeError("message not found", { kind: ErrorKind.NotFound, seq: BigInt(seq) });
+}
+
+function checkedFeedBytes(value, format) {
+  try { return feedBytes(value, format); }
+  catch (error) { throw usageError(error.message); }
+}
+
+function usageError(message) {
+  return new PlasmiteNativeError(message, { kind: ErrorKind.Usage });
+}
+
+class Reader {
+  constructor(stream, signal) {
+    this._stream = stream;
+    this._signal = signal;
+    this._reading = false;
+    this._abort = () => this.close();
+    if (signal?.aborted) this.close();
+    else signal?.addEventListener("abort", this._abort, { once: true });
+  }
+
+  async next(wait) {
+    const stream = this._stream;
+    if (!stream) return { done: true, value: undefined };
+    let waitMs;
+    if (wait !== undefined) {
+      try { waitMs = normalizeWait(wait); } catch (err) { throw usageError(err.message); }
+    }
+    if (this._reading) {
+      throw new PlasmiteNativeError("stream already has an active reader", { kind: ErrorKind.Busy });
+    }
+    this._reading = true;
+    try {
+      if (wait !== undefined) {
+        const result = await stream.nextJsonWait(BigInt(waitMs));
+        if (result.status === 0 && this._stream) return { done: false, value: undefined };
+        if (result.status === 1 && this._stream) {
+          return { done: false, value: ownedMessage(result.view) };
+        }
+      } else {
+        while (this._stream) {
+          const result = await stream.nextJsonWait(UINT64_MAX);
+          if (!this._stream || result.status === 2 || result.status === 3) break;
+          if (result.status === 1) return { done: false, value: ownedMessage(result.view) };
+        }
+      }
+    } catch (err) {
+      this.close();
+      throw wrapNativeError(err);
+    } finally {
+      this._reading = false;
+    }
+    return this.return();
+  }
+
+  close() {
+    this._signal?.removeEventListener("abort", this._abort);
+    const stream = this._stream;
+    this._stream = null;
+    stream?.close();
+  }
+
+  async return() {
+    this.close();
+    return { done: true, value: undefined };
+  }
+
+  [Symbol.asyncIterator]() {
+    return this;
+  }
+}
+
 function normalizeTagFilter(tags) {
   if (tags === undefined || tags === null) {
     return [];
   }
   return Array.isArray(tags) ? tags : [tags];
 }
-
-function messageHasTags(message, requiredTags) {
-  if (!requiredTags.length) {
-    return true;
-  }
-  const messageTags = message && message.meta && Array.isArray(message.meta.tags)
-    ? message.meta.tags
-    : null;
-  if (!messageTags) {
-    return false;
-  }
-  return requiredTags.every((tag) => messageTags.includes(tag));
-}
-
-function decorateLite3Frame(frame) {
-  if (!frame || typeof frame !== "object") {
-    return frame;
-  }
-  if (!Object.prototype.hasOwnProperty.call(frame, "time")) {
-    Object.defineProperty(frame, "time", {
-      configurable: false,
-      enumerable: true,
-      get() {
-        return new Date(Number(this.timestampNs) / 1_000_000);
-      },
-    });
-  }
-  return frame;
-}
-
-function normalizeOptionalCount(value, fieldName) {
-  if (value === undefined || value === null) {
-    return null;
-  }
-  if (typeof value === "bigint") {
-    if (value < 0n) {
-      throw new TypeError(`${fieldName} must be non-negative`);
-    }
-    return Number(value);
-  }
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
-    throw new TypeError(`${fieldName} must be non-negative`);
-  }
-  return Math.floor(value);
-}
-
-function normalizePollingTimeout(timeoutMs) {
-  if (timeoutMs === undefined || timeoutMs === null) {
-    return 1000;
-  }
-  if (typeof timeoutMs === "bigint") {
-    if (timeoutMs <= 0n) {
-      return 1000;
-    }
-    return Number(timeoutMs);
-  }
-  if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs)) {
-    throw new TypeError("timeoutMs must be numeric");
-  }
-  if (timeoutMs <= 0) {
-    return 1000;
-  }
-  return timeoutMs;
-}
-
-class Stream {
-  /**
-   * @param {object} inner
-   * @returns {Stream}
-   */
-  constructor(inner) {
-    if (!native) {
-      throw makeNativeUnavailableError();
-    }
-    this._inner = inner;
-  }
-
-  /**
-   * Read the next raw JSON message.
-   * @returns {Buffer|null}
-   */
-  nextJson() {
-    try {
-      return this._inner.nextJson();
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  /**
-   * Iterate raw JSON messages.
-   * @returns {Iterator<Buffer>}
-   */
-  *[Symbol.iterator]() {
-    let message;
-    while ((message = this.nextJson()) !== null) {
-      yield message;
-    }
-  }
-
-  /** Read on a native worker: 0=wait expired, 1=value, 2=finished, 3=cancelled. */
-  async nextJsonWait(timeoutMs) {
-    try {
-      const result = await this._inner.nextJsonWait(normalizeUint64(timeoutMs, "timeoutMs"));
-      return result;
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  cancel() {
-    this._inner.cancel();
-  }
-
-  close() {
-    this._inner.close();
-  }
-
-  [Symbol.dispose]() {
-    this.close();
-  }
-}
-
-class Lite3Stream {
-  /**
-   * @param {object} inner
-   * @returns {Lite3Stream}
-   */
-  constructor(inner) {
-    if (!native) {
-      throw makeNativeUnavailableError();
-    }
-    this._inner = inner;
-  }
-
-  /**
-   * Read the next Lite3 frame.
-   * @returns {import("./types").Lite3Frame|null}
-   */
-  next() {
-    try {
-      return decorateLite3Frame(this._inner.next());
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  /**
-   * Iterate Lite3 frames.
-   * @returns {Iterator<import("./types").Lite3Frame>}
-   */
-  *[Symbol.iterator]() {
-    let frame;
-    while ((frame = this.next()) !== null) {
-      yield frame;
-    }
-  }
-
-  /** Read on a native worker: 0=wait expired, 1=value, 2=finished, 3=cancelled. */
-  async nextWait(timeoutMs) {
-    try {
-      const result = await this._inner.nextWait(normalizeUint64(timeoutMs, "timeoutMs"));
-      if (result.frame) decorateLite3Frame(result.frame);
-      return result;
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  cancel() {
-    this._inner.cancel();
-  }
-
-  close() {
-    this._inner.close();
-  }
-
-  [Symbol.dispose]() {
-    this.close();
-  }
-}
-
-const UdpStart = Object.freeze({
-  new: () => Object.freeze({ kind: "new" }),
-  last: (count) => Object.freeze({ kind: "last", count: normalizeUint64(count, "count") }),
-  since: (timestampNs) => Object.freeze({ kind: "since", timestampNs: normalizeUint64(timestampNs, "timestampNs") }),
-  sequence: (seq) => Object.freeze({ kind: "sequence", seq: normalizeUint64(seq, "seq") }),
-});
 
 class UdpClient {
   constructor(endpoint) {
@@ -688,63 +473,42 @@ class UdpPool {
     this._inner = inner;
   }
 
-  sendJson(payload, tags = []) {
-    const encoded = JSON.stringify(payload);
-    if (encoded === undefined) {
-      throw new TypeError("payload must be JSON serializable");
+  async feed(value, { tags, durability = Durability.Fast, format } = {}) {
+    const bytes = checkedFeedBytes(value, format);
+    const forwarded = messageReference(value);
+    if ((forwarded || format === "lite3") && tags !== undefined) {
+      throw usageError("cannot supply tags when forwarding a message");
     }
+    if (durability !== Durability.Fast) throw usageError("UDP feed only supports fast durability");
     try {
-      this._inner.sendJson(Buffer.from(encoded), tags);
+      if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), durability);
+      else if (format === "lite3") this._inner.feedLite3(bytes);
+      else if (forwarded) this._inner.feedLite3(value.raw);
+      else this._inner.feedLite3(require("./portable").encodeMessage(value, tags));
     } catch (err) {
-      throw wrapNativeError(err);
+      throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
     }
   }
 
-  sendLite3(payload) {
-    if (!Buffer.isBuffer(payload)) {
-      throw new TypeError("payload must be a Buffer containing a complete Lite3 document");
-    }
+  follow(options = {}) { return this._read(options, true); }
+
+  fetch(options = {}) { return this._read(options, false); }
+
+  async _read(options, live) {
+    const { since, last, tags, signal, ...extra } = options;
+    if (Object.keys(extra).length) throw usageError("read options are since, last, tags and signal");
+    let start;
+    try { start = readStart(since, last); } catch (err) { throw usageError(err.message); }
+    const [kind, value] = start;
+    if (signal?.aborted) throw abortError(signal);
     try {
-      this._inner.sendLite3(payload);
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
-  follow(options = {}) { return this._follow(options, false); }
-
-  followViews(options = {}) { return this._follow(options, true); }
-
-  _follow(options, views) {
-    const start = options.start ?? UdpStart.new();
-    const live = options.live ?? true;
-    let startKind;
-    let startValue = 0n;
-    switch (start.kind) {
-      case "new":
-        startKind = 0;
-        break;
-      case "last":
-        startKind = 1;
-        startValue = normalizeUint64(start.count, "start.count");
-        break;
-      case "since":
-        startKind = 2;
-        startValue = normalizeUint64(start.timestampNs, "start.timestampNs");
-        break;
-      case "sequence":
-        startKind = 3;
-        startValue = normalizeUint64(start.seq, "start.seq");
-        break;
-      default:
-        throw new TypeError("start must come from UdpStart.new, last, since, or sequence");
-    }
-    try {
-      return this._inner
-        .follow(startKind, BigInt(startValue), Boolean(live), views)
-        .then((inner) => new UdpFollow(inner, views), (err) => {
-          throw wrapNativeError(err);
-        });
+      const reader = new UdpFollow(await this._inner.follow(kind, value, live, true,
+        normalizeTagFilter(tags)), signal);
+      if (signal?.aborted) {
+        reader.close();
+        throw abortError(signal);
+      }
+      return reader;
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -760,15 +524,24 @@ class UdpPool {
 }
 
 class UdpFollow {
-  constructor(inner, views = false) {
+  constructor(inner, signal) {
     this._inner = inner;
-    this._views = views;
+    this._signal = signal;
     this._closed = false;
-    this._cancelled = false;
+    this._abort = () => this.close();
+    if (signal?.aborted) this.close();
+    else signal?.addEventListener("abort", this._abort, { once: true });
   }
 
-  async nextEvent(timeoutMs = 1000, { signal } = {}) {
-    const timeout = normalizeUint64(timeoutMs, "timeoutMs");
+  async nextEvent(timeoutMs, options) {
+    if (timeoutMs === undefined) return this._nextEvent(UINT64_MAX, options);
+    if (typeof timeoutMs !== "number" || timeoutMs < 0 || !Number.isSafeInteger(Math.ceil(timeoutMs))) {
+      throw usageError("timeout must be a non-negative duration in milliseconds");
+    }
+    return this._nextEvent(BigInt(Math.ceil(timeoutMs)), options);
+  }
+
+  async _nextEvent(timeout, { signal = this._signal } = {}) {
     if (signal?.aborted) throw abortError(signal);
     if (this._closed || this.finished) return null;
     const abort = () => this._inner.interruptRead();
@@ -777,9 +550,10 @@ class UdpFollow {
       const result = await this._inner.nextEventWait(timeout);
       if (signal?.aborted) throw abortError(signal);
       if (result.status !== 1) return null;
-      if (this._views && result.view) {
+      if (result.view) {
         const message = ownedMessage(result.view);
-        return { kind: "frame", seq: message.seq, timestampNs: message.timestampNs, message };
+        return Object.freeze({ kind: "frame", seq: message.seq, time: message.time,
+          message, get payload() { return message.raw; } });
       }
       return decorateUdpEvent(result.event);
     } catch (err) {
@@ -791,43 +565,66 @@ class UdpFollow {
   }
 
   get finished() {
-    return this._closed || this._cancelled || this._inner.isFinished;
+    return this._closed || this._inner.isFinished;
   }
 
-  events({ pollIntervalMs = 50, signal } = {}) {
+  async next(wait) {
+    let waitMs;
+    try { waitMs = wait === undefined ? undefined : normalizeWait(wait); }
+    catch (err) { throw usageError(err.message); }
+    const deadline = waitMs === undefined ? undefined : performance.now() + waitMs;
+    for (;;) {
+      const timeout = deadline === undefined ? UINT64_MAX
+        : BigInt(Math.max(0, Math.ceil(deadline - performance.now())));
+      const event = await this._nextEvent(timeout);
+      if (event?.kind === "frame") return { done: false, value: event.message };
+      if (event?.kind === "skip" && event.reason === "retention") {
+        throw new PlasmiteNativeError("requested messages are no longer retained",
+          { kind: ErrorKind.RetentionGap, missing: event.first, nextSeq: event.last + 1n });
+      }
+      if (this.finished || event === null) return { done: this.finished, value: undefined };
+    }
+  }
+
+  events({ signal = this._signal } = {}) {
     const follow = this;
-    const timeoutMs = normalizeUint64(pollIntervalMs, "pollIntervalMs");
-    let stopped = false;
-    let reading = false;
+    let started = false;
+    const iteratorSignal = signal === this._signal ? undefined : signal;
+    const close = () => follow.close();
     async function* read() {
-      while (!stopped) {
-        let event;
-        reading = true;
-        try { event = await follow.nextEvent(timeoutMs, { signal }); }
-        finally { reading = false; }
-        if (stopped) return;
-        if (event) { yield event; continue; }
-        if (follow.finished) return;
-        await new Promise((resolve) => setImmediate(resolve));
+      started = true;
+      iteratorSignal?.addEventListener("abort", close, { once: true });
+      try {
+        while (true) {
+          const event = await follow.nextEvent(undefined, { signal });
+          if (follow._closed) return;
+          if (event) { yield event; continue; }
+          if (follow.finished) return;
+          await new Promise((resolve) => setImmediate(resolve));
+        }
+      } finally {
+        iteratorSignal?.removeEventListener("abort", close);
+        close();
       }
     }
-    return cancelOnReturn(read(), () => { stopped = true; if (reading) follow._inner.interruptRead(); });
+    return cancelOnReturn(read(), () => { if (started) close(); });
   }
 
-  [Symbol.asyncIterator]() {
-    return this.events();
+  [Symbol.asyncIterator]() { return this; }
+
+  async return() {
+    this.close();
+    return { done: true, value: undefined };
   }
 
   cancel() {
-    if (!this._closed) {
-      this._cancelled = true;
-      this._inner.cancel();
-    }
+    this.close();
   }
 
   close() {
     if (!this._closed) {
       this._closed = true;
+      this._signal?.removeEventListener("abort", this._abort);
       this._inner.close();
     }
   }
@@ -837,8 +634,8 @@ class UdpFollow {
   }
 }
 
-// Async generators queue return/throw behind a pending next(). Interrupt the
-// native read first so explicit iterator cleanup also works on an idle stream.
+// Async generators queue return/throw behind a pending next(). Close the
+// native read first so explicit iterator cleanup works on an idle stream.
 function cancelOnReturn(iterator, cancel) {
   const end = iterator.return.bind(iterator), fail = iterator.throw.bind(iterator);
   iterator.return = value => { cancel(); return end(value); };
@@ -858,18 +655,9 @@ function abortError(signal) {
 }
 
 function decorateUdpEvent(event) {
-  if (event.kind === "frame") {
+  if (event.kind === "skip") {
     return Object.freeze({
-      kind: "frame",
-      seq: event.seq,
-      timestampNs: event.timestampNs,
-      payload: event.payload,
-      message: parseMessage(event.message),
-    });
-  }
-  if (event.kind === "gap") {
-    return Object.freeze({
-      kind: "gap",
+      kind: "skip",
       first: event.first,
       last: event.last,
       reason: event.reason,
@@ -881,7 +669,6 @@ function decorateUdpEvent(event) {
     nextSeq: event.nextSeq,
     endSeq: event.endSeq ?? null,
     terminal: Boolean(event.terminal),
-    retentionGap: Boolean(event.retentionGap),
   });
 }
 
@@ -900,19 +687,30 @@ function normalizeUint64(value, name) {
   return integer;
 }
 
+function withClient(action) {
+  const client = new Client();
+  try {
+    return action(client);
+  } finally {
+    client.close();
+  }
+}
+
+const createPool = (ref, size) => withClient(c => c.createPool(ref, size));
+const openPool = (ref, opts) => withClient(c => c.openPool(ref, opts));
+const listPools = () => withClient(c => c.listPools());
+const deletePool = ref => withClient(c => c.deletePool(ref));
+
 module.exports = {
-  toNative, toJson, toLite3,
+  at, createPool, openPool, listPools, deletePool,
+  toNative, toJson,
   Client,
   Pool,
-  Stream,
-  Lite3Stream,
   UdpClient,
   UdpPool,
   UdpFollow,
-  UdpStart,
   Message,
   DEFAULT_POOL_DIR,
-  DEFAULT_POOL_SIZE,
   DEFAULT_POOL_SIZE_BYTES,
   Durability,
   ErrorKind,
@@ -920,5 +718,4 @@ module.exports = {
   RemoteClient,
   RemoteError,
   RemotePool,
-  parseMessage,
 };

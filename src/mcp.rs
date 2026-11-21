@@ -5,33 +5,39 @@
 //! Invariants: Unknown methods and malformed request shapes map to protocol errors.
 //! Invariants: Tool execution failures can be returned as successful `result.isError`.
 
+use crate::api::internal::LocalPoolTransport;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, LazyLock};
+use std::time::{Duration, Instant};
 
 use crate::api::{
-    Durability, Error, ErrorKind, LocalClient, Pool, PoolApiExt, PoolInfo, PoolOptions, PoolRef,
+    DEFAULT_POOL_SIZE, Error, ErrorKind, HostedRead, LocalClient, MessageEnvelope, Pool, PoolInfo,
+    PoolOptions, PoolRef, Read, ReadStatus, Since,
 };
 use crate::interface_wire::{ErrorKindWire, MessageWire, error_policy};
-use crate::since::{parse_rfc3339_ns, parse_since_ns as parse_shared_since_ns};
+#[cfg(test)]
+use crate::{api::Durability, since::parse_rfc3339_ns};
 
 const JSON_RPC_VERSION: &str = "2.0";
-pub const MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+pub const MCP_PROTOCOL_VERSION: &str = "2026-07-28";
+pub const LEGACY_MCP_PROTOCOL_VERSION: &str = "2025-11-25";
+const SUPPORTED_PROTOCOL_VERSIONS: [&str; 2] = [MCP_PROTOCOL_VERSION, LEGACY_MCP_PROTOCOL_VERSION];
+const VERSION_KEY: &str = "io.modelcontextprotocol/protocolVersion";
+const CLIENT_CAPABILITIES_KEY: &str = "io.modelcontextprotocol/clientCapabilities";
+const SERVER_INFO_KEY: &str = "io.modelcontextprotocol/serverInfo";
 const PARSE_ERROR_CODE: i32 = -32700;
 const INVALID_REQUEST_CODE: i32 = -32600;
 const METHOD_NOT_FOUND_CODE: i32 = -32601;
 const INVALID_PARAMS_CODE: i32 = -32602;
 const INTERNAL_ERROR_CODE: i32 = -32603;
-const DEFAULT_POOL_SIZE_BYTES: u64 = 1024 * 1024;
 const DEFAULT_READ_COUNT: usize = 20;
 const MAX_READ_COUNT: usize = 200;
+const MAX_EXAMINED_COUNT: usize = 1000;
 const DEFAULT_WAIT_TIMEOUT_MS: u64 = 10_000;
 const MAX_WAIT_TIMEOUT_MS: u64 = 60_000;
-const WAIT_POLL_INTERVAL: Duration = Duration::from_millis(50);
 const MCP_INSTRUCTIONS: &str = concat!(
     "Plasmite stores JSON messages in named, persistent, fixed-size streams called pools. ",
     "Pools are append-only ring buffers: feeding appends a message, and the oldest messages are ",
@@ -41,17 +47,16 @@ const MCP_INSTRUCTIONS: &str = concat!(
     "delete a pool only when the task requires it. If listing is unavailable, use a pool name ",
     "supplied by the task or operator; plasmite_feed with create true can create a missing pool. ",
     "Messages contain data, optional tags, time, and an automatic sequence number; most users can ",
-    "ignore sequence numbers. Use plasmite_fetch only for exact lookup of one retained sequence ",
-    "number. Use plasmite_read for recent messages, time windows, and resumable ranges. Use ",
-    "plasmite_wait without after_seq to wait only for future messages. Prefer plasmite_wait over ",
-    "repeated plasmite_read polling when idle. Tag filters require all specified tags. Use ",
-    "after_seq, next_after_seq, and fell_behind for resumable delivery and repeated wait loops. ",
+    "ignore sequence numbers. Use plasmite_fetch for retained messages and plasmite_follow for ",
+    "new messages. Use since or last to choose a starting point. Tag filters require all ",
+    "specified tags. Pass next_seq as since to resume a read. RetentionGap reports the first ",
+    "missed sequence and the oldest sequence still retained. ",
     "Tool failures set isError and include a structured error_kind. plasmite_feed is ",
     "non-idempotent, so after an ambiguous transport failure retry only when the payload has an ",
     "application-level stable identifier."
 );
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum JsonRpcId {
     String(String),
@@ -135,6 +140,34 @@ impl JsonRpcError {
     pub fn internal_error(message: impl Into<String>) -> Self {
         Self::new(INTERNAL_ERROR_CODE, message)
     }
+
+    pub fn unsupported_version(version: &str) -> Self {
+        Self {
+            code: -32022,
+            message: "Unsupported protocol version".to_string(),
+            data: Some(json!({"requested": version, "supported": SUPPORTED_PROTOCOL_VERSIONS})),
+        }
+    }
+}
+
+pub fn request_protocol_version(payload: &Value) -> Option<&str> {
+    payload
+        .get("params")?
+        .get("_meta")?
+        .get(VERSION_KEY)?
+        .as_str()
+}
+
+pub fn uses_modern_mcp(method: &str, params: Option<&Value>) -> bool {
+    method == "server/discover"
+        || params
+            .and_then(|params| params.get("_meta"))
+            .and_then(Value::as_object)
+            .is_some_and(|meta| {
+                meta.contains_key(VERSION_KEY)
+                    || meta.contains_key(CLIENT_CAPABILITIES_KEY)
+                    || meta.contains_key("io.modelcontextprotocol/clientInfo")
+            })
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,7 +180,6 @@ pub enum DispatchOutcome {
 pub struct ServerMetadata {
     pub name: String,
     pub version: String,
-    pub protocol_version: String,
 }
 
 impl Default for ServerMetadata {
@@ -155,44 +187,8 @@ impl Default for ServerMetadata {
         Self {
             name: "plasmite".to_string(),
             version: env!("PLASMITE_BUILD_VERSION").to_string(),
-            protocol_version: MCP_PROTOCOL_VERSION.to_string(),
         }
     }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct InitializeResult {
-    #[serde(rename = "protocolVersion")]
-    pub protocol_version: String,
-    pub capabilities: ServerCapabilities,
-    #[serde(rename = "serverInfo")]
-    pub server_info: ServerInfo,
-    pub instructions: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerCapabilities {
-    pub tools: ToolsCapability,
-    pub resources: ResourcesCapability,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ToolsCapability {
-    #[serde(rename = "listChanged")]
-    pub list_changed: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ResourcesCapability {
-    pub subscribe: bool,
-    #[serde(rename = "listChanged")]
-    pub list_changed: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct ServerInfo {
-    pub name: String,
-    pub version: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -275,6 +271,8 @@ fn tool_output_schema(success_schema: Value) -> Value {
                 "description": "Tool failure with a stable error_kind and optional actionable context.",
                 "properties": {
                     "tool": {"type": "string"},
+                    "missing": {"type": "integer", "minimum": 1},
+                    "next_seq": {"type": "integer", "minimum": 1},
                     "error_kind": {
                         "type": "string",
                         "enum": [
@@ -285,7 +283,8 @@ fn tool_output_schema(success_schema: Value) -> Value {
                             "Busy",
                             "Permission",
                             "Corrupt",
-                            "Io"
+                            "Io",
+                            "RetentionGap"
                         ]
                     }
                 },
@@ -307,14 +306,15 @@ fn message_output_schema() -> Value {
                     "tags": {
                         "type": "array",
                         "items": {"type": "string"}
-                    }
+                    },
+                    "sender": {"type": "string"}
                 },
                 "required": ["tags"],
                 "additionalProperties": false
             },
             "data": {}
         },
-        "required": ["seq", "time", "meta", "data"],
+        "required": ["seq", "meta", "data"],
         "additionalProperties": false
     })
 }
@@ -326,6 +326,8 @@ fn pool_info_output_schema() -> Value {
             "name": {"type": "string"},
             "path": {"type": "string"},
             "file_size": {"type": "integer", "minimum": 0},
+            "about": {"type": "string"},
+            "example": {"type": "object"},
             "bounds": {
                 "description": "Current retained sequence range; empty pools have no bounds.",
                 "type": "object",
@@ -353,65 +355,56 @@ fn property_output_schema(name: &str, value_schema: Value) -> Value {
     }))
 }
 
-fn read_output_schema(include_timeout: bool) -> Value {
+fn read_tool(live: bool) -> McpTool {
     let mut properties = json!({
-        "messages": {
-            "description": "Matching retained messages in append order.",
-            "type": "array",
-            "items": message_output_schema()
+        "pool": {"type": "string", "description": "Pool name"},
+        "since": {
+            "oneOf": [{"type": "integer", "minimum": 1}, {"type": "string"}],
+            "description": "Inclusive sequence, oldest, RFC 3339 instant, or relative duration"
         },
-        "next_after_seq": {
-            "description": "Advanced resume cursor for the next read or repeated wait.",
-            "type": ["integer", "null"],
-            "minimum": 0
-        },
-        "last_returned_seq": {
-            "description": "Sequence number of the last matching message, or null when none matched.",
-            "type": ["integer", "null"],
-            "minimum": 0
-        },
-        "oldest_available_seq": {
-            "description": "Oldest message still retained, or null for an empty pool.",
-            "type": ["integer", "null"],
-            "minimum": 0
-        },
-        "newest_available_seq": {
-            "description": "Newest message currently retained, or null for an empty pool.",
-            "type": ["integer", "null"],
-            "minimum": 0
-        },
-        "fell_behind": {
-            "description": "True when retention overwrote messages after the supplied cursor; those messages are gone and reading resumes at the oldest retained message.",
-            "type": "boolean"
-        }
+        "last": {"type": "integer", "minimum": 0, "description": "Start this many records back before filtering"},
+        "count": {"type": "integer", "minimum": 1, "maximum": MAX_READ_COUNT, "default": DEFAULT_READ_COUNT},
+        "tags": {"type": "array", "items": {"type": "string"}, "description": "Return only messages containing all specified tags"},
+        "include_time": {"type": "boolean", "default": false, "description": "Include each message's stored time. Left out by default to save tokens."}
     });
-    let mut required = vec![
-        "messages",
-        "next_after_seq",
-        "last_returned_seq",
-        "oldest_available_seq",
-        "newest_available_seq",
-        "fell_behind",
-    ];
-    if include_timeout {
-        properties
-            .as_object_mut()
-            .expect("read output properties must be an object")
-            .insert(
-                "timed_out".to_string(),
-                json!({
-                    "description": "True when no matching message arrived before the bounded timeout.",
-                    "type": "boolean"
-                }),
-            );
-        required.push("timed_out");
+    if live {
+        properties["timeout_ms"] = json!({
+            "type": "integer", "minimum": 0, "maximum": MAX_WAIT_TIMEOUT_MS, "default": DEFAULT_WAIT_TIMEOUT_MS
+        });
     }
-    tool_output_schema(json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false
-    }))
+    let (name, description) = if live {
+        (
+            "plasmite_follow",
+            "Wait for new messages by default. Set since or last to start in retained history. Resume by passing next_seq as since.",
+        )
+    } else {
+        (
+            "plasmite_fetch",
+            "Read retained messages in sequence order through the opening bound. Resume by passing next_seq as since.",
+        )
+    };
+    McpTool {
+        name: name.to_string(),
+        description: description.to_string(),
+        input_schema: json!({
+            "type": "object",
+            "properties": properties,
+            "required": ["pool"],
+            "additionalProperties": false
+        }),
+        output_schema: tool_output_schema(json!({
+            "type": "object",
+            "properties": {
+                "messages": {"type": "array", "items": message_output_schema()},
+                "next_seq": {"type": ["integer", "null"], "minimum": 1},
+                "ended": {"enum": ["complete", "limit"]}
+            },
+            "required": ["messages", "next_seq", "ended"],
+            "additionalProperties": false
+        })),
+        annotations: ToolAnnotations::read_only(),
+        access: McpToolAccess::Read,
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -499,7 +492,13 @@ pub struct ResourceContent {
     pub blob: Option<String>,
 }
 
+pub const EVENTS_EXTENSION: &str = "io.modelcontextprotocol/events";
+
 pub trait McpHandler {
+    fn event_catalog(&self) -> Option<&'static Value> {
+        None
+    }
+
     fn list_tools(&mut self) -> Result<Vec<McpTool>, JsonRpcError>;
     fn call_tool(&mut self, request: ToolCallRequest) -> Result<ToolCallResult, JsonRpcError>;
     fn list_resources(&mut self) -> Result<Vec<McpResource>, JsonRpcError>;
@@ -535,100 +534,222 @@ impl<H: McpHandler> McpDispatcher<H> {
     }
 
     pub fn dispatch_value(&mut self, value: Value) -> DispatchOutcome {
+        self.dispatch_value_with_legacy(value, false)
+    }
+
+    pub fn dispatch_value_with_legacy(
+        &mut self,
+        value: Value,
+        allow_legacy: bool,
+    ) -> DispatchOutcome {
         match parse_jsonrpc_request(value) {
-            Ok(request) => self.dispatch_request(request),
+            Ok(request) => self.dispatch(request, allow_legacy),
             Err(response) => DispatchOutcome::Response(*response),
         }
     }
 
-    pub fn dispatch_request(&mut self, request: JsonRpcRequest) -> DispatchOutcome {
-        let id = request.id.clone();
-        let route_result = self.route_method(request);
-        match id {
-            Some(response_id) => match route_result {
-                Ok(result) => {
-                    DispatchOutcome::Response(JsonRpcResponse::success(response_id, result))
-                }
-                Err(error) => DispatchOutcome::Response(JsonRpcResponse::error(response_id, error)),
-            },
-            None => DispatchOutcome::NoResponse,
+    fn dispatch(&mut self, request: JsonRpcRequest, allow_legacy: bool) -> DispatchOutcome {
+        let Some(id) = request.id.clone() else {
+            // Notifications never invoke request methods (which may write a pool).
+            return DispatchOutcome::NoResponse;
+        };
+        let result = if id == JsonRpcId::Null {
+            Err(JsonRpcError::invalid_request(
+                "MCP requests need a non-null id",
+            ))
+        } else if allow_legacy && !uses_modern_mcp(&request.method, request.params.as_ref()) {
+            self.route_legacy(request)
+        } else {
+            self.route_modern(request)
+        };
+        DispatchOutcome::Response(match result {
+            Ok(result) => JsonRpcResponse::success(id, result),
+            Err(error) => JsonRpcResponse::error(id, error),
+        })
+    }
+
+    fn route_legacy(&mut self, request: JsonRpcRequest) -> Result<Value, JsonRpcError> {
+        let empty = Map::new();
+        let params = match request.params.as_ref() {
+            Some(Value::Object(params)) => params,
+            None | Some(Value::Null) => &empty,
+            _ => {
+                return Err(JsonRpcError::invalid_params(
+                    "params must be an object when provided",
+                ));
+            }
+        };
+        match request.method.as_str() {
+            "initialize" => Ok(json!({
+                "protocolVersion": LEGACY_MCP_PROTOCOL_VERSION,
+                "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
+                "serverInfo": {"name": self.metadata.name, "version": self.metadata.version},
+                "instructions": MCP_INSTRUCTIONS,
+            })),
+            "resources/templates/list" => Ok(json!({"resourceTemplates": []})),
+            _ => self
+                .route_method(&request.method, params)
+                .map_err(|mut error| {
+                    if request.method == "resources/read"
+                        && error.code == INVALID_PARAMS_CODE
+                        && error
+                            .data
+                            .as_ref()
+                            .and_then(|data| data.get("error_kind"))
+                            .and_then(Value::as_str)
+                            == Some("NotFound")
+                    {
+                        error.code = -32002;
+                    }
+                    error
+                }),
         }
     }
 
-    fn route_method(&mut self, request: JsonRpcRequest) -> Result<Value, JsonRpcError> {
-        match request.method.as_str() {
-            "initialize" => {
-                ensure_object_or_absent(request.params.as_ref())?;
-                to_value(self.initialize_result())
+    fn route_modern(&mut self, request: JsonRpcRequest) -> Result<Value, JsonRpcError> {
+        let params = modern_params(request.params.as_ref())?;
+        let cacheable = matches!(
+            request.method.as_str(),
+            "server/discover"
+                | "tools/list"
+                | "resources/list"
+                | "resources/read"
+                | "resources/templates/list"
+                | "prompts/list"
+                | "prompts/get"
+        );
+        let mut result = match request.method.as_str() {
+            "server/discover" => {
+                let mut capabilities = json!({"tools": {}, "resources": {}, "prompts": {}});
+                if self.handler.event_catalog().is_some() {
+                    capabilities["extensions"] = json!({(EVENTS_EXTENSION): {}});
+                }
+                json!({
+                    "supportedVersions": SUPPORTED_PROTOCOL_VERSIONS,
+                    "capabilities": capabilities,
+                    "instructions": MCP_INSTRUCTIONS,
+                })
             }
-            "notifications/initialized" => {
-                ensure_object_or_absent(request.params.as_ref())?;
-                Ok(json!({}))
+            "events/list" => match self.handler.event_catalog() {
+                Some(events) => json!({"events": events}),
+                None => {
+                    return Err(JsonRpcError::method_not_found(
+                        "method not found: events/list",
+                    ));
+                }
+            },
+            "events/poll" | "events/subscribe" | "events/unsubscribe"
+                if self.handler.event_catalog().is_some() =>
+            {
+                let mode = if request.method == "events/poll" {
+                    "poll"
+                } else {
+                    "webhook"
+                };
+                return Err(JsonRpcError {
+                    code: -32026,
+                    message: "Unsupported event delivery mode".into(),
+                    data: Some(json!({"feature": "deliveryMode", "value": mode})),
+                });
             }
-            "ping" => {
-                ensure_object_or_absent(request.params.as_ref())?;
-                Ok(json!({}))
-            }
-            "tools/list" => {
-                ensure_object_or_absent(request.params.as_ref())?;
-                let tools = self.handler.list_tools()?;
-                Ok(json!({ "tools": tools }))
-            }
+            "resources/templates/list" => json!({"resourceTemplates": []}),
+            _ => self.route_method(&request.method, params)?,
+        };
+        add_modern_result_fields(&mut result, &self.metadata, cacheable);
+        Ok(result)
+    }
+
+    fn route_method(
+        &mut self,
+        method: &str,
+        params: &Map<String, Value>,
+    ) -> Result<Value, JsonRpcError> {
+        match method {
+            "ping" => Ok(json!({})),
+            "tools/list" => Ok(json!({"tools": self.handler.list_tools()?})),
             "tools/call" => {
-                let params = require_object_params(
-                    request.params.as_ref(),
-                    "tools/call requires object params",
-                )?;
-                let tool_request = parse_tool_call_params(params)?;
-                let result = self.handler.call_tool(tool_request)?;
-                to_value(result)
+                let request = parse_tool_call_params(params)?;
+                to_value(self.handler.call_tool(request)?)
             }
-            "resources/list" => {
-                ensure_object_or_absent(request.params.as_ref())?;
-                let resources = self.handler.list_resources()?;
-                Ok(json!({ "resources": resources }))
-            }
+            "resources/list" => Ok(json!({"resources": self.handler.list_resources()?})),
             "resources/read" => {
-                let params = require_object_params(
-                    request.params.as_ref(),
-                    "resources/read requires object params",
-                )?;
-                let read_request = parse_resource_read_params(params)?;
-                let result = self.handler.read_resource(read_request)?;
-                to_value(result)
+                let request = parse_resource_read_params(params)?;
+                to_value(self.handler.read_resource(request)?)
             }
+            "prompts/list" => Ok(prompt_list()),
+            "prompts/get" => prompt_get(params),
             _ => Err(JsonRpcError::method_not_found(format!(
-                "method not found: {}",
-                request.method
+                "method not found: {method}"
             ))),
         }
     }
+}
 
-    fn initialize_result(&self) -> InitializeResult {
-        InitializeResult {
-            protocol_version: self.metadata.protocol_version.clone(),
-            capabilities: ServerCapabilities {
-                tools: ToolsCapability {
-                    list_changed: false,
-                },
-                resources: ResourcesCapability {
-                    subscribe: false,
-                    list_changed: false,
-                },
-            },
-            server_info: ServerInfo {
-                name: self.metadata.name.clone(),
-                version: self.metadata.version.clone(),
-            },
-            instructions: MCP_INSTRUCTIONS.to_string(),
-        }
+fn add_modern_result_fields(result: &mut Value, metadata: &ServerMetadata, cacheable: bool) {
+    result["resultType"] = json!("complete");
+    if cacheable {
+        // Pool contents and permissions can change between requests.
+        result["ttlMs"] = json!(0);
+        result["cacheScope"] = json!("private");
     }
+    result["_meta"][SERVER_INFO_KEY] = json!({
+        "name": metadata.name,
+        "version": metadata.version,
+    });
+}
+
+pub fn parse_modern_request(value: Value) -> Result<(JsonRpcId, Map<String, Value>), JsonRpcError> {
+    let request = parse_jsonrpc_request(value)
+        .map_err(|response| response.error.expect("failed request has an error"))?;
+    let id = request
+        .id
+        .filter(|id| *id != JsonRpcId::Null)
+        .ok_or_else(|| JsonRpcError::invalid_request("MCP requests need a non-null id"))?;
+    let params = modern_params(request.params.as_ref())?;
+    Ok((id, params.clone()))
+}
+
+fn modern_params(params: Option<&Value>) -> Result<&Map<String, Value>, JsonRpcError> {
+    let params = params
+        .and_then(Value::as_object)
+        .ok_or_else(|| JsonRpcError::invalid_params("request requires object params"))?;
+    let meta = params
+        .get("_meta")
+        .and_then(Value::as_object)
+        .ok_or_else(|| JsonRpcError::invalid_params("request requires object params._meta"))?;
+    let version = meta
+        .get(VERSION_KEY)
+        .and_then(Value::as_str)
+        .ok_or_else(|| {
+            JsonRpcError::invalid_params("missing or invalid protocol version in params._meta")
+        })?;
+    if version != MCP_PROTOCOL_VERSION {
+        return Err(JsonRpcError::unsupported_version(version));
+    }
+    if !meta
+        .get(CLIENT_CAPABILITIES_KEY)
+        .is_some_and(Value::is_object)
+    {
+        return Err(JsonRpcError::invalid_params(
+            "missing or invalid clientCapabilities in params._meta",
+        ));
+    }
+    if let Some(info) = meta.get("io.modelcontextprotocol/clientInfo")
+        && (info.get("name").and_then(Value::as_str).is_none()
+            || info.get("version").and_then(Value::as_str).is_none())
+    {
+        return Err(JsonRpcError::invalid_params(
+            "clientInfo needs string name and version",
+        ));
+    }
+    Ok(params)
 }
 
 #[derive(Clone, Debug)]
 pub struct PlasmiteMcpHandler {
     client: LocalClient,
     cancel: Option<Arc<AtomicBool>>,
+    sender: Option<String>,
 }
 
 impl PlasmiteMcpHandler {
@@ -640,12 +761,26 @@ impl PlasmiteMcpHandler {
         Self {
             client,
             cancel: None,
+            sender: None,
         }
     }
 
     pub fn with_cancel(mut self, cancel: Option<Arc<AtomicBool>>) -> Self {
         self.cancel = cancel;
         self
+    }
+
+    #[doc(hidden)]
+    pub fn with_sender(mut self, sender: Option<String>) -> Self {
+        self.sender = sender;
+        self
+    }
+
+    pub fn tool_access(name: &str) -> Option<McpToolAccess> {
+        TOOL_CATALOG
+            .iter()
+            .find(|tool| tool.name == name)
+            .map(|tool| tool.access)
     }
 
     fn tool_pool_list(&self, args: &Map<String, Value>) -> ToolCallResult {
@@ -678,7 +813,11 @@ impl PlasmiteMcpHandler {
     }
 
     fn tool_pool_create(&self, args: &Map<String, Value>) -> ToolCallResult {
-        if let Some(result) = reject_unknown_args("plasmite_pool_create", args, &["name", "size"]) {
+        if let Some(result) = reject_unknown_args(
+            "plasmite_pool_create",
+            args,
+            &["name", "size", "about", "example"],
+        ) {
             return result;
         }
         let name = match required_string_arg(args, "name") {
@@ -687,12 +826,35 @@ impl PlasmiteMcpHandler {
         };
         let size = match optional_u64_arg(args, "size") {
             Ok(Some(size)) => size,
-            Ok(None) => DEFAULT_POOL_SIZE_BYTES,
+            Ok(None) => DEFAULT_POOL_SIZE,
             Err(result) => return invalid_argument_result("plasmite_pool_create", "size", result),
         };
 
+        let about = match args.get("about") {
+            Some(Value::String(about)) => Some(about.clone()),
+            Some(_) => {
+                return invalid_argument_result(
+                    "plasmite_pool_create",
+                    "about",
+                    "about must be a string".to_string(),
+                );
+            }
+            None => None,
+        };
+        let description = crate::api::PoolDescription {
+            about,
+            example: args.get("example").cloned(),
+        };
         let pool_ref = PoolRef::name(name.clone());
-        let info = match self.client.create_pool(&pool_ref, PoolOptions::new(size)) {
+        let info = match self
+            .client
+            .create_pool(
+                &pool_ref,
+                PoolOptions::new(size).with_description(description),
+            )
+            .map_err(Box::new)
+            .and_then(|pool| pool.info().map_err(Box::new))
+        {
             Ok(info) => info,
             Err(err) if err.kind() == ErrorKind::AlreadyExists => {
                 return api_error_tool_result(
@@ -702,7 +864,7 @@ impl PlasmiteMcpHandler {
                     )),
                 );
             }
-            Err(err) => return api_error_tool_result("plasmite_pool_create", err),
+            Err(err) => return api_error_tool_result("plasmite_pool_create", *err),
         };
 
         ToolCallResult::success_with_structured(
@@ -786,26 +948,8 @@ impl PlasmiteMcpHandler {
         };
 
         let pool_ref = PoolRef::name(pool.clone());
-        let mut opened = match self.client.open_pool(&pool_ref) {
+        let mut opened = match self.client.open_pool(&pool_ref, create) {
             Ok(pool) => pool,
-            Err(err) if create && err.kind() == ErrorKind::NotFound => {
-                if let Err(create_err) = self
-                    .client
-                    .create_pool(&pool_ref, PoolOptions::new(DEFAULT_POOL_SIZE_BYTES))
-                    && create_err.kind() != ErrorKind::AlreadyExists
-                {
-                    return api_error_tool_result("plasmite_feed", create_err);
-                }
-                match self.client.open_pool(&pool_ref) {
-                    Ok(pool) => pool,
-                    Err(open_err) => {
-                        return api_error_tool_result(
-                            "plasmite_feed",
-                            with_missing_pool_hint(open_err, &pool, true),
-                        );
-                    }
-                }
-            }
             Err(err) => {
                 return api_error_tool_result(
                     "plasmite_feed",
@@ -814,246 +958,277 @@ impl PlasmiteMcpHandler {
             }
         };
 
-        let message = match opened.append_json_now(&data, &tags, Durability::Fast) {
+        let message = match opened.feed_received_data(
+            &data,
+            tags,
+            crate::api::Durability::Fast,
+            self.sender.as_deref(),
+        ) {
             Ok(message) => message,
             Err(err) => return api_error_tool_result("plasmite_feed", err),
         };
 
+        // The caller already holds the data and tags; echoing them back would
+        // only spend its tokens.
         ToolCallResult::success_with_structured(
             format!("Appended message {} to `{pool}`.", message.seq),
-            Value::from_iter([("message", message_json_value(message))]),
+            json!({"seq": message.seq, "time": message.time_rfc3339()}),
         )
     }
 
-    fn tool_fetch(&self, args: &Map<String, Value>) -> ToolCallResult {
-        if let Some(result) = reject_unknown_args("plasmite_fetch", args, &["pool", "seq"]) {
-            return result;
-        }
-        let pool = match required_string_arg(args, "pool") {
-            Ok(name) => name,
-            Err(result) => return invalid_argument_result("plasmite_fetch", "pool", result),
-        };
-        let seq = match required_u64_arg(args, "seq") {
-            Ok(seq) => seq,
-            Err(result) => return invalid_argument_result("plasmite_fetch", "seq", result),
-        };
-        let pool_ref = PoolRef::name(pool.clone());
-        let opened = match self.client.open_pool(&pool_ref) {
-            Ok(pool) => pool,
-            Err(err) => {
-                return api_error_tool_result(
-                    "plasmite_fetch",
-                    with_missing_pool_hint(err, &pool, false),
-                );
-            }
-        };
-        let message = match opened.get_message(seq) {
-            Ok(message) => message,
-            Err(err) => {
-                let err = if err.kind() == ErrorKind::NotFound && err.hint().is_none() {
-                    err.with_hint(format!(
-                        "Sequence {seq} is not retained in `{pool}`; call plasmite_read to inspect the available range."
-                    ))
-                } else {
-                    err
-                };
-                return api_error_tool_result("plasmite_fetch", err);
-            }
-        };
-        ToolCallResult::success_with_structured(
-            format!("Fetched sequence {seq} from `{pool}`."),
-            Value::from_iter([("message", message_json_value(message))]),
-        )
-    }
-
-    fn tool_read(&self, args: &Map<String, Value>) -> ToolCallResult {
-        if let Some(result) = reject_unknown_args(
-            "plasmite_read",
-            args,
-            &["pool", "count", "after_seq", "since", "tags"],
-        ) {
-            return result;
-        }
-        let pool = match required_string_arg(args, "pool") {
-            Ok(name) => name,
-            Err(result) => return invalid_argument_result("plasmite_read", "pool", result),
-        };
-        let count = match optional_usize_arg(args, "count") {
-            Ok(Some(value)) => value,
-            Ok(None) => DEFAULT_READ_COUNT,
-            Err(result) => return invalid_argument_result("plasmite_read", "count", result),
-        };
-        if count == 0 || count > MAX_READ_COUNT {
-            return invalid_argument_result(
-                "plasmite_read",
-                "count",
-                format!("count must be between 1 and {MAX_READ_COUNT}"),
-            );
-        }
-        let after_seq = match optional_u64_arg(args, "after_seq") {
-            Ok(value) => value,
-            Err(result) => return invalid_argument_result("plasmite_read", "after_seq", result),
-        };
-        let since = match optional_string_arg(args, "since") {
-            Ok(value) => value,
-            Err(result) => return invalid_argument_result("plasmite_read", "since", result),
-        };
-        let since_ns = match since {
-            Some(since) => match parse_since_ns(&since, now_unix_ns()) {
-                Ok(value) => Some(value),
-                Err(err) => return invalid_argument_result("plasmite_read", "since", err),
-            },
-            None => None,
-        };
-        let tags = match optional_string_array_arg(args, "tags") {
-            Ok(Some(tags)) => tags,
-            Ok(None) => Vec::new(),
-            Err(result) => return invalid_argument_result("plasmite_read", "tags", result),
-        };
-        let pool_ref = PoolRef::name(pool.clone());
-        let opened = match self.client.open_pool(&pool_ref) {
-            Ok(pool) => pool,
-            Err(err) => {
-                return api_error_tool_result(
-                    "plasmite_read",
-                    with_missing_pool_hint(err, &pool, false),
-                );
-            }
-        };
-        let info = match opened.info() {
-            Ok(info) => info,
-            Err(err) => return api_error_tool_result("plasmite_read", err),
-        };
-        let batch = match read_messages_for_tool(&opened, &info, count, after_seq, since_ns, &tags)
+    fn tool_read(&self, args: &Map<String, Value>, live: bool) -> ToolCallResult {
+        let (tool, pool, mut options, count, wait, include_time) = match read_arguments(args, live)
         {
-            Ok(batch) => batch,
-            Err(err) => return api_error_tool_result("plasmite_read", *err),
+            Ok(selection) => selection,
+            Err(error) => return error,
         };
-        let message_count = batch.messages.len();
-
-        ToolCallResult::success_with_structured(
-            format!("Read {message_count} message(s) from `{pool}`."),
-            read_batch_json_value(batch, None),
-        )
-    }
-
-    fn tool_wait(&self, args: &Map<String, Value>) -> ToolCallResult {
-        if let Some(result) = reject_unknown_args(
-            "plasmite_wait",
-            args,
-            &["pool", "after_seq", "count", "timeout_ms", "tags"],
-        ) {
-            return result;
+        if let Some(cancel) = &self.cancel {
+            options = options.cancel(cancel.clone());
         }
-        let pool = match required_string_arg(args, "pool") {
-            Ok(name) => name,
-            Err(result) => return invalid_argument_result("plasmite_wait", "pool", result),
-        };
-        let after_seq = match optional_u64_arg(args, "after_seq") {
-            Ok(value) => value,
-            Err(result) => return invalid_argument_result("plasmite_wait", "after_seq", result),
-        };
-        let count = match optional_usize_arg(args, "count") {
-            Ok(Some(value)) => value,
-            Ok(None) => DEFAULT_READ_COUNT,
-            Err(result) => return invalid_argument_result("plasmite_wait", "count", result),
-        };
-        if count == 0 || count > MAX_READ_COUNT {
-            return invalid_argument_result(
-                "plasmite_wait",
-                "count",
-                format!("count must be between 1 and {MAX_READ_COUNT}"),
-            );
-        }
-        let timeout_ms = match optional_u64_arg(args, "timeout_ms") {
-            Ok(Some(value)) => value,
-            Ok(None) => DEFAULT_WAIT_TIMEOUT_MS,
-            Err(result) => return invalid_argument_result("plasmite_wait", "timeout_ms", result),
-        };
-        if timeout_ms > MAX_WAIT_TIMEOUT_MS {
-            return invalid_argument_result(
-                "plasmite_wait",
-                "timeout_ms",
-                format!("timeout_ms must be <= {MAX_WAIT_TIMEOUT_MS}"),
-            );
-        }
-        let tags = match optional_string_array_arg(args, "tags") {
-            Ok(Some(tags)) => tags,
-            Ok(None) => Vec::new(),
-            Err(result) => return invalid_argument_result("plasmite_wait", "tags", result),
-        };
-
         let pool_ref = PoolRef::name(pool.clone());
-        let opened = match self.client.open_pool(&pool_ref) {
+        let opened = match self.client.open_pool(&pool_ref, false) {
             Ok(pool) => pool,
             Err(err) => {
-                return api_error_tool_result(
-                    "plasmite_wait",
-                    with_missing_pool_hint(err, &pool, false),
-                );
+                return api_error_tool_result(tool, with_missing_pool_hint(err, &pool, false));
             }
         };
-        let mut cursor = match after_seq {
-            Some(cursor) => cursor,
-            None => match opened.info() {
-                Ok(info) => info.bounds.newest_seq.unwrap_or(0),
-                Err(err) => return api_error_tool_result("plasmite_wait", err),
+        match read_batch(&opened, options, live, count, wait) {
+            Ok(payload) => payload.tool_result(&pool, include_time),
+            Err(error) => api_error_tool_result(tool, error),
+        }
+    }
+}
+
+fn read_arguments(
+    args: &Map<String, Value>,
+    live: bool,
+) -> Result<(&'static str, String, Read, usize, Duration, bool), ToolCallResult> {
+    let (tool, fields): (&str, &[&str]) = if live {
+        (
+            "plasmite_follow",
+            &[
+                "pool",
+                "since",
+                "last",
+                "tags",
+                "count",
+                "timeout_ms",
+                "include_time",
+            ],
+        )
+    } else {
+        (
+            "plasmite_fetch",
+            &["pool", "since", "last", "tags", "count", "include_time"],
+        )
+    };
+    if let Some(result) = reject_unknown_args(tool, args, fields) {
+        return Err(result);
+    }
+    let pool = match required_string_arg(args, "pool") {
+        Ok(name) => name,
+        Err(detail) => return Err(invalid_argument_result(tool, "pool", detail)),
+    };
+    let count = match optional_usize_arg(args, "count") {
+        Ok(None) => DEFAULT_READ_COUNT,
+        Ok(Some(count)) if (1..=MAX_READ_COUNT).contains(&count) => count,
+        Ok(Some(_)) => {
+            return Err(invalid_argument_result(
+                tool,
+                "count",
+                format!("must be between 1 and {MAX_READ_COUNT}"),
+            ));
+        }
+        Err(detail) => return Err(invalid_argument_result(tool, "count", detail)),
+    };
+    let wait_ms = match optional_u64_arg(args, "timeout_ms") {
+        Ok(None) if live => DEFAULT_WAIT_TIMEOUT_MS,
+        Ok(None) => 0,
+        Ok(Some(value)) if value <= MAX_WAIT_TIMEOUT_MS => value,
+        Ok(Some(_)) => {
+            return Err(invalid_argument_result(
+                tool,
+                "timeout_ms",
+                format!("must be at most {MAX_WAIT_TIMEOUT_MS}"),
+            ));
+        }
+        Err(detail) => return Err(invalid_argument_result(tool, "timeout_ms", detail)),
+    };
+    let options = match read_selection(args) {
+        Ok(options) => options,
+        Err((field, detail)) => return Err(invalid_argument_result(tool, field, detail)),
+    };
+    let include_time = match args.get("include_time") {
+        None => false,
+        Some(Value::Bool(value)) => *value,
+        Some(_) => {
+            return Err(invalid_argument_result(
+                tool,
+                "include_time",
+                "expected a boolean".to_string(),
+            ));
+        }
+    };
+    Ok((
+        tool,
+        pool,
+        options,
+        count,
+        Duration::from_millis(wait_ms),
+        include_time,
+    ))
+}
+
+/// Validate hosted follow calls with the same parsers the dispatcher uses.
+#[doc(hidden)]
+pub struct HostedFollowRequest {
+    id: JsonRpcId,
+    request: ToolCallRequest,
+}
+
+impl HostedFollowRequest {
+    pub fn parse(value: &Value, modern: bool) -> Option<Self> {
+        if value["method"] != "tools/call" || value["params"]["name"] != "plasmite_follow" {
+            return None;
+        }
+        let request = parse_jsonrpc_request(value.clone()).ok()?;
+        let id = request.id.filter(|id| *id != JsonRpcId::Null)?;
+        let params = if modern {
+            modern_params(request.params.as_ref()).ok()?
+        } else {
+            request.params.as_ref()?.as_object()?
+        };
+        let request = parse_tool_call_params(params).ok()?;
+        Some(Self { id, request })
+    }
+
+    pub fn selection(&self) -> Result<HostedFollowSelection, ToolCallResult> {
+        let (_, name, options, count, wait, include_time) =
+            read_arguments(&self.request.arguments, true)?;
+        Ok(HostedFollowSelection {
+            name,
+            options,
+            count,
+            wait,
+            include_time,
+        })
+    }
+
+    pub fn response(self, result: ToolCallResult, modern: bool) -> Value {
+        let mut result = serde_json::to_value(result).expect("tool result is serializable");
+        if modern {
+            add_modern_result_fields(&mut result, &ServerMetadata::default(), false);
+        }
+        serde_json::to_value(JsonRpcResponse::success(self.id, result))
+            .expect("MCP response is serializable")
+    }
+}
+
+#[doc(hidden)]
+pub struct HostedFollowSelection {
+    name: String,
+    options: Read,
+    count: usize,
+    wait: Duration,
+    include_time: bool,
+}
+
+impl HostedFollowSelection {
+    pub fn wait(&self) -> Duration {
+        self.wait
+    }
+
+    pub fn open_pool(&self, client: &LocalClient) -> Result<Pool, Error> {
+        client
+            .open_pool(&PoolRef::name(&self.name), false)
+            .map_err(|error| with_missing_pool_hint(error, &self.name, false))
+    }
+
+    pub fn open(self, pool: Arc<Pool>) -> Result<HostedFollow, Error> {
+        let reader = HostedRead::new(pool, self.options)?;
+        let next_seq = reader.position();
+        Ok(HostedFollow {
+            reader,
+            name: self.name,
+            count: self.count,
+            include_time: self.include_time,
+            examined: 0,
+            batch: ReadBatch {
+                messages: Vec::new(),
+                next_seq,
+                ended: "limit",
             },
-        };
-        let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-        let mut notify = crate::api::notify::open_for_pool(&opened);
-        let mut fell_behind = false;
+        })
+    }
+}
 
-        loop {
-            if self
-                .cancel
-                .as_ref()
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-            {
-                return ToolCallResult::execution_error_text("access key was revoked");
-            }
-            let info = match opened.info() {
-                Ok(info) => info,
-                Err(err) => return api_error_tool_result("plasmite_wait", err),
-            };
-            let mut batch =
-                match read_messages_for_tool(&opened, &info, count, Some(cursor), None, &tags) {
-                    Ok(batch) => batch,
-                    Err(err) => return api_error_tool_result("plasmite_wait", *err),
-                };
-            fell_behind |= batch.fell_behind;
-            batch.fell_behind = fell_behind;
-            cursor = batch.next_after_seq.unwrap_or(cursor);
-            if !batch.messages.is_empty() {
-                let message_count = batch.messages.len();
-                return ToolCallResult::success_with_structured(
-                    format!("Received {message_count} message(s) from `{pool}`."),
-                    read_batch_json_value(batch, Some(false)),
-                );
-            }
+#[doc(hidden)]
+pub struct HostedFollow {
+    reader: HostedRead,
+    name: String,
+    count: usize,
+    include_time: bool,
+    examined: usize,
+    batch: ReadBatch,
+}
 
-            let now = Instant::now();
-            if now >= deadline {
-                return ToolCallResult::success_with_structured(
-                    format!("No new messages arrived in `{pool}` before the timeout."),
-                    read_batch_json_value(batch, Some(true)),
-                );
-            }
+#[doc(hidden)]
+pub enum FollowTurn {
+    Waiting,
+    More,
+    Done,
+}
 
-            let remaining = deadline - now;
-            if let Some(handle) = &mut notify {
-                let wait_for = remaining.min(if self.cancel.is_some() {
-                    WAIT_POLL_INTERVAL
-                } else {
-                    Duration::from_millis(250)
-                });
-                if handle.wait(wait_for) == crate::api::notify::NotifyWait::Unavailable {
-                    notify = None;
+impl HostedFollow {
+    pub fn turn(&mut self) -> Result<FollowTurn, Error> {
+        let budget = (MAX_EXAMINED_COUNT - self.examined).min(32);
+        let mut remaining = budget;
+        while remaining != 0 {
+            let status = self.reader.turn_selected(&mut remaining, |frame, tags| {
+                // A skipped record still counts against the scan limit.
+                select_mcp_message(frame, tags).map(Some)
+            });
+            self.batch.next_seq = self.reader.position();
+            match status {
+                Ok(ReadStatus::Message(message)) => self.batch.messages.extend(message),
+                Ok(ReadStatus::Waiting) if remaining == 0 => break,
+                Ok(ReadStatus::Waiting) => {
+                    self.examined += budget - remaining;
+                    return Ok(FollowTurn::Waiting);
                 }
-            } else {
-                std::thread::sleep(remaining.min(WAIT_POLL_INTERVAL));
+                Ok(ReadStatus::Complete) => {
+                    self.batch.ended = "complete";
+                    return Ok(FollowTurn::Done);
+                }
+                Ok(ReadStatus::Cancelled) => {
+                    return Err(
+                        Error::new(ErrorKind::Permission).with_message("access key was revoked")
+                    );
+                }
+                Err(error) if !self.batch.messages.is_empty() => {
+                    self.batch.next_seq = error.missing().or(self.batch.next_seq);
+                    return Ok(FollowTurn::Done);
+                }
+                Err(error) => return Err(error),
+            }
+            if self.batch.messages.len() == self.count {
+                return Ok(FollowTurn::Done);
             }
         }
+        self.examined += budget;
+        if self.examined == MAX_EXAMINED_COUNT {
+            Ok(FollowTurn::Done)
+        } else {
+            Ok(FollowTurn::More)
+        }
+    }
+
+    pub fn finish(self) -> ToolCallResult {
+        self.batch.tool_result(&self.name, self.include_time)
+    }
+
+    pub fn error(error: Error) -> ToolCallResult {
+        api_error_tool_result("plasmite_follow", error)
     }
 }
 
@@ -1063,9 +1238,9 @@ impl Default for PlasmiteMcpHandler {
     }
 }
 
-impl McpHandler for PlasmiteMcpHandler {
-    fn list_tools(&mut self) -> Result<Vec<McpTool>, JsonRpcError> {
-        Ok(vec![
+impl PlasmiteMcpHandler {
+    fn build_tool_catalog() -> Vec<McpTool> {
+        vec![
             McpTool {
                 name: "plasmite_pool_list".to_string(),
                 description: "List the available named message pools. Start here when you do not already know which pool to use.".to_string(),
@@ -1091,7 +1266,9 @@ impl McpHandler for PlasmiteMcpHandler {
                     "type": "object",
                     "properties": {
                         "name": {"type":"string","description":"Pool name"},
-                        "size": {"type":"integer","description":"Fixed capacity in bytes (default: 1048576)"}
+                        "size": {"type":"integer","description":"Fixed capacity in bytes (default: 1048576)"},
+                        "about": {"type":"string","description":"What this pool carries"},
+                        "example": {"type":"object","description":"Example message data"}
                     },
                     "required": ["name"],
                     "additionalProperties": false
@@ -1147,72 +1324,36 @@ impl McpHandler for PlasmiteMcpHandler {
                     "type": "object",
                     "properties": {
                         "pool": {"type":"string","description":"Destination pool name"},
-                        "data": {"description":"JSON message payload (object, array, string, number, etc.)"},
-                        "tags": {"type":"array","items":{"type":"string"},"description":"Optional labels readers can filter on; surrounding whitespace is trimmed and empty tags are rejected"},
+                        "data": {"type":"object","description":"Application data"},
+                        "tags": {"type":"array","items":{"type":"string"},"description":"Optional labels readers can match exactly"},
                         "create": {"type":"boolean","description":"Create a missing pool with the default fixed capacity (default: false)"}
                     },
                     "required": ["pool", "data"],
                     "additionalProperties": false
                 }),
-                output_schema: property_output_schema("message", message_output_schema()),
+                output_schema: tool_output_schema(json!({
+                    "type": "object",
+                    "properties": {
+                        "seq": {"type": "integer", "minimum": 1},
+                        "time": {"type": "string"}
+                    },
+                    "required": ["seq", "time"],
+                    "additionalProperties": false
+                })),
                 annotations: ToolAnnotations::additive(),
                 access: McpToolAccess::Write,
             },
-            McpTool {
-                name: "plasmite_fetch".to_string(),
-                description: "Advanced exact lookup: fetch one retained message by its sequence number.".to_string(),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "pool": {"type":"string","description":"Pool name"},
-                        "seq": {"type":"integer","minimum":0,"description":"Sequence number"}
-                    },
-                    "required": ["pool", "seq"],
-                    "additionalProperties": false
-                }),
-                output_schema: property_output_schema("message", message_output_schema()),
-                annotations: ToolAnnotations::read_only(),
-                access: McpToolAccess::Read,
-            },
-            McpTool {
-                name: "plasmite_read".to_string(),
-                description: "Inspect recent or retained historical messages. By default, returns the latest 20 matching messages in append order. Use `since` for a time window; `after_seq` is an advanced resume cursor.".to_string(),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "pool": {"type":"string","description":"Pool name"},
-                        "count": {"type":"integer","minimum":1,"maximum":200,"description":"Max messages to return (default: 20, max: 200)"},
-                        "after_seq": {"type":"integer","minimum":0,"description":"Advanced: return messages after this resume cursor"},
-                        "since": {"type":"string","description":"Time window, e.g. '5m', '1h', '2024-01-15T00:00:00Z'"},
-                        "tags": {"type":"array","items":{"type":"string"},"description":"Return only messages containing all specified tags; surrounding whitespace is trimmed and empty tags are rejected"}
-                    },
-                    "required": ["pool"],
-                    "additionalProperties": false
-                }),
-                output_schema: read_output_schema(false),
-                annotations: ToolAnnotations::read_only(),
-                access: McpToolAccess::Read,
-            },
-            McpTool {
-                name: "plasmite_wait".to_string(),
-                description: "Wait once for new messages, returning when a matching batch arrives or the bounded timeout expires. Omit `after_seq` to start at the live edge. For repeated waits, pass the previous `next_after_seq` as `after_seq` so messages arriving between calls are not skipped.".to_string(),
-                input_schema: json!({
-                    "type": "object",
-                    "properties": {
-                        "pool": {"type":"string","description":"Pool name"},
-                        "after_seq": {"type":"integer","minimum":0,"description":"Advanced: resume after this cursor; omit to wait only for future messages"},
-                        "count": {"type":"integer","minimum":1,"maximum":200,"description":"Max messages to return (default: 20, max: 200)"},
-                        "timeout_ms": {"type":"integer","minimum":0,"maximum":60000,"description":"Bounded wait in milliseconds (default: 10000, max: 60000)"},
-                        "tags": {"type":"array","items":{"type":"string"},"description":"Return only messages containing all specified tags; surrounding whitespace is trimmed and empty tags are rejected"}
-                    },
-                    "required": ["pool"],
-                    "additionalProperties": false
-                }),
-                output_schema: read_output_schema(true),
-                annotations: ToolAnnotations::read_only(),
-                access: McpToolAccess::Read,
-            },
-        ])
+            read_tool(false),
+            read_tool(true),
+        ]
+    }
+}
+
+static TOOL_CATALOG: LazyLock<Vec<McpTool>> = LazyLock::new(PlasmiteMcpHandler::build_tool_catalog);
+
+impl McpHandler for PlasmiteMcpHandler {
+    fn list_tools(&mut self) -> Result<Vec<McpTool>, JsonRpcError> {
+        Ok(TOOL_CATALOG.clone())
     }
 
     fn call_tool(&mut self, request: ToolCallRequest) -> Result<ToolCallResult, JsonRpcError> {
@@ -1223,9 +1364,8 @@ impl McpHandler for PlasmiteMcpHandler {
             "plasmite_pool_info" => self.tool_pool_info(&args),
             "plasmite_pool_delete" => self.tool_pool_delete(&args),
             "plasmite_feed" => self.tool_feed(&args),
-            "plasmite_fetch" => self.tool_fetch(&args),
-            "plasmite_read" => self.tool_read(&args),
-            "plasmite_wait" => self.tool_wait(&args),
+            "plasmite_fetch" => self.tool_read(&args, false),
+            "plasmite_follow" => self.tool_read(&args, true),
             _ => {
                 return Err(JsonRpcError::invalid_params(format!(
                     "unknown tool: {}",
@@ -1245,10 +1385,10 @@ impl McpHandler for PlasmiteMcpHandler {
                 McpResource {
                     uri: format!("plasmite:///pools/{name}"),
                     name: name.clone(),
-                    description: Some(format!(
+                    description: Some(info.description.about.unwrap_or_else(|| format!(
                         "Latest messages from pool {name}; reading returns up to {DEFAULT_READ_COUNT} messages ({} bytes fixed capacity; oldest messages are overwritten when full)",
                         info.file_size
-                    )),
+                    ))),
                     mime_type: Some("application/json".to_string()),
                 }
             })
@@ -1266,12 +1406,15 @@ impl McpHandler for PlasmiteMcpHandler {
         let pool_ref = PoolRef::name(pool);
         let opened = self
             .client
-            .open_pool(&pool_ref)
+            .open_pool(&pool_ref, false)
             .map_err(api_error_jsonrpc)?;
-        let info = opened.info().map_err(api_error_jsonrpc)?;
-        let batch = read_messages_for_tool(&opened, &info, DEFAULT_READ_COUNT, None, None, &[])
-            .map_err(|err| api_error_jsonrpc(*err))?;
-        let payload = read_batch_json_value(batch, None);
+        let mut options = Read::last(DEFAULT_READ_COUNT as u64);
+        if let Some(cancel) = &self.cancel {
+            options = options.cancel(cancel.clone());
+        }
+        let payload = read_batch(&opened, options, false, DEFAULT_READ_COUNT, Duration::ZERO)
+            .map_err(api_error_jsonrpc)?
+            .into_json();
         let text = serde_json::to_string(&payload)
             .map_err(|_| JsonRpcError::internal_error("failed to encode resource payload"))?;
         Ok(ResourceReadResult {
@@ -1283,6 +1426,92 @@ impl McpHandler for PlasmiteMcpHandler {
             }],
         })
     }
+}
+
+/// Ready-made prompts that clients offer as commands, so a person can point an
+/// agent at a pool without pasting coordination instructions by hand.
+fn prompt_list() -> Value {
+    let pool = json!({"name": "pool", "description": "Pool name", "required": true});
+    json!({"prompts": [
+        {
+            "name": "coordinate",
+            "title": "Coordinate through a pool",
+            "description": "Work with other agents and people through a shared Plasmite pool.",
+            "arguments": [pool, {"name": "name", "description": "How to sign your messages, such as claude:api", "required": false}]
+        },
+        {
+            "name": "catch_up",
+            "title": "Catch up on a pool",
+            "description": "Read what happened in a pool and summarize it.",
+            "arguments": [pool, {"name": "since", "description": "A sequence, duration such as 2h, or time to start from; defaults to the last 20 messages", "required": false}]
+        }
+    ]})
+}
+
+fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
+    let name = params
+        .get("name")
+        .and_then(Value::as_str)
+        .ok_or_else(|| JsonRpcError::invalid_params("prompts/get requires a name"))?;
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => &Map::new(),
+        Some(Value::Object(arguments)) => arguments,
+        Some(_) => return Err(JsonRpcError::invalid_params("arguments must be an object")),
+    };
+    let argument = |key: &str| -> Result<Option<&str>, JsonRpcError> {
+        match arguments.get(key) {
+            None | Some(Value::Null) => Ok(None),
+            Some(Value::String(value)) if value.trim().is_empty() => Ok(None),
+            Some(Value::String(value)) => Ok(Some(value.as_str())),
+            Some(_) => Err(JsonRpcError::invalid_params(format!(
+                "prompt argument {key} must be a string"
+            ))),
+        }
+    };
+    let pool = argument("pool")?
+        .ok_or_else(|| JsonRpcError::invalid_params("prompt argument pool is required"))?;
+    let (description, text) = match name {
+        "coordinate" => {
+            let signing = match argument("name")? {
+                Some(name) => format!("Sign your messages with \"from\": \"{name}\" in data."),
+                None => "Put a short name for yourself in data.from so others know who wrote each message.".to_string(),
+            };
+            (
+                "Coordinate through a shared pool",
+                format!(
+                    "Use the Plasmite tools and the `{pool}` pool to coordinate with other agents and people.\n\
+                     - Before you start, call plasmite_fetch with last 20 to see what others are doing.\n\
+                     - Post progress and results with plasmite_feed. {signing}\n\
+                     - When you finish a piece of work, post a one-line summary tagged handoff.\n\
+                     - Between steps, fetch messages tagged instruction and follow them.\n\
+                     - To wait for another agent, call plasmite_follow with tags [\"handoff\"]; call again with since set to next_seq until something arrives.\n\
+                     - Remember the last next_seq you handled, so you can resume from it after a restart."
+                ),
+            )
+        }
+        "catch_up" => {
+            let start = match argument("since")? {
+                Some(since) => format!("with since set to {since:?}"),
+                None => "with last 20".to_string(),
+            };
+            (
+                "Catch up on a pool",
+                format!(
+                    "Call plasmite_fetch on the `{pool}` pool {start}. If the result ends with limit, call again with since set to next_seq until it ends with complete.\n\
+                     Then summarize what happened: who did what, what was handed off, and any instructions that still need action. If a read reports a RetentionGap, say which messages were lost."
+                ),
+            )
+        }
+        _ => {
+            return Err(JsonRpcError::invalid_params(format!(
+                "unknown prompt: {name}"
+            )));
+        }
+    };
+    Ok(json!({
+        "description": description,
+        "messages": [{"role": "user", "content": {"type": "text", "text": text}}]
+    }))
 }
 
 pub fn parse_jsonrpc_line(line: &str) -> Result<Value, JsonRpcError> {
@@ -1357,25 +1586,6 @@ fn parse_jsonrpc_id(value: Value) -> Result<JsonRpcId, JsonRpcError> {
     }
 }
 
-fn require_object_params<'a>(
-    params: Option<&'a Value>,
-    message: &'static str,
-) -> Result<&'a Map<String, Value>, JsonRpcError> {
-    match params {
-        Some(Value::Object(map)) => Ok(map),
-        _ => Err(JsonRpcError::invalid_params(message)),
-    }
-}
-
-fn ensure_object_or_absent(params: Option<&Value>) -> Result<(), JsonRpcError> {
-    match params {
-        None | Some(Value::Null) | Some(Value::Object(_)) => Ok(()),
-        _ => Err(JsonRpcError::invalid_params(
-            "params must be an object when provided",
-        )),
-    }
-}
-
 fn parse_tool_call_params(params: &Map<String, Value>) -> Result<ToolCallRequest, JsonRpcError> {
     let name = params
         .get("name")
@@ -1423,22 +1633,34 @@ fn required_string_arg(args: &Map<String, Value>, key: &str) -> Result<String, S
     }
 }
 
-fn optional_string_arg(args: &Map<String, Value>, key: &str) -> Result<Option<String>, String> {
-    match args.get(key) {
-        Some(Value::String(value)) => Ok(Some(value.clone())),
-        Some(Value::Null) | None => Ok(None),
-        Some(_) => Err(format!("`{key}` must be a string")),
-    }
-}
-
 fn required_value_arg(args: &Map<String, Value>, key: &str) -> Result<Value, String> {
     args.get(key)
         .cloned()
         .ok_or_else(|| format!("missing required `{key}` argument"))
 }
 
-fn required_u64_arg(args: &Map<String, Value>, key: &str) -> Result<u64, String> {
-    optional_u64_arg(args, key)?.ok_or_else(|| format!("missing required `{key}` argument"))
+fn read_selection(args: &Map<String, Value>) -> Result<Read, (&'static str, String)> {
+    let last = optional_u64_arg(args, "last").map_err(|detail| ("last", detail))?;
+    let options = match (args.get("since"), last) {
+        (Some(_), Some(_)) => return Err(("since", "use either since or last".into())),
+        (Some(Value::String(value)), None) => Read::since(
+            value
+                .parse::<Since>()
+                .map_err(|err| ("since", err.to_string()))?,
+        ),
+        (Some(value), None) => Read::since(Since::Seq(value.as_u64().ok_or_else(|| {
+            (
+                "since",
+                "expected a positive sequence or time selection".into(),
+            )
+        })?)),
+        (None, Some(last)) => Read::last(last),
+        (None, None) => Read::new(),
+    };
+    let tags = optional_string_array_arg(args, "tags")
+        .map_err(|detail| ("tags", detail))?
+        .unwrap_or_default();
+    Ok(options.tags(tags))
 }
 
 fn optional_u64_arg(args: &Map<String, Value>, key: &str) -> Result<Option<u64>, String> {
@@ -1476,12 +1698,7 @@ fn reject_unknown_args(
     let field = args
         .keys()
         .find(|field| !allowed.contains(&field.as_str()))?;
-    let detail = if tool == "plasmite_read" && field == "where" {
-        "where filtering is not implemented on the MCP surface"
-    } else {
-        "unknown argument"
-    };
-    Some(invalid_argument_result(tool, field, detail))
+    Some(invalid_argument_result(tool, field, "unknown argument"))
 }
 
 fn optional_string_array_arg(
@@ -1499,11 +1716,7 @@ fn optional_string_array_arg(
         let Value::String(value) = value else {
             return Err(format!("`{key}` must be an array of strings"));
         };
-        let trimmed = value.trim();
-        if trimmed.is_empty() {
-            return Err(format!("`{key}` entries must not be empty"));
-        }
-        out.push(trimmed.to_string());
+        out.push(value.clone());
     }
     Ok(Some(out))
 }
@@ -1520,188 +1733,126 @@ fn pool_info_json_value(pool_ref: &str, info: &PoolInfo) -> Value {
         .expect("pool-info wire data is serializable")
 }
 
-fn message_json_value(message: crate::api::Message) -> Value {
-    MessageWire::new(message.seq, message.time, message.meta.tags, message.data).into_json()
+fn message_json_value(message: crate::api::MessageEnvelope) -> Value {
+    MessageWire::new(
+        message.seq,
+        message.time_rfc3339(),
+        message.meta.tags,
+        message.data,
+    )
+    .with_sender(message.meta.sender)
+    .into_json()
+}
+
+fn select_mcp_message(
+    frame: crate::api::FrameRef,
+    tags: &[String],
+) -> Result<Option<Value>, Error> {
+    if crate::api::frame_matches_tags(&frame, tags)? {
+        Ok(Some(message_json_value(MessageEnvelope::from_lite3(
+            frame.seq,
+            frame.time,
+            &frame.payload,
+        )?)))
+    } else {
+        Ok(None)
+    }
 }
 
 struct ReadBatch {
     messages: Vec<Value>,
-    next_after_seq: Option<u64>,
-    last_returned_seq: Option<u64>,
-    oldest_available_seq: Option<u64>,
-    newest_available_seq: Option<u64>,
-    fell_behind: bool,
+    next_seq: Option<u64>,
+    ended: &'static str,
 }
 
 impl ReadBatch {
-    fn empty(
-        after_seq: Option<u64>,
-        oldest_available_seq: Option<u64>,
-        newest_available_seq: Option<u64>,
-        fell_behind: bool,
-    ) -> Self {
-        Self {
-            messages: Vec::new(),
-            next_after_seq: after_seq,
-            last_returned_seq: None,
-            oldest_available_seq,
-            newest_available_seq,
-            fell_behind,
+    /// Message times cost agents about half the tokens of each envelope, so
+    /// tool results leave them out unless the caller asks.
+    fn tool_result(mut self, pool: &str, include_time: bool) -> ToolCallResult {
+        if !include_time {
+            for message in &mut self.messages {
+                if let Some(message) = message.as_object_mut() {
+                    message.remove("time");
+                }
+            }
         }
+        ToolCallResult::success_with_structured(
+            format!("Read {} message(s) from `{pool}`.", self.messages.len()),
+            self.into_json(),
+        )
+    }
+
+    fn into_json(self) -> Value {
+        json!({"messages": self.messages, "next_seq": self.next_seq, "ended": self.ended})
     }
 }
 
-fn read_batch_json_value(batch: ReadBatch, timed_out: Option<bool>) -> Value {
-    let mut value = Map::from_iter([
-        ("messages".into(), Value::Array(batch.messages)),
-        ("next_after_seq".into(), batch.next_after_seq.into()),
-        ("last_returned_seq".into(), batch.last_returned_seq.into()),
-        (
-            "oldest_available_seq".into(),
-            batch.oldest_available_seq.into(),
-        ),
-        (
-            "newest_available_seq".into(),
-            batch.newest_available_seq.into(),
-        ),
-        ("fell_behind".into(), batch.fell_behind.into()),
-    ]);
-    if let Some(timed_out) = timed_out {
-        value.insert("timed_out".into(), timed_out.into());
-    }
-    Value::Object(value)
-}
-
-fn read_messages_for_tool(
+fn read_batch(
     pool: &Pool,
-    info: &PoolInfo,
+    options: Read,
+    live: bool,
     count: usize,
-    after_seq: Option<u64>,
-    since_ns: Option<u64>,
-    required_tags: &[String],
-) -> Result<ReadBatch, Box<Error>> {
-    let (Some(oldest), Some(newest)) = (info.bounds.oldest_seq, info.bounds.newest_seq) else {
-        return Ok(ReadBatch::empty(after_seq, None, None, false));
+    wait: Duration,
+) -> Result<ReadBatch, Error> {
+    let mut reader = if live {
+        pool.follow_lite3(options)?
+    } else {
+        pool.fetch_lite3(options)?
     };
-    let fell_behind = after_seq.is_some_and(|cursor| {
-        cursor
-            .checked_add(1)
-            .is_some_and(|next_seq| next_seq < oldest)
-    });
-    if count == 0 {
-        return Ok(ReadBatch::empty(
-            after_seq,
-            Some(oldest),
-            Some(newest),
-            fell_behind,
-        ));
-    }
+    let (_, upper) = reader.position();
+    collect_batch(count, wait, upper, |remaining| {
+        let result = reader.poll_selected(remaining, |frame, tags| {
+            // Even a filtered record counts against the per-call scan limit.
+            select_mcp_message(frame, tags).map(Some)
+        });
+        (result, reader.position().0)
+    })
+}
 
-    let start_seq = match after_seq {
-        Some(after_seq) => {
-            let Some(next_seq) = after_seq.checked_add(1) else {
-                return Ok(ReadBatch::empty(
-                    Some(after_seq),
-                    Some(oldest),
-                    Some(newest),
-                    fell_behind,
-                ));
-            };
-            oldest.max(next_seq)
-        }
-        None => oldest,
-    };
-    if start_seq > newest {
-        return Ok(ReadBatch::empty(
-            after_seq,
-            Some(oldest),
-            Some(newest),
-            fell_behind,
-        ));
-    }
-
-    let mut messages = VecDeque::new();
-    let mut next_after_seq = after_seq;
-    let mut cursor = pool.cursor_from_seq(start_seq).map_err(Box::new)?;
+fn collect_batch(
+    count: usize,
+    wait: Duration,
+    upper: Option<u64>,
+    mut poll: impl FnMut(Duration) -> (Result<ReadStatus<Option<Value>>, Error>, Option<u64>),
+) -> Result<ReadBatch, Error> {
+    let deadline = Instant::now() + wait;
+    let mut messages = Vec::with_capacity(count);
+    let mut examined = 0;
     loop {
-        let frame = match cursor.next(pool).map_err(Box::new)? {
-            crate::core::cursor::CursorResult::Message(frame) => frame,
-            crate::core::cursor::CursorResult::FellBehind => continue,
-            crate::core::cursor::CursorResult::WouldBlock => {
-                next_after_seq = Some(newest);
-                break;
+        let (result, mut next_seq) = poll(deadline.saturating_duration_since(Instant::now()));
+        let ended = match result {
+            Ok(ReadStatus::Message(message)) => {
+                examined += 1;
+                messages.extend(message);
+                if upper.is_some() && (next_seq.is_none() || next_seq > upper) {
+                    "complete"
+                } else if messages.len() == count || examined == MAX_EXAMINED_COUNT {
+                    "limit"
+                } else {
+                    continue;
+                }
             }
+            Ok(ReadStatus::Waiting) => "limit",
+            Ok(ReadStatus::Complete) => "complete",
+            Ok(ReadStatus::Cancelled) => {
+                return Err(
+                    Error::new(ErrorKind::Permission).with_message("access key was revoked")
+                );
+            }
+            Err(error) if !messages.is_empty() => {
+                // Return the prefix first. Reopening at this checkpoint reports
+                // the unread record or the retention gap before any later data.
+                next_seq = error.missing().or(next_seq);
+                "limit"
+            }
+            Err(error) => return Err(error),
         };
-        if frame.seq > newest {
-            next_after_seq = Some(newest);
-            break;
-        }
-        if frame.seq < start_seq || next_after_seq.is_some_and(|seq| frame.seq <= seq) {
-            continue;
-        }
-        next_after_seq = Some(frame.seq);
-        let message =
-            crate::api::Message::from_lite3(frame.seq, frame.timestamp_ns, &frame.payload)
-                .map_err(Box::new)?;
-        if !message_has_tags(&message.meta.tags, required_tags) {
-            continue;
-        }
-        if let Some(since_ns) = since_ns {
-            let message_ns = parse_rfc3339_ns(&message.time)
-                .map_err(|parse_err| {
-                    Error::new(ErrorKind::Corrupt)
-                        .with_message("stored message has invalid timestamp")
-                        .with_source(parse_err)
-                })
-                .map_err(Box::new)?;
-            if message_ns < since_ns {
-                continue;
-            }
-        }
-
-        messages.push_back(message_json_value(message));
-        if after_seq.is_some() {
-            if messages.len() >= count {
-                break;
-            }
-        } else if messages.len() > count {
-            messages.pop_front();
-        }
+        return Ok(ReadBatch {
+            messages,
+            next_seq,
+            ended,
+        });
     }
-    let last_returned_seq = messages
-        .back()
-        .and_then(|message| message.get("seq"))
-        .and_then(Value::as_u64);
-    Ok(ReadBatch {
-        messages: messages.into_iter().collect(),
-        next_after_seq,
-        last_returned_seq,
-        oldest_available_seq: Some(oldest),
-        newest_available_seq: Some(newest),
-        fell_behind,
-    })
-}
-
-fn message_has_tags(message_tags: &[String], required_tags: &[String]) -> bool {
-    required_tags
-        .iter()
-        .all(|required| message_tags.iter().any(|tag| tag == required))
-}
-
-fn parse_since_ns(input: &str, now_ns: u64) -> Result<u64, String> {
-    parse_shared_since_ns(input, now_ns).map_err(|_| {
-        "since must be RFC 3339 (2026-02-02T23:45:00Z) or relative like 5m".to_string()
-    })
-}
-
-fn now_unix_ns() -> u64 {
-    let duration = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or(Duration::from_secs(0));
-    duration
-        .as_secs()
-        .saturating_mul(1_000_000_000)
-        .saturating_add(u64::from(duration.subsec_nanos()))
 }
 
 fn invalid_argument_result(tool: &str, field: &str, detail: impl Into<String>) -> ToolCallResult {
@@ -1764,22 +1915,29 @@ fn api_error_tool_result(tool: &str, err: Error) -> ToolCallResult {
         structured.insert("offset".to_string(), json!(offset));
     }
 
+    if let Some((missing, next_seq)) = err.missing().zip(err.next_seq()) {
+        structured.insert("missing".into(), json!(missing));
+        structured.insert("next_seq".into(), json!(next_seq));
+    }
+
     ToolCallResult::execution_error_with_structured(text, Some(Value::Object(structured)))
 }
 
 fn api_error_jsonrpc(err: Error) -> JsonRpcError {
     let policy = error_policy(interface_error_kind(err.kind()));
+    let code = if err.kind() == ErrorKind::NotFound {
+        INVALID_PARAMS_CODE
+    } else {
+        -32000
+    };
     let mut rpc_error = JsonRpcError::new(
-        -32000,
+        code,
         err.message()
             .map(ToString::to_string)
             .unwrap_or_else(|| policy.mcp_error_kind.to_string()),
     );
     let mut data = Map::new();
-    data.insert(
-        "error_kind".to_string(),
-        json!(error_policy(interface_error_kind(err.kind())).mcp_error_kind),
-    );
+    data.insert("error_kind".to_string(), json!(policy.mcp_error_kind));
     if let Some(hint) = err.hint() {
         data.insert("hint".to_string(), json!(hint));
     }
@@ -1791,6 +1949,10 @@ fn api_error_jsonrpc(err: Error) -> JsonRpcError {
     }
     if let Some(offset) = err.offset() {
         data.insert("offset".to_string(), json!(offset));
+    }
+    if let Some((missing, next_seq)) = err.missing().zip(err.next_seq()) {
+        data.insert("missing".into(), json!(missing));
+        data.insert("next_seq".into(), json!(next_seq));
     }
     if !data.is_empty() {
         rpc_error.data = Some(Value::Object(data));
@@ -1837,7 +1999,7 @@ fn pool_name_from_resource_uri(uri: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::AppendOptions;
+    use crate::api::{AppendOptions, PoolApiExt};
 
     #[derive(Default)]
     struct StubHandler {
@@ -1900,12 +2062,12 @@ mod tests {
             "id": id,
             "method": method,
         });
-        if let Some(params) = params {
-            object
-                .as_object_mut()
-                .expect("object")
-                .insert("params".to_string(), params);
-        }
+        let mut params = params.unwrap_or_else(|| json!({}));
+        params["_meta"] = json!({
+            VERSION_KEY: MCP_PROTOCOL_VERSION,
+            CLIENT_CAPABILITIES_KEY: {}
+        });
+        object["params"] = params;
         object
     }
 
@@ -1917,37 +2079,31 @@ mod tests {
     }
 
     #[test]
-    fn initialize_reports_protocol_capabilities_and_server_info() {
+    fn discover_reports_protocol_capabilities_and_server_info() {
         let handler = StubHandler::default();
         let mut dispatcher = McpDispatcher::new(handler);
         let response = expect_response(dispatcher.dispatch_value(request(
             JsonRpcId::Number(1),
-            "initialize",
-            Some(json!({
-                "protocolVersion": MCP_PROTOCOL_VERSION,
-                "capabilities": {},
-                "clientInfo": { "name": "test-client", "version": "1" }
-            })),
+            "server/discover",
+            None,
         )));
         let result = response.result.expect("result");
         assert_eq!(response.error, None);
-        assert_eq!(result["protocolVersion"], json!(MCP_PROTOCOL_VERSION));
-        assert_eq!(result["capabilities"]["tools"]["listChanged"], json!(false));
         assert_eq!(
-            result["capabilities"]["resources"]["listChanged"],
-            json!(false)
+            result["supportedVersions"],
+            json!([MCP_PROTOCOL_VERSION, LEGACY_MCP_PROTOCOL_VERSION])
         );
         assert_eq!(
-            result["capabilities"]["resources"]["subscribe"],
-            json!(false)
+            result["capabilities"],
+            json!({"tools": {}, "resources": {}, "prompts": {}})
         );
-        assert_eq!(result["serverInfo"]["name"], json!("plasmite"));
+        assert_eq!(result["_meta"][SERVER_INFO_KEY]["name"], "plasmite");
         assert!(result["instructions"].as_str().is_some_and(|instructions| {
             instructions.contains("append-only ring buffers")
                 && instructions.contains("most users can ignore sequence numbers")
                 && instructions.contains("target pool is unknown")
                 && instructions.contains("visible tool list is the server's effective access mode")
-                && instructions.contains("plasmite_fetch only for exact lookup")
+                && instructions.contains("Use plasmite_fetch for retained messages")
         }));
     }
 
@@ -1972,7 +2128,7 @@ mod tests {
             Some(json!({})),
         )));
         assert_eq!(response.error, None);
-        assert_eq!(response.result, Some(json!({})));
+        assert_eq!(response.result.unwrap()["resultType"], "complete");
     }
 
     #[test]
@@ -2105,7 +2261,7 @@ mod tests {
             JsonRpcId::Number(8),
             "tools/call",
             Some(json!({
-                "name": "plasmite_read",
+                "name": "plasmite_fetch",
                 "arguments": {"pool":"missing"}
             })),
         )));
@@ -2169,7 +2325,10 @@ mod tests {
         assert!(!create_result.is_error);
 
         let pool_ref = PoolRef::name(pool.to_string());
-        let mut opened = handler.client.open_pool(&pool_ref).expect("open pool");
+        let mut opened = handler
+            .client
+            .open_pool(&pool_ref, false)
+            .expect("open pool");
         for idx in 0..count {
             let timestamp_ns = base_ns.saturating_add(idx.saturating_mul(1_000_000_000));
             opened
@@ -2209,7 +2368,6 @@ mod tests {
         let seq = feed_result
             .structured_content
             .as_ref()
-            .and_then(|value| value.get("message"))
             .and_then(|value| value.get("seq"))
             .and_then(Value::as_u64)
             .expect("seq");
@@ -2219,7 +2377,7 @@ mod tests {
                 name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({
                     "pool": "demo",
-                    "seq": seq
+                    "since": seq, "count": 1
                 })),
             })
             .expect("fetch");
@@ -2229,8 +2387,7 @@ mod tests {
                 .structured_content
                 .as_ref()
                 .expect("structured")
-                .get("message")
-                .and_then(|value| value.get("data"))
+                .pointer("/messages/0/data")
                 .and_then(|value| value.get("msg"))
                 .and_then(Value::as_str),
             Some("hello")
@@ -2296,7 +2453,7 @@ mod tests {
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({"pool":"events"})),
             })
             .expect("read");
@@ -2349,7 +2506,7 @@ mod tests {
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({"pool": "missing"})),
             })
             .expect("read");
@@ -2401,13 +2558,10 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
 
-        for (field, detail) in [
-            ("where", "where filtering is not implemented"),
-            ("limit", "unknown argument"),
-        ] {
+        for (field, detail) in [("where", "unknown argument"), ("limit", "unknown argument")] {
             let result = handler
                 .call_tool(ToolCallRequest {
-                    name: "plasmite_read".to_string(),
+                    name: "plasmite_fetch".to_string(),
                     arguments: map_args(json!({"pool": "events", (field): true})),
                 })
                 .expect("read");
@@ -2424,7 +2578,7 @@ mod tests {
     }
 
     #[test]
-    fn plasmite_tools_reject_empty_tags() {
+    fn plasmite_tools_reject_non_string_tags() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         let result = handler
@@ -2433,7 +2587,7 @@ mod tests {
                 arguments: map_args(json!({
                     "pool": "events",
                     "data": {},
-                    "tags": [" "]
+                    "tags": [false]
                 })),
             })
             .expect("feed");
@@ -2442,6 +2596,38 @@ mod tests {
         let structured = result.structured_content.expect("structured");
         assert_eq!(structured["error_kind"], json!("Usage"));
         assert_eq!(structured["field"], json!("tags"));
+    }
+
+    #[test]
+    fn plasmite_feed_and_fetch_preserve_tag_whitespace() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let handler = PlasmiteMcpHandler::new(tmp.path());
+        for tag in ["sensor A ", "sensor A", " ", ""] {
+            let fed = handler.tool_feed(&map_args(json!({
+                "pool": "events", "data": {}, "create": true, "tags": [tag]
+            })));
+            assert!(!fed.is_error);
+            let result = fed.structured_content.expect("feed receipt");
+            assert!(result["seq"].as_u64().is_some());
+            assert!(
+                result.get("message").is_none(),
+                "feed must not echo the message"
+            );
+        }
+        for (seq, tag) in [(1, "sensor A "), (2, "sensor A"), (3, " "), (4, "")] {
+            let fetched = handler.tool_read(
+                &map_args(json!({
+                    "pool": "events", "tags": [tag]
+                })),
+                false,
+            );
+            assert!(!fetched.is_error);
+            let result = fetched.structured_content.expect("fetch data");
+            assert_eq!(result["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(result["messages"][0]["seq"], seq);
+            assert_eq!(result["messages"][0]["meta"]["tags"], json!([tag]));
+            assert_eq!(result["next_seq"], 5);
+        }
     }
 
     #[test]
@@ -2454,8 +2640,7 @@ mod tests {
             "plasmite_pool_list",
             "plasmite_pool_info",
             "plasmite_fetch",
-            "plasmite_read",
-            "plasmite_wait",
+            "plasmite_follow",
         ] {
             let annotations = &tools
                 .iter()
@@ -2493,7 +2678,7 @@ mod tests {
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         let tools = handler.list_tools().expect("list tools");
 
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 7);
         for tool in &tools {
             assert_eq!(tool.output_schema["type"], json!("object"), "{}", tool.name);
             assert_eq!(
@@ -2512,7 +2697,8 @@ mod tests {
                     "Busy",
                     "Permission",
                     "Corrupt",
-                    "Io"
+                    "Io",
+                    "RetentionGap"
                 ]),
                 "{}",
                 tool.name
@@ -2521,7 +2707,7 @@ mod tests {
 
         let read = tools
             .iter()
-            .find(|tool| tool.name == "plasmite_read")
+            .find(|tool| tool.name == "plasmite_fetch")
             .expect("read tool");
         assert!(read.input_schema["properties"].get("where").is_none());
         assert_eq!(read.input_schema["additionalProperties"], json!(false));
@@ -2535,29 +2721,29 @@ mod tests {
                 .is_some_and(|description| description.contains("all specified tags"))
         );
         assert_eq!(
-            read.output_schema["oneOf"][0]["properties"]["fell_behind"]["type"],
-            json!("boolean")
+            read.output_schema["oneOf"][0]["properties"]["next_seq"]["minimum"],
+            json!(1)
         );
         let wait = tools
             .iter()
-            .find(|tool| tool.name == "plasmite_wait")
+            .find(|tool| tool.name == "plasmite_follow")
             .expect("wait tool");
         assert_eq!(wait.input_schema["required"], json!(["pool"]));
         assert_eq!(
-            wait.output_schema["oneOf"][0]["properties"]["timed_out"]["type"],
-            json!("boolean")
+            wait.output_schema["oneOf"][0]["properties"]["ended"]["enum"],
+            json!(["complete", "limit"])
         );
     }
 
     #[test]
-    fn plasmite_wait_without_cursor_starts_at_live_tail() {
+    fn plasmite_follow_without_cursor_starts_at_live_tail() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 3, 1_700_000_000_000_000_000);
 
         let wait_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_wait".to_string(),
+                name: "plasmite_follow".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
                     "timeout_ms": 10
@@ -2566,37 +2752,37 @@ mod tests {
             .expect("wait");
         assert!(!wait_result.is_error);
         let structured = wait_result.structured_content.expect("structured");
-        assert_eq!(structured["timed_out"], json!(true));
         assert_eq!(structured["messages"], json!([]));
-        assert_eq!(structured["next_after_seq"], json!(3));
-        assert_eq!(structured["last_returned_seq"], Value::Null);
-        assert_eq!(structured["fell_behind"], json!(false));
+        assert_eq!(structured["next_seq"], json!(4));
+        assert!(matches!(
+            structured["ended"].as_str(),
+            Some("limit" | "complete")
+        ));
     }
 
     #[test]
-    fn plasmite_wait_returns_available_messages_after_cursor() {
+    fn plasmite_follow_returns_available_messages_after_cursor() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 3, 1_700_000_000_000_000_000);
 
         let wait_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_wait".to_string(),
+                name: "plasmite_follow".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
-                    "after_seq": 1,
+                    "since": 2,
                     "timeout_ms": 50
                 })),
             })
             .expect("wait");
         assert!(!wait_result.is_error);
         let structured = wait_result.structured_content.expect("structured");
-        assert_eq!(structured["timed_out"], json!(false));
-        assert_eq!(structured["next_after_seq"], json!(3));
-        assert_eq!(structured["last_returned_seq"], json!(3));
-        assert_eq!(structured["oldest_available_seq"], json!(1));
-        assert_eq!(structured["newest_available_seq"], json!(3));
-        assert_eq!(structured["fell_behind"], json!(false));
+        assert_eq!(structured["next_seq"], json!(4));
+        assert!(matches!(
+            structured["ended"].as_str(),
+            Some("limit" | "complete")
+        ));
         assert_eq!(
             structured["messages"].as_array().expect("messages").len(),
             2
@@ -2604,91 +2790,91 @@ mod tests {
     }
 
     #[test]
-    fn plasmite_wait_returns_bounded_timeout() {
+    fn plasmite_follow_returns_bounded_timeout() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 1, 1_700_000_000_000_000_000);
 
         let wait_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_wait".to_string(),
+                name: "plasmite_follow".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
-                    "after_seq": 1,
+                    "since": 2,
                     "timeout_ms": 10
                 })),
             })
             .expect("wait");
         assert!(!wait_result.is_error);
         let structured = wait_result.structured_content.expect("structured");
-        assert_eq!(structured["timed_out"], json!(true));
-        assert_eq!(structured["next_after_seq"], json!(1));
-        assert_eq!(structured["last_returned_seq"], Value::Null);
-        assert_eq!(structured["oldest_available_seq"], json!(1));
-        assert_eq!(structured["newest_available_seq"], json!(1));
-        assert_eq!(structured["fell_behind"], json!(false));
+        assert_eq!(structured["next_seq"], json!(2));
         assert_eq!(structured["messages"], json!([]));
     }
 
     #[test]
-    fn plasmite_wait_timeout_advances_past_filtered_messages() {
+    fn plasmite_follow_timeout_advances_past_filtered_messages() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 3, 1_700_000_000_000_000_000);
 
         let wait_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_wait".to_string(),
+                name: "plasmite_follow".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
-                    "after_seq": 0,
+                    "since": 1,
                     "tags": ["missing"],
                     "timeout_ms": 10
                 })),
             })
             .expect("wait");
         let structured = wait_result.structured_content.expect("structured");
-        assert_eq!(structured["timed_out"], json!(true));
         assert_eq!(structured["messages"], json!([]));
-        assert_eq!(structured["next_after_seq"], json!(3));
-        assert_eq!(structured["last_returned_seq"], Value::Null);
+        assert_eq!(structured["next_seq"], json!(4));
+        assert!(matches!(
+            structured["ended"].as_str(),
+            Some("limit" | "complete")
+        ));
     }
 
     #[test]
-    fn plasmite_read_advances_cursor_past_filtered_messages() {
+    fn plasmite_fetch_advances_cursor_past_filtered_messages() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 3, 1_700_000_000_000_000_000);
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
-                    "after_seq": 0,
+                    "since": 1,
                     "tags": ["missing"]
                 })),
             })
             .expect("read");
         let structured = read_result.structured_content.expect("structured");
         assert_eq!(structured["messages"], json!([]));
-        assert_eq!(structured["next_after_seq"], json!(3));
-        assert_eq!(structured["last_returned_seq"], Value::Null);
-        assert_eq!(structured["oldest_available_seq"], json!(1));
-        assert_eq!(structured["newest_available_seq"], json!(3));
-        assert_eq!(structured["fell_behind"], json!(false));
+        assert_eq!(structured["next_seq"], json!(4));
+        assert!(matches!(
+            structured["ended"].as_str(),
+            Some("limit" | "complete")
+        ));
     }
 
     #[test]
-    fn plasmite_read_reports_when_cursor_fell_behind_retention() {
+    fn plasmite_fetch_reports_when_cursor_fell_behind_retention() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         let pool_ref = PoolRef::name("events");
         handler
             .client
-            .create_pool(&pool_ref, PoolOptions::new(DEFAULT_POOL_SIZE_BYTES))
+            .create_pool(&pool_ref, PoolOptions::new(DEFAULT_POOL_SIZE))
             .expect("create pool");
-        let mut opened = handler.client.open_pool(&pool_ref).expect("open pool");
+        let mut opened = handler
+            .client
+            .open_pool(&pool_ref, false)
+            .expect("open pool");
         let padding = "x".repeat(32 * 1024);
         for idx in 0..40_u64 {
             opened
@@ -2709,111 +2895,104 @@ mod tests {
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({
                     "pool": "events",
-                    "after_seq": 0,
+                    "since": 1,
                     "count": 1
                 })),
             })
             .expect("read");
+        assert!(read_result.is_error);
         let structured = read_result.structured_content.expect("structured");
-        assert_eq!(structured["fell_behind"], json!(true));
-        assert_eq!(structured["oldest_available_seq"], json!(oldest));
-        assert_eq!(structured["messages"][0]["seq"], json!(oldest));
-        assert_eq!(structured["next_after_seq"], json!(oldest));
+        assert_eq!(structured["error_kind"], json!("RetentionGap"));
+        assert_eq!(structured["missing"], json!(1));
+        assert_eq!(structured["next_seq"], json!(oldest));
     }
 
     #[test]
-    fn read_without_index_keeps_bounded_latest_matches_and_checkpoints() {
+    fn a_gap_during_a_batch_returns_the_prefix_and_resume_reports_the_gap() {
+        use crate::api::ReadStatus;
         let dir = tempfile::tempdir().unwrap();
-        let mut pool = Pool::create(
-            dir.path().join("linear.plasmite"),
-            PoolOptions::new(1024 * 1024).with_index_capacity(0),
-        )
+        let path = dir.path().join("gap.plasmite");
+        let mut writer = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        writer
+            .append_json_now(&json!({"first": true}), &[], Durability::Fast)
+            .unwrap();
+        let pool = Pool::open(&path).unwrap();
+        let mut reader = pool.follow_lite3(Read::since(Since::Oldest)).unwrap();
+        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |wait| {
+            let result = reader.poll_selected(wait, |frame, _| Ok(Some(Some(json!(frame.seq)))));
+            if matches!(result, Ok(ReadStatus::Message(_))) {
+                let large = json!({"padding": "x".repeat(4096)});
+                for _ in 0..40 {
+                    writer
+                        .append_json_now(&large, &[], Durability::Fast)
+                        .unwrap();
+                }
+            }
+            (result, reader.position().0)
+        })
         .unwrap();
-        for seq in 1..=1000 {
-            let tags = if seq % 2 == 0 {
-                vec!["even".to_string()]
-            } else {
-                vec![]
-            };
-            pool.append_json(
-                &json!({"seq": seq}),
-                &tags,
-                AppendOptions::new(seq * 1_000_000, Durability::Fast),
-            )
-            .unwrap();
-        }
-        let info = pool.info().unwrap();
-        let tags = vec!["even".to_string()];
-        let batch = super::read_messages_for_tool(&pool, &info, 3, None, None, &tags).unwrap();
-        assert_eq!(
-            batch
-                .messages
-                .iter()
-                .map(|value| value["seq"].as_u64().unwrap())
-                .collect::<Vec<_>>(),
-            [996, 998, 1000]
-        );
-        assert_eq!(batch.next_after_seq, Some(1000));
-        let batch = super::read_messages_for_tool(&pool, &info, 2, Some(995), None, &tags).unwrap();
-        assert_eq!(batch.next_after_seq, Some(998));
-        assert_eq!(batch.last_returned_seq, Some(998));
-        let batch =
-            super::read_messages_for_tool(&pool, &info, 2, Some(u64::MAX), None, &tags).unwrap();
-        assert!(batch.messages.is_empty());
-        assert_eq!(batch.next_after_seq, Some(u64::MAX));
+        assert_eq!(batch.messages, vec![json!(1)]);
+        assert_eq!(batch.next_seq, Some(2));
+        assert_eq!(batch.ended, "limit");
+        let gap = pool.follow_lite3(Read::since(Since::Seq(2))).err().unwrap();
+        assert_eq!(gap.missing(), Some(2));
+        assert_eq!(gap.next_seq(), writer.info().unwrap().bounds.oldest_seq);
     }
 
     #[test]
-    fn indexed_checkpoint_does_not_scan_an_unrelated_prefix() {
-        use std::io::{Seek, SeekFrom, Write};
+    fn a_decode_error_during_a_batch_preserves_the_prefix() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("indexed.plasmite");
-        let mut pool =
-            Pool::create(&path, PoolOptions::new(65536).with_index_capacity(16)).unwrap();
-        for seq in 1..=3 {
-            pool.append_json_now(&json!({"seq": seq}), &[], Durability::Fast)
+        let path = dir.path().join("corrupt.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        pool.append_json_now(&json!({"first": true}), &[], Durability::Fast)
+            .unwrap();
+        let invalid =
+            crate::core::lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":[]}"#)
                 .unwrap();
-        }
-        let info = pool.info().unwrap();
-        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        file.seek(SeekFrom::Start(info.ring_offset)).unwrap();
-        file.write_all(b"bad!").unwrap();
-        let batch = super::read_messages_for_tool(&pool, &info, 1, Some(2), None, &[]).unwrap();
-        assert_eq!(batch.last_returned_seq, Some(3));
-    }
-
-    #[test]
-    fn read_at_last_sequence_does_not_wrap() {
-        use std::io::{Seek, SeekFrom, Write};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("last.plasmite");
-        let mut pool = Pool::create(&path, PoolOptions::new(65536).with_index_capacity(0)).unwrap();
-        pool.append_json_now(&json!({"last": true}), &[], Durability::Fast)
+        pool.append_with_options(invalid.as_slice(), AppendOptions::new(10, Durability::Fast))
             .unwrap();
-        let offset = pool.info().unwrap().ring_offset;
-        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        for offset in [88, 96, offset + 16] {
-            file.seek(SeekFrom::Start(offset)).unwrap();
-            file.write_all(&u64::MAX.to_le_bytes()).unwrap();
-        }
-        let info = pool.info().unwrap();
-        let batch = super::read_messages_for_tool(&pool, &info, 1, None, None, &[]).unwrap();
-        assert_eq!(batch.last_returned_seq, Some(u64::MAX));
-        assert_eq!(batch.next_after_seq, Some(u64::MAX));
+        let batch =
+            super::read_batch(&pool, Read::new(), false, 20, std::time::Duration::ZERO).unwrap();
+        assert_eq!(batch.messages.len(), 1);
+        assert_eq!(batch.next_seq, Some(2));
+        let error = super::read_batch(
+            &pool,
+            Read::since(Since::Seq(2)),
+            false,
+            20,
+            std::time::Duration::ZERO,
+        )
+        .err()
+        .unwrap();
+        assert_eq!(error.kind(), ErrorKind::Corrupt);
     }
 
     #[test]
-    fn plasmite_read_defaults_to_last_twenty_messages_in_ascending_order() {
+    fn a_filter_that_matches_nothing_still_has_a_scan_limit() {
+        use crate::api::ReadStatus;
+        let mut next = 1;
+        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |_| {
+            next += 1;
+            (Ok(ReadStatus::Message(None)), Some(next))
+        })
+        .unwrap();
+        assert!(batch.messages.is_empty());
+        assert_eq!(batch.next_seq, Some(super::MAX_EXAMINED_COUNT as u64 + 1));
+        assert_eq!(batch.ended, "limit");
+    }
+
+    #[test]
+    fn plasmite_fetch_defaults_to_first_twenty_messages_in_ascending_order() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 30, 1_700_000_000_000_000_000);
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({"pool":"events"})),
             })
             .expect("read");
@@ -2822,26 +3001,26 @@ mod tests {
         assert_eq!(messages.len(), 20);
         assert_eq!(
             messages.first().and_then(|value| value["seq"].as_u64()),
-            Some(11)
+            Some(1)
         );
         assert_eq!(
             messages.last().and_then(|value| value["seq"].as_u64()),
-            Some(30)
+            Some(20)
         );
     }
 
     #[test]
-    fn plasmite_read_after_seq_returns_ascending_forward_window() {
+    fn plasmite_fetch_since_seq_returns_ascending_forward_window() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 10, 1_700_000_000_000_000_000);
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({
                     "pool":"events",
-                    "after_seq": 4,
+                    "since": 5,
                     "count": 3
                 })),
             })
@@ -2854,15 +3033,11 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(seqs, vec![5, 6, 7]);
         let structured = read_result.structured_content.expect("structured");
-        assert_eq!(structured["next_after_seq"], json!(7));
-        assert_eq!(structured["last_returned_seq"], json!(7));
-        assert_eq!(structured["oldest_available_seq"], json!(1));
-        assert_eq!(structured["newest_available_seq"], json!(10));
-        assert_eq!(structured["fell_behind"], json!(false));
+        assert_eq!(structured["next_seq"], json!(8));
     }
 
     #[test]
-    fn plasmite_read_since_and_after_seq_intersect() {
+    fn plasmite_fetch_accepts_time_start() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         let base_ns = parse_rfc3339_ns("2026-01-01T00:00:00Z").expect("base");
@@ -2870,10 +3045,9 @@ mod tests {
 
         let read_result = handler
             .call_tool(ToolCallRequest {
-                name: "plasmite_read".to_string(),
+                name: "plasmite_fetch".to_string(),
                 arguments: map_args(json!({
                     "pool":"events",
-                    "after_seq": 2,
                     "since": "2026-01-01T00:00:03Z",
                     "count": 3
                 })),
@@ -2888,7 +3062,7 @@ mod tests {
     }
 
     #[test]
-    fn plasmite_read_rejects_count_outside_range() {
+    fn plasmite_fetch_rejects_count_outside_range() {
         let tmp = tempfile::tempdir().expect("tmp");
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 1, 1_700_000_000_000_000_000);
@@ -2896,7 +3070,7 @@ mod tests {
         for count in [0, 201] {
             let read_result = handler
                 .call_tool(ToolCallRequest {
-                    name: "plasmite_read".to_string(),
+                    name: "plasmite_fetch".to_string(),
                     arguments: map_args(json!({
                         "pool":"events",
                         "count": count
@@ -2970,11 +3144,91 @@ mod tests {
             .map(|message| message["seq"].as_u64().expect("seq"))
             .collect::<Vec<_>>();
         assert_eq!(seqs, vec![1, 2, 3]);
-        assert_eq!(payload["next_after_seq"], json!(3));
-        assert_eq!(payload["last_returned_seq"], json!(3));
-        assert_eq!(payload["oldest_available_seq"], json!(1));
-        assert_eq!(payload["newest_available_seq"], json!(3));
-        assert_eq!(payload["fell_behind"], json!(false));
+        let fetched = handler
+            .call_tool(ToolCallRequest {
+                name: "plasmite_fetch".into(),
+                arguments: map_args(json!({"pool": "events", "last": 20, "include_time": true})),
+            })
+            .unwrap();
+        assert_eq!(Some(&payload), fetched.structured_content.as_ref());
+        assert_eq!(fetched.structured_content.unwrap()["next_seq"], json!(4));
+    }
+
+    #[test]
+    fn prompts_list_and_render_for_a_pool() {
+        let listed = prompt_list();
+        let names: Vec<_> = listed["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|prompt| prompt["name"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(names, ["coordinate", "catch_up"]);
+
+        let rendered = prompt_get(&map_args(
+            json!({"name": "coordinate", "arguments": {"pool": "project", "name": "claude:api"}}),
+        ))
+        .expect("coordinate prompt");
+        let text = rendered["messages"][0]["content"]["text"].as_str().unwrap();
+        assert!(text.contains("`project` pool") && text.contains("claude:api"));
+        assert_eq!(rendered["messages"][0]["role"], "user");
+
+        let catch_up = prompt_get(&map_args(
+            json!({"name": "catch_up", "arguments": {"pool": "project", "since": "2h"}}),
+        ))
+        .expect("catch_up prompt");
+        assert!(
+            catch_up["messages"][0]["content"]["text"]
+                .as_str()
+                .unwrap()
+                .contains("\"2h\"")
+        );
+
+        for bad in [
+            json!({"name": "coordinate"}),
+            json!({"name": "coordinate", "arguments": {"pool": 3}}),
+            json!({"name": "unknown", "arguments": {"pool": "project"}}),
+        ] {
+            assert_eq!(
+                prompt_get(&map_args(bad)).unwrap_err().code,
+                INVALID_PARAMS_CODE
+            );
+        }
+    }
+
+    #[test]
+    fn tool_reads_leave_out_time_unless_asked() {
+        let tmp = tempfile::tempdir().expect("tmp");
+        let mut handler = PlasmiteMcpHandler::new(tmp.path());
+        seed_pool_with_messages(&mut handler, "events", 2, 1_700_000_000_000_000_000);
+        for (live, include_time) in [
+            (false, None),
+            (true, None),
+            (false, Some(true)),
+            (true, Some(true)),
+        ] {
+            let mut args = json!({"pool": "events", "since": 1, "timeout_ms": 0});
+            if !live {
+                args.as_object_mut().unwrap().remove("timeout_ms");
+            }
+            if let Some(value) = include_time {
+                args["include_time"] = json!(value);
+            }
+            let result = handler.tool_read(&map_args(args), live);
+            assert!(!result.is_error);
+            let messages = result.structured_content.expect("read result")["messages"].clone();
+            let messages = messages.as_array().expect("messages");
+            assert_eq!(messages.len(), 2);
+            for message in messages {
+                assert_eq!(message.get("time").is_some(), include_time == Some(true));
+                assert!(message["seq"].is_u64() && message["meta"]["tags"].is_array());
+            }
+        }
+        let rejected = handler.tool_read(
+            &map_args(json!({"pool": "events", "include_time": "yes"})),
+            false,
+        );
+        assert!(rejected.is_error);
     }
 
     #[test]

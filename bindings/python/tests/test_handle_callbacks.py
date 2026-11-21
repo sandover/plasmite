@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 import plasmite
+from plasmite import _views
 
 
 def closing_int(close):
@@ -56,71 +57,59 @@ class HandleCallbacks(unittest.TestCase):
         self.pool = self.client.open_pool("callbacks")
         return self.pool
 
+    def test_client_and_udp_arguments_finish_before_handle_check(self):
+        with plasmite.Client(self.directory.name) as client:
+            self.assert_closed_before_native(
+                "plsm_pool_open",
+                lambda: client.open_pool("callbacks", create=closing_int(client.close)),
+            )
+
+        with plasmite.Client(self.directory.name) as client:
+            class PoolName(str):
+                def encode(self, *args, **kwargs):
+                    client.close()
+                    return super().encode(*args, **kwargs)
+
+            self.assert_closed_before_native(
+                "plsm_pool_delete", lambda: client.delete_pool(PoolName("callbacks"))
+            )
+
+        with plasmite.UdpClient("udp://127.0.0.1:9701") as client:
+            with client.open_pool("callbacks") as pool:
+                self.assert_closed_before_native(
+                    "plsm_internal_udp_pool_feed_lite3",
+                    lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="lite3"),
+                )
+
     def test_append_durability(self):
-        for method, symbol, payload in [
-            ("append_json", "plsm_pool_append_json", b"{}"),
-            ("append_json_identity", "plsm_pool_append_json_identity", b"{}"),
-            ("append_lite3", "plsm_pool_append_lite3", b"unused"),
-            ("append_lite3_identity", "plsm_pool_append_lite3_identity", b"unused"),
-        ]:
-            with self.subTest(method=method):
+        for format, payload in [("json", b"{}"), ("lite3", b"unused")]:
+            with self.subTest(format=format):
                 pool = self.fresh_pool()
                 self.assert_closed_before_native(
-                    symbol,
-                    lambda: getattr(pool, method)(
-                        payload,
-                        **({"tags": []} if "json" in method else {}),
-                        durability=closing_int(pool.close),
-                    ),
+                    "plsm_pool_feed",
+                    lambda: pool.feed(payload, format=format, durability=closing_int(pool.close)),
                 )
 
     def test_append_tags(self):
-        for method in ["append_json", "append_json_identity"]:
+        pool = self.fresh_pool()
+        self.assert_closed_before_native(
+            "plsm_pool_feed",
+            lambda: pool.feed(b"{}", format="json", tags=closing_tags(pool.close)),
+        )
+
+    def test_open_read_options(self):
+        for method, symbol in [("fetch", "plsm_pool_fetch"), ("follow", "plsm_pool_follow")]:
             with self.subTest(method=method):
                 pool = self.fresh_pool()
                 self.assert_closed_before_native(
-                    "plsm_pool_" + method,
-                    lambda: getattr(pool, method)(
-                        b"{}",
-                        tags=closing_tags(pool.close),
-                        durability=plasmite.Durability.FAST,
-                    ),
+                    symbol, lambda: getattr(pool, method)(since=closing_int(pool.close))
                 )
 
-    def test_get_sequence_and_open_stream_options(self):
-        for method, symbol in [
-            ("get_json", "plsm_pool_get_json"),
-            ("get_lite3", "plsm_pool_get_lite3"),
-        ]:
-            with self.subTest(method=method):
-                pool = self.fresh_pool()
-                self.assert_closed_before_native(
-                    symbol, lambda: getattr(pool, method)(closing_int(pool.close))
-                )
-        for method, symbol in [
-            ("open_stream", "plsm_stream_open"),
-            ("open_lite3_stream", "plsm_lite3_stream_open"),
-        ]:
-            for gap in [False, True]:
-                with self.subTest(method=method, gap=gap):
-                    pool = self.fresh_pool()
-                    self.assert_closed_before_native(
-                        symbol + ("_ex" if gap else ""),
-                        lambda: getattr(pool, method)(
-                            since_seq=closing_int(pool.close), error_on_gap=gap
-                        ),
-                    )
-
-    def test_stream_timeout(self):
-        for method, symbol in [
-            ("open_stream", "plsm_stream_next_wait"),
-            ("open_lite3_stream", "plsm_lite3_stream_next_wait"),
-        ]:
-            with self.subTest(method=method):
-                with getattr(self.pool, method)() as stream:
-                    self.assert_closed_before_native(
-                        symbol, lambda: stream.next_wait(closing_int(stream.close))
-                    )
+    def test_stream_timeout_validation(self):
+        with self.pool.follow() as reader, patch.object(_views.backend, "next_message") as native:
+            with self.assertRaises(plasmite.UsageError):
+                reader.next(closing_int(reader.close))
+            native.assert_not_called()
 
     def test_client_reference(self):
         client = self.client
@@ -156,22 +145,22 @@ class HandleCallbacks(unittest.TestCase):
             (
                 plasmite.UdpPool,
                 plasmite.plsm_udp_pool_t,
-                "send_json",
-                "plsm_udp_pool_send_json",
+                "feed",
+                "plsm_internal_udp_pool_feed_json",
                 "tags",
             ),
             (
                 plasmite.UdpPool,
                 plasmite.plsm_udp_pool_t,
                 "follow",
-                "plsm_udp_pool_follow",
-                "live",
+                "plsm_internal_udp_pool_read",
+                "read_tags",
             ),
             (
                 plasmite.UdpFollow,
                 plasmite.plsm_udp_follow_t,
                 "next_event",
-                "plsm_udp_follow_next",
+                "plsm_udp_follow_next_view",
                 "timeout",
             ),
         ]:
@@ -192,13 +181,16 @@ class HandleCallbacks(unittest.TestCase):
 
                     call = lambda: handle.open_pool(Name("pool"))
                 elif args == "tags":
-                    call = lambda: handle.send_json({}, tags=closing_tags(handle.close))
-                elif args == "live":
-                    call = lambda: handle.follow(
-                        plasmite.UdpFollowOptions(live=closing_int(handle.close))
-                    )
+                    call = lambda: handle.feed({}, tags=closing_tags(handle.close))
+                elif args == "read_tags":
+                    call = lambda: handle.follow(tags=closing_tags(handle.close))
                 else:
-                    call = lambda: handle.next_event(closing_int(handle.close))
+                    with patch.object(plasmite._LIB, symbol) as native:
+                        with self.assertRaises(plasmite.UsageError):
+                            handle.next_event(object())
+                        native.assert_not_called()
+                    handle.close()
+                    continue
                 self.assert_closed_before_native(symbol, call)
                 handle.close()
 
@@ -215,10 +207,9 @@ class HandleCallbacks(unittest.TestCase):
         value = plasmite._ensure_bytes(Payload(b"{}"), "payload")
         self.assertIs(type(value), bytes)
         self.assertEqual(value, b"{}")
-        self.assertEqual(
-            self.pool.append_json(Payload(b"{}"), [], plasmite.Durability.FAST),
-            self.pool.get_json(1),
-        )
+        sent = self.pool.feed(Payload(b"{}"), format="json")
+        with self.pool.fetch(since=sent.seq) as reader:
+            self.assertEqual(next(reader).raw, sent.raw)
 
 
 if __name__ == "__main__":

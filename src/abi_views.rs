@@ -1,6 +1,7 @@
 //! C ownership and borrowed access for immutable Lite3 snapshots.
 #![allow(clippy::result_large_err)]
 use crate::abi::{borrow_pool, fail, plsm_buf, plsm_error, plsm_pool, write_json_buf};
+use crate::api::TailOutcome;
 use crate::core::error::{Error, ErrorKind};
 use crate::view::{MessageView, ValueRef};
 use std::sync::Arc;
@@ -89,28 +90,7 @@ pub extern "C" fn plsm_view_from_lite3(
         err,
     )
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_get_view(
-    pool: *mut plsm_pool,
-    seq: u64,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
-) -> i32 {
-    let pool = match borrow_pool(pool, err) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    finish(
-        (|| {
-            let f = pool.pool.get(seq)?;
-            publish(
-                MessageView::from_owned(f.payload, f.seq, f.timestamp_ns, f.flags)?,
-                out,
-            )
-        })(),
-        err,
-    )
-}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plsm_view_retain(owner: *const plsm_message_view) {
     if !owner.is_null() {
@@ -139,8 +119,8 @@ pub unsafe extern "C" fn plsm_view_seq(owner: *const plsm_message_view) -> u64 {
     unsafe { (*owner).view.seq }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_timestamp_ns(owner: *const plsm_message_view) -> u64 {
-    unsafe { (*owner).view.timestamp_ns }
+pub unsafe extern "C" fn plsm_view_time(owner: *const plsm_message_view) -> u64 {
+    unsafe { (*owner).view.time }
 }
 /// Backing payload capacity; no owner/index metadata or double-counted shares.
 #[unsafe(no_mangle)]
@@ -316,50 +296,6 @@ pub unsafe extern "C" fn plsm_view_bytes(
     }
     bytes.as_ptr()
 }
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_get_into(
-    pool: *mut plsm_pool,
-    seq: u64,
-    destination: *mut u8,
-    capacity: usize,
-    required: *mut usize,
-    timestamp_ns: *mut u64,
-    flags: *mut u32,
-    err: *mut *mut plsm_error,
-) -> i32 {
-    let pool = match borrow_pool(pool, err) {
-        Ok(p) => p,
-        Err(e) => return e,
-    };
-    finish(
-        (|| {
-            if required.is_null()
-                || timestamp_ns.is_null()
-                || flags.is_null()
-                || (capacity > 0 && destination.is_null())
-            {
-                return Err(usage());
-            }
-            if capacity > 0 && destination.align_offset(4) != 0 {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("destination must be four-byte aligned"));
-            }
-            let bytes = if capacity == 0 {
-                &mut []
-            } else {
-                unsafe { std::slice::from_raw_parts_mut(destination, capacity) }
-            };
-            let (len, time, frame_flags) = pool.pool.get_into(seq, bytes)?;
-            unsafe {
-                *required = len;
-                *timestamp_ns = time;
-                *flags = frame_flags;
-            }
-            Ok(())
-        })(),
-        err,
-    )
-}
 
 /// Paths parsed once for repeated coarse selection from immutable snapshots.
 pub struct PlsmSelector {
@@ -444,15 +380,160 @@ pub extern "C" fn plsm_view_select(
     )
 }
 
-/// Parse once, commit the checked encoding, and retain it as an owned view.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_append_view_json(
+pub extern "C" fn plsm_pool_feed(
+    pool: *mut plsm_pool,
+    kind: u32,
+    input: *const std::ffi::c_void,
+    len: usize,
+    options: *const crate::abi::plsm_feed_options,
+    out: *mut *const plsm_message_view,
+    err: *mut *mut plsm_error,
+) -> i32 {
+    if input.is_null() || out.is_null() || len > isize::MAX as usize {
+        return fail(err, usage());
+    }
+    match kind {
+        1 => plsm_pool_feed_json_view(pool, input.cast(), len, options, out, err),
+        2 => {
+            let pool = match borrow_pool(pool, err) {
+                Ok(pool) => pool,
+                Err(code) => return code,
+            };
+            finish(
+                (|| {
+                    let feed = crate::abi::parse_feed(options)?;
+                    let bytes = unsafe { std::slice::from_raw_parts(input.cast(), len) };
+                    let view = MessageView::from_feed_bytes(bytes)?;
+                    publish(pool.pool.feed_view(&view, feed)?, out)
+                })(),
+                err,
+            )
+        }
+        3 if len == 0 => plsm_pool_feed_view(pool, input.cast(), options, out, err),
+        4 if len == 0 => crate::abi_builder::plsm_pool_feed_builder_view(
+            pool,
+            input.cast_mut().cast(),
+            options,
+            out,
+            err,
+        ),
+        _ => fail(
+            err,
+            Error::new(ErrorKind::Usage).with_message("invalid feed input kind or length"),
+        ),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_udp_pool_feed(
+    pool: *mut crate::abi::plsm_udp_pool,
+    kind: u32,
+    input: *const std::ffi::c_void,
+    len: usize,
+    options: *const crate::abi::plsm_feed_options,
+    err: *mut *mut plsm_error,
+) -> i32 {
+    use crate::api::{FeedInput, Message};
+    if pool.is_null() || input.is_null() || len > isize::MAX as usize {
+        return fail(err, usage());
+    }
+    let pool = unsafe { &*pool };
+    finish(
+        (|| {
+            let options = crate::abi::parse_feed(options)?;
+            match kind {
+                1 | 2 => {
+                    let bytes = unsafe { std::slice::from_raw_parts(input.cast(), len) };
+                    let source = if kind == 1 {
+                        FeedInput::Json(bytes)
+                    } else {
+                        FeedInput::Lite3(bytes)
+                    };
+                    pool.pool.feed(source, options)
+                }
+                3 if len == 0 => {
+                    let source = unsafe { &*input.cast::<plsm_message_view>() };
+                    let message = Message::from_view(source.view.clone());
+                    pool.pool.feed(&message, options)
+                }
+                _ => {
+                    Err(Error::new(ErrorKind::Usage)
+                        .with_message("invalid feed input kind or length"))
+                }
+            }
+        })(),
+        err,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_stream_next_message(
+    stream: *mut crate::abi::plsm_stream,
+    timeout_ms: u64,
+    out: *mut *const plsm_message_view,
+    error: *mut *mut plsm_error,
+) -> i32 {
+    if out.is_null() {
+        return fail(error, usage());
+    }
+    let stream = match crate::abi::borrow_stream(stream, error) {
+        Ok(stream) => stream,
+        Err(code) => return code,
+    };
+    match crate::abi::read_stream(
+        stream,
+        crate::abi::stream_wait(timeout_ms),
+        crate::api::select_view,
+    ) {
+        Ok(TailOutcome::Item(message)) => match publish(message, out) {
+            Ok(()) => 1,
+            Err(err) => fail(error, err),
+        },
+        Ok(TailOutcome::WaitExpired) => 0,
+        Ok(TailOutcome::Finished) => 2,
+        Ok(TailOutcome::Cancelled) => 3,
+        Err(err) => fail(error, err),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_message_tags(owner: *const plsm_message_view) -> plsm_value_ref {
+    let Some(message) = (unsafe { owner.as_ref() }) else {
+        return plsm_value_ref::default();
+    };
+    message
+        .view
+        .root()
+        .get("meta")
+        .ok()
+        .flatten()
+        .and_then(|meta| meta.get("tags").ok().flatten())
+        .map_or_else(plsm_value_ref::default, |tags| reference(owner, tags))
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_message_sender(
+    owner: *const plsm_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    if len.is_null() {
+        return std::ptr::null();
+    }
+    let sender = unsafe { owner.as_ref() }.and_then(|owner| owner.view.sender());
+    unsafe {
+        *len = sender.map_or(0, str::len);
+    }
+    sender.map_or(std::ptr::null(), str::as_ptr)
+}
+
+/// Parse once, commit the checked encoding, and retain it as an owned view.
+#[unsafe(export_name = "plsm_internal_pool_feed_json_view")]
+pub extern "C" fn plsm_pool_feed_json_view(
     pool: *mut plsm_pool,
     bytes: *const u8,
     len: usize,
-    tags: *const *const std::ffi::c_char,
-    tags_len: usize,
-    durability: u32,
+    options: *const crate::abi::plsm_feed_options,
     out: *mut *const plsm_message_view,
     err: *mut *mut plsm_error,
 ) -> i32 {
@@ -465,24 +546,12 @@ pub extern "C" fn plsm_pool_append_view_json(
     };
     finish(
         (|| {
-            let durability = match durability {
-                0 => crate::api::Durability::Fast,
-                1 => crate::api::Durability::Flush,
-                _ => return Err(usage()),
-            };
+            let (durability, tags) = crate::abi::feed_arguments(options)?;
             let parsed = crate::core::lite3::ParsedJson::parse_view(unsafe {
                 std::slice::from_raw_parts(bytes, len)
             })?;
-            let tags = unsafe { crate::abi::tag_refs(tags, tags_len) }?;
-            let mut view = parsed.encode_message_view(&tags)?;
-            let time = crate::api::now_ns()?;
-            let seq = pool.pool.append_with_options(
-                view.bytes(),
-                crate::api::AppendOptions::new(time, durability),
-            )?;
-            view.seq = seq;
-            view.timestamp_ns = time;
-            publish(view, out)
+            let view = parsed.encode_message_view(&tags.unwrap_or_default())?;
+            publish(pool.pool.feed_prepared_view(view, durability)?, out)
         })(),
         err,
     )
@@ -572,11 +641,11 @@ mod tests {
 }
 
 /// Forward immutable bytes with a fresh destination identity and no payload copy.
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_append_view(
+#[unsafe(export_name = "plsm_internal_pool_feed_view")]
+pub extern "C" fn plsm_pool_feed_view(
     pool: *mut plsm_pool,
     source: *const plsm_message_view,
-    durability: u32,
+    options: *const crate::abi::plsm_feed_options,
     out: *mut *const plsm_message_view,
     err: *mut *mut plsm_error,
 ) -> i32 {
@@ -590,17 +659,8 @@ pub extern "C" fn plsm_pool_append_view(
     finish(
         (|| {
             let source = unsafe { &*source };
-            let durability = match durability {
-                0 => crate::api::Durability::Fast,
-                1 => crate::api::Durability::Flush,
-                _ => return Err(usage()),
-            };
-            let time = crate::api::now_ns()?;
-            let seq = pool.pool.append_with_options(
-                source.view.bytes(),
-                crate::api::AppendOptions::new(time, durability),
-            )?;
-            publish(source.view.with_identity(seq, time, source.view.flags), out)
+            let feed = crate::abi::parse_feed(options)?;
+            publish(pool.pool.feed_view(&source.view, feed)?, out)
         })(),
         err,
     )
@@ -647,7 +707,7 @@ mod forwarding_tests {
             0
         );
         assert_eq!(
-            plsm_pool_append_view(pool, source, 0, &mut forwarded, &mut err),
+            plsm_pool_feed_view(pool, source, std::ptr::null(), &mut forwarded, &mut err),
             0
         );
         let mut old_len = 0;
@@ -657,7 +717,7 @@ mod forwarding_tests {
         });
         assert_eq!(old_len, new_len);
         assert_eq!(unsafe { plsm_view_seq(forwarded) }, 1);
-        assert_ne!(unsafe { plsm_view_timestamp_ns(forwarded) }, 123);
+        assert_ne!(unsafe { plsm_view_time(forwarded) }, 123);
         crate::abi::plsm_pool_free(pool);
         crate::abi::plsm_client_free(client);
         unsafe {

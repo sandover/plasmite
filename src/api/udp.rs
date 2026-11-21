@@ -2,18 +2,14 @@
 //! Exports: `UdpClient`, `UdpPool`, `UdpFollow`, and UDP event types.
 //! Role: Keep the UDP transport separate from committed HTTP append semantics.
 //! Invariants: Resolve one server endpoint per client; deliver DATA in arrival order.
-#![expect(
-    clippy::result_large_err,
-    reason = "the public API uses the shared Error type like sibling API modules"
-)]
 
-use super::{Message, PoolRef};
+use super::message::ReadStart;
+use super::{Message, PoolRef, Read, Since};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{encode_message, validate_bytes};
+use crate::core::lite3::validate_bytes;
 use crate::pool_paths::{PoolNameResolveError, resolve_named_pool_path};
 use crate::udp_wire as wire;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
 use std::collections::VecDeque;
 use std::io;
 use std::net::{
@@ -50,63 +46,18 @@ pub struct UdpPool {
     name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UdpFollowOptions {
-    pub start: UdpStart,
-    pub live: bool,
-}
-
-impl UdpFollowOptions {
-    pub fn new() -> Self {
-        Self {
-            start: UdpStart::New,
-            live: true,
-        }
-    }
-}
-
-impl Default for UdpFollowOptions {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UdpFrame {
     pub seq: u64,
-    pub timestamp_ns: u64,
+    pub time: u64,
     pub payload: Vec<u8>,
-}
-
-impl UdpFrame {
-    pub fn message(&self) -> Result<Message, Error> {
-        super::message::message_from_udp_payload(self.seq, self.timestamp_ns, &self.payload)
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum UdpEvent {
-    Frame(UdpFrame),
-    /// Compatibility name for an explicit server SKIP, never inferred network loss.
-    Gap {
-        first: u64,
-        last: u64,
-        reason: UdpSkipReason,
-    },
-    Progress {
-        start_seq: u64,
-        next_seq: u64,
-        end_seq: Option<u64>,
-        terminal: bool,
-        retention_gap: bool,
-    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UdpStreamEvent<F> {
     Frame(F),
-    /// Compatibility name for an explicit server SKIP, never inferred network loss.
-    Gap {
+    /// A range the server explicitly skipped.
+    Skip {
         first: u64,
         last: u64,
         reason: UdpSkipReason,
@@ -116,44 +67,17 @@ pub enum UdpStreamEvent<F> {
         next_seq: u64,
         end_seq: Option<u64>,
         terminal: bool,
-        retention_gap: bool,
     },
 }
 
 /// View DATA retains a validated immutable snapshot.
 pub type UdpViewEvent = UdpStreamEvent<crate::view::MessageView>;
 
-impl From<UdpStreamEvent<UdpFrame>> for UdpEvent {
-    fn from(event: UdpStreamEvent<UdpFrame>) -> Self {
-        match event {
-            UdpStreamEvent::Frame(frame) => Self::Frame(frame),
-            UdpStreamEvent::Gap {
-                first,
-                last,
-                reason,
-            } => Self::Gap {
-                first,
-                last,
-                reason,
-            },
-            UdpStreamEvent::Progress {
-                start_seq,
-                next_seq,
-                end_seq,
-                terminal,
-                retention_gap,
-            } => Self::Progress {
-                start_seq,
-                next_seq,
-                end_seq,
-                terminal,
-                retention_gap,
-            },
-        }
-    }
-}
+pub type UdpEvent = UdpStreamEvent<Message>;
+pub type UdpRawEvent = UdpStreamEvent<UdpFrame>;
 
-pub struct UdpFollow(FollowReader<UdpFrame>);
+pub struct UdpFollow(FollowReader<Message>);
+pub struct UdpRawFollow(FollowReader<UdpFrame>);
 pub struct UdpViewFollow(FollowReader<crate::view::MessageView>);
 
 struct FollowReader<F> {
@@ -163,6 +87,8 @@ struct FollowReader<F> {
     pending: VecDeque<UdpStreamEvent<F>>,
     admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
     initial_bounds: Option<FollowBounds>,
+    tags: Vec<String>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
     last_activity: Instant,
     next_renewal: Instant,
     terminal_seen: bool,
@@ -224,22 +150,53 @@ impl UdpClient {
     }
 }
 
+pub trait UdpPoolTransport {
+    fn feed_lite3(&self, bytes: &[u8], options: super::Feed) -> Result<(), Error>;
+
+    fn follow_view(&self, read: Read) -> Result<UdpViewFollow, Error>;
+
+    fn fetch_view(&self, read: Read) -> Result<UdpViewFollow, Error>;
+}
+
+impl UdpPoolTransport for UdpPool {
+    fn feed_lite3(&self, bytes: &[u8], options: super::Feed) -> Result<(), Error> {
+        check_udp_durability(options.encoded_durability()?)?;
+        self.send_lite3(bytes)
+    }
+
+    fn follow_view(&self, read: Read) -> Result<UdpViewFollow, Error> {
+        self.open_read(read, true, admit_view).map(UdpViewFollow)
+    }
+
+    fn fetch_view(&self, read: Read) -> Result<UdpViewFollow, Error> {
+        self.open_read(read, false, admit_view).map(UdpViewFollow)
+    }
+}
+
 impl UdpPool {
-    /// Encode and send one message. Success means the operating system accepted the datagram.
-    pub fn send_json(&self, data: &Value, tags: &[String]) -> Result<(), Error> {
-        let document = encode_message(tags, data)?;
-        self.send_lite3(document.as_slice())
+    /// Feed one datagram. Success only confirms that the socket accepted it.
+    pub fn feed<'a>(
+        &self,
+        input: impl Into<super::FeedInput<'a>>,
+        options: super::Feed,
+    ) -> Result<(), Error> {
+        let (view, durability) = options.prepare(input.into())?;
+        check_udp_durability(durability)?;
+        self.send_payload(view.bytes())
     }
 
     /// Validate and send one complete Lite3 message without changing its bytes.
-    pub fn send_lite3(&self, document: &[u8]) -> Result<(), Error> {
+    fn send_lite3(&self, document: &[u8]) -> Result<(), Error> {
         check_datagram_sizes(self.name.as_bytes(), document.len())?;
-
         // Lite3's native reader needs aligned storage. A caller can pass a slice
         // starting at any byte, so validate a copy before forwarding the exact bytes.
         let aligned = document.to_vec();
-        validate_bytes(&aligned)?;
+        crate::core::lite3::validate_feed_bytes(&aligned)?;
+        self.send_payload(document)
+    }
 
+    fn send_payload(&self, document: &[u8]) -> Result<(), Error> {
+        check_datagram_sizes(self.name.as_bytes(), document.len())?;
         let mut packet = Vec::with_capacity(self.name.len() + 1 + document.len());
         packet.extend_from_slice(self.name.as_bytes());
         packet.push(0);
@@ -261,25 +218,56 @@ impl UdpPool {
         Ok(())
     }
 
-    /// Subscribe to best-effort DATA in arrival order, including late messages and duplicates.
-    pub fn follow(&self, options: UdpFollowOptions) -> Result<UdpFollow, Error> {
-        Ok(UdpFollow(self.follow_reader(options, admit_frame)?))
+    /// Open a live UDP reader using the shared read selection.
+    pub fn follow(&self, read: Read) -> Result<UdpFollow, Error> {
+        self.open_read(read, true, admit_message).map(UdpFollow)
     }
 
-    /// Follow the same arrival-order event stream, retaining DATA as owned views.
-    pub fn follow_views(&self, options: UdpFollowOptions) -> Result<UdpViewFollow, Error> {
-        Ok(UdpViewFollow(
-            self.follow_reader(options, |seq, time, bytes| {
-                crate::view::MessageView::from_bytes(bytes, seq, time)
-            })?,
-        ))
+    /// Open a finite UDP subscription over retained history.
+    pub fn fetch(&self, read: Read) -> Result<UdpFollow, Error> {
+        self.open_read(read, false, admit_message).map(UdpFollow)
     }
 
-    fn follow_reader<F>(
+    pub(crate) fn follow_raw(&self, read: Read) -> Result<UdpRawFollow, Error> {
+        self.open_read(read, true, admit_frame).map(UdpRawFollow)
+    }
+
+    pub(crate) fn fetch_raw(&self, read: Read) -> Result<UdpRawFollow, Error> {
+        self.open_read(read, false, admit_frame).map(UdpRawFollow)
+    }
+
+    fn open_read<F>(
         &self,
-        options: UdpFollowOptions,
+        read: Read,
+        live: bool,
         admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
     ) -> Result<FollowReader<F>, Error> {
+        let mut follow = self.reader(read, live, admit)?;
+        follow.open()?;
+        Ok(follow)
+    }
+
+    fn reader<F>(
+        &self,
+        read: Read,
+        live: bool,
+        admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
+    ) -> Result<FollowReader<F>, Error> {
+        let start = match read.start {
+            ReadStart::Default => UdpStart::New,
+            ReadStart::Since(Since::Oldest) => UdpStart::all(),
+            ReadStart::Since(Since::Seq(0)) => {
+                return Err(
+                    Error::new(ErrorKind::Usage).with_message("since must be a positive sequence")
+                );
+            }
+            ReadStart::Since(Since::Seq(seq)) => UdpStart::Sequence(seq),
+            ReadStart::Since(Since::At(time)) => UdpStart::Since(time),
+            ReadStart::Since(Since::Ago(duration)) => {
+                UdpStart::Ago(u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX))
+            }
+            ReadStart::Last(count) => UdpStart::Last(count),
+        };
         let mut id = [0u8; 16];
         getrandom::fill(&mut id).map_err(|error| {
             Error::new(ErrorKind::Internal)
@@ -292,24 +280,127 @@ impl UdpPool {
         })?;
         let selection = wire::Selection {
             pool: self.name.clone(),
-            start: options.start,
-            live: options.live,
+            start,
+            live,
         };
         let now = Instant::now();
-        let mut follow = FollowReader {
+        Ok(FollowReader {
             socket: Some(socket),
             id,
             selection,
             pending: VecDeque::new(),
             admit,
             initial_bounds: None,
+            tags: read.tags,
+            cancel: read.cancel,
             last_activity: now,
             next_renewal: now + Duration::from_millis(wire::RENEW_MS),
             terminal_seen: false,
-        };
-        follow.open()?;
-        Ok(follow)
+        })
     }
+}
+
+pub(crate) struct AsyncUdpRead {
+    follow: FollowReader<crate::view::MessageView>,
+    socket: tokio::net::UdpSocket,
+    buffer: Vec<u8>,
+}
+
+impl AsyncUdpRead {
+    pub(crate) async fn open(pool: &UdpPool, read: Read, live: bool) -> Result<Self, Error> {
+        let follow = pool.reader(read, live, admit_view)?;
+        let socket = follow
+            .socket_ref()?
+            .try_clone()
+            .and_then(|socket| {
+                socket.set_nonblocking(true)?;
+                tokio::net::UdpSocket::from_std(socket)
+            })
+            .map_err(|error| socket_error("UDP socket setup failed", error))?;
+        let mut reader = Self {
+            follow,
+            socket,
+            buffer: vec![0; 65_536],
+        };
+        reader.subscribe().await?;
+        Ok(reader)
+    }
+
+    async fn receive(&mut self, deadline: Instant) -> Result<Option<usize>, Error> {
+        loop {
+            match tokio::time::timeout_at(deadline.into(), self.socket.recv(&mut self.buffer)).await
+            {
+                Ok(Ok(length)) => return Ok(Some(length)),
+                Ok(Err(error)) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Ok(Err(error)) => return Err(socket_error("UDP follow receive failed", error)),
+                Err(_) => return Ok(None),
+            }
+        }
+    }
+
+    async fn subscribe(&mut self) -> Result<(), Error> {
+        let deadline = Instant::now() + Duration::from_millis(wire::STARTUP_MS);
+        let mut request = self
+            .follow
+            .subscribe_packet(None, Some(self.follow.selection.clone()))?;
+        let mut answered = false;
+        let mut retry_at = Instant::now();
+        loop {
+            let now = Instant::now();
+            if now >= deadline {
+                return Err(startup_timeout());
+            }
+            if now >= retry_at {
+                self.follow.send_control(&request)?;
+                retry_at = now + CONTROL_RETRY;
+            }
+            let Some(length) = self.receive(retry_at.min(deadline)).await? else {
+                continue;
+            };
+            let Some((op, body)) = self.follow.response(&self.buffer[..length]) else {
+                continue;
+            };
+            if op == wire::CHALLENGE && !answered {
+                request = self.follow.answer_challenge(body)?;
+                answered = true;
+                retry_at = Instant::now();
+            } else {
+                self.follow.accept_response(op, body)?;
+                if op == wire::PROGRESS || op == wire::DATA {
+                    self.follow.finish_open();
+                    return Ok(());
+                }
+            }
+        }
+    }
+
+    pub(crate) async fn next(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
+        loop {
+            while let Some(event) = self.follow.pending.pop_front() {
+                if let UdpStreamEvent::Frame(message) = event {
+                    return Ok(Some(message));
+                }
+            }
+            if self.follow.is_finished() {
+                return Ok(None);
+            }
+            let deadline = self.follow.renew_if_due()?;
+            if let Some(length) = self.receive(deadline).await?
+                && let Some((op, body)) = self.follow.response(&self.buffer[..length])
+            {
+                self.follow.accept_response(op, body)?;
+            }
+        }
+    }
+}
+
+fn check_udp_durability(durability: super::Durability) -> Result<(), Error> {
+    if durability == super::Durability::Flush {
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("UDP feed does not support flush durability")
+        );
+    }
+    Ok(())
 }
 
 impl<F> FollowReader<F> {
@@ -342,6 +433,10 @@ impl<F> FollowReader<F> {
     }
 
     fn open(&mut self) -> Result<(), Error> {
+        if self.cancelled() {
+            self.socket = None;
+            return Ok(());
+        }
         let deadline = Instant::now() + Duration::from_millis(wire::STARTUP_MS);
         let mut answered_challenge = false;
         let mut request = self.subscribe_packet(None, Some(self.selection.clone()))?;
@@ -350,6 +445,10 @@ impl<F> FollowReader<F> {
         let mut buffer = [0u8; 65_536];
 
         loop {
+            if self.cancelled() {
+                self.close();
+                return Ok(());
+            }
             let now = Instant::now();
             if now >= deadline {
                 return Err(startup_timeout());
@@ -361,6 +460,11 @@ impl<F> FollowReader<F> {
             let wait = retry_at
                 .min(deadline)
                 .saturating_duration_since(Instant::now());
+            let wait = if self.cancel.is_some() {
+                wait.min(Duration::from_millis(50))
+            } else {
+                wait
+            };
             self.set_read_timeout(wait)?;
             let length = match self.socket_ref()?.recv(&mut buffer) {
                 Ok(length) => length,
@@ -374,12 +478,7 @@ impl<F> FollowReader<F> {
             };
             match op {
                 wire::CHALLENGE if !answered_challenge => {
-                    let challenge: wire::Challenge = decode_control(body, "UDP challenge")?;
-                    if challenge.cookie.mac.is_empty() || challenge.cookie.expires_ms == 0 {
-                        return Err(protocol_error("UDP server sent an invalid challenge"));
-                    }
-                    request = self
-                        .subscribe_packet(Some(challenge.cookie), Some(self.selection.clone()))?;
+                    request = self.answer_challenge(body)?;
                     self.send_control(&request)?;
                     answered_challenge = true;
                     retry_at = Instant::now() + CONTROL_RETRY;
@@ -391,9 +490,34 @@ impl<F> FollowReader<F> {
                 _ => self.accept_response(op, body)?,
             }
         }
+        self.finish_open();
+        Ok(())
+    }
+
+    fn answer_challenge(&self, body: &[u8]) -> Result<Vec<u8>, Error> {
+        let challenge: wire::Challenge = decode_control(body, "UDP challenge")?;
+        if challenge.cookie.mac.is_empty() || challenge.cookie.expires_ms == 0 {
+            return Err(protocol_error("UDP server sent an invalid challenge"));
+        }
+        self.subscribe_packet(Some(challenge.cookie), Some(self.selection.clone()))
+    }
+
+    fn finish_open(&mut self) {
         self.refresh_liveness();
         self.next_renewal = self.last_activity + Duration::from_millis(wire::RENEW_MS);
-        Ok(())
+    }
+
+    fn renew_if_due(&mut self) -> Result<Instant, Error> {
+        let now = Instant::now();
+        let liveness_deadline = self.last_activity + Duration::from_millis(wire::LEASE_MS);
+        if now >= liveness_deadline {
+            return Err(Error::new(ErrorKind::Io).with_message("UDP follow lost server liveness"));
+        }
+        if now >= self.next_renewal {
+            self.send_renewal()?;
+            self.next_renewal = now + Duration::from_millis(wire::RENEW_MS);
+        }
+        Ok(self.next_renewal.min(liveness_deadline))
     }
 
     fn next_event_until(
@@ -401,6 +525,10 @@ impl<F> FollowReader<F> {
         deadline: Option<Instant>,
         mut poll_once: bool,
     ) -> Result<Option<UdpStreamEvent<F>>, Error> {
+        if self.cancelled() {
+            self.close();
+            return Ok(None);
+        }
         if let Some(event) = self.pending.pop_front() {
             return Ok(Some(event));
         }
@@ -410,29 +538,21 @@ impl<F> FollowReader<F> {
         let mut buffer = [0u8; 65_536];
 
         loop {
+            if self.cancelled() {
+                self.close();
+                return Ok(None);
+            }
             if let Some(event) = self.pending.pop_front() {
                 return Ok(Some(event));
             }
             if self.is_finished() {
                 return Ok(None);
             }
-            let now = Instant::now();
-            let liveness_deadline = self.last_activity + Duration::from_millis(wire::LEASE_MS);
-            if now >= liveness_deadline {
-                return Err(
-                    Error::new(ErrorKind::Io).with_message("UDP follow lost server liveness")
-                );
-            }
-            if now >= self.next_renewal {
-                self.send_renewal()?;
-                self.next_renewal = now + Duration::from_millis(wire::RENEW_MS);
-            }
-
-            if !poll_once && deadline.is_some_and(|deadline| now >= deadline) {
+            let mut receive_until = self.renew_if_due()?;
+            if !poll_once && deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                 return Ok(None);
             }
 
-            let mut receive_until = self.next_renewal.min(liveness_deadline);
             if let Some(deadline) = deadline {
                 receive_until = receive_until.min(deadline);
             }
@@ -449,7 +569,10 @@ impl<F> FollowReader<F> {
                 poll_once = false;
                 received
             } else {
-                let wait = receive_until.saturating_duration_since(Instant::now());
+                let mut wait = receive_until.saturating_duration_since(Instant::now());
+                if self.cancel.is_some() {
+                    wait = wait.min(Duration::from_millis(50));
+                }
                 if wait.is_zero() {
                     continue;
                 }
@@ -471,6 +594,12 @@ impl<F> FollowReader<F> {
         }
     }
 
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Acquire))
+    }
+
     fn response<'a>(&self, packet: &'a [u8]) -> Option<(u8, &'a [u8])> {
         let (op, id, body) = wire::parse(packet)?;
         (id == self.id).then_some((op, body))
@@ -489,7 +618,11 @@ impl<F> FollowReader<F> {
                 }
                 self.accept_skip(decode_control(body, "UDP skip")?)?;
             }
-            wire::ERROR => return Err(decode_failure(body)?),
+            wire::ERROR => {
+                let error = decode_failure(body)?;
+                self.close();
+                return Err(error);
+            }
             _ => return Ok(()),
         }
         self.refresh_liveness();
@@ -569,7 +702,6 @@ impl<F> FollowReader<F> {
             next_seq: progress.next_seq,
             end_seq: progress.end_seq,
             terminal: progress.terminal,
-            retention_gap: progress.retention_gap,
         });
         if progress.terminal {
             self.terminal_seen = true;
@@ -582,29 +714,39 @@ impl<F> FollowReader<F> {
             return Err(protocol_error("UDP data packet has no Lite3 payload"));
         }
         let seq = u64::from_be_bytes(body[..8].try_into().expect("fixed sequence field"));
-        let timestamp_ns =
-            u64::from_be_bytes(body[8..16].try_into().expect("fixed timestamp field"));
-        let frame = (self.admit)(seq, timestamp_ns, &body[16..]).map_err(|error| {
+        let time = u64::from_be_bytes(body[8..16].try_into().expect("fixed timestamp field"));
+        let frame = (self.admit)(seq, time, &body[16..]).map_err(|error| {
             Error::new(ErrorKind::Corrupt)
                 .with_message("UDP data packet contains invalid Lite3")
                 .with_source(error)
         })?;
 
-        let since = match &self.selection.start {
-            UdpStart::Since(since) => Some(*since),
-            _ => None,
+        let matches_tags = self.tags.is_empty() || {
+            let meta = super::message::Meta::from_lite3(&body[16..])?;
+            self.tags.iter().all(|tag| meta.tags.contains(tag))
         };
-        if since.is_none_or(|since| timestamp_ns >= since) {
+        if matches_tags {
             self.pending.push_back(UdpStreamEvent::Frame(frame));
         }
         Ok(())
     }
 
     fn accept_skip(&mut self, skip: wire::Skip) -> Result<(), Error> {
-        if skip.first > skip.last || matches!(skip.reason, UdpSkipReason::Unknown) {
+        if skip.first == 0
+            || skip.first > skip.last
+            || skip.last == u64::MAX
+            || matches!(skip.reason, UdpSkipReason::Unknown)
+        {
             return Err(protocol_error("UDP skip range or reason is invalid"));
         }
-        self.pending.push_back(UdpStreamEvent::Gap {
+        if skip.reason == UdpSkipReason::Retention {
+            self.close();
+            return Err(Error::retention_gap(
+                skip.first,
+                skip.last.saturating_add(1),
+            ));
+        }
+        self.pending.push_back(UdpStreamEvent::Skip {
             first: skip.first,
             last: skip.last,
             reason: skip.reason,
@@ -636,14 +778,18 @@ impl<F> Drop for FollowReader<F> {
     }
 }
 
-fn admit_frame(seq: u64, timestamp_ns: u64, bytes: &[u8]) -> Result<UdpFrame, Error> {
+fn admit_frame(seq: u64, time: u64, bytes: &[u8]) -> Result<UdpFrame, Error> {
     let payload = bytes.to_vec();
     validate_bytes(&payload)?;
-    Ok(UdpFrame {
-        seq,
-        timestamp_ns,
-        payload,
-    })
+    Ok(UdpFrame { seq, time, payload })
+}
+
+fn admit_message(seq: u64, time: u64, bytes: &[u8]) -> Result<Message, Error> {
+    Message::from_lite3(seq, time, bytes)
+}
+
+fn admit_view(seq: u64, time: u64, bytes: &[u8]) -> Result<crate::view::MessageView, Error> {
+    crate::view::MessageView::from_bytes(bytes, seq, time)
 }
 
 macro_rules! follow_adapter {
@@ -651,16 +797,14 @@ macro_rules! follow_adapter {
         impl $follow {
             /// Wait for an event; None means this finite or closed follow drained.
             pub fn next_event(&mut self) -> Result<Option<$event>, Error> {
-                self.0.next_event().map(|event| event.map(Into::into))
+                self.0.next_event()
             }
             /// None can also mean the timeout expired; inspect is_finished().
             pub fn next_event_timeout(
                 &mut self,
                 timeout: Duration,
             ) -> Result<Option<$event>, Error> {
-                self.0
-                    .next_event_timeout(timeout)
-                    .map(|event| event.map(Into::into))
+                self.0.next_event_timeout(timeout)
             }
             pub fn is_finished(&self) -> bool {
                 self.0.is_finished()
@@ -673,7 +817,27 @@ macro_rules! follow_adapter {
     };
 }
 follow_adapter!(UdpFollow, UdpEvent);
+follow_adapter!(UdpRawFollow, UdpRawEvent);
 follow_adapter!(UdpViewFollow, UdpViewEvent);
+
+impl UdpFollow {
+    pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
+        while let Some(event) = self.next_event()? {
+            if let UdpEvent::Frame(message) = event {
+                return Ok(Some(message));
+            }
+        }
+        Ok(None)
+    }
+}
+
+impl Iterator for UdpFollow {
+    type Item = Result<Message, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.next_message().transpose()
+    }
+}
 
 fn parse_endpoint(endpoint: &str) -> Result<(String, u16, SocketAddr), Error> {
     let url = parse_udp_url(endpoint, false)?;
@@ -911,6 +1075,17 @@ fn decode_failure(body: &[u8]) -> Result<Error, Error> {
         "RetentionGap" => ErrorKind::RetentionGap,
         _ => return Err(protocol_error("UDP server sent an unknown error kind")),
     };
+    if kind == ErrorKind::RetentionGap {
+        let (Some(missing), Some(next)) = (failure.missing, failure.next_seq) else {
+            return Err(protocol_error("UDP retention error has no sequence range"));
+        };
+        if missing == 0 || next <= missing {
+            return Err(protocol_error(
+                "UDP retention error has an invalid sequence range",
+            ));
+        }
+        return Ok(Error::retention_gap(missing, next).with_message(failure.message));
+    }
     Ok(Error::new(kind).with_message(failure.message))
 }
 

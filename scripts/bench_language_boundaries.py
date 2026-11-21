@@ -144,7 +144,7 @@ def run(args):
                     if name == 'python':
                         worker = PythonPool(ROOT, directory, 'events')
                         # The normal producer includes its native-object JSON conversion.
-                        worker.append = lambda item, p=worker.pool: {'seq': p.append(item).seq}
+                        worker.append = lambda item, p=worker.pool: {'seq': p.feed(item).seq}
                     elif name == 'c':
                         worker = CWorker([str(base/'bench_access_c'), directory, 'events'])
                     elif name == 'rust':
@@ -183,16 +183,24 @@ def cpu_seconds():
 
 
 def python_jobs(pool, sequences, items, shape, repeat):
-    # These are current-API baselines, not Lite3 view claims. Compare future
-    # selected access against cold_selected, not against the warm native dict.
-    held = [pool.get(seq) for seq in sequences]
-    raw = [pool.get_lite3(seq).payload for seq in sequences]
+    from plasmite._views import to_json
+
+    def get(seq):
+        with pool.fetch(since=seq) as reader:
+            message = next(reader)
+        assert message.seq == seq
+        return message
+
+    held = [get(seq) for seq in sequences]
+    raw = [message.raw for message in held]
+    for message in held:
+        message.data
     jobs = {
-        'cold_selected': lambda i: pool.get(sequences[i]).data['metrics']['power'],
+        'cold_selected': lambda i: get(sequences[i]).data['metrics']['power'],
         'warm_selected': lambda i: held[i].data['metrics']['power'],
-        'array_scan': lambda i: sum(x['value'] for x in pool.get(sequences[i]).data['samples']),
-        'json_export': lambda i: pool.get_json(sequences[i]),
-        'raw_forward': lambda i: pool.append_lite3(pool.get_lite3(sequences[i]).payload, __import__('plasmite').Durability.FAST),
+        'array_scan': lambda i: sum(x['value'] for x in get(sequences[i]).data['samples']),
+        'json_export': lambda i: to_json(get(sequences[i])._view),
+        'raw_forward': lambda i: pool.feed(get(sequences[i])),
     }
     rows = []
     for job, operation in jobs.items():
@@ -210,8 +218,8 @@ def python_jobs(pool, sequences, items, shape, repeat):
                 envelope = json.loads(value)
                 valid = envelope['data'] == item and envelope['seq'] == sequences[i]
             else:
-                forwarded = pool.get_lite3(value)
-                valid = forwarded.seq == value and forwarded.payload == raw[i]
+                forwarded = get(value.seq)
+                valid = forwarded.seq == value.seq and forwarded.raw == raw[i]
             if not valid:
                 raise RuntimeError(f'{job} verification failed at record {i}')
         rows.append(observation('python', shape, repeat, job, timings,

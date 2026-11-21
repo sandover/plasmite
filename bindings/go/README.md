@@ -1,415 +1,223 @@
-# Plasmite Go Bindings
+# Plasmite for Go
 
-These bindings wrap the `libplasmite` C ABI via cgo and expose typed Go contracts.
-`Append`, `Get`, and `Tail` return `*Message` values, while Lite3 APIs
-provide raw binary frames. Prefer the additive owned-view methods for selected
-reads, typed decoding and forwarding; existing message methods stay compatible.
-Owned views keep immutable encoded bytes in Go memory and need no per-message
-`Close`. These bindings operate on local pools and UDP endpoints; they do
-not expose the Rust/CLI secure native access-key client. Messages disappear
-when the bounded ring fills, independent of consumer progress.
+Plasmite stores JSON messages in pools: bounded ring buffers on disk that many processes can write and read at once. `Feed` writes a message, `Follow` waits for new ones, and `Fetch` reads what the pool holds and stops. Each message carries a sequence number (`Seq`), a time, tags and a JSON object available through `Data()`. When a pool fills, the oldest messages make room for new ones. These packages open local pools, pools on a shared HTTPS server and UDP endpoints. The [project README](https://github.com/sandover/plasmite#readme) explains the model and the CLI.
 
-See [distribution and SDK setup](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) for native
-prerequisites and the [1.0 upgrade guide](https://github.com/sandover/plasmite/blob/main/docs/record/upgrading-1.0.md)
-for CLI and sharing changes.
-
-## Package Layout
-
-- `github.com/sandover/plasmite/bindings/go/local` — cgo-backed local client and pool operations.
-- `github.com/sandover/plasmite/bindings/go/api` — pure Go contracts and shared model types.
-- `github.com/sandover/plasmite/bindings/go/udp` — cgo-backed UDP sender and follower.
-
-Install the local binding package in a downstream module:
+## Install
 
 ```bash
-go get github.com/sandover/plasmite/bindings/go/local
+go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0
 ```
 
-## Build Requirements
-- Go 1.22+
-- `pkg-config` (`pkgconf`) available on PATH
-- `libplasmite` SDK installed (recommended on macOS: `brew install sandover/tap/plasmite`)
+The bindings use cgo and need Go 1.22 or newer, `pkg-config` and the Plasmite 2.x SDK. On macOS, `brew install sandover/tap/plasmite` installs the SDK; [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers other platforms.
 
-## Build & Test
-From the repo root:
+For an SDK unpacked into a private directory, point `PKG_CONFIG_PATH` at its `lib/pkgconfig` directory. For programs that ship with a fixed SDK path, set `CGO_LDFLAGS="-Wl,-rpath,$(pkg-config --variable=libdir plasmite)"` at build time so the system loader can find the shared library. You can also set `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS when running the program.
 
-```bash
-cargo build -p plasmite
-```
+| Package | Contents |
+| --- | --- |
+| `bindings/go/v2/local` | Clients and pools, local or HTTPS |
+| `bindings/go/v2/udp` | UDP sender and follower |
+| `bindings/go/v2/api` | Shared types such as `Message` and `Error`, with no cgo |
 
-Canonical repo-root command:
+## Quick start
 
-```bash
-just bindings-go-test
-```
-
-Equivalent system-SDK command (from `bindings/go`):
-
-```bash
-go test ./...
-```
-
-Development override (repo-local library without Homebrew install):
-
-```bash
-cargo build -p plasmite
-PLASMITE_LIB_DIR="$(pwd)/../../target/debug" \
-PKG_CONFIG=/usr/bin/true \
-CGO_CFLAGS="-I$(pwd)/../../include" \
-CGO_LDFLAGS="-L$(pwd)/../../target/debug" \
-go test ./...
-```
-
-`just bindings-go-test` runs this override automatically for CI and local development.
-
-## Usage
+Record a temperature reading, watch for it, then read recent history. The examples in this README use the `must` helper shown here to keep error handling short.
 
 ```go
 package main
 
 import (
-    "context"
-    "errors"
-    "fmt"
-    "time"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"log"
 
-    plasmite "github.com/sandover/plasmite/bindings/go/local"
+	plasmite "github.com/sandover/plasmite/bindings/go/v2/local"
 )
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		log.Fatal(err)
+	}
+	return value
+}
 
 func main() {
-    client, err := plasmite.NewClient("./data")
-    if err != nil {
-        panic(err)
-    }
-    defer client.Close()
+	ctx := context.Background()
+	client := must(plasmite.NewClient("./data"))
+	defer client.Close()
+	pool := must(client.OpenPool("sensors", plasmite.Create(true)))
+	defer pool.Close()
 
-    pool, err := client.Pool(plasmite.PoolRefName("docs"), 64*1024*1024)
-    if err != nil {
-        panic(err)
-    }
-    defer pool.Close()
+	live := must(pool.Follow(plasmite.Tags("kitchen")))
+	must(pool.Feed(map[string]any{"temp_c": 21.4}, []string{"kitchen"}))
+	fmt.Println(string(must(live.Next(ctx)).Data())) // {"temp_c":21.4}
+	live.Close()
 
-    msg, err := pool.Append(
-        map[string]any{"kind": "note", "text": "hi"},
-        []string{"note"},
-        plasmite.WithDurability(plasmite.DurabilityFast),
-    )
-    if err != nil {
-        panic(err)
-    }
-    fmt.Println(msg.Seq, msg.Tags())
-    fmt.Println(string(msg.Data))
-
-    fetched, err := pool.Get(msg.Seq)
-    if err != nil {
-        panic(err)
-    }
-    fmt.Println(string(fetched.Data))
-
-    same, err := client.Pool(plasmite.PoolRefName("docs"), 0) // open or create
-    if err != nil {
-        panic(err)
-    }
-    defer same.Close()
-
-    frame, err := pool.GetLite3(msg.Seq)
-    if err != nil {
-        panic(err)
-    }
-    fmt.Println(frame.Seq, frame.Time())
-
-    ctx, cancel := context.WithCancel(context.Background())
-    defer cancel()
-    one := uint64(1)
-    tail, errs := pool.Tail(ctx, plasmite.TailOptions{
-        SinceSeq:    &msg.Seq,
-        MaxMessages: &one,
-        Tags:        []string{"note"},
-        Timeout:     100 * time.Millisecond,
-    })
-    for item := range tail {
-        fmt.Println(item.Seq, item.Tags(), string(item.Data))
-    }
-    if err := <-errs; err != nil && !errors.Is(err, context.Canceled) {
-        panic(err)
-    }
+	recent := must(pool.Fetch(plasmite.Last(10)))
+	defer recent.Close()
+	for {
+		message, err := recent.Next(ctx)
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			log.Fatal(err)
+		}
+		fmt.Println(message.Seq(), message.Tags(), string(message.Data()))
+	}
 }
 ```
 
-`TailOptions.Tags` applies exact tag matching and composes with other filters
-via AND semantics. `SinceSeq` is inclusive; save the last handled sequence
-plus one to resume. Tails retain one native reader across quiet waits.
-`Timeout` bounds each wait; waits also check context cancellation at least every
-50 milliseconds while idle. It does not end the tail on its own. Use a context deadline
-to bound the whole operation, or `MaxMessages` to stop after a chosen number
-of delivered messages.
+`Follow` fixes its position before it returns, so it sees the feed that comes after it. `Fetch` returns `io.EOF` after the last message present when it opened. `message.Data()` returns the JSON object. `message.Time()` counts Unix nanoseconds. `pool.Info()` reports the oldest and newest retained sequence in `Bounds`. `NewDefaultClient()` uses the default directory, `~/.plasmite/pools`. Use `client.CreatePool(ref, sizeBytes)` to choose a size; `Create(true)` makes a 1 MiB pool.
 
-Local tails continue from the next retained message by default when their
-cursor falls behind the ring buffer. Set `ErrorOnGap` when lost messages must
-stop processing:
+## Reading
+
+Every read starts at a position. `Follow` starts at the next new message by default; `Fetch` starts at the oldest retained one.
 
 ```go
-ctx, cancel := context.WithCancel(context.Background())
-defer cancel()
-var handlerErr error
-tail, errs := pool.Tail(ctx, plasmite.TailOptions{
-    SinceSeq:   &checkpoint,
-    ErrorOnGap: true,
-})
-for message := range tail {
-    if err := handle(message); err != nil {
-        handlerErr = err
-        cancel() // unblock the producer before waiting for its error channel
-        break
-    }
-    checkpoint = message.Seq + 1
-}
-if err := <-errs; err != nil && !errors.Is(err, context.Canceled) {
-    var plasmiteErr *plasmite.Error
-    if errors.As(err, &plasmiteErr) &&
-        plasmiteErr.Kind == plasmite.ErrorRetentionGap {
-        // Choose a new checkpoint or rebuild state before restarting.
-    }
-}
-if handlerErr != nil {
-    // Report the handler failure; checkpoint still names the unhandled message.
-}
+plasmite.Since("oldest")                         // everything the pool still holds
+plasmite.Since(42)                               // sequence 42 onward, inclusive
+plasmite.Since(5 * time.Minute)                  // or Since("5m")
+plasmite.Since("2026-11-19T09:00:00Z")           // RFC 3339, or a time.Time
+plasmite.Since(plasmite.At(1795078800000000000)) // the same time as Unix nanoseconds
+plasmite.Last(20)                                // the 20 most recent messages
+plasmite.Tags("error")                           // only messages carrying every listed tag
 ```
 
-The error channel receives `ErrorRetentionGap` before the first message or
-Lite3 frame after the gap. Tag filters do not conceal the error.
+Pass these options to `Fetch` or `Follow`, as in `pool.Fetch(plasmite.Since("oldest"), plasmite.Tags("error"))`. Use `Since` or `Last`, not both.
 
-### UDP sender and follower
-
-The `udp` package takes an explicit endpoint and opens a named pool. Sending
-returns an error only for local validation or operating-system send failures;
-a nil error does not confirm storage. A follower yields frames, explicit server
-skip notices, and progress events. Its context cancels a blocked wait within
-50 milliseconds. The
-[receive policy](../../spec/udp/v1/SPEC.md#receive-ordering-and-notices) requires
-arrival-order delivery, including late messages and duplicates; sequence/progress
-jumps never establish loss or suppress frames. This source change awaits a
-major release.
-Finite follows end on terminal progress and may leave DATA in flight.
+Resume after a restart by saving the next sequence to read. If the pool overwrote messages before you read them, opening the reader or calling `Next` can return `RetentionGap`. This example also uses `os` and `strconv`.
 
 ```go
-import (
-    "context"
-    "encoding/json"
-    "errors"
-    "io"
-    "time"
-
-    "github.com/sandover/plasmite/bindings/go/udp"
-)
-
-client, err := udp.NewClient("udp://127.0.0.1:9701")
-if err != nil {
-    panic(err)
+start := any("oldest")
+saved, err := os.ReadFile("sensors.seq")
+if err == nil {
+	start = must(strconv.ParseUint(string(saved), 10, 64))
+} else if !errors.Is(err, os.ErrNotExist) {
+	log.Fatal(err)
 }
-defer client.Close()
-
-pool, err := client.OpenPool("sensors")
-if err != nil {
-    panic(err)
+save := func(seq uint64) {
+	if err := os.WriteFile("sensors.seq", []byte(strconv.FormatUint(seq, 10)), 0o644); err != nil {
+		log.Fatal(err)
+	}
 }
-defer pool.Close()
 
-follow, err := pool.Follow(udp.NewFollowOptions())
-if err != nil {
-    panic(err)
+read := func() error {
+	reader, err := pool.Follow(plasmite.Since(start))
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	for {
+		message, err := reader.Next(ctx)
+		if err != nil {
+			return err
+		}
+		fmt.Println(string(message.Data()))
+		save(message.Seq() + 1)
+	}
 }
-defer follow.Close()
-
-if err := pool.SendJSON(map[string]any{"temperature": 23}, []string{"sensor"}); err != nil {
-    panic(err)
-}
-ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-defer cancel()
 for {
-    event, err := follow.Next(ctx)
-    if errors.Is(err, io.EOF) {
-        break
-    }
-    if err != nil {
-        panic(err)
-    }
-    if frame, ok := event.(*udp.Frame); ok {
-        var data map[string]any
-        if err := json.Unmarshal(frame.Message.Data, &data); err != nil {
-            panic(err)
-        }
-        _ = data["temperature"]
-        break
-    }
+	err := read()
+	var gap *plasmite.Error
+	if errors.As(err, &gap) && gap.Kind == plasmite.ErrorRetentionGap {
+		log.Printf("lost %d..%d; resuming at %d", gap.Missing, gap.NextSeq-1, gap.NextSeq)
+		save(gap.NextSeq)
+		start = gap.NextSeq
+		continue
+	}
+	log.Fatal(err)
 }
 ```
 
-`Next` returns a `*udp.Frame`, `*udp.Gap`, or `*udp.Progress` through the
-`udp.Event` interface. Frames include the original Lite3 bytes and a decoded
-`*api.Message`. Cancel the context to stop a blocked wait. A UDP follow requires
-the server's explicit `--udp-follow` setting; it never switches to HTTP.
+`gap.Missing` is the first sequence you missed and `gap.NextSeq` the oldest one still retained. Saving `NextSeq` accepts the loss and moves on.
 
-### Concurrent use
+Each `Next` takes a context. Cancelling that context stops the wait and leaves the reader open. A native file operation already waiting on an operating system lock can delay the return. Call `Close` when you finish reading.
 
-Client, Pool, Stream, and Lite3Stream methods serialize access to each native
-handle, including Close. A Tail goroutine retains an independent stream while
-foreground pool operations run; closing its Pool ends the high-level tail. Handles must not be copied. Close waits
-for an active native read; set a finite stream timeout for bounded shutdown.
-Independent handles may run concurrently, and message values are owned snapshots.
+## HTTPS pools and UDP
 
-For playback timing, use ordinary streams and an application scheduler; see the
-[next major upgrade guide](../../docs/record/upgrading-next-major.md#sdk-applications-control-playback-timing).
-
-Native readers transfer their fresh JSON buffer into `Message.Raw` without a
-second copy. `Message.Data` keeps independent storage, so changing Raw does not
-change Data. `api.DecodeMessage` still copies caller-provided raw bytes;
-`api.DecodeOwnedMessage` lets an adapter transfer a fresh buffer explicitly.
-After that transfer, the caller must not mutate or reuse the input slice.
-
-## Numeric append receipts
+To use a pool on a shared server, connect once with `plasmite access connect https://pools.example.net:9743`, then open the pool by URL. Client-wide `ListPools()` still lists the local directory.
 
 ```go
-receipt, err := api.AppendIdentity(pool, map[string]any{"temperature": 23.5}, []string{"sensor"})
-// receipt.Seq and receipt.TimestampNs are exact uint64 values.
+pool := must(client.OpenPool("https://pools.example.net:9743/sensors", plasmite.Create(true)))
+defer pool.Close()
+must(pool.Feed(map[string]any{"temp_c": 21.4}, []string{"kitchen"}))
 ```
 
-`api.AppendJSONIdentity` accepts JSON bytes and `api.AppendLite3Identity` accepts
-encoded Lite3 bytes. These helpers return only the committed identity, avoiding
-receipt data decoding. The local backend also provides these methods directly.
-They require the matching C SDK/library. The original `api.Pool` interface gains
-no required methods: unsupported backends return an error before they append.
-Existing append methods keep full Message results where they already did.
-
-## Managed owned views
-
-`client.Pool` returns the concrete local pool. Its additive `GetView` API retains
-one immutable Lite3 snapshot in Go memory, independently of pool close or record
-overwrite. Ordinary views and child values need no `Close`.
+UDP trades delivery guarantees for low overhead. A nil error from a send means the operating system accepted the datagram. Reads deliver frames in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
 ```go
-message, err := pool.GetView(seq)
-if err != nil { return err }
+import "github.com/sandover/plasmite/bindings/go/v2/udp"
+
+client := must(udp.NewClient("udp://127.0.0.1:9701"))
+defer client.Close()
+pool := must(client.OpenPool("sensors"))
+defer pool.Close()
+if err := pool.Feed(map[string]any{"temp_c": 21.4}, []string{"kitchen"}); err != nil {
+	log.Fatal(err)
+}
+events := must(pool.Follow(udp.Since("oldest")))
+defer events.Close()
+for {
+	if frame, ok := must(events.Next(ctx)).(*udp.Frame); ok {
+		fmt.Println(frame.Message.Seq(), string(frame.Message.Data()))
+	}
+}
+```
+
+A UDP read also yields `*udp.Skip` (a range the server skipped) and `*udp.Progress` events. A finished `Fetch` returns `io.EOF`. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
+
+## Errors and concurrency
+
+Plasmite failures are `*plasmite.Error` values (an alias of `api.Error`). `Kind` holds one of the nine error kinds: `ErrorUsage`, `ErrorNotFound`, `ErrorAlreadyExists`, `ErrorBusy`, `ErrorPermission`, `ErrorCorrupt`, `ErrorIO`, `ErrorRetentionGap` and `ErrorInternal`. `Path`, `Seq` and `Offset` are set when known, and `Missing` and `NextSeq` for a retention gap. Use `errors.As` to reach them.
+
+Clients, pools and readers serialize calls on their own native handle, so goroutines can share them. Separate handles can run concurrently. A reader owns its own handle and keeps working after its pool closes. A context deadline also limits the wait behind another `Next` on the same reader.
+
+## Message bytes and forwarding
+
+A message keeps the bytes Plasmite stored and remains valid after the reader closes or the pool overwrites it. `Seq()`, `Time()`, `Tags()` and `Sender()` read metadata. `Sender()` returns the server access key's name when a keyed write supplied one. `Data()` renders the JSON object on first access and returns a copy. `Decode(&reading)` can read selected fields from those bytes directly. `Raw()` copies the stored Lite3 bytes, and `json.Marshal(message)` writes the complete JSON envelope.
+
+```go
+reader := must(pool.Fetch(plasmite.Last(1)))
+message := must(reader.Next(ctx))
+reader.Close()
+
 var reading struct {
-    Sensor string `json:"sensor"`
-    Metrics struct { Power int64 `json:"power"` } `json:"metrics"`
+	TempC float64 `json:"temp_c"`
 }
-if err := message.Decode(&reading); err != nil { return err }
-
-selection, err := plasmite.Prepare("/sensor", "/metrics/power")
-if err != nil { return err }
-defer selection.Close() // reuse this small prepared plan across messages
-values, err := selection.Read(message)
-if err != nil { return err }
-sensor, sensorPresent := values[0].String()
-power, powerPresent := values[1].Int64()
-fmt.Println(sensor, sensorPresent, power, powerPresent)
+must(0, message.Decode(&reading))
+fmt.Println(message.Seq(), reading.TempC)
+must(pool.Feed(message, nil))
 ```
 
-Identity uses `message.Seq()` and `message.TimestampNs()`; `Time()` constructs UTC
-time when requested. `Data()` and `Meta()` return child references. `Decode`
-builds an independent ordinary value with `encoding/json` semantics. `DataJSON`
-and `JSON` format the data subtree and canonical complete envelope respectively;
-`Meta().JSON()` keeps all stored metadata fields. `Lite3()` returns a detached
-mutable copy. Strings and bytes extracted from selected values own their data.
-Closing a prepared selector waits for its active reads; message reads need no
-pool lock after acquisition. Children retain their original encoded/proof buffers
-when a caller reassigns `*MessageView`; copying a wrapper copies only immutable
-slice headers, not payload bytes.
+`Feed` accepts a Go object, explicit JSON (`plasmite.JSON(rawJSON)`), a message, or stored bytes (`plasmite.Lite3(rawBytes)`). Forward a message or its stored bytes with `nil` tags. The destination assigns its own sequence and time and keeps the original data and tags. To change the tags, send `plasmite.JSON(message.Data())` with the new tags. Inside a native Go object, `[]byte` encodes as a Lite3 byte value.
 
-The [Go view measurements](../../docs/performance/language-boundary-results/owned-views/go/README.md)
-cover sparse reads, typed decoding, full conversion, cgo crossings, allocation
-counts and the initial-buffer memory tradeoff. Complete exact structs use keyed lookups. Partial ASCII structs scan only
-selected objects and skip unrequested subtrees; Unicode/ambiguous aliases and
-complex Go types keep the standard JSON fallback. The measurements include full
-conversion costs and the small-read buffer retention tradeoff.
+Use `plasmite.WithDurability(plasmite.DurabilityFlush)` on a local or HTTPS feed to wait for the write to flush.
 
-## Native producers
+## Pool descriptions
 
-`AppendView` walks ordinary Go values into Lite3 and returns their committed
-snapshot. `AppendJSONView` accepts explicit JSON source. Both return Go-managed
-views and preserve legacy `Append`/`AppendJSON` behavior.
+A description helps readers choose the right pool. An optional example shows the kind of JSON object they can expect.
 
 ```go
-message, err := pool.AppendView(
-    map[string]any{"sensor": "north", "samples": []byte{0, 127, 255}},
-    []string{"sensor"},
-)
-if err != nil { return err }
-
-// Forward the whole encoding and tags, with a new identity.
-forwarded, err := pool.AppendView(message, nil)
-if err != nil { return err }
-fmt.Println(forwarded.Seq())
+description := plasmite.PoolDescription{
+	About: "Kitchen temperature readings",
+	Example: plasmite.JSON(`{"temp_c":21.4}`),
+}
+pool := must(client.CreatePool("readings", 1<<20, plasmite.WithDescription(description)))
+defer pool.Close()
+fmt.Println(must(pool.Info()).About)
+must(0, pool.SetDescription(plasmite.PoolDescription{About: "Temperatures in Celsius"}))
 ```
 
-Native signed/unsigned integers must fit i64. Finite floats stay binary64;
-float32 promotes its exact value. Native `[]byte` becomes Lite3 bytes: nil becomes
-null and a nonnil empty slice stays empty bytes. Explicit JSON and custom
-`MarshalJSON` output keep their JSON types, including base64 strings. Standard
-JSON exports format native bytes as base64; typed `Decode` and `Value.Bytes`
-produce independent mutable byte slices.
+`SetDescription` replaces the description and example. Pass an empty `PoolDescription{}` to clear both.
 
-The encoder follows Go's field promotion, tag dominance, `omitempty`, `string`,
-map-key `TextMarshaler` and addressable pointer-method rules. Go 1.24 and newer
-also honor `omitzero`; older supported compilers ignore it as their JSON library
-does. JSON/Text hooks run once in the usual visit order. Map values snapshot
-before sorted-key callbacks; mutable byte values snapshot at visit, so a later
-hook cannot rewrite an earlier value. Custom JSON subtrees parse once, while
-ordinary floats and other fields stay native.
+## Building from source
 
-The binding pins immutable strings and private view buffers only during its
-synchronous native call. C retains no Go pointers. It releases the pool mutex
-before copying the checked producer snapshot into aligned Go memory, and reuses
-the construction proof. Closing a pool inside a serializer causes a closed-handle
-error before publication. `json.Marshal(message)` and `json.Marshal(message.Data())`
-use the normal Go marshaler interface for explicit JSON conversion.
+From the repo root, build and stage the native library and run the binding tests.
 
-
-## Owned local and UDP streams
-
-`OpenViewStream` provides pull-based reads through `Next(ctx)` and `Close()`.
-`TailViews(ctx, options)` provides the same views on a bounded channel. Both use
-`TailOptions` for sequence, matching-message limits, tags and retention gaps.
-Tags support embedded NUL. `Timeout` keeps the existing tail polling-wait meaning;
-use the context for cancellation or a deadline. The pull stream can outlive its
-source pool. The channel adapter checks `Pool.Close` between native waits and
-defaults to an unbuffered channel. Positive `Buffer` opts into a bounded queue;
-one additional message can await delivery. Cancel its context when stopping
-consumption.
-
-```go
-stream, err := pool.OpenViewStream(local.TailOptions{SinceSeq: &first})
-if err != nil { return err }
-defer stream.Close()
-message, err := stream.Next(ctx)
-if err != nil { return err }
-var reading struct { Value int64 }
-if err := message.Decode(&reading); err != nil { return err }
-forwarded, err := destination.AppendView(message, nil)
+```bash
+just bindings-go-test
 ```
 
-Whole-message `AppendView(message, nil)` retains the exact payload/tags, commits
-it with fresh destination identity and shares the immutable Go backing storage.
-A nonnil tag slice replaces the tags; an empty slice clears them. Passing
-`message.Data()` retains the explicit subtree-copy behavior. Independent mutable
-exports still copy. An append option can close the destination or reassign the
-caller's source variable without changing the source snapshot already visited.
-
-`udp.Pool.FollowViews` uses the existing `Follow.Next(ctx)`, `Cancel` and `Close`
-lifecycle. DATA arrives as `*udp.ViewFrame` with an ordinary
-`*local.MessageView` in `View`; Gap and Progress keep their existing types.
-`FollowRaw` returns exact owned payloads with `Message == nil`; `Follow` keeps its
-legacy complete-message conversion. All three retain arrival order, late and
-duplicate packets, server skip/progress records and finite completion. No
-receive adapter infers packet loss or adds retransmission.
-
-A native receiver validates each incoming owner once. Go copies its bytes and
-relative duplicate-key proof into aligned private Go allocations, then releases
-the native owner. It performs no second validation and builds no data tree.
-Both the C receiver snapshot and the final Go snapshot copy payload bytes; the
-binding retains Go-managed storage without a per-message Close. Children and
-forwarded messages remain valid after source pool/follow/stream close.
-
-[Go stream benchmark coverage and fixed builds](../../docs/performance/language-boundary-results/owned-views/go/streams/README.md)
-separate receive/copy costs, explicit conversion, forwarding and packet pacing.
+With an installed SDK, `go test ./...` in `bindings/go` runs the same tests. The `just` recipe points cgo and the system loader at the repo's build.

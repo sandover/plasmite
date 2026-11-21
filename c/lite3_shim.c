@@ -52,6 +52,26 @@ static int valid_utf8(const char *text, size_t len)
                         if ((word & UINT64_C(0x8080808080808080)) == 0) {
                                 p += sizeof(word);
                                 len -= sizeof(word);
+                                /* Enter the wider scan only after finding ASCII. */
+                                while (len >= 4 * sizeof(word)) {
+                                        uint64_t words[4];
+                                        memcpy(words, p, sizeof(words));
+                                        if ((words[0] | words[1] | words[2] | words[3]) &
+                                            UINT64_C(0x8080808080808080)) {
+                                                break;
+                                        }
+                                        p += sizeof(words);
+                                        len -= sizeof(words);
+                                }
+                                continue;
+                        }
+                }
+                if (len >= sizeof(uint32_t)) {
+                        uint32_t word;
+                        memcpy(&word, p, sizeof(word));
+                        if ((word & UINT32_C(0x80808080)) == 0) {
+                                p += sizeof(word);
+                                len -= sizeof(word);
                                 continue;
                         }
                 }
@@ -82,6 +102,7 @@ static int valid_utf8(const char *text, size_t len)
 /* The pinned node index stores seven ordered hashes and eight child offsets. */
 _Static_assert(LITE3_NODE_SIZE == 96 && LITE3_NODE_SIZE_KC_OFFSET == 32,
                "view validation targets the pinned seven-key index");
+_Static_assert(LITE3_VAL_SIZE == 1, "direct decoding expects a one-byte value header");
 typedef struct {
         int (*duplicate)(void *, size_t);
         void *context;
@@ -93,16 +114,21 @@ static uint32_t view_word(const unsigned char *buf, size_t ofs)
         memcpy(&value, buf + ofs, sizeof value);
         return value;
 }
-static int verify_view_index_node(const unsigned char *buf, size_t len,
-                                  size_t ofs, uint8_t type)
+static int verify_view_children(const unsigned char *buf, size_t ofs)
 {
-        if (verify_node(buf, len, ofs) < 0 || buf[ofs] != type) return -1;
         unsigned count = view_word(buf, ofs + 32) & 7;
         int children = view_word(buf, ofs + 64) != 0;
         for (unsigned i = 1; i <= count; ++i) {
                 if ((view_word(buf, ofs + 64 + 4 * i) != 0) != children) return -1;
         }
         return 0;
+}
+
+static int verify_view_index_node(const unsigned char *buf, size_t len,
+                                  size_t ofs, uint8_t type)
+{
+        if (verify_node(buf, len, ofs) < 0 || buf[ofs] != type) return -1;
+        return verify_view_children(buf, ofs);
 }
 /* Collision-only lookup: no key parsing, allocation, or full-tree walk. */
 static int view_has_hash(const unsigned char *buf, size_t len, size_t ofs,
@@ -123,7 +149,8 @@ static int view_has_hash(const unsigned char *buf, size_t len, size_t ofs,
 
 /* The vendored JSON encoder expects terminated keys and string values. */
 static int verify_tree(
-        const unsigned char *buf, size_t buf_len, size_t ofs, unsigned depth, int *json_safe, view_check *check)
+        const unsigned char *buf, size_t buf_len, size_t ofs, unsigned depth,
+        int *json_safe, view_check *check, int check_counts)
 {
         if (depth >= LITE3_JSON_NESTING_DEPTH_MAX ||
             verify_node(buf, buf_len, ofs) < 0) {
@@ -136,7 +163,12 @@ static int verify_tree(
                 return -1;
         }
 
-        if (check && verify_view_index_node(buf, buf_len, ofs, type) < 0) return -1;
+        if (check && verify_view_children(buf, ofs) < 0) return -1;
+        size_t checked_nodes[LITE3_TREE_HEIGHT_MAX + 1];
+        if (check) {
+                checked_nodes[0] = ofs;
+                for (unsigned d = 1; d <= LITE3_TREE_HEIGHT_MAX; ++d) checked_nodes[d] = SIZE_MAX;
+        }
         lite3_iter iter;
         if (lite3_iter_create(buf, buf_len, ofs, &iter) < 0) {
                 return -1;
@@ -152,7 +184,11 @@ static int verify_tree(
                 if (check) {
                         size_t node = iter.node_ofs[iter.depth];
                         unsigned i = iter.node_i[iter.depth];
-                        if (i > 7 || verify_view_index_node(buf, buf_len, node, type) < 0) return -1;
+                        if (i > 7) return -1;
+                        if (checked_nodes[iter.depth] != node) {
+                                if (verify_view_index_node(buf, buf_len, node, type) < 0) return -1;
+                                checked_nodes[iter.depth] = node;
+                        }
                         stored_hash = view_word(buf, node + 4 + 4 * i);
                 }
                 ret = lite3_iter_next(buf, buf_len, &iter,
@@ -174,8 +210,9 @@ static int verify_tree(
                 }
                 if (check && type == LITE3_TYPE_OBJECT) {
                         size_t key_len = val_ofs - (size_t)((const unsigned char *)key.ptr - buf) - 1;
-                        if (memchr(key.ptr, 0, key_len) || !valid_utf8(key.ptr, key_len)) return -1;
-                        uint32_t base = lite3_get_key_data(key.ptr).hash;
+                        lite3_key_data key_data = lite3_get_key_data(key.ptr);
+                        if (key_data.size != key_len + 1 || !valid_utf8(key.ptr, key_len)) return -1;
+                        uint32_t base = key_data.hash;
                         if (base != stored_hash) {
                                 unsigned attempt;
                                 for (attempt = 1; attempt < LITE3_HASH_PROBE_MAX; ++attempt) {
@@ -193,7 +230,7 @@ static int verify_tree(
                         }
                 }
                 ++count;
-                if (json_safe && type == LITE3_TYPE_OBJECT &&
+                if (json_safe && !check && type == LITE3_TYPE_OBJECT &&
                     !valid_utf8(key.ptr, strlen(key.ptr))) {
                         errno = EIO;
                         return -1;
@@ -216,7 +253,8 @@ static int verify_tree(
                         }
                 } else if ((val->type == LITE3_TYPE_OBJECT ||
                             val->type == LITE3_TYPE_ARRAY) &&
-                           verify_tree(buf, buf_len, val_ofs, depth + 1, json_safe, check) < 0) {
+                           verify_tree(buf, buf_len, val_ofs, depth + 1, json_safe,
+                                       check, check_counts) < 0) {
                         return -1;
                 } else if (check && val->type == LITE3_TYPE_I64) {
                         int64_t integer;
@@ -238,7 +276,7 @@ static int verify_tree(
                         return -1;
                 }
         }
-        if (check) {
+        if (check_counts) {
                 uint32_t declared;
                 if (lite3_count((unsigned char *)buf, buf_len, ofs, &declared) < 0 || declared != count) return -1;
         }
@@ -247,7 +285,7 @@ static int verify_tree(
 static int verify_json_tree(const unsigned char *buf, size_t len, size_t ofs,
                             unsigned depth, int *json_safe)
 {
-        return verify_tree(buf, len, ofs, depth, json_safe, NULL);
+        return verify_tree(buf, len, ofs, depth, json_safe, NULL, 0);
 }
 int plasmite_lite3_verify_view(const unsigned char *buf, size_t len,
                               int (*duplicate)(void *, size_t), void *context,
@@ -255,7 +293,7 @@ int plasmite_lite3_verify_view(const unsigned char *buf, size_t len,
 {
         int json_safe = 1;
         view_check check = {duplicate, context, 1};
-        int result = verify_tree(buf, len, 0, 0, &json_safe, &check);
+        int result = verify_tree(buf, len, 0, 0, &json_safe, &check, 1);
         if (result == 0) *native_json_safe = check.native_json_safe;
         return result;
 }
@@ -266,6 +304,12 @@ int plasmite_lite3_verify_json(const unsigned char *buf, size_t len, size_t ofs)
         int json_safe = 1;
         if (verify_json_tree(buf, len, ofs, 0, &json_safe) < 0) return -1;
         return json_safe ? 0 : 1;
+}
+
+int plasmite_lite3_verify_json_counts(const unsigned char *buf, size_t len, size_t ofs)
+{
+        int json_safe = 1;
+        return verify_tree(buf, len, ofs, 0, &json_safe, NULL, 1);
 }
 
 int plasmite_lite3_entries(const unsigned char *buf, size_t len, size_t ofs,
@@ -520,6 +564,19 @@ int plasmite_lite3_get_val_ofs(
         if (out_ofs) {
                 *out_ofs = (size_t)((const unsigned char *)val - buf);
         }
+        return 0;
+}
+
+int plasmite_lite3_get_str(
+        const unsigned char *buf, size_t len, size_t ofs, const char *key,
+        const char **out_ptr, size_t *out_len)
+{
+        if (verify_node(buf, len, ofs) < 0) return -1;
+        lite3_str value = {0};
+        if (lite3_get_str(buf, len, ofs, key, &value) < 0 ||
+            verify_string(buf, len, value.ptr, value.len) < 0) return -1;
+        *out_ptr = value.ptr;
+        *out_len = (size_t)value.len;
         return 0;
 }
 

@@ -28,6 +28,22 @@ const MAGIC: [u8; 4] = *b"PLSM";
 const ENDIANNESS_LE: u8 = 1;
 const HEADER_SIZE: usize = 4096;
 const NEWEST_SEQ_OFFSET: usize = 96;
+// Pool descriptions use reserved bytes beyond the append header and wake word.
+const DESCRIPTION_OFFSET: usize = 112;
+const DESCRIPTION_LIMIT: usize = 1024;
+const DESCRIPTION_SIZE: usize = 4 + 2 * DESCRIPTION_LIMIT;
+// Native waiters use a reserved word as a disposable wake-up hint.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+const NOTIFY_OFFSET: usize = 104;
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+macro_rules! crash_before_wake_for_tests {
+    () => {
+        #[cfg(test)]
+        if std::env::var_os("PLASMITE_TEST_CRASH_BEFORE_WAKE").is_some() {
+            std::process::exit(91);
+        }
+    };
+}
 const INDEX_SLOT_BYTES: u64 = 16;
 const MAX_AUTO_INDEX_CAPACITY: u64 = 65_536;
 const MIN_RING_SIZE_FOR_INDEX: u64 = 1024;
@@ -244,10 +260,72 @@ fn write_u32(buf: &mut [u8], offset: usize, value: u32) {
     buf[offset..offset + 4].copy_from_slice(&value.to_le_bytes());
 }
 
-#[derive(Clone, Copy, Debug)]
+/// Optional text and example that explain how to use a pool.
+#[derive(Clone, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PoolDescription {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub example: Option<serde_json::Value>,
+}
+
+impl PoolDescription {
+    fn encode(&self) -> Result<[u8; DESCRIPTION_SIZE], Error> {
+        let about = self.about.as_deref().unwrap_or_default().as_bytes();
+        let example = match &self.example {
+            Some(example) if example.is_object() => example.to_string(),
+            Some(_) => {
+                return Err(
+                    Error::new(ErrorKind::Usage).with_message("pool example must be a JSON object")
+                );
+            }
+            None => String::new(),
+        };
+        if about.len() > DESCRIPTION_LIMIT || example.len() > DESCRIPTION_LIMIT {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("pool description and example can each hold up to 1024 bytes"));
+        }
+        let mut bytes = [0; DESCRIPTION_SIZE];
+        bytes[..2].copy_from_slice(&(about.len() as u16).to_le_bytes());
+        bytes[2..4].copy_from_slice(&(example.len() as u16).to_le_bytes());
+        bytes[4..4 + about.len()].copy_from_slice(about);
+        bytes[4 + DESCRIPTION_LIMIT..4 + DESCRIPTION_LIMIT + example.len()]
+            .copy_from_slice(example.as_bytes());
+        Ok(bytes)
+    }
+
+    fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        let invalid = || Error::new(ErrorKind::Corrupt).with_message("invalid pool description");
+        let about_len = u16::from_le_bytes([bytes[0], bytes[1]]) as usize;
+        let example_len = u16::from_le_bytes([bytes[2], bytes[3]]) as usize;
+        if about_len > DESCRIPTION_LIMIT || example_len > DESCRIPTION_LIMIT {
+            return Err(invalid());
+        }
+        let about = (about_len != 0)
+            .then(|| {
+                std::str::from_utf8(&bytes[4..4 + about_len])
+                    .map(str::to_owned)
+                    .map_err(|_| invalid())
+            })
+            .transpose()?;
+        let start = 4 + DESCRIPTION_LIMIT;
+        let example: Option<serde_json::Value> = (example_len != 0)
+            .then(|| {
+                serde_json::from_slice(&bytes[start..start + example_len]).map_err(|_| invalid())
+            })
+            .transpose()?;
+        if example.as_ref().is_some_and(|value| !value.is_object()) {
+            return Err(invalid());
+        }
+        Ok(Self { about, example })
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct PoolOptions {
     pub file_size: u64,
     pub index_capacity: Option<u32>,
+    pub description: PoolDescription,
 }
 
 impl PoolOptions {
@@ -255,11 +333,17 @@ impl PoolOptions {
         Self {
             file_size,
             index_capacity: None,
+            description: PoolDescription::default(),
         }
     }
 
     pub fn with_index_capacity(mut self, index_capacity: u32) -> Self {
         self.index_capacity = Some(index_capacity);
+        self
+    }
+
+    pub fn with_description(mut self, description: PoolDescription) -> Self {
+        self.description = description;
         self
     }
 
@@ -279,8 +363,9 @@ impl PoolOptions {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum Durability {
+    #[default]
     Fast,
     Flush,
 }
@@ -404,6 +489,7 @@ pub struct PoolInfo {
     pub ring_size: u64,
     pub bounds: Bounds,
     pub metrics: Option<PoolMetrics>,
+    pub description: PoolDescription,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -432,8 +518,12 @@ pub struct PoolAgeMetrics {
 pub struct Pool {
     path: PathBuf,
     // Derive the canonical wake-up name once, outside the append path.
+    #[cfg(not(any(target_os = "linux", windows)))]
     notify_name: String,
+    #[cfg(not(any(target_os = "linux", windows)))]
     notify_writer: Option<notify::PoolSemaphore>,
+    #[cfg(windows)]
+    notify_identity: Option<String>,
     file: File,
     #[cfg(unix)]
     file_identity: (u64, u64),
@@ -462,6 +552,7 @@ impl Pool {
         validate_mapped_size(options.file_size).map_err(|err| err.with_path(&path))?;
         let index_capacity = options.resolved_index_capacity();
         let header = PoolHeader::new(options.file_size, index_capacity)?;
+        let description = options.description.encode()?;
 
         // Creating a pool is a mutating operation; ensure the parent directory exists so
         // API/binding users don't need to `mkdir -p` for common first-run flows.
@@ -514,7 +605,7 @@ impl Pool {
                 .with_source(err)
         })?;
 
-        write_header(&mut file, &header, &path)?;
+        write_header(&mut file, &header, &description, &path)?;
 
         let mmap = unsafe {
             MmapMut::map_mut(&file).map_err(|err| {
@@ -529,8 +620,12 @@ impl Pool {
         let mut pool = Self {
             #[cfg(unix)]
             file_identity: unix_file_identity(&file, &path)?,
+            #[cfg(not(any(target_os = "linux", windows)))]
             notify_name: notify::pool_semaphore_name(&path),
+            #[cfg(not(any(target_os = "linux", windows)))]
             notify_writer: None,
+            #[cfg(windows)]
+            notify_identity: file_incarnation(&file).ok(),
             path,
             file,
             mmap,
@@ -544,7 +639,16 @@ impl Pool {
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
-        let path = path.as_ref().to_path_buf();
+        Self::open_file(path.as_ref(), None)
+    }
+
+    /// Open an independent file description for a reader on this pool.
+    pub(crate) fn reopen(&self) -> Result<Self, Error> {
+        Self::open_file(&self.path, Some(&self.file))
+    }
+
+    fn open_file(path: &Path, original: Option<&File>) -> Result<Self, Error> {
+        let path = path.to_path_buf();
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -559,6 +663,10 @@ impl Pool {
                 }
                 error
             })?;
+
+        if let Some(original) = original {
+            require_same_file(original, &file, &path)?;
+        }
 
         let metadata = file
             .metadata()
@@ -594,8 +702,12 @@ impl Pool {
                 use std::os::unix::fs::MetadataExt;
                 (metadata.dev(), metadata.ino())
             },
+            #[cfg(not(any(target_os = "linux", windows)))]
             notify_name: notify::pool_semaphore_name(&path),
+            #[cfg(not(any(target_os = "linux", windows)))]
             notify_writer: None,
+            #[cfg(windows)]
+            notify_identity: file_incarnation(&file).ok(),
             path,
             file,
             mmap,
@@ -619,7 +731,8 @@ impl Pool {
         Ok(header)
     }
 
-    pub(crate) fn path(&self) -> &Path {
+    #[doc(hidden)]
+    pub fn path(&self) -> &Path {
         &self.path
     }
 
@@ -642,7 +755,7 @@ impl Pool {
     /// Own a header-only mapping so a notification handle can outlive this Pool.
     pub(crate) fn progress_watch(&self) -> Result<ProgressWatch, Error> {
         // SAFETY: Pool creation/open validates a full header in this held file.
-        // This read/write alias exposes only atomic accesses to the sequence word.
+        // The read/write alias exposes only atomic accesses to notification state.
         let mmap = unsafe {
             memmap2::MmapOptions::new()
                 .len(HEADER_SIZE)
@@ -653,7 +766,13 @@ impl Pool {
                 .with_path(&self.path)
                 .with_source(error)
         })?;
-        Ok(ProgressWatch { mmap })
+        Ok(ProgressWatch {
+            mmap,
+            #[cfg(windows)]
+            identity: self.notify_identity.clone().ok_or_else(|| {
+                Error::new(ErrorKind::Io).with_message("pool notification identity unavailable")
+            })?,
+        })
     }
 
     pub(crate) fn read_lock(&self) -> Result<ReadLock<'_>, Error> {
@@ -679,8 +798,8 @@ impl Pool {
     }
 
     /// An opaque native file identity for detecting replacement of an opened pool.
-    /// It stays stable across appends and server restarts. Retain a path guard when
-    /// comparing identities over time, so the OS cannot reuse the original file ID.
+    /// It stays stable across appends and server restarts. A path guard prevents
+    /// reuse of the native file ID on filesystems without creation timestamps.
     pub fn incarnation(&self) -> Result<String, Error> {
         file_incarnation(&self.file).map_err(|err| {
             Error::new(map_io_error_kind(&err))
@@ -702,8 +821,30 @@ impl Pool {
         Ok(bounds_from_header(header))
     }
 
+    pub fn set_description(&mut self, description: PoolDescription) -> Result<(), Error> {
+        let encoded = description.encode()?;
+        let _lock = self.append_lock()?;
+        self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE]
+            .copy_from_slice(&encoded);
+        flush_mmap_range(
+            &self.mmap,
+            DESCRIPTION_OFFSET,
+            DESCRIPTION_SIZE,
+            &self.path,
+            "failed to flush pool description",
+        )
+    }
+
     pub fn info(&self) -> Result<PoolInfo, Error> {
-        let header = self.header_from_mmap()?;
+        let (header, description) = {
+            let _lock = self.read_lock()?;
+            let header = self.header_locked()?;
+            let description = PoolDescription::decode(
+                &self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE],
+            )
+            .map_err(|err| err.with_path(&self.path))?;
+            (header, description)
+        };
         let bounds = bounds_from_header(header);
         Ok(PoolInfo {
             path: self.path.clone(),
@@ -715,6 +856,7 @@ impl Pool {
             ring_size: header.ring_size,
             bounds,
             metrics: Some(self.metrics_from_header(header, bounds)),
+            description,
         })
     }
 
@@ -761,16 +903,15 @@ impl Pool {
         }
     }
 
-    // Start a range at the validated index entry when available. Without an
-    // index the cursor traverses the ring once, rather than once per lookup.
-    pub(crate) fn cursor_from_seq(&self, seq: u64) -> Result<crate::core::cursor::Cursor, Error> {
-        let _lock = self.read_lock()?;
-        let header = self.header_locked()?;
-        let mut cursor = crate::core::cursor::Cursor::new();
+    pub(crate) fn seek_index_locked(
+        &self,
+        cursor: &mut crate::core::cursor::Cursor,
+        header: PoolHeader,
+        seq: u64,
+    ) {
         if let Some((offset, _)) = self.get_via_index(header, seq) {
             cursor.seek_to(offset);
         }
-        Ok(cursor)
     }
 
     /// Fetch a frame using a caller-managed seq->offset cache for faster repeats.
@@ -838,17 +979,27 @@ impl Pool {
             return Ok(frame);
         }
 
-        self.get_by_scan(seq, header, cache)
+        self.scan_history_locked(header, cache, |frame| frame.seq >= seq)?
+            .map(|(_, frame)| frame)
+            .filter(|frame| frame.seq == seq)
+            .ok_or_else(|| {
+                Error::new(ErrorKind::NotFound)
+                    .with_message("message not found")
+                    .with_seq(seq)
+            })
     }
 
     // The caller holds the shared lock. Skipped payloads remain private borrowed
     // views; only the selected message is copied across the public boundary.
-    fn get_by_scan(
+    pub(crate) fn scan_history_locked(
         &self,
-        seq: u64,
         header: PoolHeader,
         mut cache: Option<&mut SeqOffsetCache>,
-    ) -> Result<crate::core::cursor::FrameView<'_>, Error> {
+        matches: impl Fn(&crate::core::cursor::FrameView<'_>) -> bool,
+    ) -> Result<Option<(usize, crate::core::cursor::FrameView<'_>)>, Error> {
+        if header.oldest_seq == 0 {
+            return Ok(None);
+        }
         let ring_offset = header.ring_offset as usize;
         let ring_size = header.ring_size as usize;
         let mut offset = header.tail_off as usize;
@@ -865,13 +1016,11 @@ impl Pool {
                     if let Some(cache) = cache.as_deref_mut() {
                         cache.insert(frame.seq, offset);
                     }
-                    if frame.seq == seq {
-                        return Ok(frame);
+                    if matches(&frame) {
+                        return Ok(Some((offset, frame)));
                     }
-                    if frame.seq > seq {
-                        return Err(Error::new(ErrorKind::NotFound)
-                            .with_message("message not found")
-                            .with_seq(seq));
+                    if frame.seq == header.newest_seq {
+                        return Ok(None);
                     }
                     offset = next_off;
                     last_seq = frame.seq;
@@ -891,6 +1040,7 @@ impl Pool {
 
     /// Copy a stable frame directly into caller storage. An undersized buffer
     /// receives only the required length; it never receives a partial payload.
+    #[cfg(test)]
     pub(crate) fn get_into(
         &self,
         seq: u64,
@@ -902,7 +1052,7 @@ impl Pool {
         if destination.len() >= len {
             destination[..len].copy_from_slice(frame.payload);
         }
-        Ok((len, frame.timestamp_ns, frame.flags))
+        Ok((len, frame.time, frame.flags))
     }
 
     /// Hold an exclusive pool lock until the returned guard is dropped.
@@ -952,6 +1102,8 @@ impl Pool {
         require_current_path(&self.file, &self.path)?;
         // Refresh header after acquiring the lock to avoid stale state across processes.
         self.header = self.header_locked()?;
+        #[cfg(windows)]
+        let previous = self.header.newest_seq;
         let seq = append_locked_with_flush(
             &mut self.mmap,
             &mut self.header,
@@ -960,13 +1112,40 @@ impl Pool {
             options,
             flush_mmap_range,
         )?;
-        drop(lock);
-        // Notification is optional wake-up work after committed storage publication.
-        let _ = notify::post_for_pool(
-            progress_word(&self.mmap),
-            &self.notify_name,
-            &mut self.notify_writer,
-        );
+        #[cfg(target_os = "linux")]
+        {
+            let word = wake_word(&self.mmap);
+            let armed = notify::publish(word, seq);
+            drop(lock);
+            crash_before_wake_for_tests!();
+            if armed {
+                notify::linux::wake(word);
+            }
+        }
+        #[cfg(windows)]
+        {
+            let armed = notify::publish(wake_word(&self.mmap), seq);
+            drop(lock);
+            crash_before_wake_for_tests!();
+            if armed && let Some(identity) = &self.notify_identity {
+                notify::windows::wake(identity, previous);
+            }
+        }
+        #[cfg(target_os = "macos")]
+        if notify::shared_address_available() {
+            let armed = notify::publish(wake_word(&self.mmap), seq);
+            drop(lock);
+            crash_before_wake_for_tests!();
+            if armed {
+                notify::wake_sequence(progress_word(&self.mmap));
+            }
+            return Ok(seq);
+        }
+        #[cfg(not(any(target_os = "linux", windows)))]
+        {
+            drop(lock);
+            let _ = notify::post_for_name(&self.notify_name, &mut self.notify_writer);
+        }
         Ok(seq)
     }
 
@@ -1021,7 +1200,7 @@ impl Pool {
     }
 
     fn frame_timestamp_ns_for_seq(&self, seq: u64) -> Option<u64> {
-        self.get(seq).ok().map(|frame| frame.timestamp_ns)
+        self.get(seq).ok().map(|frame| frame.time)
     }
 }
 
@@ -1097,6 +1276,8 @@ where
 
 pub(crate) struct ProgressWatch {
     mmap: MmapMut,
+    #[cfg(windows)]
+    identity: String,
 }
 
 impl ProgressWatch {
@@ -1104,12 +1285,69 @@ impl ProgressWatch {
         u64::from_le(progress_word(&self.mmap).load(Ordering::Acquire))
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn wait(
+        &self,
+        expected: u64,
+        timeout: std::time::Duration,
+        cancel: Option<&notify::CancelSignal>,
+    ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        notify::linux::wait(
+            wake_word(&self.mmap),
+            progress_word(&self.mmap),
+            expected,
+            timeout,
+            cancel,
+        )
+    }
+
+    #[cfg(windows)]
+    pub(crate) fn wait(
+        &self,
+        expected: u64,
+        timeout: std::time::Duration,
+        cancel: Option<&notify::CancelSignal>,
+    ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        notify::windows::wait(
+            &self.identity,
+            wake_word(&self.mmap),
+            progress_word(&self.mmap),
+            expected,
+            timeout,
+            cancel,
+        )
+    }
+
+    #[cfg(target_os = "macos")]
     pub(crate) fn wait(
         &self,
         expected: u64,
         timeout: std::time::Duration,
     ) -> Result<notify::WaitOutcome, notify::NotifyError> {
-        notify::wait_for_sequence(progress_word(&self.mmap), expected, timeout)
+        notify::wait_for_sequence(
+            wake_word(&self.mmap),
+            progress_word(&self.mmap),
+            expected,
+            timeout,
+        )
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+    pub(crate) fn wait(
+        &self,
+        _expected: u64,
+        _timeout: std::time::Duration,
+    ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        Err(notify::NotifyError::Unavailable)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn wake_word(mmap: &MmapMut) -> &std::sync::atomic::AtomicU32 {
+    // SAFETY: A validated header starts at a page boundary. This aligned,
+    // reserved word has no other live accesses in this version.
+    unsafe {
+        std::sync::atomic::AtomicU32::from_ptr(mmap.as_ptr().add(NOTIFY_OFFSET).cast_mut().cast())
     }
 }
 
@@ -1217,7 +1455,7 @@ fn require_identity_matches(same: bool, path: &Path) -> Result<(), Error> {
         return Err(Error::new(ErrorKind::NotFound)
             .with_message("pool path now refers to a different file")
             .with_path(path)
-            .with_hint("Open the pool again before writing."));
+            .with_hint("Open the pool again."));
     }
     Ok(())
 }
@@ -1251,11 +1489,28 @@ fn same_file_identity(first: &File, second: &File) -> io::Result<bool> {
     Ok(first.dev() == second.dev() && first.ino() == second.ino())
 }
 
-#[cfg(unix)]
 fn file_incarnation(file: &File) -> io::Result<String> {
-    use std::os::unix::fs::MetadataExt;
     let info = file.metadata()?;
-    Ok(format!("{:x}:{:x}", info.dev(), info.ino()))
+    #[cfg(unix)]
+    let identity = {
+        use std::os::unix::fs::MetadataExt;
+        format!("{:x}:{:x}", info.dev(), info.ino())
+    };
+    #[cfg(windows)]
+    let identity = {
+        let (volume, high, low) = windows_file_identity(file)?;
+        format!("{volume:x}:{high:x}:{low:x}")
+    };
+    // A cutoff releases the original file. Include its creation time when the
+    // filesystem supplies one so reusing the native file ID changes the token.
+    let Ok(created) = info.created() else {
+        return Ok(identity);
+    };
+    let stamp = match created.duration_since(std::time::UNIX_EPOCH) {
+        Ok(since) => since.as_nanos() as i128,
+        Err(before) => -(before.duration().as_nanos() as i128),
+    };
+    Ok(format!("{identity}:{stamp}"))
 }
 
 #[cfg(windows)]
@@ -1273,12 +1528,6 @@ fn windows_file_identity(file: &File) -> io::Result<(u32, u32, u32)> {
         info.nFileIndexHigh,
         info.nFileIndexLow,
     ))
-}
-
-#[cfg(windows)]
-fn file_incarnation(file: &File) -> io::Result<String> {
-    let (volume, high, low) = windows_file_identity(file)?;
-    Ok(format!("{volume:x}:{high:x}:{low:x}"))
 }
 
 #[cfg(windows)]
@@ -1322,8 +1571,14 @@ fn read_header(file: &mut File, path: &Path) -> Result<PoolHeader, Error> {
     PoolHeader::decode(&buf)
 }
 
-fn write_header(file: &mut File, header: &PoolHeader, path: &Path) -> Result<(), Error> {
-    let buf = header.encode();
+fn write_header(
+    file: &mut File,
+    header: &PoolHeader,
+    description: &[u8; DESCRIPTION_SIZE],
+    path: &Path,
+) -> Result<(), Error> {
+    let mut buf = header.encode();
+    buf[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE].copy_from_slice(description);
     file.seek(SeekFrom::Start(0))
         .map_err(|err| Error::new(ErrorKind::Io).with_path(path).with_source(err))?;
     file.write_all(&buf)
@@ -1540,6 +1795,7 @@ mod tests {
         AppendOptions, Durability, HEADER_SIZE, Pool, PoolHeader, PoolOptions, SeqOffsetCache,
         append_locked_with_flush, apply_append,
     };
+    use crate::api::internal::LocalPoolTransport;
     use crate::core::error::{Error, ErrorKind};
     use crate::core::frame::{self, FRAME_HEADER_LEN, FrameHeader, FrameState};
     use crate::core::lite3;
@@ -2399,27 +2655,77 @@ mod tests {
         let path = dir.path().join("progress.plasmite");
         let pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
         let watch = pool.progress_watch().unwrap();
-        let observed = watch.generation();
-        assert_eq!(observed, 0);
+        assert_eq!(watch.generation(), 0);
+        let mut notify = crate::api::notify::open_for_pool(&pool);
         drop(pool);
         let mut writer = Pool::open(&path).unwrap();
         writer.append(b"published before wait").unwrap();
         assert_eq!(watch.generation(), 1);
-        if crate::core::notify::shared_address_available() {
-            assert_eq!(
-                watch.wait(observed, Duration::from_secs(1)).unwrap(),
-                crate::core::notify::WaitOutcome::Signaled
-            );
-            assert_eq!(
-                watch.wait(1, Duration::from_millis(1)).unwrap(),
-                crate::core::notify::WaitOutcome::TimedOut
-            );
+        if crate::core::notify::shared_address_available()
+            && let Some(notify) = &mut notify
+        {
+            use crate::api::notify::NotifyWait;
+            assert_eq!(notify.wait(Duration::from_secs(1)), NotifyWait::Signaled);
+            assert_eq!(notify.wait(Duration::from_millis(1)), NotifyWait::TimedOut);
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn commit_without_notification_is_recovered() {
+        use crate::api::{Read, ReadPoll};
+        use std::sync::atomic::Ordering;
+
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("quiet-crash.plasmite");
+        let pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        if !crate::core::notify::shared_address_available() {
+            return;
+        }
+        let mut reader = pool.follow_lite3(Read::new()).unwrap();
+        thread::scope(|scope| {
+            let crash = scope.spawn(|| {
+                let word = super::wake_word(&pool.mmap);
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while word.load(Ordering::Acquire) == 0 && Instant::now() < deadline {
+                    thread::sleep(Duration::from_millis(1));
+                }
+                assert_ne!(word.load(Ordering::Acquire), 0, "reader did not arm");
+                // Give the armed reader time to enter the wait before the child commits.
+                thread::sleep(Duration::from_millis(20));
+                Command::new(std::env::current_exe().unwrap())
+                    .args(["core::pool::tests::crash_before_wake_child", "--exact"])
+                    .env("PLASMITE_TEST_CRASH_BEFORE_WAKE", &path)
+                    .status()
+                    .unwrap()
+            });
+            match reader.poll(Duration::from_secs(3)).unwrap() {
+                ReadPoll::Message(frame) => assert_eq!(frame.seq, 1),
+                _ => panic!("reader failed to discover a committed message"),
+            }
+            assert_eq!(crash.join().unwrap().code(), Some(91));
+        });
+        assert!(matches!(
+            reader.poll(Duration::ZERO).unwrap(),
+            ReadPoll::Waiting
+        ));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn crash_before_wake_child() {
+        let Some(path) = std::env::var_os("PLASMITE_TEST_CRASH_BEFORE_WAKE") else {
+            return;
+        };
+        let mut pool = Pool::open(std::path::Path::new(&path)).unwrap();
+        pool.feed(&serde_json::json!({"n": 1}), crate::api::Feed::new())
+            .unwrap();
+        panic!("the writer must exit before signalling readers");
     }
 
     #[test]
     fn notify_reader_child() {
-        use crate::api::{PoolApiExt, TailOptions};
+        use crate::api::{Read, Since};
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, Ordering};
         let Some(path) = std::env::var_os("PLASMITE_NOTIFY_READER_PATH") else {
@@ -2430,17 +2736,15 @@ mod tests {
         let marker = |kind: &str| path.with_extension(format!("{reader_id}{kind}"));
         let reader = Pool::open(&path).expect("independent reader");
         let cancelled = Arc::new(AtomicBool::new(false));
-        let mut options = TailOptions::new();
-        options.poll_interval = Duration::from_millis(5);
-        options.timeout = Some(Duration::from_secs(3));
-        options.cancel = Some(Arc::clone(&cancelled));
-        let mut tail = reader.tail(options);
+        let mut tail = reader
+            .follow(Read::since(Since::Oldest).cancel(Arc::clone(&cancelled)))
+            .expect("open reader");
         // The separate process registers its waiter before any append.
         fs::write(marker("ready"), b"ready").expect("ready");
         for expected in 1..=128 {
             let message = tail.next_message().expect("tail").expect("message");
             assert_eq!(message.seq, expected);
-            assert_eq!(message.data["n"].as_u64(), Some(expected));
+            assert_eq!(message.data().unwrap()["n"].as_u64(), Some(expected));
         }
         fs::write(marker("received"), b"received").expect("received");
         let cancel_path = marker("cancel");
@@ -3084,7 +3388,7 @@ mod tests {
                     let payload_seq =
                         u64::from_le_bytes(frame.payload.as_slice().try_into().expect("payload"));
                     assert_eq!(frame.seq, payload_seq);
-                    assert_eq!(frame.timestamp_ns, payload_seq);
+                    assert_eq!(frame.time, payload_seq);
                 }
                 CursorResult::WouldBlock => thread::yield_now(),
                 CursorResult::FellBehind => {}

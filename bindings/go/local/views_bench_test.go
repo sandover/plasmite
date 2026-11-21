@@ -12,13 +12,13 @@ import (
 )
 
 var benchmarkText string
-var benchmarkView *MessageView
+var benchmarkView *messageView
 var benchmarkReading typedReading
 var benchmarkSelectedReading struct {
 	Sensor  string
 	Metrics struct{ Power int64 }
 }
-var benchmarkValues []Value
+var benchmarkValues []viewValue
 var benchmarkBytes []byte
 var benchmarkNative map[string]any
 
@@ -41,7 +41,7 @@ func BenchmarkOwnedViews(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			pool := pooled.(*Pool)
+			pool := pooled
 			defer pool.Close()
 			sensor := "north"
 			if fixture == "long_string" {
@@ -64,11 +64,11 @@ func BenchmarkOwnedViews(b *testing.B) {
 				}
 				input["samples"] = values
 			}
-			receipt, err := pool.AppendIdentity(input, nil)
+			receipt, err := pool.feedNativeReceipt(input, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
-			view, err := pool.GetView(receipt.Seq)
+			view, err := pool.getView(receipt.Seq)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -80,17 +80,17 @@ func BenchmarkOwnedViews(b *testing.B) {
 			if err = json.Unmarshal(raw, &native); err != nil {
 				b.Fatal(err)
 			}
-			selector, err := Prepare("/sensor", "/metrics/power")
+			selector, err := prepareSelector("/sensor", "/metrics/power")
 			if err != nil {
 				b.Fatal(err)
 			}
 			defer selector.Close()
-			// Prepare the type plan before warm and cold measurements alike.
+			// prepareSelector the type plan before warm and cold measurements alike.
 			var warm typedReading
 			if err = view.Decode(&warm); err != nil {
 				b.Fatal(err)
 			}
-			lanes := []string{"get_into", "get_into_exact", "get_c_copy", "cold_view_typed", "cold_json_typed", "cold_view_selected", "cold_json_selected", "warm_view_typed", "warm_json_typed", "warm_view_selected", "warm_native_selected", "full_view_native", "full_json_native"}
+			lanes := []string{"fetch_view", "get_c_copy", "cold_view_typed", "cold_json_typed", "cold_view_selected", "cold_json_selected", "warm_view_typed", "warm_json_typed", "warm_view_selected", "warm_native_selected", "full_view_native", "full_json_native"}
 			if reverse {
 				for i, j := 0, len(lanes)-1; i < j; i, j = i+1, j-1 {
 					lanes[i], lanes[j] = lanes[j], lanes[i]
@@ -103,33 +103,24 @@ func BenchmarkOwnedViews(b *testing.B) {
 					b.ResetTimer()
 					for i := 0; i < b.N; i++ {
 						switch lane {
-						case "get_into":
-							v, e := pool.GetView(receipt.Seq)
+						case "fetch_view":
+							v, e := pool.getView(receipt.Seq)
 							if e != nil {
-								b.Fatal(e)
-							}
-							benchmarkView = v
-						case "get_into_exact":
-							v, e := pool.copyViewCapacity(receipt.Seq, 0)
-							if e != nil {
-								b.Fatal(e)
-							}
-							if e = v.validate(); e != nil {
 								b.Fatal(e)
 							}
 							benchmarkView = v
 						case "get_c_copy":
-							frame, e := pool.GetLite3(receipt.Seq)
+							frame, e := pool.getLite3(receipt.Seq)
 							if e != nil {
 								b.Fatal(e)
 							}
-							v := &MessageView{valueSnapshot: valueSnapshot{encoded: frame.Payload}, seq: frame.Seq, timestampNs: frame.TimestampNs}
+							v := &messageView{valueSnapshot: valueSnapshot{encoded: frame.Payload}, seq: frame.Seq, timeNS: frame.Time}
 							if e = v.validate(); e != nil {
 								b.Fatal(e)
 							}
 							benchmarkView = v
 						case "cold_view_typed":
-							v, e := pool.GetView(receipt.Seq)
+							v, e := pool.getView(receipt.Seq)
 							if e != nil {
 								b.Fatal(e)
 							}
@@ -139,7 +130,7 @@ func BenchmarkOwnedViews(b *testing.B) {
 							}
 							benchmarkReading = out
 						case "cold_json_typed":
-							data, e := pool.GetJSON(receipt.Seq)
+							data, e := pool.getJSON(receipt.Seq)
 							if e != nil {
 								b.Fatal(e)
 							}
@@ -149,7 +140,7 @@ func BenchmarkOwnedViews(b *testing.B) {
 							}
 							benchmarkReading = out.Data
 						case "cold_json_selected":
-							data, e := pool.GetJSON(receipt.Seq)
+							data, e := pool.getJSON(receipt.Seq)
 							if e != nil {
 								b.Fatal(e)
 							}
@@ -164,7 +155,7 @@ func BenchmarkOwnedViews(b *testing.B) {
 							}
 							benchmarkSelectedReading = out.Data
 						case "cold_view_selected":
-							v, e := pool.GetView(receipt.Seq)
+							v, e := pool.getView(receipt.Seq)
 							if e != nil {
 								b.Fatal(e)
 							}
@@ -259,31 +250,26 @@ func TestOwnedViewRetentionDiagnostics(t *testing.T) {
 	if os.Getenv("PLASMITE_GO_RETENTION") != "1" {
 		t.Skip("separate retention diagnostic")
 	}
-	pool := newTestPool(t, newTestClient(t), "view-retention").(*Pool)
-	receipt, err := pool.AppendIdentity(map[string]any{"sensor": "north", "metrics": map[string]any{"power": 7}, "zero": 0}, nil)
+	pool := newTestPool(t, newTestClient(t), "view-retention")
+	receipt, err := pool.feedNativeReceipt(map[string]any{"sensor": "north", "metrics": map[string]any{"power": 7}, "zero": 0}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, lane := range []string{"get_into", "get_into_exact", "get_c_copy"} {
-		retained := make([]*MessageView, 10000)
+	for _, lane := range []string{"fetch_view", "get_c_copy"} {
+		retained := make([]*messageView, 10000)
 		runtime.GC()
 		var before, after runtime.MemStats
 		runtime.ReadMemStats(&before)
 		for i := range retained {
-			var v *MessageView
+			var v *messageView
 			switch lane {
-			case "get_into":
-				v, err = pool.GetView(receipt.Seq)
-			case "get_into_exact":
-				v, err = pool.copyViewCapacity(receipt.Seq, 0)
-				if err == nil {
-					err = v.validate()
-				}
+			case "fetch_view":
+				v, err = pool.getView(receipt.Seq)
 			case "get_c_copy":
-				var frame *Lite3Frame
-				frame, err = pool.GetLite3(receipt.Seq)
+				var frame *lite3Frame
+				frame, err = pool.getLite3(receipt.Seq)
 				if err == nil {
-					v = &MessageView{valueSnapshot: valueSnapshot{encoded: frame.Payload}, seq: frame.Seq, timestampNs: frame.TimestampNs}
+					v = &messageView{valueSnapshot: valueSnapshot{encoded: frame.Payload}, seq: frame.Seq, timeNS: frame.Time}
 					err = v.validate()
 				}
 			}

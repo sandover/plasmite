@@ -42,7 +42,7 @@ pub unsafe extern "C" fn plsm_go_view_info(
             .offset(),
         duplicate_count: view.duplicate_offsets().len(),
         seq: view.seq,
-        timestamp_ns: view.timestamp_ns,
+        timestamp_ns: view.time,
     }
 }
 #[unsafe(no_mangle)]
@@ -92,18 +92,46 @@ pub unsafe extern "C" fn plsm_go_append_sealed(
                 _ => return Err(usage()),
             };
             let payload = unsafe { bytes(data, len) }?;
-            let time = crate::api::now_ns()?;
-            let committed = pool
-                .pool
-                .append_with_options(payload, crate::api::AppendOptions::new(time, durability))?;
+            let receipt = pool.pool.append_prepared(payload, durability)?;
             unsafe {
-                seq.write(committed);
-                timestamp.write(time);
+                seq.write(receipt.seq);
+                timestamp.write(receipt.time);
             }
             Ok(())
         })(),
         error,
     )
+}
+
+// A local append can share the checked Go snapshot when forwarding does not
+// change the payload. Status 1 asks Go to use the canonical feed path instead.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_go_append_checked_view(
+    pool: *mut crate::abi::plsm_pool,
+    data: *const u8,
+    len: usize,
+    meta_node: usize,
+    durability: u32,
+    seq: *mut u64,
+    timestamp: *mut u64,
+    error: *mut *mut plsm_error,
+) -> i32 {
+    let handle = match crate::abi::borrow_pool(pool, error) {
+        Ok(handle) => handle,
+        Err(code) => return code,
+    };
+    if matches!(handle.pool, crate::abi_remote::PoolHandle::Remote(_)) {
+        return 1;
+    }
+    let count =
+        unsafe { bytes(data, len) }.and_then(|data| Lite3DocRef::new(data).count_at(meta_node));
+    match count {
+        Ok(1) => unsafe {
+            plsm_go_append_sealed(pool, data, len, durability, seq, timestamp, error)
+        },
+        Ok(_) => 1,
+        Err(err) => fail(error, err),
+    }
 }
 
 fn corrupt() -> Error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -11,11 +12,12 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sandover/plasmite/bindings/go/api"
+	"github.com/sandover/plasmite/bindings/go/v2/api"
 )
 
 var streamBenchmarkValue int
-var streamBenchmarkView *MessageView
+var streamBenchmarkView *messageView
+var streamBenchmarkMessage *Message
 var streamBenchmarkFull streamDecoded
 var streamBenchmarkRaw []byte
 
@@ -23,7 +25,7 @@ var streamBenchmarkRaw []byte
 // 128 records keeps source size fixed and includes amortized stream setup.
 func BenchmarkOwnedStreams(b *testing.B) {
 	fixtures := []string{"small", "wide", "long", "array", "bytes"}
-	lanes := []string{"raw", "view_selected", "view_full", "json_selected", "json_full", "raw_forward", "view_forward", "view_copy", "json_forward"}
+	lanes := []string{"raw", "view_selected", "view_full", "json_selected", "json_full", "raw_forward", "view_forward", "view_copy", "json_forward", "message_selected", "message_full", "message_forward"}
 	if os.Getenv("PLASMITE_GO_REVERSE") == "1" {
 		reverseStrings(fixtures)
 		reverseStrings(lanes)
@@ -39,10 +41,10 @@ func BenchmarkOwnedStreams(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			seed := initial.(*Pool)
+			seed := initial
 			defer seed.Close()
 			input := streamFixture(fixture)
-			source, err := seed.AppendView(input, nil)
+			source, err := seed.feedView(input, nil)
 			if err != nil {
 				b.Fatal(err)
 			}
@@ -64,30 +66,33 @@ func BenchmarkOwnedStreams(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					pool := sourceAPI.(*Pool)
+					pool := sourceAPI
 					defer pool.Close()
 					destinationAPI, err := laneClient.CreatePool(PoolRefName("destination-"+lane), capacity)
 					if err != nil {
 						b.Fatal(err)
 					}
-					destination := destinationAPI.(*Pool)
+					destination := destinationAPI
 					defer destination.Close()
 					for i := 0; i < window; i++ {
-						if _, err = pool.AppendView(source, nil); err != nil {
+						if _, err = pool.feedView(source, nil); err != nil {
 							b.Fatal(err)
 						}
 					}
-					var viewStream *ViewStream
-					var rawStream api.Lite3Stream
-					var jsonStream api.Stream
+					var viewStream *viewStream
+					var rawStream *lite3Stream
+					var jsonStream *stream
+					var messages api.Reader
 					open := func() {
-						since, max := uint64(1), uint64(window)
-						if strings.HasPrefix(lane, "view") {
-							viewStream, err = pool.OpenViewStream(TailOptions{SinceSeq: &since, MaxMessages: &max})
+						selection := Since(uint64(1))
+						if strings.HasPrefix(lane, "message") {
+							messages, err = pool.Fetch(selection)
+						} else if strings.HasPrefix(lane, "view") {
+							viewStream, err = pool.fetchView(selection)
 						} else if strings.HasPrefix(lane, "raw") {
-							rawStream, err = pool.OpenLite3Stream(&since, &max, nil)
+							rawStream, err = pool.fetchLite3(selection)
 						} else {
-							jsonStream, err = pool.OpenStream(&since, &max, nil)
+							jsonStream, err = pool.openRead(true, []api.ReadOption{selection})
 						}
 						if err != nil {
 							b.Fatal(err)
@@ -103,6 +108,9 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						if jsonStream != nil {
 							jsonStream.Close()
 						}
+						if messages != nil {
+							messages.Close()
+						}
 					}
 					open()
 					defer closeReader()
@@ -114,7 +122,31 @@ func BenchmarkOwnedStreams(b *testing.B) {
 							closeReader()
 							open()
 						}
-						if viewStream != nil {
+						if messages != nil {
+							message, e := messages.Next(context.Background())
+							if e != nil {
+								b.Fatal(e)
+							}
+							if message.Seq() != uint64(i%window+1) {
+								b.Fatal("out of order")
+							}
+							switch lane {
+							case "message_selected":
+								var out struct{ Value int }
+								e = message.Decode(&out)
+								streamBenchmarkValue = out.Value
+							case "message_full":
+								var out streamDecoded
+								e = message.Decode(&out)
+								streamBenchmarkFull = out
+								streamBenchmarkValue = out.Value
+							case "message_forward":
+								streamBenchmarkMessage, e = destination.Feed(message, nil)
+							}
+							if e != nil {
+								b.Fatal(e)
+							}
+						} else if viewStream != nil {
 							view, e := viewStream.Next(context.Background())
 							if e != nil {
 								b.Fatal(e)
@@ -137,15 +169,15 @@ func BenchmarkOwnedStreams(b *testing.B) {
 								streamBenchmarkValue = out.Value
 								streamBenchmarkFull = out
 							case "view_forward":
-								streamBenchmarkView, e = destination.AppendView(view, nil)
+								streamBenchmarkView, e = destination.feedView(view, nil)
 							case "view_copy":
-								streamBenchmarkView, e = destination.AppendView(view.Data(), nil)
+								streamBenchmarkView, e = destination.feedView(view.Data(), nil)
 							}
 							if e != nil {
 								b.Fatal(e)
 							}
 						} else if rawStream != nil {
-							frame, e := rawStream.Next()
+							frame, e := rawStream.Next(context.Background())
 							if e != nil {
 								b.Fatal(e)
 							}
@@ -153,7 +185,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 								b.Fatal("out of order")
 							}
 							if lane == "raw_forward" {
-								_, e = destination.AppendLite3(frame.Payload, DurabilityFast)
+								_, e = destination.feedLite3Receipt(frame.Payload)
 								if e != nil {
 									b.Fatal(e)
 								}
@@ -161,12 +193,18 @@ func BenchmarkOwnedStreams(b *testing.B) {
 							streamBenchmarkValue = len(frame.Payload)
 							streamBenchmarkRaw = frame.Payload
 						} else {
-							raw, e := jsonStream.NextJSON()
+							raw, status, e := jsonStream.nextWait(0)
+							if status != 1 && e == nil {
+								e = io.EOF
+							}
 							if e != nil {
 								b.Fatal(e)
 							}
-							message, e := api.DecodeOwnedMessage(raw)
-							if e != nil {
+							var message struct {
+								Seq  uint64
+								Data json.RawMessage
+							}
+							if e := json.Unmarshal(raw, &message); e != nil {
 								b.Fatal(e)
 							}
 							if message.Seq != uint64(i%window+1) {
@@ -183,7 +221,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 								streamBenchmarkValue = out.Value
 								streamBenchmarkFull = out
 							case "json_forward":
-								streamBenchmarkView, e = destination.AppendJSONView(message.Data, nil)
+								streamBenchmarkView, e = destination.feedJSONView(message.Data, nil)
 							}
 							if e != nil {
 								b.Fatal(e)
@@ -205,7 +243,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						b.Fatal("raw bytes changed")
 					}
 					if strings.HasSuffix(lane, "forward") || lane == "view_copy" {
-						final, e := destination.GetView(uint64(b.N))
+						final, e := destination.getView(uint64(b.N))
 						if e != nil {
 							b.Fatal(e)
 						}
@@ -219,7 +257,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						if !reflect.DeepEqual(want, got) {
 							b.Fatal("forwarded value mismatch")
 						}
-						if (lane == "raw_forward" || lane == "view_forward") && !reflect.DeepEqual(final.Lite3(), encoded) {
+						if (lane == "raw_forward" || lane == "view_forward" || lane == "message_forward") && !reflect.DeepEqual(final.Lite3(), encoded) {
 							b.Fatal("forwarded payload changed")
 						}
 					} else if lane != "raw" && streamBenchmarkValue != 7 {

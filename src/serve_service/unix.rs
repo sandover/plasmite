@@ -69,8 +69,6 @@ fn load(pool_dir: &Path) -> Result<Option<Setup>, Error> {
             .and_then(|value| value.parse::<SocketAddr>().ok())
             .is_none()
         || setup.run.max_body_bytes.is_none()
-        || setup.run.max_tail_timeout_ms.is_none()
-        || setup.run.max_tail_concurrency.is_none()
     {
         return Err(Error::new(ErrorKind::Corrupt)
             .with_message("service setup is incomplete")
@@ -1228,6 +1226,31 @@ mod tests {
     }
 
     #[test]
+    fn recognizes_an_old_service_and_drops_its_read_flags_on_update() {
+        let mut saved = serde_json::to_value(setup()).unwrap();
+        saved["run"]["max_tail_timeout_ms"] = serde_json::json!(1500);
+        saved["run"]["max_tail_concurrency"] = serde_json::json!(8);
+        saved["run"]["udp_follow"] = serde_json::json!(true);
+        saved["run"]["udp"] = serde_json::json!("127.0.0.1:9701");
+        let previous: Setup = serde_json::from_value(saved.clone()).unwrap();
+        let updated = Setup {
+            run: merge(Some(&previous), &ServeRunArgs::default(), false, false).unwrap(),
+            ..previous.clone()
+        };
+        for macos in [false, true] {
+            let installed = definition(&previous, macos);
+            assert!(installed.contains("--max-tail-timeout-ms") && installed.contains("1500"));
+            assert!(installed.contains("--max-tail-concurrency"));
+            verify_job_definition(&updated, &[&previous], Some(&installed), true, macos).unwrap();
+            assert!(!definition(&updated, macos).contains("--max-tail-"));
+        }
+        let run = saved["run"].as_object_mut().unwrap();
+        run.remove("max_tail_timeout_ms");
+        run.remove("max_tail_concurrency");
+        assert_eq!(serde_json::to_value(updated).unwrap(), saved);
+    }
+
+    #[test]
     fn privileged_presence_queries_parse_for_both_service_managers() {
         let setup = setup();
         for macos in [false, true] {
@@ -1758,7 +1781,9 @@ mod tests {
         use crate::access_store::AccessStore;
         let (temp, setup, path, source) = fixture();
         let old = AccessStore::open(&setup.pool_dir, None, None, None).unwrap();
-        let key = old.issue("saved client").unwrap();
+        let key = old
+            .issue("saved client", crate::access_store::AccessMode::Full)
+            .unwrap();
         let fingerprint = old.fingerprint().to_owned();
         let cert_bytes = fs::read(old.cert_path()).unwrap();
         let key_bytes = fs::read(old.key_path()).unwrap();
@@ -1788,7 +1813,9 @@ mod tests {
                             .unwrap();
                     assert_eq!(store.fingerprint(), replacement_fingerprint);
                     // Model an access mutation committed before readiness fails.
-                    store.issue("during update").unwrap();
+                    store
+                        .issue("during update", crate::access_store::AccessMode::Full)
+                        .unwrap();
                     *updated_keys.borrow_mut() = fs::read(&keys_path).unwrap();
                     return Err(usage("injected readiness failure"));
                 }
@@ -1828,7 +1855,9 @@ mod tests {
         fs::remove_file(&path).unwrap();
         fs::remove_file(&setup.program).unwrap();
         let old = AccessStore::open(&setup.pool_dir, None, None, None).unwrap();
-        let key = old.issue("manual client").unwrap();
+        let key = old
+            .issue("manual client", crate::access_store::AccessMode::Full)
+            .unwrap();
         let fingerprint = old.fingerprint().to_owned();
         let identity = setup.pool_dir.join(".plasmite-serve/identity.json");
         let identity_bytes = fs::read(&identity).unwrap();
@@ -1859,7 +1888,12 @@ mod tests {
                     AccessStore::open(&candidate.pool_dir, None, Some((&cert, &tls_key)), None)
                         .unwrap();
                 assert_eq!(store.fingerprint(), replacement_fingerprint);
-                store.issue("during first install").unwrap();
+                store
+                    .issue(
+                        "during first install",
+                        crate::access_store::AccessMode::Full,
+                    )
+                    .unwrap();
                 *updated_keys.borrow_mut() = fs::read(&keys_path).unwrap();
                 Err(usage("injected first-install readiness failure"))
             },

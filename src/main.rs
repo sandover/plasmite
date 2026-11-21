@@ -1,4 +1,4 @@
-//! Purpose: `plasmite` CLI entry point and v0.0.1 command dispatch.
+//! Purpose: `plasmite` CLI entry point and command dispatch.
 //! Role: Binary crate root; parses args, runs commands, emits JSON on stdout.
 //! Invariants: Commands emit stable stdout formats (human or JSON by command/flags).
 //! Invariants: Errors are readable text unless structured output is explicitly requested.
@@ -14,17 +14,16 @@ mod access_store;
 mod cli;
 mod color_json;
 mod interface_wire;
-mod jq_filter;
 mod mcp_stdio;
 mod pool_info_json;
 mod pool_paths;
+mod pool_wait;
 mod secure_serve;
 mod serve;
 mod serve_registry;
 mod serve_service;
 #[cfg(windows)]
 mod server_private;
-mod since;
 mod udp_input;
 #[expect(
     dead_code,
@@ -125,19 +124,32 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
     };
 
     let color_mode = cli.color;
-    let output_mode = cli.format.unwrap_or_else(default_output_mode);
-    if output_mode.is_binary()
-        && !matches!(
-            cli.command,
-            cli::args::Command::Feed { .. }
-                | cli::args::Command::Fetch { .. }
-                | cli::args::Command::Follow { .. }
-                | cli::args::Command::Duplex { .. }
-        )
+    // A bare `plasmite` shows your pools, which is more useful than a usage error.
+    let overview = cli.command.is_none();
+    let command = cli.command.unwrap_or(cli::args::Command::Pool {
+        command: PoolCommand::List { server: None },
+    });
+    let reading_messages = matches!(
+        command,
+        cli::args::Command::Fetch { .. }
+            | cli::args::Command::Follow { .. }
+            | cli::args::Command::Duplex { .. }
+    );
+    let output_mode = cli.format.unwrap_or_else(|| match default_output_mode() {
+        OutputMode::Human if reading_messages => OutputMode::Compact,
+        mode => mode,
+    });
+    if (output_mode.is_binary() || output_mode == OutputMode::Compact)
+        && !reading_messages
+        && !matches!(command, cli::args::Command::Feed { .. })
     {
         return Err((
             Error::new(ErrorKind::Usage)
-                .with_message("binary output requires a message command")
+                .with_message(if output_mode.is_binary() {
+                    "binary output requires a message command"
+                } else {
+                    "compact output requires a message command"
+                })
                 .with_hint("Use --format json or yaml for reports."),
             color_mode,
             OutputMode::Human,
@@ -153,10 +165,14 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
         ));
     }
     let pool_dir = cli.dir.into_iter().next().or_else(default_pool_dir);
-    let result = cli::dispatch(
-        cli.command,
-        CliContext::new(pool_dir, color_mode, output_mode),
-    );
+    let result = cli::dispatch(command, CliContext::new(pool_dir, color_mode, output_mode));
+    if overview && output_mode == OutputMode::Human && result.is_ok() {
+        use std::io::Write;
+        let _ = writeln!(
+            std::io::stdout(),
+            "\n  Watch one: plasmite follow <pool>    Every command: plasmite --help"
+        );
+    }
 
     result
         .map_err(add_corrupt_hint)
@@ -187,7 +203,7 @@ fn has_conflicting_directories(args: &[OsString]) -> bool {
 }
 
 // The parser may fail before it can produce a command. Respect an explicit
-// output request, but never interpret flags belonging to tap's child process.
+// output request, but stop interpreting options after `--`.
 fn default_output_mode() -> OutputMode {
     use std::io::IsTerminal;
     if std::io::stdout().is_terminal() {
@@ -200,15 +216,18 @@ fn default_output_mode() -> OutputMode {
 fn requests_output(args: &[OsString]) -> OutputMode {
     let mut args = args.iter().skip(1).take_while(|arg| *arg != "--");
     while let Some(arg) = args.next() {
-        let value = if arg == "--format" {
+        let value = if arg == "--format" || arg == "-o" {
             args.next().and_then(|v| v.to_str())
         } else {
-            arg.to_str().and_then(|v| v.strip_prefix("--format="))
+            arg.to_str().and_then(|v| {
+                v.strip_prefix("--format=")
+                    .or_else(|| v.strip_prefix("-o=").or_else(|| v.strip_prefix("-o")))
+            })
         };
         match value {
             Some("yaml") => return OutputMode::Yaml,
             Some("json") => return OutputMode::Json,
-            Some("pretty" | "lite3" | "lite3-raw") => return OutputMode::Human,
+            Some("compact" | "pretty" | "lite3" | "lite3-raw") => return OutputMode::Human,
             _ => {}
         }
     }
@@ -219,13 +238,13 @@ fn normalize_args<I>(args: I) -> Vec<OsString>
 where
     I: IntoIterator<Item = OsString>,
 {
-    let mut child_args = false;
+    let mut positional_only = false;
     args.into_iter()
         .map(|arg| {
             if arg == "--" {
-                child_args = true;
+                positional_only = true;
             }
-            if child_args {
+            if positional_only {
                 return arg;
             }
             let replacement = arg.to_str().and_then(|value| match value {
@@ -248,35 +267,22 @@ mod tests {
     use crate::cli::output_support::{
         format_bytes, format_relative_time, format_seq_range, format_timestamp_human,
     };
-    use crate::cli::stream_support::matches_required_tags;
-    use crate::cli::support::{
-        RetryConfig, parse_duration, parse_size, resolve_pool_target, retry_append,
-    };
+    use crate::cli::support::{parse_size, resolve_pool_target};
     use clap::CommandFactory;
     use serde_json::json;
     use std::io::Cursor;
     use std::path::{Path, PathBuf};
-    use std::time::Duration;
 
     #[test]
     fn directory_conflicts_include_all_scopes_and_equal_spellings() {
         use std::ffi::OsString;
         let conflict = ["plasmite", "--dir", "/one", "pool", "list", "--dir=/two"];
         let equal = ["plasmite", "--dir", "/one", "pool", "list", "--dir=/one"];
-        let child = [
-            "plasmite",
-            "--dir",
-            "/one",
-            "tap",
-            "demo",
-            "--",
-            "echo",
-            "--dir=/two",
-        ];
+        let positional = ["plasmite", "--dir", "/one", "feed", "--", "--dir=/two"];
         for (args, expected) in [
             (conflict.as_slice(), true),
             (equal.as_slice(), false),
-            (child.as_slice(), false),
+            (positional.as_slice(), false),
         ] {
             let args = args.iter().map(OsString::from).collect::<Vec<_>>();
             assert_eq!(super::has_conflicting_directories(&args), expected);
@@ -284,7 +290,7 @@ mod tests {
     }
 
     #[test]
-    fn argument_normalization_preserves_child_arguments() {
+    fn argument_normalization_respects_end_of_options() {
         use std::ffi::OsString;
         let args = [
             "plasmite",
@@ -318,7 +324,10 @@ mod tests {
             ("plasmite access", vec!["format", "help"]),
             ("plasmite access connect", vec!["format", "help"]),
             ("plasmite access disconnect", vec!["format", "help"]),
-            ("plasmite access invite", vec!["format", "help", "name"]),
+            (
+                "plasmite access invite",
+                vec!["format", "help", "read-only"],
+            ),
             ("plasmite access keys", vec!["format", "help"]),
             ("plasmite access list", vec!["format", "help"]),
             ("plasmite access revoke", vec!["format", "help"]),
@@ -328,50 +337,46 @@ mod tests {
             ("plasmite doctor", vec!["all", "format", "help"]),
             (
                 "plasmite duplex",
-                vec!["create", "format", "help", "since", "tail", "timeout"],
+                vec!["create", "format", "help", "last", "since"],
             ),
             (
                 "plasmite feed",
                 vec![
                     "create",
-                    "create-size",
                     "durability",
-                    "file",
                     "format",
                     "help",
                     "input-format",
-                    "retry",
-                    "retry-delay",
                     "tag",
                 ],
             ),
-            ("plasmite fetch", vec!["format", "help"]),
+            (
+                "plasmite fetch",
+                vec!["format", "help", "last", "since", "tag"],
+            ),
             (
                 "plasmite follow",
-                vec![
-                    "create",
-                    "format",
-                    "help",
-                    "no-follow",
-                    "no-notify",
-                    "one",
-                    "quiet-drops",
-                    "replay",
-                    "since",
-                    "tag",
-                    "tail",
-                    "timeout",
-                    "where",
-                ],
+                vec!["create", "format", "help", "last", "one", "since", "tag"],
             ),
             ("plasmite help", vec![]),
             ("plasmite mcp", vec!["format", "help"]),
             ("plasmite pool", vec!["format", "help"]),
             (
                 "plasmite pool create",
-                vec!["format", "help", "index-capacity", "size"],
+                vec![
+                    "about",
+                    "example",
+                    "format",
+                    "help",
+                    "index-capacity",
+                    "size",
+                ],
             ),
             ("plasmite pool delete", vec!["format", "help"]),
+            (
+                "plasmite pool describe",
+                vec!["about", "example", "format", "help"],
+            ),
             ("plasmite pool info", vec!["format", "help"]),
             ("plasmite pool list", vec!["format", "help"]),
             (
@@ -382,10 +387,7 @@ mod tests {
                     "front-cert",
                     "help",
                     "max-body-bytes",
-                    "max-tail-concurrency",
-                    "max-tail-timeout-ms",
                     "remote-bind",
-                    "shared-address",
                     "tls-cert",
                     "tls-key",
                     "udp",
@@ -400,12 +402,9 @@ mod tests {
                     "front-cert",
                     "help",
                     "max-body-bytes",
-                    "max-tail-concurrency",
-                    "max-tail-timeout-ms",
                     "no-udp",
                     "no-udp-follow",
                     "remote-bind",
-                    "shared-address",
                     "tls-cert",
                     "tls-key",
                     "udp",
@@ -421,18 +420,6 @@ mod tests {
             ("plasmite serve status", vec!["all", "format", "help"]),
             ("plasmite serve stop", vec!["format", "help"]),
             ("plasmite serve uninstall", vec!["format", "help"]),
-            (
-                "plasmite tap",
-                vec![
-                    "create",
-                    "create-size",
-                    "durability",
-                    "format",
-                    "help",
-                    "quiet",
-                    "tag",
-                ],
-            ),
             ("plasmite version", vec!["format", "help"]),
         ]
         .into_iter()
@@ -588,13 +575,6 @@ mod tests {
     }
 
     #[test]
-    fn parse_duration_accepts_ms_s_m() {
-        assert_eq!(parse_duration("500ms").unwrap(), Duration::from_millis(500));
-        assert_eq!(parse_duration("5s").unwrap(), Duration::from_secs(5));
-        assert_eq!(parse_duration("1m").unwrap(), Duration::from_secs(60));
-    }
-
-    #[test]
     fn read_json_stream_accepts_multiple_values() {
         let input = b"{\"a\":1}\n {\"b\":2} {\"c\":3}";
         let mut values = Vec::new();
@@ -605,29 +585,6 @@ mod tests {
         .expect("stream parse");
         assert_eq!(count, 3);
         assert_eq!(values, vec![json!({"a":1}), json!({"b":2}), json!({"c":3})]);
-    }
-
-    #[test]
-    fn required_tags_match_all_requested_tags() {
-        let message = json!({
-            "meta": {
-                "tags": ["error", "billing", "prod"]
-            }
-        });
-        assert!(matches_required_tags(
-            &["error".to_string(), "billing".to_string()],
-            &message
-        ));
-        assert!(!matches_required_tags(
-            &["error".to_string(), "missing".to_string()],
-            &message
-        ));
-    }
-
-    #[test]
-    fn required_tags_returns_false_on_missing_meta_tags() {
-        let message = json!({"data": {"x": 1}});
-        assert!(!matches_required_tags(&["error".to_string()], &message));
     }
 
     #[test]
@@ -756,47 +713,6 @@ mod tests {
             PoolTarget::LocalPath(path) => assert_eq!(path, PathBuf::from(input)),
             _ => panic!("expected local path"),
         }
-    }
-
-    #[test]
-    fn retry_append_retries_until_success() {
-        let mut attempts = 0u32;
-        let value = retry_append(
-            Some(RetryConfig {
-                retries: 2,
-                delay: Duration::from_millis(0),
-            }),
-            || {
-                attempts += 1;
-                if attempts < 2 {
-                    return Err(Error::new(ErrorKind::Busy));
-                }
-                Ok(21u8)
-            },
-        )
-        .expect("retry should succeed");
-        assert_eq!(attempts, 2);
-        assert_eq!(value, 21u8);
-    }
-
-    #[test]
-    fn retry_append_exhausts_when_still_retryable() {
-        let mut attempts = 0u32;
-        let result: Result<u8, Error> = retry_append(
-            Some(RetryConfig {
-                retries: 1,
-                delay: Duration::from_millis(0),
-            }),
-            || {
-                attempts += 1;
-                Err(Error::new(ErrorKind::Busy))
-            },
-        );
-        assert_eq!(attempts, 2);
-        let err = result.expect_err("expected retry exhaustion");
-        assert_eq!(err.kind(), ErrorKind::Busy);
-        let hint = err.hint().unwrap_or("");
-        assert!(hint.contains("Retry attempts: 2"));
     }
 
     #[test]

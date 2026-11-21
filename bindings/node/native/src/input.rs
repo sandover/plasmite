@@ -1,6 +1,6 @@
 //! Evaluate input once on the environment thread, then commit its owned encoding.
 use super::*;
-use napi::sys::{self, ValueType as Type};
+use napi::sys;
 use napi::{JsUnknown, NapiRaw};
 
 type Raw = sys::napi_value;
@@ -49,14 +49,14 @@ type CopyValue = unsafe extern "C" fn(
 type Commit = unsafe extern "C" fn(
     *mut plsm_pool_t,
     *mut Builder,
-    u32,
+    *const plsm_feed_options_t,
     *mut *const views::Owner,
     *mut *mut plsm_error_t,
 ) -> i32;
 type Forward = unsafe extern "C" fn(
     *mut plsm_pool_t,
     *const views::Owner,
-    u32,
+    *const plsm_feed_options_t,
     *mut *const views::Owner,
     *mut *mut plsm_error_t,
 ) -> i32;
@@ -64,9 +64,7 @@ type Json = unsafe extern "C" fn(
     *mut plsm_pool_t,
     *const u8,
     usize,
-    *const *const c_char,
-    usize,
-    u32,
+    *const plsm_feed_options_t,
     *mut *const views::Owner,
     *mut *mut plsm_error_t,
 ) -> i32;
@@ -80,29 +78,68 @@ struct Api {
     forward: Forward,
     json: Json,
 }
-fn api() -> Option<&'static Api> {
-    static API: std::sync::OnceLock<Option<Api>> = std::sync::OnceLock::new();
-    API.get_or_init(|| {
-        macro_rules! load {
-            ($name:expr, $kind:ty) => {{
-                let symbol = views::optional_symbol($name);
-                if symbol.is_null() {
-                    return None;
-                }
-                unsafe { std::mem::transmute::<*mut libc::c_void, $kind>(symbol) }
-            }};
-        }
-        Some(Api {
-            new: load!(c"plsm_builder_new", New),
-            put: load!(c"plsm_builder_put", Put),
-            copy: load!(c"plsm_builder_copy_value", CopyValue),
-            commit: load!(c"plsm_pool_append_builder", Commit),
-            free: load!(c"plsm_builder_free", Free),
-            forward: load!(c"plsm_pool_append_view", Forward),
-            json: load!(c"plsm_pool_append_view_json", Json),
-        })
-    })
-    .as_ref()
+#[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
+unsafe extern "C" {
+    fn plsm_builder_new(
+        arg0: *const Text,
+        arg1: usize,
+        arg2: *mut *mut Builder,
+        arg3: *mut usize,
+        arg4: *mut *mut plsm_error_t,
+    ) -> i32;
+    fn plsm_builder_put(
+        arg0: *mut Builder,
+        arg1: usize,
+        arg2: *const u8,
+        arg3: usize,
+        arg4: *const Input,
+        arg5: *mut usize,
+        arg6: *mut *mut plsm_error_t,
+    ) -> i32;
+    fn plsm_builder_copy_value(
+        arg0: *mut Builder,
+        arg1: usize,
+        arg2: *const u8,
+        arg3: usize,
+        arg4: views::ValueRef,
+        arg5: *mut *mut plsm_error_t,
+    ) -> i32;
+    #[link_name = "plsm_internal_pool_feed_builder_view"]    fn plsm_pool_feed_builder_view(
+        arg0: *mut plsm_pool_t,
+        arg1: *mut Builder,
+        arg2: *const plsm_feed_options_t,
+        arg3: *mut *const views::Owner,
+        arg4: *mut *mut plsm_error_t,
+    ) -> i32;
+    fn plsm_builder_free(arg0: *mut Builder);
+    #[link_name = "plsm_internal_pool_feed_view"]    fn plsm_pool_feed_view(
+        arg0: *mut plsm_pool_t,
+        arg1: *const views::Owner,
+        arg2: *const plsm_feed_options_t,
+        arg3: *mut *const views::Owner,
+        arg4: *mut *mut plsm_error_t,
+    ) -> i32;
+    #[link_name = "plsm_internal_pool_feed_json_view"]    fn plsm_pool_feed_json_view(
+        arg0: *mut plsm_pool_t,
+        arg1: *const u8,
+        arg2: usize,
+        arg3: *const plsm_feed_options_t,
+        arg4: *mut *const views::Owner,
+        arg5: *mut *mut plsm_error_t,
+    ) -> i32;
+}
+
+fn api() -> &'static Api {
+    static API: Api = Api {
+        new: plsm_builder_new,
+        put: plsm_builder_put,
+        copy: plsm_builder_copy_value,
+        commit: plsm_pool_feed_builder_view,
+        free: plsm_builder_free,
+        forward: plsm_pool_feed_view,
+        json: plsm_pool_feed_json_view,
+    };
+    &API
 }
 struct OwnedBuilder {
     pointer: *mut Builder,
@@ -126,11 +163,6 @@ fn invalid(env: Env, message: &str) -> Error {
 // coerces them to text and cannot reference every primitive thrown value.
 // Returning PendingException preserves identity without invoking more user code.
 
-fn kind(env: Env, value: Raw) -> Result<sys::napi_valuetype> {
-    let mut result = Type::napi_undefined;
-    napi::check_status!(unsafe { sys::napi_typeof(env.raw(), value, &mut result) })?;
-    Ok(result)
-}
 // Inspect the actual backing store before passing bytes to C. In particular,
 // do not construct a Rust slice over concurrently mutable shared memory.
 fn typed_span(
@@ -169,52 +201,6 @@ fn typed_span(
 }
 fn byte_span(env: Env, value: Raw) -> Result<(*const u8, usize)> {
     typed_span(env, value, sys::TypedarrayType::uint8_array)
-}
-
-// Transfer the VM's UTF8 write buffer into String without napi's extra Vec copy.
-// Only U+FFFD output can conceal replacement of an isolated UTF16 surrogate.
-fn text(env: Env, value: Raw) -> Result<String> {
-    let mut len = 0;
-    napi::check_status!(unsafe {
-        sys::napi_get_value_string_utf8(env.raw(), value, ptr::null_mut(), 0, &mut len)
-    })?;
-    let mut bytes = Vec::<u8>::with_capacity(len + 1);
-    napi::check_status!(unsafe {
-        sys::napi_get_value_string_utf8(
-            env.raw(),
-            value,
-            bytes.as_mut_ptr().cast(),
-            len + 1,
-            &mut len,
-        )
-    })?;
-    unsafe { bytes.set_len(len) };
-    let text =
-        String::from_utf8(bytes).map_err(|_| invalid(env, "input string is not valid UTF8"))?;
-    if text.contains('\u{fffd}') {
-        let mut len = 0;
-        napi::check_status!(unsafe {
-            sys::napi_get_value_string_utf16(env.raw(), value, ptr::null_mut(), 0, &mut len)
-        })?;
-        let mut units = Vec::<u16>::with_capacity(len + 1);
-        napi::check_status!(unsafe {
-            sys::napi_get_value_string_utf16(
-                env.raw(),
-                value,
-                units.as_mut_ptr(),
-                len + 1,
-                &mut len,
-            )
-        })?;
-        unsafe { units.set_len(len) };
-        if char::decode_utf16(units).any(|unit| unit.is_err()) {
-            return Err(invalid(
-                env,
-                "input string contains an isolated UTF16 surrogate",
-            ));
-        }
-    }
-    Ok(text)
 }
 
 #[napi]
@@ -267,13 +253,7 @@ impl NativeAppendTarget {
             .handle
             .take()
             .ok_or_else(|| pool_error(env, "Usage", "append target was already consumed"))?;
-        let api = api().ok_or_else(|| {
-            pool_error(
-                env,
-                "Usage",
-                "loaded libplasmite lacks native input support; install matching native assets",
-            )
-        })?;
+        let api = api();
         Ok((handle, api))
     }
 }
@@ -292,8 +272,7 @@ impl NativeAppendTarget {
                 "append target is not ready for capture",
             ));
         }
-        let api =
-            api().ok_or_else(|| pool_error(env, "Usage", "native input support is unavailable"))?;
+        let api = api();
         let spans: Vec<_> = tags
             .iter()
             .map(|tag| Text {
@@ -507,17 +486,26 @@ impl NativeAppendTarget {
     pub fn json(
         &mut self,
         env: Env,
-        value: JsUnknown,
+        value: Either<String, Buffer>,
         tags: Vec<String>,
     ) -> Result<AsyncTask<AppendTask>> {
         let (handle, _) = self.consume(env)?;
-        if kind(env, unsafe { value.raw() })? != Type::napi_string {
-            return Err(invalid(env, "JSON input must be text"));
-        }
-        let text = text(env, unsafe { value.raw() })?;
+        let bytes = match value {
+            Either::A(value) => value.into_bytes(),
+            Either::B(bytes) => bytes.to_vec(),
+        };
         Ok(AsyncTask::new(AppendTask {
             handle,
-            input: AppendInput::Json { text, tags },
+            input: AppendInput::Json { bytes, tags },
+            durability: self.durability,
+        }))
+    }
+    #[napi]
+    pub fn lite3(&mut self, env: Env, bytes: Buffer) -> Result<AsyncTask<AppendTask>> {
+        let (handle, _) = self.consume(env)?;
+        Ok(AsyncTask::new(AppendTask {
+            handle,
+            input: AppendInput::Lite3(bytes.to_vec()),
             durability: self.durability,
         }))
     }
@@ -544,9 +532,10 @@ enum AppendInput {
         tags: Vec<String>,
     },
     Json {
-        text: String,
+        bytes: Vec<u8>,
         tags: Vec<String>,
     },
+    Lite3(Vec<u8>),
     Forwarded(Option<views::NativeView>),
 }
 pub struct AppendTask {
@@ -566,6 +555,12 @@ impl Task for AppendTask {
         };
         let mut owner = ptr::null();
         let mut error = ptr::null_mut();
+        let feed_options = plsm_feed_options_t {
+            struct_size: std::mem::size_of::<plsm_feed_options_t>() as u32,
+            durability: self.durability,
+            tags: ptr::null(),
+            tags_len: 0,
+        };
         let rc = match &self.input {
             AppendInput::Encoded(builder) => {
                 let _operation = lock()?;
@@ -573,7 +568,7 @@ impl Task for AppendTask {
                     (builder.api.commit)(
                         self.handle.ptr,
                         builder.pointer,
-                        self.durability,
+                        &feed_options,
                         &mut owner,
                         &mut error,
                     )
@@ -584,7 +579,7 @@ impl Task for AppendTask {
                 node,
                 tags,
             } => {
-                let api = api().expect("prepared input ABI");
+                let api = api();
                 let tags = tags
                     .iter()
                     .map(|s| Text {
@@ -621,7 +616,7 @@ impl Task for AppendTask {
                             (api.commit)(
                                 self.handle.ptr,
                                 builder.pointer,
-                                self.durability,
+                                &feed_options,
                                 &mut owner,
                                 &mut error,
                             )
@@ -633,17 +628,35 @@ impl Task for AppendTask {
             AppendInput::CopyRoot { source: None, .. } => {
                 return Err(Error::from_reason("append job already finished"));
             }
-            AppendInput::Json { text, tags } => {
-                let tags_c = CStringArray::new(tags)?;
+            AppendInput::Json { bytes, tags } => {
+                let spans = text_spans(tags);
+                let options = plsm_feed_options_t {
+                    struct_size: std::mem::size_of::<plsm_feed_options_t>() as u32,
+                    durability: self.durability,
+                    tags: spans.as_ptr(),
+                    tags_len: spans.len(),
+                };
                 let _operation = lock()?;
                 unsafe {
-                    (api().expect("prepared input ABI").json)(
+                    (api().json)(
                         self.handle.ptr,
-                        text.as_ptr(),
-                        text.len(),
-                        tags_c.as_ptr(),
-                        tags.len(),
-                        self.durability,
+                        bytes.as_ptr(),
+                        bytes.len(),
+                        &options,
+                        &mut owner,
+                        &mut error,
+                    )
+                }
+            }
+            AppendInput::Lite3(bytes) => {
+                let _operation = lock()?;
+                unsafe {
+                    plsm_pool_feed(
+                        self.handle.ptr,
+                        2,
+                        bytes.as_ptr().cast(),
+                        bytes.len(),
+                        &feed_options,
                         &mut owner,
                         &mut error,
                     )
@@ -652,10 +665,10 @@ impl Task for AppendTask {
             AppendInput::Forwarded(Some(source)) => {
                 let _operation = lock()?;
                 unsafe {
-                    (api().expect("prepared input ABI").forward)(
+                    (api().forward)(
                         self.handle.ptr,
                         source.pointer(),
-                        self.durability,
+                        &feed_options,
                         &mut owner,
                         &mut error,
                     )

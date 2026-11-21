@@ -5,9 +5,10 @@
 //! Invariants: Bounded waits avoid test flakiness.
 //! Invariants: Server processes are cleaned up on drop.
 
+use plasmite::api::internal::RemotePoolTransport;
 use plasmite::api::{
-    AppendOptions, Durability, ErrorKind, GapPolicy, Pool, PoolOptions, PoolRef, RemoteClient,
-    TailOptions, access,
+    AppendOptions, Durability, ErrorKind, Feed, Pool, PoolOptions, PoolRef, Read as ReadOptions,
+    RemoteClient, RemotePool, Since, access,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -21,6 +22,24 @@ use support::server::TestServer;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+fn fetch_message(
+    pool: &RemotePool,
+    seq: u64,
+) -> Result<plasmite::api::Message, Box<plasmite::api::Error>> {
+    pool.fetch(ReadOptions::since(Since::Seq(seq)))?
+        .next_message()?
+        .ok_or_else(|| Box::new(plasmite::api::Error::new(ErrorKind::NotFound).with_seq(seq)))
+}
+
+fn fetch_frame(
+    pool: &RemotePool,
+    seq: u64,
+) -> Result<plasmite::api::RemoteLite3Frame, Box<plasmite::api::Error>> {
+    pool.fetch_lite3(ReadOptions::since(Since::Seq(seq)))?
+        .next_frame()?
+        .ok_or_else(|| Box::new(plasmite::api::Error::new(ErrorKind::NotFound).with_seq(seq)))
+}
+
 #[test]
 fn remote_append_and_get() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
@@ -29,13 +48,62 @@ fn remote_append_and_get() -> TestResult<()> {
     let pool_ref = PoolRef::name("chat");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
+    let pool = client.open_pool(&pool_ref, false)?;
     let payload = json!({"kind": "note", "body": "hello"});
-    let message = pool.append_json_now(&payload, &[], Durability::Fast)?;
+    let message = pool.feed(&payload, Feed::default())?;
 
-    let fetched = pool.get_message(message.seq)?;
+    let fetched = fetch_message(&pool, message.seq)?;
     assert_eq!(fetched.seq, message.seq);
-    assert_eq!(fetched.data, payload);
+    assert_eq!(fetched.data()?, &payload);
+    Ok(())
+}
+
+#[test]
+fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> TestResult<()> {
+    use plasmite::api::FeedInput;
+
+    let dir = tempfile::tempdir()?;
+    let server = TestServer::try_start(dir.path())?;
+    let client = server.client()?;
+    let remote = client.create_pool(&PoolRef::name("notes"), PoolOptions::new(65536))?;
+    let input = plasmite::api::lite3::Lite3Buf::from_json_str(
+        r#"{"meta":{"tags":["note"],"sender":"pretend","custom":true},"data":{"n":7}}"#,
+    )?;
+    let sent = remote.feed(FeedInput::Lite3(input.as_slice()), Feed::new())?;
+    let received = fetch_message(&remote, sent.seq)?;
+    assert_eq!(sent.sender(), Some("integration-test"));
+    assert_eq!(received, sent);
+    assert_eq!(received.tags()?, ["note"]);
+    assert_eq!(received.data()?, &json!({"n":7}));
+    let view = plasmite::view::MessageView::from_bytes(sent.raw(), sent.seq, sent.time)?;
+    assert!(view.root().get("meta")?.unwrap().get("custom")?.is_none());
+    let mut local = Pool::create(dir.path().join("copy.plasmite"), PoolOptions::new(65536))?;
+    let copy = local.feed(&received, Feed::new())?;
+    assert_eq!(copy.sender(), None);
+    assert_eq!(copy.data()?, received.data()?);
+    assert_eq!(copy.tags()?, received.tags()?);
+    Ok(())
+}
+
+#[test]
+fn pool_descriptions_round_trip_through_http() -> TestResult<()> {
+    use plasmite::api::PoolDescription;
+
+    let dir = tempfile::tempdir()?;
+    let server = TestServer::try_start(dir.path())?;
+    let client = server.client()?;
+    let description = PoolDescription {
+        about: Some("Deployment updates".into()),
+        example: Some(json!({"deployed":true})),
+    };
+    let pool = client.create_pool(
+        &PoolRef::name("deploys"),
+        PoolOptions::new(65536).with_description(description.clone()),
+    )?;
+    assert_eq!(pool.info()?.description, description);
+    assert_eq!(client.list_pools()?[0].description, description);
+    pool.set_description(PoolDescription::default())?;
+    assert_eq!(pool.info()?.description, PoolDescription::default());
     Ok(())
 }
 
@@ -69,8 +137,8 @@ fn remote_delete_sends_no_body_and_reuses_connection() -> TestResult<()> {
         socket.set_write_timeout(Some(Duration::from_secs(5)))?;
         let mut body_lengths = Vec::new();
         for (request_line, response) in [
-            ("DELETE /v0/pools/shared HTTP/1.1", "{\"ok\":true}"),
-            ("GET /v0/pools HTTP/1.1", "{\"pools\":[]}"),
+            ("DELETE /pools/shared HTTP/1.1", "{\"ok\":true}"),
+            ("GET /pools HTTP/1.1", "{\"pools\":[]}"),
         ] {
             let mut headers = Vec::new();
             while !headers.ends_with(b"\r\n\r\n") {
@@ -119,49 +187,47 @@ fn remote_delete_sends_no_body_and_reuses_connection() -> TestResult<()> {
 }
 
 #[test]
-fn remote_append_get_tail_lite3() -> TestResult<()> {
+fn remote_append_get_follow_lite3() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
     let client = server.client()?;
     let pool_ref = PoolRef::name("lite3");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let message = pool.append_json_now(&json!({"x": 1}), &[], Durability::Fast)?;
-    let payload = match pool.get_lite3(message.seq) {
+    let pool = client.open_pool(&pool_ref, false)?;
+    let message = pool.feed(&json!({"x": 1}), Feed::default())?;
+    let payload = match fetch_frame(&pool, message.seq).map(|frame| frame.payload) {
         Ok(payload) => payload,
         Err(err) => return Err(format!("get_lite3 failed: {err}").into()),
     };
 
-    let seq = match pool.append_lite3_now(&payload, Durability::Fast) {
+    let seq = match pool
+        .feed_lite3_receipt(&payload, Feed::default())
+        .map(|receipt| receipt.seq)
+    {
         Ok(seq) => seq,
         Err(err) => return Err(format!("append_lite3_now failed: {err}").into()),
     };
 
-    let fetched = match pool.get_lite3(seq) {
+    let fetched = match fetch_frame(&pool, seq).map(|frame| frame.payload) {
         Ok(payload) => payload,
         Err(err) => return Err(format!("get_lite3 failed: {err}").into()),
     };
     assert_eq!(fetched, payload);
-    let frame = pool.get_lite3_frame(seq)?;
+    let frame = fetch_frame(&pool, seq)?;
     assert_eq!(frame.seq, seq);
     assert_eq!(frame.payload, payload);
-    assert_eq!(frame.timestamp_ns, pool.get_message(seq)?.timestamp_ns()?);
+    assert_eq!(frame.time, fetch_message(&pool, seq)?.time);
 
-    let options = TailOptions {
-        since_seq: Some(seq),
-        max_messages: Some(1),
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    };
-    let mut tail = match pool.tail_lite3(options) {
+    let options = ReadOptions::since(Since::Seq(seq));
+    let mut tail = match pool.follow_lite3(options) {
         Ok(tail) => tail,
-        Err(err) => return Err(format!("tail_lite3 failed: {err}").into()),
+        Err(err) => return Err(format!("follow_lite3 failed: {err}").into()),
     };
     let frame = match tail.next_frame() {
         Ok(Some(frame)) => frame,
-        Ok(None) => return Err("tail_lite3 returned no frame".into()),
-        Err(err) => return Err(format!("tail_lite3 next_frame failed: {err}").into()),
+        Ok(None) => return Err("follow_lite3 returned no frame".into()),
+        Err(err) => return Err(format!("follow_lite3 next_frame failed: {err}").into()),
     };
     assert_eq!(frame.seq, seq);
     assert_eq!(frame.payload, payload);
@@ -175,18 +241,26 @@ fn remote_lite3_receipt_preserves_payload_and_rejects_unreadable_data() -> TestR
     let client = server.client()?;
     let reference = PoolRef::name("binary-receipt");
     client.create_pool(&reference, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&reference)?;
+    let pool = client.open_pool(&reference, false)?;
     let tags = vec!["heartbeat".to_string()];
-    let seed = pool.append_json_now(&json!({"x": "y"}), &tags, Durability::Fast)?;
-    let payload = pool.get_lite3(seed.seq)?;
-    let copied = pool.append_lite3_with_receipt(
-        &payload,
-        plasmite::api::AppendOptions::new(0, Durability::Fast),
-    )?;
+    let seed = pool.feed(&json!({"x": "y"}), Feed::new().tags(tags.clone()))?;
+    let payload = fetch_frame(&pool, seed.seq).map(|frame| frame.payload)?;
+    let copied = pool.feed_lite3(&payload, Feed::new())?;
     assert_eq!(copied.seq, seed.seq + 1);
     assert_eq!(copied.meta.tags, tags);
-    assert_eq!(copied.data, seed.data);
-    assert_eq!(pool.get_lite3(copied.seq)?, payload);
+    assert_eq!(copied.data, *seed.data()?);
+    assert_eq!(
+        fetch_frame(&pool, copied.seq).map(|frame| frame.payload)?,
+        payload
+    );
+    let receipt = pool.feed_lite3_receipt(&payload, Feed::new())?;
+    assert_eq!(receipt.seq, copied.seq + 1);
+    let frame = pool
+        .fetch_lite3(ReadOptions::since(Since::Seq(receipt.seq)))?
+        .next_frame()?
+        .expect("committed receipt must name a frame");
+    assert_eq!(frame.time, receipt.time);
+    assert_eq!(frame.payload, payload);
 
     let doc = plasmite::api::Lite3DocRef::new(&payload);
     let data = doc.key_offset("data")?;
@@ -196,7 +270,8 @@ fn remote_lite3_receipt_preserves_payload_and_rejects_unreadable_data() -> TestR
     invalid[value + 5] = 0xff;
     let before = pool.info()?.bounds;
     let err = pool
-        .append_lite3_now(&invalid, Durability::Fast)
+        .feed_lite3_receipt(&invalid, Feed::default())
+        .map(|receipt| receipt.seq)
         .expect_err("nested invalid UTF-8 must not append");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
     assert_eq!(pool.info()?.bounds, before);
@@ -215,26 +290,24 @@ fn remote_lite3_invalid_payloads_error() -> TestResult<()> {
     let server = TestServer::try_start(pool_dir)?;
     let client = server.client()?;
     let pool_ref = PoolRef::name("bad-lite3");
-    let pool = client.open_pool(&pool_ref)?;
+    let pool = client.open_pool(&pool_ref, false)?;
 
-    let err = pool.get_lite3(1).expect_err("invalid lite3 get");
+    let err = fetch_frame(&pool, 1)
+        .map(|frame| frame.payload)
+        .expect_err("invalid lite3 get");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
 
     let err = pool
-        .append_lite3_now(&[0x01], Durability::Fast)
+        .feed_lite3_receipt(&[0x01], Feed::default())
+        .map(|receipt| receipt.seq)
         .expect_err("invalid lite3 append");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
 
-    let options = TailOptions {
-        since_seq: Some(1),
-        max_messages: Some(1),
-        timeout: Some(Duration::from_millis(200)),
-        ..TailOptions::default()
-    };
-    let err = match pool.tail_lite3(options) {
-        Ok(_) => return Err("expected invalid lite3 tail".into()),
-        Err(err) => err,
-    };
+    let options = ReadOptions::since(Since::Seq(1));
+    let err = pool
+        .follow_lite3(options)?
+        .next_frame()
+        .expect_err("invalid lite3 tail");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
     Ok(())
 }
@@ -247,17 +320,12 @@ fn remote_tail_streams_in_order() -> TestResult<()> {
     let pool_ref = PoolRef::name("tail");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let first = pool.append_json_now(&json!({"n": 1}), &[], Durability::Fast)?;
-    let second = pool.append_json_now(&json!({"n": 2}), &[], Durability::Fast)?;
+    let pool = client.open_pool(&pool_ref, false)?;
+    let first = pool.feed(&json!({"n": 1}), Feed::default())?;
+    let second = pool.feed(&json!({"n": 2}), Feed::default())?;
 
-    let options = TailOptions {
-        since_seq: Some(first.seq),
-        max_messages: Some(2),
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    };
-    let mut tail = pool.tail(options)?;
+    let options = ReadOptions::since(Since::Seq(first.seq));
+    let mut tail = pool.follow(options)?;
 
     let msg1 = tail.next_message()?.expect("first message");
     let msg2 = tail.next_message()?.expect("second message");
@@ -274,16 +342,12 @@ fn remote_tail_reconnects_with_stable_since_seq_without_duplicates() -> TestResu
     let pool_ref = PoolRef::name("tail-reconnect");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
+    let pool = client.open_pool(&pool_ref, false)?;
 
-    let first = pool.append_json_now(&json!({"seq": 1}), &[], Durability::Fast)?;
-    let second = pool.append_json_now(&json!({"seq": 2}), &[], Durability::Fast)?;
+    let first = pool.feed(&json!({"seq": 1}), Feed::default())?;
+    let second = pool.feed(&json!({"seq": 2}), Feed::default())?;
 
-    let mut first_tail = pool.tail(TailOptions {
-        max_messages: Some(2),
-        timeout: Some(Duration::from_millis(150)),
-        ..TailOptions::default()
-    })?;
+    let mut first_tail = pool.fetch(ReadOptions::since(Since::Oldest))?;
     let message_one = first_tail.next_message()?.expect("first replay message");
     let message_two = first_tail.next_message()?.expect("second replay message");
     assert_eq!(message_one.seq, first.seq);
@@ -293,15 +357,10 @@ fn remote_tail_reconnects_with_stable_since_seq_without_duplicates() -> TestResu
         "replay tail should stop after max_messages"
     );
 
-    let third = pool.append_json_now(&json!({"seq": 3}), &[], Durability::Fast)?;
-    let fourth = pool.append_json_now(&json!({"seq": 4}), &[], Durability::Fast)?;
+    let third = pool.feed(&json!({"seq": 3}), Feed::default())?;
+    let fourth = pool.feed(&json!({"seq": 4}), Feed::default())?;
 
-    let mut reconnect_tail = pool.tail(TailOptions {
-        since_seq: Some(message_two.seq + 1),
-        max_messages: Some(2),
-        timeout: Some(Duration::from_millis(300)),
-        ..TailOptions::default()
-    })?;
+    let mut reconnect_tail = pool.fetch(ReadOptions::since(Since::Seq(message_two.seq + 1)))?;
     let resume_three = reconnect_tail
         .next_message()?
         .expect("first resumed message");
@@ -328,8 +387,8 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
     base_client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
 
     let append_client = base_client.clone();
-    let writer_pool = append_client.open_pool(&pool_ref)?;
-    let tail_pool = base_client.open_pool(&pool_ref)?;
+    let writer_pool = append_client.open_pool(&pool_ref, false)?;
+    let tail_pool = base_client.open_pool(&pool_ref, false)?;
 
     let cancel = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
@@ -343,7 +402,7 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
         while !done_writer.load(Ordering::Acquire) {
             let payload = json!({"seq": seq});
             writer_pool
-                .append_json_now(&payload, &[], Durability::Fast)
+                .feed(&payload, Feed::default())
                 .map(|_| ())
                 .map_err(|err| err.to_string())?;
             seq += 1;
@@ -362,10 +421,7 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
         // append would end it empty. The writer appends every 10 ms, so each read
         // returns soon and the loop checks for cancellation.
         let mut tail = tail_pool
-            .tail(TailOptions {
-                max_messages: Some(10_000),
-                ..TailOptions::default()
-            })
+            .follow(ReadOptions::since(Since::Oldest))
             .map_err(|err| err.to_string())?;
         tail_started_tx
             .send(())
@@ -373,7 +429,7 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
         let mut observed = 0usize;
         loop {
             if cancel_tail.load(Ordering::Acquire) {
-                tail.cancel();
+                tail.close();
                 return Ok(observed);
             }
             if tail
@@ -429,7 +485,7 @@ fn remote_errors_propagate_kind() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
     let client = server.client()?;
-    let err = match client.open_pool(&PoolRef::name("missing")) {
+    let err = match client.open_pool(&PoolRef::name("missing"), false) {
         Ok(_) => return Err("expected missing pool error".into()),
         Err(err) => err,
     };
@@ -475,7 +531,7 @@ fn remote_rejects_path_pool_names() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
 
-    let create_url = format!("{}/v0/pools", server.local_url);
+    let create_url = format!("{}/pools", server.local_url);
     let create_body = r#"{"pool":"/tmp/evil","size_bytes":1024}"#;
     match ureq::post(&create_url)
         .set("Content-Type", "application/json")
@@ -491,8 +547,8 @@ fn remote_rejects_path_pool_names() -> TestResult<()> {
         Err(err) => return Err(err.into()),
     }
 
-    let open_url = format!("{}/v0/pools/open", server.local_url);
-    let open_body = r#"{"pool":"/tmp/evil"}"#;
+    let open_url = format!("{}/pools/%2Ftmp%2Fevil/open", server.local_url);
+    let open_body = r#"{"create":true}"#;
     match ureq::post(&open_url)
         .set("Content-Type", "application/json")
         .send_string(open_body)
@@ -547,53 +603,11 @@ fn remote_corrupt_errors() -> TestResult<()> {
 
     let corrupt_path = pool_dir.join("bad.plasmite");
     std::fs::write(&corrupt_path, b"NOPE")?;
-    let err = match client.open_pool(&PoolRef::name("bad")) {
+    let err = match client.open_pool(&PoolRef::name("bad"), false) {
         Ok(_) => return Err("expected corrupt pool error".into()),
         Err(err) => err,
     };
     assert_eq!(err.kind(), ErrorKind::Corrupt);
-    Ok(())
-}
-
-#[test]
-fn remote_tail_respects_limits_and_timeouts() -> TestResult<()> {
-    let temp_dir = tempfile::tempdir()?;
-    let server = TestServer::try_start(temp_dir.path())?;
-    let client = server.client()?;
-    let pool_ref = PoolRef::name("tail-limits");
-
-    client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let first = pool.append_json_now(&json!({"n": 1}), &[], Durability::Fast)?;
-    let _second = pool.append_json_now(&json!({"n": 2}), &[], Durability::Fast)?;
-
-    let options = TailOptions {
-        since_seq: Some(first.seq),
-        max_messages: Some(1),
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    };
-    let mut tail = pool.tail(options)?;
-    let msg = tail.next_message()?.expect("first message");
-    assert_eq!(msg.seq, first.seq);
-    assert!(tail.next_message()?.is_none());
-
-    let mut tail = pool.tail(TailOptions {
-        since_seq: Some(9999),
-        timeout: Some(Duration::from_millis(100)),
-        ..TailOptions::default()
-    })?;
-    assert!(tail.next_message()?.is_none());
-
-    let _third = pool.append_json_now(&json!({"n": 3}), &[], Durability::Fast)?;
-    let mut tail = pool.tail(TailOptions {
-        since_seq: Some(3),
-        max_messages: Some(1),
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    })?;
-    let msg = tail.next_message()?.expect("resumed message");
-    assert_eq!(msg.data, json!({"n": 3}));
     Ok(())
 }
 
@@ -605,17 +619,16 @@ fn remote_json_tail_can_fail_closed_on_retention_gaps() -> TestResult<()> {
     let pool_ref = PoolRef::name("tail-gap");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let first = pool.append_json_now(&json!({"kind": "first"}), &[], Durability::Fast)?;
+    let pool = client.open_pool(&pool_ref, false)?;
+    let first = pool.feed(&json!({"kind": "first"}), Feed::default())?;
     for i in 0..10_000 {
-        pool.append_json_now(
+        pool.feed(
             &json!({"i": i, "padding": "x".repeat(64 * 1024)}),
-            &[],
-            Durability::Fast,
+            Feed::default(),
         )?;
-        match pool.get_message(first.seq) {
+        match fetch_message(&pool, first.seq) {
             Ok(_) => {}
-            Err(err) if err.kind() == ErrorKind::NotFound => break,
+            Err(err) if err.kind() == ErrorKind::RetentionGap => break,
             Err(err) => return Err(err.into()),
         }
         if i == 9_999 {
@@ -623,61 +636,18 @@ fn remote_json_tail_can_fail_closed_on_retention_gaps() -> TestResult<()> {
         }
     }
 
-    let mut continuing = pool.tail(TailOptions {
-        since_seq: Some(first.seq),
-        max_messages: Some(1),
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    })?;
-    let continued = continuing
-        .next_message()?
-        .ok_or("default remote tail did not continue")?;
-    assert!(continued.seq > first.seq);
-
-    let mut failing = pool.tail(TailOptions {
-        since_seq: Some(first.seq),
-        tags: vec!["never".to_string()],
-        timeout: Some(Duration::from_millis(500)),
-        gap_policy: GapPolicy::Error,
-        ..TailOptions::default()
-    })?;
+    let mut failing = pool.follow(ReadOptions::since(Since::Seq(first.seq)).tags(["never"]))?;
     let err = failing
         .next_message()
         .expect_err("expected remote retention gap");
     assert_eq!(err.kind(), ErrorKind::RetentionGap);
     assert_eq!(err.seq(), Some(first.seq));
-    assert!(failing.next_message()?.is_none());
-    Ok(())
-}
-
-#[test]
-fn remote_tail_rejects_invalid_or_unsupported_gap_policies() -> TestResult<()> {
-    let temp_dir = tempfile::tempdir()?;
-    let server = TestServer::try_start(temp_dir.path())?;
-    let client = server.client()?;
-    let pool_ref = PoolRef::name("tail-gap-policy");
-    client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-
-    let err = match pool.tail_lite3(TailOptions {
-        gap_policy: GapPolicy::Error,
-        ..TailOptions::default()
-    }) {
-        Ok(_) => return Err("expected remote Lite3 gap-policy rejection".into()),
-        Err(err) => err,
-    };
-    assert_eq!(err.kind(), ErrorKind::Usage);
-
-    for path in ["tail?gap_policy=unknown", "tail_lite3?gap_policy=error"] {
-        let url = format!(
-            "{}/v0/pools/tail-gap-policy/{path}",
-            server.local_url.trim_end_matches('/')
-        );
-        match ureq::get(&url).call() {
-            Err(ureq::Error::Status(400, _)) => {}
-            other => return Err(format!("expected HTTP 400 for {path}, got {other:?}").into()),
-        }
-    }
+    let repeated = failing
+        .next_message()
+        .expect_err("the failure remains visible");
+    assert_eq!(repeated.kind(), ErrorKind::RetentionGap);
+    assert_eq!(repeated.missing(), err.missing());
+    assert_eq!(repeated.next_seq(), err.next_seq());
     Ok(())
 }
 
@@ -689,29 +659,21 @@ fn remote_tail_filters_by_tags() -> TestResult<()> {
     let pool_ref = PoolRef::name("tail-tags");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let first = pool.append_json_now(
+    let pool = client.open_pool(&pool_ref, false)?;
+    let first = pool.feed(
         &json!({"kind": "drop"}),
-        &["drop".to_string()],
-        Durability::Fast,
+        Feed::default().tags(["drop".to_string()]),
     )?;
-    let second = pool.append_json_now(
+    let second = pool.feed(
         &json!({"kind": "keep"}),
-        &["keep".to_string()],
-        Durability::Fast,
+        Feed::default().tags(["keep".to_string()]),
     )?;
 
-    let options = TailOptions {
-        since_seq: Some(first.seq),
-        max_messages: Some(1),
-        tags: vec!["keep".to_string()],
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    };
-    let mut tail = pool.tail(options)?;
+    let options = ReadOptions::since(Since::Seq(first.seq)).tags(["keep"]);
+    let mut tail = pool.follow(options)?;
     let msg = tail.next_message()?.expect("filtered message");
     assert_eq!(msg.seq, second.seq);
-    assert_eq!(msg.data, json!({"kind": "keep"}));
+    assert_eq!(msg.data()?, &json!({"kind": "keep"}));
     Ok(())
 }
 
@@ -723,29 +685,21 @@ fn remote_tail_filters_by_tags_with_commas() -> TestResult<()> {
     let pool_ref = PoolRef::name("tail-tags-commas");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let first = pool.append_json_now(
+    let pool = client.open_pool(&pool_ref, false)?;
+    let first = pool.feed(
         &json!({"kind": "drop"}),
-        &["keep".to_string()],
-        Durability::Fast,
+        Feed::default().tags(["keep".to_string()]),
     )?;
-    let second = pool.append_json_now(
+    let second = pool.feed(
         &json!({"kind": "keep"}),
-        &["keep,prod".to_string()],
-        Durability::Fast,
+        Feed::default().tags(["keep,prod".to_string()]),
     )?;
 
-    let options = TailOptions {
-        since_seq: Some(first.seq),
-        max_messages: Some(1),
-        tags: vec!["keep,prod".to_string()],
-        timeout: Some(Duration::from_millis(500)),
-        ..TailOptions::default()
-    };
-    let mut tail = pool.tail(options)?;
+    let options = ReadOptions::since(Since::Seq(first.seq)).tags(["keep,prod"]);
+    let mut tail = pool.follow(options)?;
     let msg = tail.next_message()?.expect("filtered message");
     assert_eq!(msg.seq, second.seq);
-    assert_eq!(msg.data, json!({"kind": "keep"}));
+    assert_eq!(msg.data()?, &json!({"kind": "keep"}));
     Ok(())
 }
 
@@ -811,7 +765,7 @@ fn remote_ui_routes_serve_single_page_html() -> TestResult<()> {
 }
 
 #[test]
-fn local_ui_pool_list_reports_ring_layout() -> TestResult<()> {
+fn pool_collection_stream_reports_ring_layout() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
     let client = server.client()?;
@@ -819,14 +773,16 @@ fn local_ui_pool_list_reports_ring_layout() -> TestResult<()> {
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
     client.create_pool(&PoolRef::name("empty"), PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    pool.append_json_now(&json!({"body": "short"}), &[], Durability::Fast)?;
-    pool.append_json_now(&json!({"body": "x".repeat(2000)}), &[], Durability::Fast)?;
+    let pool = client.open_pool(&pool_ref, false)?;
+    pool.feed(&json!({"body": "short"}), Feed::default())?;
+    pool.feed(&json!({"body": "x".repeat(2000)}), Feed::default())?;
 
-    let body: Value = ureq::get(&format!("{}/v0/ui/pools", server.local_url))
+    let response = ureq::get(&format!("{}/pools", server.local_url))
+        .set("Accept", "text/event-stream")
+        .timeout(Duration::from_secs(5))
         .call()
-        .expect("ui pool list")
-        .into_json()?;
+        .expect("pool collection stream");
+    let body = read_pool_event(&mut BufReader::new(response.into_reader()))?;
     let pools = body["pools"].as_array().expect("pools array");
     let find = |name: &str| pools.iter().find(|pool| pool["name"] == name).expect(name);
 
@@ -892,17 +848,19 @@ fn local_ui_pool_stream_sends_changes_and_stays_quiet() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
     let client = server.client()?;
-    let response = ureq::get(&format!("{}/v0/ui/pools/stream", server.local_url))
+    let response = ureq::get(&format!("{}/pools", server.local_url))
+        .set("Accept", "text/event-stream")
         .timeout(Duration::from_secs(5))
         .call()?;
     assert_eq!(response.status(), 200);
     assert_eq!(response.header("content-type"), Some("text/event-stream"));
+    assert_eq!(response.header("vary"), Some("Accept"));
     let mut reader = BufReader::new(response.into_reader());
     let first = read_pool_event(&mut reader)?;
-    let get: Value = ureq::get(&format!("{}/v0/ui/pools", server.local_url))
-        .call()?
-        .into_json()?;
-    assert_eq!(first, get);
+    let response = ureq::get(&format!("{}/pools", server.local_url)).call()?;
+    assert_eq!(response.header("vary"), Some("Accept"));
+    assert_eq!(response.into_json::<Value>()?, json!({"pools": []}));
+    assert_eq!(first, json!({"pools": [], "available": true}));
 
     let pool_ref = PoolRef::name("changing");
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
@@ -911,8 +869,8 @@ fn local_ui_pool_stream_sends_changes_and_stays_quiet() -> TestResult<()> {
     assert!(created_at.elapsed() < PUSH_WITHIN);
     assert_eq!(created["pools"][0]["name"], "changing");
 
-    let pool = client.open_pool(&pool_ref)?;
-    let message = pool.append_json_now(&json!({"n": 1}), &[], Durability::Fast)?;
+    let pool = client.open_pool(&pool_ref, false)?;
+    let message = pool.feed(&json!({"n": 1}), Feed::default())?;
     let appended_at = Instant::now();
     let appended = read_pool_event(&mut reader)?;
     assert!(appended_at.elapsed() < PUSH_WITHIN);
@@ -928,8 +886,8 @@ fn local_ui_pool_stream_sends_changes_and_stays_quiet() -> TestResult<()> {
     // every read, and the stream must not count that as a change.
     let resting_ref = PoolRef::name("resting");
     client.create_pool(&resting_ref, PoolOptions::new(1024 * 1024))?;
-    let resting = client.open_pool(&resting_ref)?;
-    let last = resting.append_json_now(&json!({"n": 1}), &[], Durability::Fast)?;
+    let resting = client.open_pool(&resting_ref, false)?;
+    let last = resting.feed(&json!({"n": 1}), Feed::default())?;
     while read_pool_event(&mut reader)?["pools"][0]["bounds"]["newest"] != last.seq {}
 
     // A second reader thread lets this assertion time the idle interval from
@@ -947,30 +905,71 @@ fn local_ui_pool_stream_sends_changes_and_stays_quiet() -> TestResult<()> {
 }
 
 #[test]
-fn local_ui_events_stream_sends_sse() -> TestResult<()> {
+fn browser_reads_and_pool_info_share_the_pool_incarnation() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
     let client = server.client()?;
     let pool_ref = PoolRef::name("ui-events");
 
     client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
-    let created =
-        pool.append_json_now(&json!({"kind": "ui", "ok": true}), &[], Durability::Fast)?;
+    let pool = client.open_pool(&pool_ref, false)?;
+    let created = pool.feed(&json!({"kind": "ui", "ok": true}), Feed::default())?;
 
+    let info: Value = ureq::get(&format!("{}/pools/ui-events", server.local_url))
+        .call()?
+        .into_json()?;
+    let incarnation = info["pool"]["incarnation"].as_str().expect("pool identity");
     let response = ureq::get(&format!(
-        "{}/v0/ui/pools/ui-events/events?since_seq={}&max=1",
+        "{}/pools/ui-events/fetch?since={}&until=1",
         server.local_url, created.seq
     ))
     .call()
-    .expect("local sse request");
+    .expect("local fetch request");
     assert_eq!(response.status(), 200);
-    assert_eq!(response.header("content-type"), Some("text/event-stream"));
+    assert_eq!(response.header("content-type"), Some("application/jsonl"));
+    assert_eq!(response.header("plasmite-incarnation"), Some(incarnation));
     let body = response.into_string()?;
-    assert!(body.contains("event: pool"));
-    assert!(body.contains("\"incarnation\":"));
-    assert!(body.contains("event: message"));
-    assert!(body.contains("\"seq\":1"));
+    let mut lines = body.lines();
+    assert_eq!(
+        serde_json::from_str::<Value>(lines.next().unwrap())?["seq"],
+        1
+    );
+    assert_eq!(
+        serde_json::from_str::<Value>(lines.next().unwrap())?["type"],
+        "complete"
+    );
+    Ok(())
+}
+
+#[test]
+fn continuation_checks_incarnation_before_replacement_bounds() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let server = TestServer::try_start(dir.path())?;
+    let client = server.client()?;
+    let reference = PoolRef::name("replaced");
+    let pool = client.create_pool(&reference, PoolOptions::new(65536))?;
+    for n in 1..=3 {
+        pool.feed(&json!({"n": n}), Feed::default())?;
+    }
+    let url = format!("{}/pools/replaced/fetch", server.local_url);
+    let response = ureq::get(&url).call()?;
+    let original = response.header("plasmite-incarnation").unwrap().to_owned();
+    let _ = response.into_string()?;
+
+    drop(pool);
+    client.delete_pool(&reference)?;
+    client.create_pool(&reference, PoolOptions::new(65536))?;
+
+    let result = ureq::get(&url)
+        .query("since", "2")
+        .query("until", "3")
+        .query("incarnation", &original)
+        .call();
+    let Err(ureq::Error::Status(status, response)) = result else {
+        panic!("expected replacement to fail");
+    };
+    assert_eq!(status, 404);
+    assert_eq!(response.into_json::<Value>()?["error"]["kind"], "NotFound");
     Ok(())
 }
 
@@ -981,93 +980,274 @@ fn local_ui_tail_reads_reported_oldest_after_small_pool_wrap() -> TestResult<()>
     let client = server.client()?;
     let pool_ref = PoolRef::name("wrapped");
     client.create_pool(&pool_ref, PoolOptions::new(64 * 1024))?;
-    let pool = client.open_pool(&pool_ref)?;
+    let pool = client.open_pool(&pool_ref, false)?;
     for i in 1..=450 {
-        pool.append_json_now(
+        pool.feed(
             &json!({"message": format!("tick {i}"), "level": "info"}),
-            &[],
-            Durability::Fast,
+            Feed::default(),
         )?;
     }
     let oldest = pool.info()?.bounds.oldest_seq.expect("oldest");
     assert!(oldest > 1, "the pool must wrap and overwrite messages");
 
     let response = ureq::get(&format!(
-        "{}/v0/ui/pools/wrapped/events?gap_policy=error&since_seq={oldest}&max=1",
+        "{}/pools/wrapped/fetch?since={oldest}&until={oldest}",
         server.local_url
     ))
     .call()?;
     let body = response.into_string()?;
-    assert!(body.contains("event: message"), "{body}");
-    let data = body
-        .split("event: message\n")
-        .nth(1)
-        .and_then(|event| event.lines().find_map(|line| line.strip_prefix("data: ")))
-        .expect("message data");
-    let message: Value = serde_json::from_str(data)?;
+    let message: Value = serde_json::from_str(body.lines().next().unwrap())?;
     assert_eq!(message["seq"], oldest);
     Ok(())
 }
 
-fn mcp_post(base_url: &str, payload: &Value) -> Result<ureq::Response, Box<ureq::Error>> {
-    let method = payload["method"]
-        .as_str()
-        .expect("MCP request method")
-        .to_owned();
-    let request = ureq::post(&format!("{base_url}/mcp"))
+fn mcp_payload(payload: &Value) -> Value {
+    let mut payload = payload.clone();
+    if payload.get("params").is_none() {
+        payload["params"] = json!({});
+    }
+    payload["params"]["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities":{}
+    });
+    payload
+}
+
+fn mcp_request(base_url: &str, payload: &Value) -> ureq::Request {
+    let method = payload["method"].as_str().expect("MCP request method");
+    let mut request = ureq::post(&format!("{base_url}/mcp"))
         .set("Content-Type", "application/json")
-        .set("Accept", "application/json, text/event-stream");
-    let request = if method == "initialize" {
-        request
-    } else {
-        request.set("MCP-Protocol-Version", "2025-11-25")
+        .set("Accept", "application/json, text/event-stream")
+        .set("MCP-Protocol-Version", "2026-07-28")
+        .set("Mcp-Method", method);
+    let name = match method {
+        "tools/call" | "events/stream" => payload["params"]["name"].as_str(),
+        "resources/read" => payload["params"]["uri"].as_str(),
+        _ => None,
     };
-    request.send_string(&payload.to_string()).map_err(Box::new)
+    if let Some(name) = name {
+        request = request.set("Mcp-Name", name);
+    }
+    request
+}
+
+fn mcp_post(base_url: &str, payload: &Value) -> Result<ureq::Response, Box<ureq::Error>> {
+    mcp_request(base_url, payload)
+        .send_json(mcp_payload(payload))
+        .map_err(Box::new)
 }
 
 #[test]
-fn remote_mcp_http_profile_request_notification_and_get() -> TestResult<()> {
+fn mcp_events_filters_and_replays_from_a_pool_cursor() -> TestResult<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp_dir.path())?;
+    let mut pool = Pool::create(
+        temp_dir.path().join("project.plasmite"),
+        PoolOptions::new(65536),
+    )?;
+    pool.feed(&json!({"n": 1}), Feed::new().tags(["handoff"]))?;
+
+    let open = |id, cursor| -> TestResult<_> {
+        let body = json!({
+            "jsonrpc": "2.0", "id": id, "method": "events/stream",
+            "params": {"name": "pool.message", "arguments": {"pool": "project", "tags": ["handoff"]},
+                       "cursor": cursor, "heartbeatMs": 1000}
+        });
+        let response = mcp_request(&server.local_url, &body)
+            .timeout(Duration::from_secs(5))
+            .send_json(mcp_payload(&body))?;
+        assert_eq!(response.header("Content-Type"), Some("text/event-stream"));
+        Ok(BufReader::new(response.into_reader()))
+    };
+    let frame = |body: &mut BufReader<Box<dyn std::io::Read + Send + Sync>>| -> TestResult<Value> {
+        let mut line = String::new();
+        loop {
+            line.clear();
+            if body.read_line(&mut line)? == 0 {
+                return Err("SSE stream ended before the next notification".into());
+            }
+            if let Some(data) = line.strip_prefix("data: ") {
+                return Ok(serde_json::from_str(data)?);
+            }
+        }
+    };
+
+    let listed = mcp_post(
+        &server.local_url,
+        &json!({
+            "jsonrpc": "2.0", "id": 8, "method": "events/list"
+        }),
+    )?
+    .into_json::<Value>()?;
+    assert_eq!(listed["result"]["events"][0]["delivery"], json!(["push"]));
+    let mut body = open(9, Value::Null)?;
+    let active = frame(&mut body)?;
+    assert_eq!(active["method"], "notifications/events/active");
+    assert_eq!(active["params"]["truncated"], false);
+    let first_cursor = active["params"]["cursor"].clone();
+    assert_eq!(
+        active["params"]["_meta"]["io.modelcontextprotocol/subscriptionId"],
+        9
+    );
+
+    pool.feed(&json!({"n": 2}), Feed::new().tags(["ignored"]))?;
+    let heartbeat = frame(&mut body)?;
+    assert_eq!(heartbeat["method"], "notifications/events/heartbeat");
+    assert_ne!(heartbeat["params"]["cursor"], active["params"]["cursor"]);
+    pool.feed(&json!({"n": 3}), Feed::new().tags(["handoff"]))?;
+    let event = frame(&mut body)?;
+    assert_eq!(event["method"], "notifications/events/event");
+    assert_eq!(
+        event["params"]["data"],
+        json!({"pool": "project", "seq": "3"})
+    );
+    let cursor = event["params"]["cursor"].clone();
+    drop(body);
+    pool.feed(&json!({"n": 4}), Feed::new().tags(["handoff"]))?;
+
+    let mut body = open(10, cursor)?;
+    assert_eq!(frame(&mut body)?["params"]["truncated"], false);
+    let replayed = frame(&mut body)?;
+    assert_eq!(replayed["params"]["data"]["seq"], "4");
+    drop(body);
+
+    let large = json!({"message": "x".repeat(2048)});
+    for _ in 0..40 {
+        pool.feed(&large, Feed::new().tags(["handoff"]))?;
+    }
+    let oldest = pool.info()?.bounds.oldest_seq.unwrap();
+    assert!(oldest > 4);
+    let mut body = open(11, first_cursor)?;
+    assert_eq!(frame(&mut body)?["params"]["truncated"], true);
+    assert_eq!(
+        frame(&mut body)?["params"]["data"]["seq"],
+        oldest.to_string()
+    );
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn dropping_a_pending_mcp_follow_frees_its_slot() -> TestResult<()> {
+    use std::io::Write;
+
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::start_with_read_limits(
+        temp.path(),
+        "http",
+        &[("PLASMITE_TEST_LIVE_READ_LIMIT", "1")],
+    );
+    Pool::create(
+        temp.path().join("pending.plasmite"),
+        PoolOptions::new(65536),
+    )?;
+    let address = server.local_url.strip_prefix("http://").unwrap();
+    let follow = |timeout_ms| {
+        json!({
+            "jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "name":"plasmite_follow","arguments":{"pool":"pending","timeout_ms":timeout_ms}
+            }
+        })
+    };
+    let request = mcp_payload(&follow(60_000)).to_string();
+    let mut socket = std::net::TcpStream::connect(address)?;
+    write!(
+        socket,
+        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: plasmite_follow\r\nContent-Length: {}\r\n\r\n{request}",
+        request.len()
+    )?;
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let probe = || -> TestResult<Value> {
+        Ok(mcp_request(&server.local_url, &follow(0))
+            .timeout(Duration::from_secs(1))
+            .send_json(mcp_payload(&follow(0)))?
+            .into_json::<Value>()?["result"]["structuredContent"]
+            .clone())
+    };
+    loop {
+        if probe()?["error_kind"] == "Busy" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "long MCP call never took the live slot"
+        );
+        sleep(Duration::from_millis(10));
+    }
+    drop(socket);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let result = probe()?;
+        if result["error_kind"] != "Busy" {
+            assert_eq!(result["messages"], json!([]));
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "disconnected call held its live slot"
+        );
+        sleep(Duration::from_millis(10));
+    }
+    Ok(())
+}
+
+#[test]
+fn remote_mcp_http_negotiates_both_versions_and_rejects_get() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
 
-    let initialize = mcp_post(
+    let response = mcp_post(
         &server.local_url,
         &json!({
-            "jsonrpc": "2.0",
-            "id": 1,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": { "name": "integration-test", "version": "1" }
-            }
+            "jsonrpc":"2.0", "id":1, "method":"server/discover"
         }),
     )
-    .expect("initialize");
-    assert_eq!(initialize.status(), 200);
+    .expect("discovery");
+    assert_eq!(response.status(), 200);
     assert!(
-        initialize
+        response
             .header("content-type")
             .unwrap_or_default()
             .starts_with("application/json")
     );
-    let initialize_json: Value = serde_json::from_str(&initialize.into_string()?)?;
-    assert_eq!(initialize_json["id"], json!(1));
+    let discovery: Value = serde_json::from_str(&response.into_string()?)?;
+    assert_eq!(discovery["id"], 1);
     assert_eq!(
-        initialize_json["result"]["protocolVersion"],
-        json!("2025-11-25")
+        discovery["result"]["supportedVersions"],
+        json!(["2026-07-28", "2025-11-25"])
     );
 
-    let notification = mcp_post(
-        &server.local_url,
-        &json!({
-            "jsonrpc": "2.0",
-            "method": "notifications/initialized"
-        }),
-    )
-    .expect("notification");
-    assert_eq!(notification.status(), 202);
-    assert_eq!(notification.into_string()?, "");
+    let legacy_request = || {
+        ureq::post(&format!("{}/mcp", server.local_url))
+            .set("Content-Type", "application/json")
+            .set("MCP-Protocol-Version", "2025-11-25")
+    };
+    let initialize = ureq::post(&format!("{}/mcp", server.local_url))
+        .set("Content-Type", "application/json")
+        .send_json(json!({"jsonrpc":"2.0", "id":2, "method":"initialize", "params":{
+            "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}
+        }}))?
+        .into_json::<Value>()?;
+    assert_eq!(initialize["result"]["protocolVersion"], "2025-11-25");
+    assert_eq!(
+        legacy_request()
+            .send_json(json!({"jsonrpc":"2.0", "method":"notifications/initialized"}))?
+            .status(),
+        202
+    );
+    let tools = legacy_request()
+        .send_json(json!({"jsonrpc":"2.0", "id":3, "method":"tools/list"}))?
+        .into_json::<Value>()?;
+    assert!(tools["result"]["tools"].is_array());
+    assert!(tools["result"].get("resultType").is_none());
+    let missing = legacy_request()
+        .send_json(
+            json!({"jsonrpc":"2.0", "id":4, "method":"resources/read","params":{
+                "uri":"plasmite:///pools/missing"
+            }}),
+        )?
+        .into_json::<Value>()?;
+    assert_eq!(missing["error"]["code"], -32002);
 
     let response_payload = ureq::post(&format!("{}/mcp", server.local_url))
         .set("Content-Type", "application/json")
@@ -1099,27 +1279,6 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let server = TestServer::try_start(temp_dir.path())?;
 
-    let initialize = mcp_post(
-        &server.local_url,
-        &json!({
-            "jsonrpc": "2.0",
-            "id": 0,
-            "method": "initialize",
-            "params": {
-                "protocolVersion": "2025-11-25",
-                "capabilities": {},
-                "clientInfo": { "name": "integration-test", "version": "1" }
-            }
-        }),
-    )
-    .expect("initialize");
-    assert_eq!(initialize.status(), 200);
-    let initialized: Value = serde_json::from_str(&initialize.into_string()?)?;
-    assert_eq!(
-        initialized["result"]["protocolVersion"],
-        json!("2025-11-25")
-    );
-
     let tools_list = mcp_post(
         &server.local_url,
         &json!({
@@ -1148,12 +1307,31 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
             "method": "tools/call",
             "params": {
                 "name": "plasmite_pool_create",
-                "arguments": { "name": "flow" }
+                "arguments": {"name":"flow","about":"Build output","example":{"step":"test"}}
             }
         }),
     )
     .expect("create");
     let create_json: Value = serde_json::from_str(&create.into_string()?)?;
+    assert_eq!(
+        create_json["result"]["structuredContent"]["pool"]["about"],
+        "Build output"
+    );
+    assert_eq!(
+        create_json["result"]["structuredContent"]["pool"]["example"]["step"],
+        "test"
+    );
+    let resources: Value = serde_json::from_str(
+        &mcp_post(
+            &server.local_url,
+            &json!({"jsonrpc":"2.0","method":"resources/list","id":101}),
+        )?
+        .into_string()?,
+    )?;
+    assert_eq!(
+        resources["result"]["resources"][0]["description"],
+        "Build output"
+    );
     assert_eq!(
         create_json["result"]["structuredContent"]["pool"]["name"],
         json!("flow")
@@ -1173,7 +1351,7 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
     )
     .expect("feed one");
     let feed_one_json: Value = serde_json::from_str(&feed_one.into_string()?)?;
-    let first_seq = feed_one_json["result"]["structuredContent"]["message"]["seq"]
+    let first_seq = feed_one_json["result"]["structuredContent"]["seq"]
         .as_u64()
         .expect("first seq");
 
@@ -1191,7 +1369,7 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
     )
     .expect("feed two");
     let feed_two_json: Value = serde_json::from_str(&feed_two.into_string()?)?;
-    let second_seq = feed_two_json["result"]["structuredContent"]["message"]["seq"]
+    let second_seq = feed_two_json["result"]["structuredContent"]["seq"]
         .as_u64()
         .expect("second seq");
 
@@ -1202,11 +1380,10 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
             "id": 5,
             "method": "tools/call",
             "params": {
-                "name": "plasmite_read",
+                "name": "plasmite_fetch",
                 "arguments": {
                     "pool": "flow",
-                    "since": "1970-01-01T00:00:00Z",
-                    "after_seq": first_seq,
+                    "since": first_seq + 1,
                     "count": 10
                 }
             }
@@ -1227,14 +1404,14 @@ fn remote_mcp_tool_flow_via_http_post() -> TestResult<()> {
             "method": "tools/call",
             "params": {
                 "name": "plasmite_fetch",
-                "arguments": { "pool": "flow", "seq": second_seq }
+                "arguments": { "pool": "flow", "since": second_seq, "count": 1 }
             }
         }),
     )
     .expect("fetch");
     let fetch_json: Value = serde_json::from_str(&fetch.into_string()?)?;
     assert_eq!(
-        fetch_json["result"]["structuredContent"]["message"]["data"]["n"],
+        fetch_json["result"]["structuredContent"]["messages"][0]["data"]["n"],
         json!(2)
     );
 
@@ -1268,22 +1445,29 @@ fn remote_mcp_protocol_version_header_validation() -> TestResult<()> {
         "params": {}
     });
 
-    match ureq::post(&format!("{}/mcp", server.local_url))
-        .set("Content-Type", "application/json")
-        .set("MCP-Protocol-Version", "not-supported")
-        .send_string(&payload.to_string())
-    {
-        Ok(_) => return Err("expected unsupported protocol version to fail".into()),
-        Err(ureq::Error::Status(code, _)) => assert_eq!(code, 400),
-        Err(err) => return Err(err.into()),
-    }
+    let mut unsupported = mcp_payload(&payload);
+    unsupported["params"]["_meta"]["io.modelcontextprotocol/protocolVersion"] = json!("1900-01-01");
+    let response = mcp_request(&server.local_url, &payload)
+        .set("MCP-Protocol-Version", "1900-01-01")
+        .send_json(unsupported);
+    let Err(ureq::Error::Status(400, response)) = response else {
+        panic!("unsupported transport version was not rejected");
+    };
+    let rejected: Value = serde_json::from_str(&response.into_string()?)?;
+    assert_eq!(rejected["error"]["code"], -32022);
+    assert_eq!(
+        rejected["error"]["data"],
+        json!({
+            "requested":"1900-01-01", "supported":["2026-07-28","2025-11-25"]
+        })
+    );
 
     let supported = mcp_post(&server.local_url, &payload).expect("supported protocol");
     assert_eq!(supported.status(), 200);
 
     let absent = ureq::post(&format!("{}/mcp", server.local_url))
         .set("Content-Type", "application/json")
-        .send_string(&payload.to_string());
+        .send_json(mcp_payload(&payload));
     assert!(matches!(absent, Err(ureq::Error::Status(400, _))));
     Ok(())
 }
@@ -1299,78 +1483,109 @@ fn remote_mcp_origin_header_validation() -> TestResult<()> {
         "params": {}
     });
 
-    match ureq::post(&format!("{}/mcp", server.local_url))
-        .set("Content-Type", "application/json")
-        .set("MCP-Protocol-Version", "2025-11-25")
+    match mcp_request(&server.local_url, &payload)
         .set("Origin", "not a valid origin")
-        .send_string(&payload.to_string())
+        .send_json(mcp_payload(&payload))
     {
         Ok(_) => return Err("expected invalid Origin to fail".into()),
         Err(ureq::Error::Status(code, _)) => assert_eq!(code, 403),
         Err(err) => return Err(err.into()),
     }
 
-    let valid = ureq::post(&format!("{}/mcp", server.local_url))
-        .set("Content-Type", "application/json")
-        .set("MCP-Protocol-Version", "2025-11-25")
+    let valid = mcp_request(&server.local_url, &payload)
         .set("Origin", &server.local_url)
-        .send_string(&payload.to_string())
+        .send_json(mcp_payload(&payload))
         .expect("valid Origin");
     assert_eq!(valid.status(), 200);
     Ok(())
 }
 
+#[cfg(debug_assertions)]
 #[test]
-fn tail_waits_are_upper_bounds_clamped_to_the_server_lifetime() -> TestResult<()> {
-    use std::io::Read;
+fn http_follow_keeps_the_same_response_open_on_a_quiet_pool() -> TestResult<()> {
     let temp = tempfile::tempdir()?;
-    let server = TestServer::start_with_args_and_scheme(
+    let server = TestServer::start_with_read_limits(
         temp.path(),
-        &["--max-tail-timeout-ms", "500"],
         "http",
+        &[("PLASMITE_TEST_READ_TIMEOUT_MS", "500")],
     );
     let client = server.client()?;
-    client.create_pool(&PoolRef::name("bounded"), PoolOptions::new(1024 * 1024))?;
-    for route in ["tail", "tail_lite3", "events"] {
-        let prefix = if route == "events" {
-            "v0/ui/pools"
-        } else {
-            "v0/pools"
-        };
-        for requested in [None, Some("18446744073709551615"), Some("20"), Some("0")] {
-            let query = requested
-                .map(|n| format!("?timeout_ms={n}"))
-                .unwrap_or_default();
-            let url = format!("{}/{prefix}/bounded/{route}{query}", server.local_url);
-            let began = std::time::Instant::now();
-            let response = ureq::get(&url).timeout(Duration::from_secs(3)).call()?;
-            let mut bytes = Vec::new();
-            response.into_reader().read_to_end(&mut bytes)?;
-            if route == "events" {
-                let body = String::from_utf8(bytes)?;
-                assert!(!body.contains("event: message"), "quiet UI pool");
-                assert!(!body.contains("event: error"), "{body}");
-            } else {
-                assert!(bytes.is_empty(), "quiet pool: {route}");
-            }
-            let elapsed = began.elapsed();
-            if matches!(requested, None | Some("18446744073709551615")) {
-                assert!(
-                    elapsed >= Duration::from_millis(400),
-                    "{route} ended before its configured lifetime: {elapsed:?}"
-                );
-            } else {
-                assert!(
-                    elapsed < Duration::from_millis(300),
-                    "{route} ignored the shorter requested wait: {elapsed:?}"
-                );
-            }
-            assert!(
-                elapsed < Duration::from_secs(2),
-                "{route} {requested:?} exceeded the server cap"
-            );
-        }
+    let pool = client.create_pool(&PoolRef::name("events"), PoolOptions::new(65536))?;
+    let url = format!("{}/pools/events/follow", server.local_url);
+    let response = ureq::get(&url).timeout(Duration::from_secs(3)).call()?;
+    let mut lines = BufReader::new(response.into_reader()).lines();
+    for n in 1..=2 {
+        sleep(Duration::from_millis(650));
+        let saved = pool.feed(&json!({"n": n}), Feed::new())?;
+        let line = lines.next().expect("follow remains open")?;
+        let record: Value = serde_json::from_str(&line)?;
+        assert_eq!(record["seq"], saved.seq, "{record}");
+        assert_eq!(&record["data"], saved.data()?);
     }
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn real_fetch_continues_after_cutoff_with_its_original_end() -> TestResult<()> {
+    use plasmite::api::LocalClient;
+
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::start_with_read_limits(
+        temp.path(),
+        "http",
+        &[("PLASMITE_TEST_READ_TIMEOUT_MS", "300")],
+    );
+    let mut writer = LocalClient::new().with_pool_dir(temp.path()).create_pool(
+        &PoolRef::name("history"),
+        PoolOptions::new(24 * 1024 * 1024),
+    )?;
+    let payload = json!({"padding": "x".repeat(64 * 1024)});
+    let count = 192;
+    for _ in 0..count {
+        writer.feed(&payload, Feed::new())?;
+    }
+    let url = format!("{}/pools/history/fetch", server.local_url);
+    let request = |url: &str| -> TestResult<ureq::Response> {
+        Ok(ureq::get(url).timeout(Duration::from_secs(5)).call()?)
+    };
+    let read = |response: ureq::Response, next: &mut u64| -> TestResult<Value> {
+        let mut terminal = None;
+        for line in BufReader::new(response.into_reader()).lines() {
+            let record: Value = serde_json::from_str(&line?)?;
+            assert!(terminal.is_none(), "record after stream ended");
+            if let Some(seq) = record["seq"].as_u64() {
+                assert_eq!(seq, *next);
+                *next += 1;
+            } else {
+                terminal = Some(record);
+            }
+        }
+        Ok(terminal.expect("one terminal record"))
+    };
+
+    let response = request(&url)?;
+    // Let the initial response hit the socket's backpressure before draining it.
+    sleep(Duration::from_millis(450));
+    let mut next = 1;
+    let mut terminal = read(response, &mut next)?;
+    assert_eq!(
+        terminal,
+        json!({"type":"cutoff", "next_seq":next, "until":count})
+    );
+    assert!(next > 1 && next <= count);
+    writer.feed(&json!({"after":"opening boundary"}), Feed::new())?;
+    while next <= count {
+        let start = next;
+        terminal = read(
+            request(&format!("{url}?since={start}&until={count}"))?,
+            &mut next,
+        )?;
+        assert!(next > start);
+    }
+    assert_eq!(next, count + 1);
+    assert_eq!(terminal, json!({"type":"complete"}));
+
     Ok(())
 }
 
@@ -1378,10 +1593,137 @@ fn tail_waits_are_upper_bounds_clamped_to_the_server_lifetime() -> TestResult<()
 fn ordinary_http_rejects_untrusted_origin_before_body_extraction() -> TestResult<()> {
     let temp = tempfile::tempdir()?;
     let server = TestServer::try_start(temp.path())?;
-    let response = ureq::post(&format!("{}/v0/pools", server.local_url))
+    let response = ureq::post(&format!("{}/pools", server.local_url))
         .set("Origin", "https://untrusted.example")
         .set("Content-Type", "application/json")
         .send_string("{");
     assert!(matches!(response, Err(ureq::Error::Status(403, _))));
+    Ok(())
+}
+
+#[test]
+fn v2_live_reads_open_before_returning_and_fetch_is_finite() -> TestResult<()> {
+    use plasmite::api::{Feed, Read, Since};
+
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp.path())?;
+    let client = server.client()?;
+    let name = PoolRef::name("v2");
+    client.create_pool(&name, PoolOptions::new(65536))?;
+    let pool = client.open_pool(&name, false)?;
+    let first = pool.feed(&json!({"point":[1,2]}), Feed::new().tags(["gfx"]))?;
+    let mut follow = pool.follow(Read::new().tags(["gfx"]))?;
+    pool.feed(&json!({"ready":true}), Feed::new())?;
+    let third = pool.feed(&first, Feed::new())?;
+    assert_eq!(
+        follow.next_message()?.expect("next matching message"),
+        third
+    );
+    follow.close();
+
+    let mut fetch = pool.fetch_lite3(Read::since(Since::Seq(2)))?;
+    pool.feed(&json!({"later":true}), Feed::new())?;
+    let frames = fetch.by_ref().collect::<Result<Vec<_>, _>>()?;
+    let seqs: Vec<_> = frames.iter().map(|frame| frame.seq).collect();
+    assert_eq!(seqs, [2, 3]);
+    Ok(())
+}
+
+#[test]
+fn v2_binary_read_ends_with_a_structured_retention_gap() -> TestResult<()> {
+    use plasmite::api::{Feed, Read, Since};
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp.path())?;
+    let client = server.client()?;
+    let name = PoolRef::name("gaps");
+    client.create_pool(&name, PoolOptions::new(16384))?;
+    let pool = client.open_pool(&name, false)?;
+    let value = json!({"padding": "x".repeat(1024)});
+    for _ in 0..24 {
+        pool.feed(&value, Feed::new())?;
+    }
+    let oldest = pool.info()?.bounds.oldest_seq.expect("retained history");
+    assert!(oldest > 1);
+    let mut reader = pool.fetch_lite3(Read::since(Since::Seq(1)).tags(["no match"]))?;
+    let error = reader.next_frame().expect_err("filter cannot conceal loss");
+    assert_eq!(error.kind(), ErrorKind::RetentionGap);
+    assert_eq!(error.missing(), Some(1));
+    assert_eq!(error.next_seq(), Some(oldest));
+    let repeated = reader
+        .next_frame()
+        .expect_err("the failure remains visible");
+    assert_eq!(repeated.kind(), ErrorKind::RetentionGap);
+    assert_eq!(repeated.missing(), Some(1));
+    assert_eq!(repeated.next_seq(), Some(oldest));
+    Ok(())
+}
+
+#[test]
+fn versioned_pool_routes_name_required_upgrade() -> TestResult<()> {
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp.path())?;
+    for path in [
+        "/v0/pools",
+        "/v0/pools/events/append",
+        "/v0/ui/pools/stream",
+        "/v2/pools",
+        "/v2/pools/events/follow",
+    ] {
+        let url = format!("{}{path}", server.local_url);
+        let Err(ureq::Error::Status(426, response)) = ureq::get(&url).call() else {
+            panic!("expected upgrade error for {path}");
+        };
+        assert_eq!(response.header("plasmite-version"), Some("2"));
+        let value: Value = response.into_json()?;
+        assert_eq!(value["error"]["kind"], "Usage");
+        assert!(
+            value["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("HTTP API v2")
+        );
+    }
+    Ok(())
+}
+
+#[cfg(debug_assertions)]
+#[test]
+fn v2_cancels_a_blocked_https_reader() -> TestResult<()> {
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::start_with_read_limits(
+        temp.path(),
+        "https",
+        &[
+            ("PLASMITE_TEST_READ_TIMEOUT_MS", "5000"),
+            ("PLASMITE_TEST_LIVE_READ_LIMIT", "1"),
+        ],
+    );
+    let client = server.client()?;
+    let name = PoolRef::name("quiet");
+    let pool = client.create_pool(&name, PoolOptions::new(65536))?;
+    for binary in [false, true] {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let options = ReadOptions::new().cancel(Arc::clone(&cancel));
+        let (done, completed) = mpsc::channel();
+        if binary {
+            let mut reader = pool.follow_lite3(options)?;
+            std::thread::spawn(move || {
+                let _ = done.send(reader.next_frame().map(|record| record.is_none()));
+            });
+        } else {
+            let mut reader = pool.follow(options)?;
+            std::thread::spawn(move || {
+                let _ = done.send(reader.next_message().map(|record| record.is_none()));
+            });
+        }
+        assert!(matches!(
+            completed.recv_timeout(Duration::from_millis(100)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        ));
+        cancel.store(true, Ordering::Release);
+        assert!(completed.recv_timeout(Duration::from_secs(2))??);
+        // The next iteration uses the same server slot.
+        sleep(Duration::from_millis(120));
+    }
     Ok(())
 }

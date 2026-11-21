@@ -343,7 +343,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
         </aside>
       </div>
 
-      <form class="append" id="append">
+      <form class="append" id="append" hidden>
         <input id="append-input" aria-label="Message to feed" autocomplete="off" spellcheck="false"
           placeholder='Feed a message: JSON, like {"text": "hello"}, or plain text' />
         <button type="submit">Feed</button>
@@ -355,7 +355,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
     <script>
       (() => {
         const $ = (id) => document.getElementById(id);
-        const { parseJSON, readEvents, followEvents, sequence, cursor, tailStart, messageJSON, loginURL } = PlasmiteUI;
+        const { parseJSON, readJsonEvents, followEvents, sequence, cursor, tailStart, messageJSON, loginURL } = PlasmiteUI;
         const poolPath = location.pathname.slice("/ui/pools/".length);
         const poolName = (() => { try { return decodeURIComponent(poolPath); } catch (_) { return poolPath; } })();
         const requested = Number(new URLSearchParams(location.search).get("n") || "400");
@@ -364,6 +364,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
 
         const state = {
           local: false,
+          canWrite: false,
           info: null,
           generation: 0,
           reader: null,
@@ -911,10 +912,25 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           if (found) { select(found); return; }
           if (target > state.messages[state.messages.length - 1].seq) return;
           try {
-            const response = await fetch("/v0/pools/" + encodeURIComponent(poolName) + "/messages/" + target, { cache: "no-store" });
+            const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/fetch?since=" + target, { cache: "no-store" });
             if (response.ok) {
-              const message = parseJSON(await response.text()).message;
-              if (generation === state.generation) select(fromRaw(message));
+              const reader = response.body.getReader();
+              try {
+                const decoder = new TextDecoder();
+                let line = "";
+                while (!line.includes("\n")) {
+                  const chunk = await reader.read();
+                  if (chunk.done) break;
+                  line += decoder.decode(chunk.value, { stream: true });
+                }
+                if (line) {
+                  const message = parseJSON(line.split("\n", 1)[0]);
+                  if (!message.type && message.seq === target && generation === state.generation) select(fromRaw(message));
+                }
+              } finally {
+                await reader.cancel().catch(() => {});
+                reader.releaseLock();
+              }
             }
           } catch (_) { /* The address stays; the log is still here. */ }
         }
@@ -1018,7 +1034,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           state.info = info;
           $("live").hidden = false;
           $("log-head").hidden = false;
-          $("append").hidden = false;
+          $("append").hidden = !state.canWrite;
           if (replaced) {
             state.generation++;
             state.messages = [];
@@ -1042,7 +1058,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
 
         async function loadInfo(signal) {
           const request = ++state.infoRequest;
-          const response = await fetch("/v0/ui/pools/" + encodeURIComponent(poolName) + "/info", { cache: "no-store", signal });
+          const response = await fetch("/pools/" + encodeURIComponent(poolName), { cache: "no-store", signal });
           if (request !== state.infoRequest) return false;
           if (response.status === 401) { toLogin(); return false; }
           if (response.status === 404) { showMissing(); return false; }
@@ -1105,20 +1121,27 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             }
             const start = first.seq - BigInt(pageSize);
             const from = start > oldest ? start : oldest;
-            const query = new URLSearchParams({ gap_policy: "error", since_seq: from, max: first.seq - from, timeout_ms: 1000 });
-            const response = await fetch("/v0/ui/pools/" + encodeURIComponent(poolName) + "/events?" + query,
-              { cache: "no-store", signal: controller.signal });
-            if (response.status === 401) { toLogin(); return; }
-            if (!response.ok || !response.body) throw new Error("Earlier messages failed (" + response.status + ")");
-            await readEvents(response.body, event => {
-              if (generation !== state.generation) return false;
-              if (event.name === "pool" && acceptPool(event.data)) return false;
-              if (event.name === "error") throw new Error(event.data.error?.message || "Earlier messages were overwritten");
-              if (event.name !== "message") return;
-              if (event.data.seq >= first.seq) return false;
-              older.push(fromRaw(event.data));
-              return older.length < pageSize;
-            }, controller.signal);
+            let next = from;
+            while (next != null) {
+              const query = new URLSearchParams({ since: next, until: first.seq - 1n });
+              const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/fetch?" + query,
+                { cache: "no-store", signal: controller.signal });
+              if (response.status === 401) { toLogin(); return; }
+              if (!response.ok || !response.body) throw new Error("Earlier messages failed (" + response.status + ")");
+              if (response.headers.get("plasmite-incarnation") !== state.info?.incarnation) {
+                await response.body.cancel();
+                await loadInfo(controller.signal);
+                return;
+              }
+              next = null;
+              await readJsonEvents(response.body, event => {
+                if (generation !== state.generation) return false;
+                if (event.name === "error") throw new Error(event.data.error?.message || "Earlier messages were overwritten");
+                if (event.name === "cutoff") next = event.data.next_seq;
+                if (event.name !== "message") return;
+                older.push(fromRaw(event.data));
+              }, controller.signal);
+            }
             if (!older.length) showNotice("No earlier messages arrived. They may have been overwritten; try Load earlier again.");
           } catch (error) {
             showNotice(controller.signal.aborted ? "Loading earlier messages timed out. Try Load earlier again." :
@@ -1151,25 +1174,39 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           let generation = state.generation;
           if (state.nextSeq != null && cursor(state.nextSeq) == null) return;
           await followEvents({
-            retryMs, signal: controller.signal,
+            retryMs, signal: controller.signal, read: readJsonEvents,
             url() {
-              const query = new URLSearchParams({ gap_policy: "continue" });
-              if (state.nextSeq != null) query.set("since_seq", cursor(state.nextSeq));
-              return "/v0/ui/pools/" + encodeURIComponent(poolName) + "/events?" + query;
+              const query = new URLSearchParams();
+              if (state.nextSeq != null) query.set("since", cursor(state.nextSeq));
+              return "/pools/" + encodeURIComponent(poolName) + "/follow?" + query;
             },
-            onResponse(response) {
+            async onResponse(response) {
               generation = state.generation;
               if (response.status === 401) { toLogin(); return false; }
               if (response.status === 404) { showMissing(); return false; }
-              if (response.ok && response.body) setLive(true);
+              if (response.ok && response.body) {
+                const incarnation = response.headers.get("plasmite-incarnation");
+                if (incarnation !== state.info?.incarnation) {
+                  if (!await loadInfo(controller.signal) || generation !== state.generation) return false;
+                  if (incarnation !== state.info?.incarnation) {
+                    await response.body.cancel();
+                    throw new Error("Pool changed while opening the stream");
+                  }
+                }
+                setLive(true);
+              }
             },
             onEvent(event) {
               if (generation !== state.generation) return false;
-              if (event.name === "pool") {
-                if (acceptPool(event.data, false)) throw new Error("Pool replaced");
+              if (event.name === "cutoff") {
+                state.nextSeq = event.data.next_seq;
                 return;
               }
-              if (event.name === "error") throw new Error("Stream error");
+              if (event.name === "error") {
+                const error = event.data.error;
+                if (error?.kind === "RetentionGap") state.nextSeq = error.next_seq;
+                throw new Error(error?.message || "Stream error");
+              }
               if (event.name === "message") {
                 addMessage(event.data);
                 return cursor(state.nextSeq) != null;
@@ -1244,7 +1281,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           let data;
           try { data = JSON.parse(input.value); } catch (_) { data = { text: input.value }; }
           try {
-            const response = await fetch("/v0/pools/" + encodeURIComponent(poolName) + "/append", {
+            const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/feed", {
               method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data }),
             });
             if (response.status === 401) { toLogin(); return; }
@@ -1262,9 +1299,11 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             return;
           }
           try {
-            const session = await fetch("/v0/browser/session", { cache: "no-store" });
+            const session = await fetch("/browser/session", { cache: "no-store" });
             if (!session.ok) { toLogin(); return; }
-            state.local = Boolean((await session.json()).local);
+            const access = await session.json();
+            state.local = Boolean(access.local);
+            state.canWrite = !access.read_only;
           } catch (_) { setLive(false); showNotice("Could not check your session. Reload this page to retry.", true); return; }
           $("nav-access").hidden = !state.local;
           const where = span(state.local ? "where local" : "where", state.local ? "Local" : location.hostname);
@@ -1275,7 +1314,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             logout.type = "button";
             logout.textContent = "Log out";
             logout.addEventListener("click", async () => {
-              await fetch("/v0/browser/session", { method: "DELETE" });
+              await fetch("/browser/session", { method: "DELETE" });
               location.assign("/ui");
             });
             $("actions").append(logout);

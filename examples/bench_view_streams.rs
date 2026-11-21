@@ -1,8 +1,9 @@
 //! Run one lane per process. Setup/encoding stays outside the timed consumer.
-//! Usage: bench_view_streams local|udp raw|raw_forward|view_selected|view_full|view_forward|json FIXTURE COUNT
+//! Usage: bench_view_streams local|udp LANE FIXTURE COUNT
+use plasmite::api::internal::{LocalPoolTransport, UdpPoolTransport};
 use plasmite::api::{
-    AppendOptions, Durability, Pool, PoolApiExt, PoolOptions, PoolRef, TailOptions, UdpClient,
-    UdpEvent, UdpFollowOptions, UdpStart, UdpViewEvent,
+    AppendOptions, Durability, Pool, PoolOptions, PoolRef, Read, Since, UdpClient, UdpEvent,
+    UdpViewEvent,
 };
 use plasmite::view::MessageView;
 use serde::Deserialize;
@@ -20,7 +21,7 @@ struct Input {
 fn consume(view: &MessageView, lane: &str, destination: &mut Pool) -> i64 {
     if lane == "view_forward" {
         destination
-            .append_view(view, AppendOptions::new(456, Durability::Fast))
+            .feed_view(view, plasmite::api::Feed::default())
             .unwrap();
         return 7;
     }
@@ -49,10 +50,15 @@ fn main() {
             "view_selected",
             "view_full",
             "view_forward",
-            "json"
+            "json",
+            "message_raw",
+            "message_selected",
+            "message_full",
+            "message_forward",
         ]
         .contains(&lane)
     );
+    assert!(transport == "local" || !lane.starts_with("message_"));
     let extra = match fixture {
         "small" => json!([true, "sensor"]),
         "wide" => (0..200)
@@ -90,15 +96,9 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     )
     .unwrap();
     for _ in 0..count {
-        pool.append_view(source, AppendOptions::new(123, Durability::Fast))
+        pool.feed_view(source, plasmite::api::Feed::default())
             .unwrap();
     }
-    let options = TailOptions {
-        since_seq: Some(1),
-        max_messages: Some(count),
-        notify: false,
-        ..TailOptions::new()
-    };
     let mut destination = Pool::create(
         dir.path().join("forward.plasmite"),
         PoolOptions::new(capacity as u64),
@@ -108,26 +108,54 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let mut sum = 0;
     match lane {
         "raw" | "raw_forward" => {
-            let mut tail = pool.tail_lite3(options);
+            let mut tail = pool.fetch_lite3(Read::default()).unwrap();
             while let Some(frame) = tail.next_frame().unwrap() {
                 if lane == "raw_forward" {
                     destination
-                        .append_lite3(&frame.payload, AppendOptions::new(456, Durability::Fast))
+                        .append_with_options(
+                            &frame.payload,
+                            AppendOptions::new(456, Durability::Fast),
+                        )
                         .unwrap();
                 }
                 black_box(frame.payload);
                 sum += 7;
             }
         }
+        "message_raw" | "message_selected" | "message_full" | "message_forward" => {
+            for message in pool.fetch(Read::default()).unwrap() {
+                let message = message.unwrap();
+                sum += match lane {
+                    "message_raw" => {
+                        black_box(message.raw());
+                        7
+                    }
+                    "message_selected" => {
+                        message.field("value").unwrap().unwrap().integer().unwrap()
+                    }
+                    "message_full" => message.decode::<Input>().unwrap().value,
+                    "message_forward" => {
+                        black_box(
+                            destination
+                                .feed(&message, plasmite::api::Feed::new())
+                                .unwrap(),
+                        );
+                        7
+                    }
+                    _ => unreachable!(),
+                };
+                black_box(message);
+            }
+        }
         "json" => {
-            let mut tail = pool.tail(options);
+            let mut tail = pool.fetch(Read::default()).unwrap();
             while let Some(message) = tail.next_message().unwrap() {
-                sum += message.data["value"].as_i64().unwrap();
+                sum += message.data().unwrap()["value"].as_i64().unwrap();
                 black_box(message);
             }
         }
         _ => {
-            for view in pool.tail_views(options) {
+            for view in pool.fetch_view(Read::default()).unwrap() {
                 let view = view.unwrap();
                 sum += consume(&view, lane, &mut destination);
                 black_box(view);
@@ -137,7 +165,7 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let elapsed = start.elapsed();
     if lane.ends_with("forward") {
         assert_eq!(
-            destination.get_lite3(count as u64).unwrap().payload,
+            destination.get(count as u64).unwrap().payload,
             source.bytes()
         );
     }
@@ -189,13 +217,10 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
         .unwrap()
         .open_pool(&PoolRef::name("bench"))
         .unwrap();
-    let options = UdpFollowOptions {
-        start: UdpStart::Sequence(1),
-        live: true,
-    };
+    let options = Read::since(Since::Seq(1));
     let mut sum = 0;
     let elapsed = if lane.starts_with("view_") {
-        let mut follow = pool.follow_views(options).unwrap();
+        let mut follow = pool.follow_view(options.clone()).unwrap();
         assert!(matches!(
             follow.next_event().unwrap(),
             Some(UdpViewEvent::Progress { .. })
@@ -230,15 +255,15 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
             };
             assert_eq!(frame.seq, seq);
             if lane == "json" {
-                sum += frame.message().unwrap().data["value"].as_i64().unwrap();
+                sum += frame.data().unwrap()["value"].as_i64().unwrap();
             } else {
                 sum += 7;
                 if lane == "raw_forward" {
                     destination
-                        .append_lite3(&frame.payload, AppendOptions::new(456, Durability::Fast))
+                        .append_with_options(frame.raw(), AppendOptions::new(456, Durability::Fast))
                         .unwrap();
                 }
-                black_box(frame.payload);
+                black_box(frame.raw());
             }
             ack_tx.send(()).unwrap();
         }
@@ -247,7 +272,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     sender.join().unwrap();
     if lane.ends_with("forward") {
         assert_eq!(
-            destination.get_lite3(count as u64).unwrap().payload,
+            destination.get(count as u64).unwrap().payload,
             source.bytes()
         );
     }

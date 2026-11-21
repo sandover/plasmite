@@ -256,11 +256,15 @@ fn access_connect_prints_direct_http_oauth_setup_for_humans_and_json() {
         false,
     ));
     let human_text = String::from_utf8(human.stdout).unwrap();
+    assert!(human_text.contains("Setup guide"));
+    assert!(human_text.contains("docs/agents.md#connect-an-agent"));
     assert!(human_text.contains("claude mcp add --scope user --transport http plasmite"));
     assert!(human_text.contains("codex mcp add plasmite --url"));
+    assert!(!human_text.contains("--oauth-resource"));
     assert!(human_text.contains(&endpoint));
     assert!(human_text.contains("enter the access key in its browser approval page"));
     assert!(human_text.contains("does not sign in the MCP client"));
+    assert!(!human_text.contains("--oauth-client-registration dcr"));
     assert!(!human_text.contains("mcp --remote"));
 
     let machine = success(access_connect(
@@ -272,6 +276,12 @@ fn access_connect_prints_direct_http_oauth_setup_for_humans_and_json() {
     let value: Value = serde_json::from_slice(&machine.stdout).unwrap();
     let commands = value["mcp_setup_commands"].as_array().unwrap();
     assert_eq!(commands.len(), 2);
+    assert!(commands.iter().all(|command| {
+        !command
+            .as_str()
+            .unwrap()
+            .contains("--oauth-client-registration dcr")
+    }));
     assert!(
         commands[0]
             .as_str()
@@ -310,8 +320,8 @@ fn removed_errors_skip_option_is_rejected() {
             .unwrap(),
     );
     let output = command(temp.path())
-        .args(["feed", pool.to_str().unwrap(), "--file"])
-        .arg(&data)
+        .args(["feed", pool.to_str().unwrap()])
+        .stdin(std::fs::File::open(&data).unwrap())
         .args(["--errors", "skip"])
         .output()
         .unwrap();

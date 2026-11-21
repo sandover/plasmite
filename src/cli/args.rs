@@ -14,23 +14,23 @@ use std::path::PathBuf;
     help_template = r#"{about-with-newline}
 {before-help}USAGE
   {usage}
+  Run with no command to list your pools.
 
 COMMANDS
   Send and read
-    feed POOL [MESSAGE | --file PATH]    Append objects or messages (stdin when omitted)
-    follow POOL [--tail N | --since TIME]
-                [--no-follow] [--replay SPEED]
-                [--tag TAG] [--where EXPR] [--one] [--timeout DURATION]
-    fetch POOL SEQ                      Read one message
-    tap POOL -- COMMAND...              Capture command output
+    feed POOL [MESSAGE]                 Send a JSON object, or messages from stdin
+    follow POOL [--since POSITION | --last N] [--tag TAG] [--one]
+                                        Stream new messages by default
+    fetch POOL [SEQ | --since POSITION | --last N]
+                                        Read retained messages and exit
     duplex POOL                         Send and receive in one session
 
   Manage pools
-    pool create NAME... [--size SIZE]    Create local pools
-    pool list [SERVER]                   List local or remote pools
+    pool create NAME... [--size SIZE]   Create local pools
+    pool list [SERVER]                  List local or remote pools
     pool info POOL                      Inspect capacity, bounds, and metrics
-    pool delete POOL...                  Delete local pools
-    doctor <POOL | --all>                Check local pool integrity
+    pool delete POOL...                 Delete local pools
+    doctor <POOL | --all>               Check local pool integrity
 
   Share and connect
     serve [SERVER]                      Run a server for this directory
@@ -45,7 +45,7 @@ COMMANDS
     access list                         List saved server destinations
     access status SERVER                Check access, reachability, browser trust
     access disconnect SERVER            Forget saved credentials
-    access untrust SHA256                Remove trust for one certificate
+    access untrust SHA256               Remove trust for one certificate
 
   Integrate and learn
     mcp                                 Run local Model Context Protocol on stdin/stdout
@@ -54,38 +54,37 @@ COMMANDS
     help [COMMAND...]                   Show root or command help
 
 OPTIONS
-{options}
-
-{after-help}
+{options}{after-help}
 "#,
     long_about = None,
     propagate_version = true,
-    before_help = r#"A pool is a persistent, bounded stream that multiple processes can write and read.
-Messages are JSON: `feed` appends, `follow` streams, and `fetch` reads one by sequence.
+    before_help = r#"A pool is a pipe that remembers. It keeps a fixed amount of history and drops
+the oldest messages as it fills. Feed adds a message, follow listens for new
+messages, and fetch reads retained history or one sequence. Use --since to
+start at oldest, a sequence, a time, or a duration. Use --last to start N
+messages back.
 
 FIRST LOCAL WORKFLOW
   $ plasmite pool create chat
   $ plasmite follow chat                                      # Terminal 1
-  $ plasmite feed chat '{"from":"alice","msg":"hello"}'       # Terminal 2
-
-"#,
+  $ plasmite feed chat '{"from":"alice","msg":"hello"}'       # Terminal 2"#,
     after_help = r#"OUTPUT
   Readable in a terminal; compact JSON in a pipe or file.
-  Use --format pretty|json|yaml|lite3|lite3-raw to choose explicitly.
-  feed, fetch, follow, and duplex write complete messages. Pipes preserve data and tags.
+  follow, fetch, and duplex show one line per message in a terminal.
+  Use -o or --format to choose compact, pretty, json, yaml, lite3, or lite3-raw.
+  Pipes preserve complete messages, including data and tags.
   YAML marks each document with --- and ...; Lite3 marks each binary message with its length.
   Errors and notices go to stderr. Help and completion stay text.
 
 OPTIONS AND HELP
-  Global options work before or after commands, up to tap's -- separator.
+  Global options work before or after commands.
   One --dir selects pools and server-side keys, including mcp; conflicting repeats fail.
-  $ plasmite follow chat --dir ./pools --tail 10
+  $ plasmite follow chat --dir ./pools --last 10
   $ plasmite <command> --help
 
 GUIDES
   CLI model: https://github.com/sandover/plasmite/blob/main/docs/cli.md
   Recipes:   https://github.com/sandover/plasmite/blob/main/docs/cookbook.md"#,
-    arg_required_else_help = true,
     disable_help_subcommand = false
 )]
 pub(crate) struct Cli {
@@ -93,6 +92,7 @@ pub(crate) struct Cli {
         long,
         global = true,
         action = clap::ArgAction::Append,
+        help_heading = "Global options",
         help = "Directory for local pools and server-side keys (default: ~/.plasmite/pools)",
         value_hint = ValueHint::DirPath
     )]
@@ -102,19 +102,23 @@ pub(crate) struct Cli {
         global = true,
         default_value = "auto",
         value_enum,
-        help = "Colorize stderr diagnostics and pretty JSON output: auto|always|never"
+        help_heading = "Global options",
+        help = "Control colors in terminal output and diagnostics"
     )]
     pub(crate) color: ColorMode,
     #[arg(
         long,
+        short = 'o',
         global = true,
         value_enum,
-        help = "Output: pretty|json|yaml|lite3|lite3-raw (default: pretty in a terminal, json in a pipe)"
+        help_heading = "Global options",
+        help = "Choose an output format (default: readable in a terminal, json in a pipe)"
     )]
     pub(crate) format: Option<super::output::OutputMode>,
 
+    /// With no command, list the pools in the pool directory.
     #[command(subcommand)]
-    pub(crate) command: Command,
+    pub(crate) command: Option<Command>,
 }
 
 #[derive(Copy, Clone, Debug, ValueEnum)]
@@ -129,7 +133,9 @@ pub(crate) use super::message_stream::InputFormat as InputMode;
 impl ColorMode {
     pub(crate) fn use_color(self, is_tty: bool) -> bool {
         match self {
-            ColorMode::Auto => is_tty,
+            ColorMode::Auto => {
+                is_tty && std::env::var_os("NO_COLOR").is_none_or(|value| value.is_empty())
+            }
             ColorMode::Always => true,
             ColorMode::Never => false,
         }
@@ -141,17 +147,18 @@ pub(crate) enum Command {
     #[command(
         arg_required_else_help = true,
         display_order = 5,
-        about = "Manage pool files",
-        long_about = r#"Create and inspect pool files.
+        about = "Create, list, inspect, and delete pools",
+        long_about = r#"Create, list, inspect, and delete pool files.
 
-Pools are persistent ring buffers: multiple writers, multiple readers, crash-safe."#,
+A pool is a bounded ring buffer on disk. Many processes can write and read it at
+once, and it drops the oldest messages when it fills."#,
         after_help = r#"EXAMPLES
-  $ plasmite pool create foo
-  $ plasmite pool create --size 8M bar baz
-  $ plasmite pool info foo
+  $ plasmite pool create chat
+  $ plasmite pool create --size 8M builds sensors
+  $ plasmite pool info chat
   $ plasmite pool list
-  $ plasmite pool delete foo
-  $ plasmite pool delete foo bar baz
+  $ plasmite pool delete chat
+  $ plasmite pool delete builds sensors
 
 NOTES
   - Default location: ~/.plasmite/pools (override with --dir)"#
@@ -163,25 +170,25 @@ NOTES
     #[command(
         arg_required_else_help = true,
         display_order = 0,
-        about = "Send a message to a pool",
-        long_about = r#"Send JSON or pre-encoded Lite3 messages to a pool.
+        about = "Send JSON messages to a pool",
+        long_about = r#"Send JSON messages to a pool.
 
-Accepts local pool refs (name/path), HTTP(S) refs, and udp://host:port/<pool>,
-inline JSON, file input (-f/--file), or streams via stdin (auto-detected).
-Use --input-format lite3-raw for one raw attachment from a file or stdin."#,
+Give one JSON object as an argument, or pipe messages on stdin. Stdin accepts
+JSON, marked YAML, and framed Lite3, detected automatically."#,
         after_help = r#"EXAMPLES
-  $ plasmite feed foo '{"hello":"world"}'             # create a message
-  $ plasmite feed foo --tag alert '{"msg":"check"}'  # create with a tag
-  $ plasmite follow source | plasmite feed destination       # copy messages
-  $ plasmite feed foo < messages.jsonl                      # reload saved messages
+  $ plasmite feed sensors '{"temp_c": 21.4}'                  # send one object
+  $ plasmite feed builds --tag ci '{"step":"test","status":"ok"}'
+  $ plasmite follow builds | plasmite feed archive --create   # copy messages
+  $ plasmite feed events < messages.jsonl                     # reload saved messages
 
 INPUT AND OUTPUT
   - Objects are application data unless they have exactly seq, time, meta.tags, and data
   - Complete messages preserve data and tags; source seq/time are validated and replaced
   - --tag adds tags to application objects; complete messages supply their own tags
-  - Choose one input source: MESSAGE, --file, or stdin
+  - Choose one input source: a message argument or stdin
   - JSON, marked YAML, and framed Lite3 detect automatically and append one message at a time
-  - --input-format chooses an explicit encoding; lite3-raw reads one attachment through EOF
+  - --input-format lines stores each input line as a message with a line field
+  - --input-format lite3-raw reads one attachment through EOF
   - Each append gets a new sequence and time and writes the complete destination message
   - UDP sends produce no storage receipt and may be lost, duplicated, or reordered
   - Invalid input stops immediately; earlier successful appends remain stored
@@ -194,37 +201,17 @@ INPUT AND OUTPUT
         data: Option<String>,
         #[arg(long, help = "Tag for application objects (repeatable)")]
         tag: Vec<String>,
-        #[arg(
-            short = 'f',
-            long = "file",
-            help = "Message file (JSON, YAML, or Lite3; use - for stdin)",
-            conflicts_with = "data",
-            value_hint = ValueHint::FilePath
-        )]
-        file: Option<String>,
         #[arg(long, default_value = "fast", help = "Durability mode: fast|flush")]
         durability: String,
         #[arg(long, help = "Create the pool if it is missing")]
         create: bool,
         #[arg(
-            long = "create-size",
-            help = "Pool size when creating (bytes or K/M/G; creates if missing, leaves existing pools unchanged)"
-        )]
-        create_size: Option<String>,
-        #[arg(long, default_value_t = 0, help = "Retry count for Busy errors")]
-        retry: u32,
-        #[arg(
-            long,
-            help = "Delay between retries (e.g. 50ms, 1s, 2m; requires --retry > 0)"
-        )]
-        retry_delay: Option<String>,
-        #[arg(
             short = 'i',
             long = "input-format",
             default_value = "auto",
             value_enum,
-            help = "Input mode for file or stdin streams",
-            long_help = "Input encoding: auto recognizes JSON objects, marked YAML documents, and framed Lite3. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lite3-raw reads one attachment through EOF."
+            help = "Input mode for stdin streams",
+            long_help = "Input encoding: auto recognizes JSON objects, marked YAML documents, and framed Lite3. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lines stores each input line as a message with a line field. lite3-raw reads one attachment through EOF."
         )]
         input: InputMode,
     },
@@ -237,12 +224,12 @@ INPUT AND OUTPUT
 Run `plasmite access invite <name>` in another terminal to create a key."#,
         after_help = r#"EXAMPLES
   $ plasmite --dir ./pools serve
-  $ plasmite serve install https://pools.example.com:9743
+  $ plasmite serve install https://pools.example.net:9743
   $ plasmite serve status --all --format json
   $ plasmite --dir ./pools access invite laptop
 
 CONSTRAINTS
-  - Request body, tail timeout, and tail concurrency limits must be positive
+  - Request body, follow timeout, and follow stream limits must be positive
   - The local admin listener stays on loopback; remote clients use HTTPS
   - Installed servers start at boot
   - --udp-follow enables unauthenticated, unencrypted UDP reads and implies UDP input
@@ -291,27 +278,45 @@ to the server's HTTPS /mcp URL and authorize through OAuth.
     #[command(
         arg_required_else_help = true,
         display_order = 2,
-        about = "Fetch one message by sequence number",
-        long_about = r#"Fetch a message from a local name/path or remote pool URL.
-Readable in a terminal; compact JSON in a pipe; --format json or --format yaml emits one message envelope.
-YAML uses explicit document start and end markers.
-Use --format lite3 for the original binary message bytes."#,
+        about = "Read retained messages and exit",
+        long_about = r#"Read a pool's retained history as it stood when the read opened.
+Use --since or --last to choose a starting position, and --tag to select messages.
+--last counts messages before the tag filter: `--last 10 --tag error` starts 10
+messages back, then shows only those tagged error.
+Give a sequence as a positional argument to fetch exactly one message."#,
         after_help = r#"EXAMPLES
-  $ plasmite fetch foo 7
-  $ plasmite fetch foo 7 | plasmite feed bar
-  $ plasmite fetch foo 7 --format yaml
-  $ plasmite fetch foo 7 --format lite3-raw > heartbeat.lite3
+  $ plasmite fetch builds 7
+  $ plasmite fetch builds --last 10 --tag error
+  $ plasmite fetch builds --since 5m
+  $ plasmite fetch builds 7 | plasmite feed archive --create
+  $ plasmite fetch builds 7 --format yaml
+  $ plasmite fetch builds 7 --format lite3-raw > build.lite3
 
 OUTPUT
-  Writes one complete message; --format selects the same encoding as follow and feed.
-  lite3 writes a framed message; lite3-raw writes only the original attachment bytes.
+  Shows one line per message in a terminal or complete JSON messages in a pipe.
+  Use --format pretty to see the complete message as indented JSON.
+  lite3 writes framed messages; lite3-raw requires an exact sequence.
   Local and remote reads share these formats. Errors go to stderr."#
     )]
     Fetch {
-        #[arg(help = "Pool ref: local name/path or HTTP(S) pool URL")]
+        #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
         pool: String,
-        #[arg(help = "Sequence number")]
-        seq: u64,
+        #[arg(help = "Fetch this exact sequence", conflicts_with_all = ["since", "last", "tags"])]
+        seq: Option<u64>,
+        #[arg(
+            long,
+            help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
+        )]
+        since: Option<String>,
+        #[arg(
+            long,
+            short = 'n',
+            conflicts_with = "since",
+            help = "Start N messages back"
+        )]
+        last: Option<u64>,
+        #[arg(long = "tag", help = "Require a tag (repeatable)")]
+        tags: Vec<String>,
     },
     #[command(
         arg_required_else_help = true,
@@ -319,127 +324,43 @@ OUTPUT
         about = "Follow messages from a pool",
         long_about = r#"Follow a pool and stream messages as they arrive.
 
-By default, `follow` waits for new messages forever (Ctrl-C to stop).
-Use `--tail N` to see recent history first, then keep following.
-Use --no-follow alone for all retained history, or with --tail or --since for a selection.
-Use --replay SPEED with history for local timed playback; it implies --no-follow."#,
+By default, follow waits for new messages. Use --since or --last to begin with
+retained history. Use --one to wait for one matching message and exit."#,
         after_help = r#"EXAMPLES
-  $ plasmite follow foo                                      # new messages
-  $ plasmite follow foo --tail 10                            # history, then new messages
-  $ plasmite follow foo --where '.data.ok == true' --one      # match and exit
-  $ plasmite follow source | jq -c '.data.temperature += 1' | plasmite feed destination
-  $ plasmite follow foo --tail 100 --no-follow > messages.jsonl
+  $ plasmite follow builds
+  $ plasmite follow builds --last 10 --tag error
+  $ plasmite follow builds --tag deploy --one
+  $ plasmite follow builds | plasmite feed archive --create
 
 LOCAL AND REMOTE
-  Local, HTTP(S), and UDP refs support history, filters, and JSON, YAML, or framed Lite3.
-  HTTP(S) refs reject --create, --replay, --no-notify, and --quiet-drops.
-  UDP refs reject --create, --replay, and --no-notify.
-  UDP delivers messages in arrival order, including late messages and duplicates.
-  Only explicit server skips produce UDP gap notices; sequence jumps do not prove loss.
-  Finite UDP reads end on terminal progress and may leave packets in flight.
-  --no-follow alone reads all retained history and stops at the starting history bound.
-  --tail counts retained messages before filters; filters apply to history and new messages.
-  Finite reads exit nonzero if retention removes selected messages.
-  Live reads report dropped messages on stderr and continue."#
+  Use --create to open a missing local or HTTPS pool at the default size.
+  --last counts messages before the tag filter: `--last 10 --tag error` starts
+  10 messages back, then shows only those tagged error.
+  Use fetch to read retained messages and exit.
+  Live reads report retention gaps on stderr and continue.
+  UDP delivers messages in arrival order, including late messages and duplicates."#
     )]
     Follow {
-        #[arg(
-            long,
-            help = "Read all retained history and exit, or select with --tail or --since"
-        )]
-        no_follow: bool,
         #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
         pool: String,
-        #[arg(long, help = "Create local pool if missing before following")]
+        #[arg(long, help = "Create the pool if missing")]
         create: bool,
         #[arg(
-            long = "tail",
+            long,
             short = 'n',
-            default_value_t = 0,
-            help = "Print the last N messages first, then keep following"
+            conflicts_with = "since",
+            help = "Start N messages back"
         )]
-        tail: u64,
+        last: Option<u64>,
         #[arg(long, help = "Exit after emitting one matching message")]
         one: bool,
         #[arg(
             long,
-            help = "Exit 124 if no output within duration (e.g. 500ms, 5s, 1m)"
-        )]
-        timeout: Option<String>,
-        #[arg(
-            long,
-            help = "Only emit messages at or after this time (RFC 3339 or relative like 5m)",
-            conflicts_with = "tail"
+            help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
         )]
         since: Option<String>,
-        #[arg(
-            long = "where",
-            value_name = "EXPR",
-            help = "Filter messages by boolean expression (repeatable; AND across repeats)"
-        )]
-        where_expr: Vec<String>,
-        #[arg(
-            long = "tag",
-            value_name = "TAG",
-            help = "Filter messages by exact tag (repeatable; AND across repeats)"
-        )]
+        #[arg(long = "tag", value_name = "TAG", help = "Require a tag (repeatable)")]
         tags: Vec<String>,
-        #[arg(long = "quiet-drops", help = "Suppress drop notices on stderr")]
-        quiet_drops: bool,
-        #[arg(long = "no-notify", help = "Disable semaphore wakeups (poll only)")]
-        no_notify: bool,
-        #[arg(
-            long = "replay",
-            value_name = "SPEED",
-            help = "Replay local history at finite SPEED >= 0; requires --tail or --since"
-        )]
-        replay: Option<f64>,
-    },
-    #[command(
-        arg_required_else_help = true,
-        display_order = 3,
-        about = "Capture command output into a local pool",
-        override_usage = "plasmite tap [OPTIONS] <POOL> -- <COMMAND>...",
-        long_about = r#"Run a command, capture stdout/stderr as line messages, and append them to a local pool.
-
-Use `--` to separate tap flags from the wrapped command argv."#,
-        after_help = r#"EXAMPLES
-  $ plasmite tap build --create -- cargo build
-  $ plasmite follow build
-  $ plasmite follow build --where '.data.stream == "stderr"'
-  $ plasmite tap deploy --tag prod -- ./deploy.sh
-  $ plasmite tap api --create-size 64M -- ./server
-
-CAPTURE AND EXIT
-  - `--` is required before wrapped command args
-  - Use --create-size for long-running/high-volume captures
-  - Lines larger than the pool ring capacity fail; the wrapped child is terminated
-  - Emits start, stdout/stderr line, and exit messages
-  - Returns the wrapped command's exit status; `tap` accepts local pools only"#
-    )]
-    Tap {
-        #[arg(help = "Pool ref: local name/path")]
-        pool: String,
-        #[arg(long, help = "Create local pool if missing before tapping")]
-        create: bool,
-        #[arg(
-            long = "create-size",
-            help = "Pool size when creating (bytes or K/M/G; creates if missing, leaves existing pools unchanged)"
-        )]
-        create_size: Option<String>,
-        #[arg(long, help = "Repeatable tag for captured line messages")]
-        tag: Vec<String>,
-        #[arg(short = 'q', long, help = "Suppress child stdout/stderr passthrough")]
-        quiet: bool,
-        #[arg(long, default_value = "fast", help = "Durability mode: fast|flush")]
-        durability: String,
-        #[arg(
-            last = true,
-            allow_hyphen_values = true,
-            value_name = "COMMAND",
-            help = "Wrapped command and args (must follow `--`)"
-        )]
-        command: Vec<String>,
     },
     #[command(
         arg_required_else_help = true,
@@ -450,40 +371,28 @@ CAPTURE AND EXIT
 Terminal and piped stdin accept the same JSON, marked YAML, and framed Lite3
 messages as feed. Duplex assigns no meaning to fields inside data.
 
-Input EOF closes sending; reception continues until cancellation, an output
-failure, or --timeout. Choose --timeout for a bounded session."#,
+Input EOF closes sending. Reception continues until you stop the command or
+close its output pipe."#,
         after_help = r#"EXAMPLES
   $ plasmite duplex events --create
-  $ printf '{"ping":true}\n' | plasmite duplex events --timeout 5s
 
 INPUT AND OUTPUT
   JSON, marked YAML, and framed Lite3 use the same rules as feed.
   stdout streams received complete messages, including your own appends.
   Input EOF closes sending while reception continues.
-  --timeout exits 124 after a period without output.
-  HTTP(S) and UDP refs do not support --create."#
+  UDP refs do not support --create."#
     )]
     Duplex {
         #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
         pool: String,
-        #[arg(long, help = "Create local pool if missing before following")]
+        #[arg(long, help = "Create a missing local or HTTP(S) pool")]
         create: bool,
-        #[arg(
-            long = "tail",
-            short = 'n',
-            default_value_t = 0,
-            help = "Print the last N messages first"
-        )]
-        tail: u64,
+        #[arg(long = "last", short = 'n', help = "Print the last N messages first")]
+        last: Option<u64>,
         #[arg(
             long,
-            help = "Exit 124 if no output within duration (e.g. 500ms, 5s, 1m)"
-        )]
-        timeout: Option<String>,
-        #[arg(
-            long,
-            help = "Start at or after this time (RFC 3339 or relative like 5m)",
-            conflicts_with = "tail"
+            help = "Start at a sequence, oldest, an RFC 3339 time, or a duration",
+            conflicts_with = "last"
         )]
         since: Option<String>,
     },
@@ -494,7 +403,7 @@ INPUT AND OUTPUT
         override_usage = "plasmite doctor [OPTIONS] <POOL|--all>",
         long_about = r#"Validate one pool (or all pools) and emit a diagnostic report."#,
         after_help = r#"EXAMPLES
-  $ plasmite doctor foo
+  $ plasmite doctor chat
   $ plasmite doctor --all
   $ plasmite doctor --all --format json
 
@@ -592,12 +501,12 @@ pub(crate) enum PoolCommand {
         about = "Create one or more pools",
         long_about = r#"Create pool files. Default size is 1MB (use --size for larger).
 
-Pools include an inline sequence index by default for fast `get(seq)` lookups."#,
+Pools include an inline sequence index by default for fast `fetch POOL SEQ` lookups."#,
         after_help = r#"EXAMPLES
-  $ plasmite pool create foo
-  $ plasmite pool create --size 8M bar baz quux
-  $ plasmite pool create --size 8M --index-capacity 4096 indexed
-  $ plasmite pool create --format json foo
+  $ plasmite pool create chat
+  $ plasmite pool create --size 8M builds sensors events
+  $ plasmite pool create --size 8M --index-capacity 4096 builds
+  $ plasmite pool create --format json chat
 
 NOTES
   - Sizes: 64K, 1M, 8M, 1G (K/M/G are 1024-based)"#
@@ -612,6 +521,19 @@ NOTES
             help = "Inline index slots (default: auto; 0 disables; may use at most half the pool)"
         )]
         index_capacity: Option<u32>,
+        #[arg(long, help = "What the pool carries")]
+        about: Option<String>,
+        #[arg(long, help = "Example message data as a JSON object")]
+        example: Option<String>,
+    },
+    #[command(about = "Replace a pool's description and example")]
+    Describe {
+        #[arg(help = "Pool name, path or HTTPS URL")]
+        name: String,
+        #[arg(long, help = "What the pool carries")]
+        about: Option<String>,
+        #[arg(long, help = "Example message data as a JSON object")]
+        example: Option<String>,
     },
     #[command(
         arg_required_else_help = true,
@@ -619,15 +541,15 @@ NOTES
         about = "Show pool metadata and bounds",
         long_about = r#"Show local or remote pool size, bounds, and metrics. Readable in a terminal; compact JSON in a pipe; --format json emits JSON and --format yaml emits the same report as YAML."#,
         after_help = r#"EXAMPLES
-  $ plasmite pool info foo
-  $ plasmite pool info foo --format json
+  $ plasmite pool info chat
+  $ plasmite pool info chat --format json
 
 TARGET AND OUTPUT
   Local names/paths and HTTP(S) pool URLs are accepted.
   Readable in a terminal; compact JSON in a pipe; --format json emits one report."#
     )]
     Info {
-        #[arg(help = "Pool ref: local name/path or HTTP(S) pool URL")]
+        #[arg(help = "Pool name/path or http(s)://host:port/<pool>")]
         name: String,
     },
     #[command(
@@ -636,9 +558,9 @@ TARGET AND OUTPUT
         about = "Delete one or more pool files",
         long_about = r#"Delete one or more pool files (destructive, cannot be undone)."#,
         after_help = r#"EXAMPLES
-  $ plasmite pool delete foo
-  $ plasmite pool delete foo bar baz
-  $ plasmite pool delete --format json foo bar
+  $ plasmite pool delete chat
+  $ plasmite pool delete builds sensors events
+  $ plasmite pool delete --format json builds sensors
 
 NOTES
   - Readable output in a terminal; compact JSON in a pipe or file.
@@ -659,7 +581,7 @@ Prints a readable table in a terminal or compact JSON in a pipe or file. Use --f
         after_help = r#"EXAMPLES
   $ plasmite pool list
   $ plasmite pool list --format json
-  $ plasmite pool list https://pools.example.com:9743 --format json
+  $ plasmite pool list https://pools.example.net:9743 --format json
 
 NOTES
   - Readable output in a terminal; compact JSON in a pipe or file.
@@ -681,7 +603,7 @@ pub(crate) enum AccessSubcommand {
     #[command(
         display_order = 0,
         about = "Create a named access key on the server machine",
-        after_help = "Keys grant full access to the selected pool directory. Readable in a terminal; compact JSON in a pipe; --format json emits JSON and --format yaml emits the same report, including the new key, as YAML."
+        after_help = "Keys grant full access by default. Use --read-only to allow reads and pool inspection. Readable in a terminal; compact JSON in a pipe; --format json emits JSON and --format yaml emits the same report, including the new key, as YAML."
     )]
     Invite {
         #[arg(
@@ -696,9 +618,11 @@ pub(crate) enum AccessSubcommand {
             value_name = "NAME",
             required_unless_present = "name",
             conflicts_with = "name",
-            help = "Legacy spelling for the client name"
+            hide = true
         )]
         legacy_name: Option<String>,
+        #[arg(long, help = "Allow reads and pool inspection only")]
+        read_only: bool,
     },
     #[command(
         display_order = 3,
@@ -806,8 +730,7 @@ pub(crate) struct ServeRunArgs {
         long = "shared-address",
         value_name = "URL",
         conflicts_with = "server",
-        help = "Legacy public HTTPS URL option",
-        help_heading = "Connection"
+        hide = true
     )]
     pub(crate) shared_address: Option<String>,
     #[arg(
@@ -829,18 +752,18 @@ pub(crate) struct ServeRunArgs {
         help_heading = "Safety"
     )]
     pub(crate) max_body_bytes: Option<u64>,
-    #[arg(
-        long,
-        value_name = "MILLISECONDS",
-        help = "Max tail timeout in milliseconds (must be positive)",
-        help_heading = "Safety"
+    // Match the native job that a previous executable installed. An update
+    // drops these fields before writing the new job and its saved settings.
+    #[arg(skip)]
+    #[serde(
+        rename = "max_tail_timeout_ms",
+        skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) max_tail_timeout_ms: Option<u64>,
-    #[arg(
-        long,
-        value_name = "N",
-        help = "Max concurrent tail streams (must be positive)",
-        help_heading = "Safety"
+    pub(crate) legacy_tail_timeout_ms: Option<u64>,
+    #[arg(skip)]
+    #[serde(
+        rename = "max_tail_concurrency",
+        skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) max_tail_concurrency: Option<usize>,
+    pub(crate) legacy_tail_concurrency: Option<usize>,
 }

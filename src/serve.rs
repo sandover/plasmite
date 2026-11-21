@@ -1,11 +1,12 @@
 //! Purpose: Provide the HTTP/JSON remote server for Plasmite.
 //! Exports: `ServeConfig`, `serve_secure_pair`.
-//! Role: Axum-based local and TLS remote servers implementing the remote v0 spec.
-//! Invariants: JSON envelopes match spec/remote/v0/SPEC.md; error kinds remain stable.
+//! Role: Axum-based local and TLS remote servers implementing the HTTP section of spec/v2/SPEC.md.
+//! Invariants: JSON envelopes and stream endings match spec/v2/SPEC.md; error kinds remain stable.
 //! Invariants: Local administration stays on loopback; remote access requires TLS and an access key.
-//! Notes: Streaming uses JSONL or framed Lite3; tail is at-least-once and resumable.
+//! Notes: Streaming uses JSONL or framed Lite3; follow and fetch streams resume after a cutoff.
 
 use axum::body::Body;
+use axum::extract::rejection::JsonRejection;
 use axum::extract::{
     ConnectInfo, DefaultBodyLimit, FromRequestParts, MatchedPath, Path as AxumPath, Query,
     RawQuery, State,
@@ -14,12 +15,14 @@ use axum::http::Request;
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytes::Bytes;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use hyper_util::server::conn::auto::Builder as AutoBuilder;
 use hyper_util::service::TowerToHyperService;
+use plasmite::api::internal::LocalPoolTransport;
 use rustls::ServerConfig;
 use rustls::pki_types::pem::{Error as PemError, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer};
@@ -44,7 +47,7 @@ use tower_service::Service;
 use tracing_subscriber::EnvFilter;
 use url::{Host, Url};
 
-use crate::access_store::{AccessGrant, AccessStore};
+use crate::access_store::{AccessGrant, AccessMode, AccessStore};
 #[path = "activity.rs"]
 mod activity;
 #[path = "share_addresses.rs"]
@@ -53,20 +56,26 @@ use activity::{ActivityRegistry, RequestActivity};
 #[path = "browser_session.rs"]
 mod browser_session;
 use crate::interface_error_kind;
-use crate::interface_wire::{LITE3_FRAME_HEADER_LEN, Lite3FrameHeader, MessageWire, error_policy};
+use crate::interface_wire::{MessageWire, error_policy};
 use crate::pool_info_json::pool_info_json;
+use crate::pool_wait::PoolWaiters;
 use browser_session::{BrowserSessions, COOKIE_NAME, LIFETIME};
+#[path = "http_v2.rs"]
+mod http_v2;
+#[path = "mcp_events.rs"]
+mod mcp_events;
 #[path = "oauth.rs"]
 mod oauth;
 use oauth::OauthService;
 use plasmite::api::{
-    Durability, Error, ErrorKind, GapPolicy, LocalClient, Pool, PoolApiExt, PoolInfo, PoolOptions,
-    PoolRef, TailOptions, lite3,
+    Durability, Error, ErrorKind, Feed, LocalClient, Pool, PoolInfo, PoolOptions, PoolRef,
 };
 use plasmite::mcp::{
-    DispatchOutcome, JsonRpcError as McpJsonRpcError, MCP_PROTOCOL_VERSION, McpDispatcher,
-    McpHandler, McpResource, McpTool, McpToolAccess, PlasmiteMcpHandler, ResourceReadRequest,
-    ResourceReadResult, ToolCallRequest, ToolCallResult,
+    DispatchOutcome, FollowTurn, HostedFollow, HostedFollowRequest,
+    JsonRpcError as McpJsonRpcError, LEGACY_MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION,
+    McpDispatcher, McpHandler, McpResource, McpTool, McpToolAccess, PlasmiteMcpHandler,
+    ResourceReadRequest, ResourceReadResult, ToolCallRequest, ToolCallResult,
+    request_protocol_version, uses_modern_mcp,
 };
 
 const UI_INDEX_HTML: &str = include_str!("../ui/index.html");
@@ -77,10 +86,38 @@ const UI_COMMON_JS: &str = include_str!("../ui/common.js");
 const UI_INCONSOLATA_WOFF2: &[u8] =
     include_bytes!("../ui/fonts/inconsolata-latin-wght-normal.woff2");
 const READY_FILE_ENV: &str = "PLASMITE_SERVE_READY_FILE";
-// Bound sockets before authentication, including incomplete TLS handshakes.
-const MAX_TLS_CONNECTIONS: usize = 128;
+// Leave room for agents to open a second connection while their streams stay open.
+// This bound includes incomplete TLS handshakes.
+const MAX_TLS_CONNECTIONS: usize = 2048;
 const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(5);
 const REQUEST_HEADER_TIMEOUT: Duration = Duration::from_secs(10);
+const LIVE_READ_LIMIT: usize = 1536;
+const SHORT_STORAGE_LIMIT: usize = 64;
+const MCP_REQUEST_LIMIT: usize = 64;
+const FETCH_LIMIT: usize = 64;
+const UDP_SUBSCRIPTION_LIMIT: usize = 64;
+const READ_TIMEOUT_MS: u64 = 30_000;
+
+pub(crate) fn read_timeout_ms() -> u64 {
+    test_limit("PLASMITE_TEST_READ_TIMEOUT_MS", READ_TIMEOUT_MS)
+}
+
+pub(crate) fn live_read_limit() -> usize {
+    test_limit("PLASMITE_TEST_LIVE_READ_LIMIT", LIVE_READ_LIMIT)
+}
+
+fn test_limit<T: Copy + Default + PartialEq + std::str::FromStr>(name: &str, default: T) -> T {
+    if cfg!(debug_assertions)
+        && let Some(value) = std::env::var(name)
+            .ok()
+            .and_then(|value| value.parse::<T>().ok())
+        && value != T::default()
+    {
+        return value;
+    }
+    default
+}
+
 const REQUEST_BODY_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone, Debug)]
@@ -176,8 +213,10 @@ struct AppState {
     local_admin: bool,
     max_tail_timeout_ms: u64,
     tail_semaphore: Arc<Semaphore>,
+    fetch_semaphore: Arc<Semaphore>,
     mcp_semaphore: Arc<Semaphore>,
     storage_executor: StorageExecutor,
+    pool_waiters: PoolWaiters,
     ui_pool_watch: Mutex<Option<watch::Sender<Value>>>,
     activity: ActivityRegistry,
 }
@@ -205,10 +244,26 @@ pub(crate) async fn serve_secure_pair(
             .with_message("remote sharing requires a TLS certificate and key"));
     }
     let activity = ActivityRegistry::default();
-    let local_server =
-        prepare_server_with_access(&local, Some(access.clone()), true, activity.clone()).await?;
-    let remote_server =
-        prepare_server_with_access(&remote, Some(access.clone()), false, activity).await?;
+    let pool_waiters = PoolWaiters::default();
+    let (shutdown_tx, shutdown_rx) = watch::channel(false);
+    let local_server = prepare_server_with_access(
+        &local,
+        Some(access.clone()),
+        true,
+        activity.clone(),
+        shutdown_rx.clone(),
+        pool_waiters.clone(),
+    )
+    .await?;
+    let remote_server = prepare_server_with_access(
+        &remote,
+        Some(access.clone()),
+        false,
+        activity,
+        shutdown_rx.clone(),
+        pool_waiters.clone(),
+    )
+    .await?;
     let local_listener = tokio::net::TcpListener::bind(local.bind)
         .await
         .map_err(|err| {
@@ -320,7 +375,6 @@ pub(crate) async fn serve_secure_pair(
         "Create access: plasmite --dir {} access invite NAME",
         crate::cli::output_support::human_literal(&local.pool_dir.display().to_string())
     );
-    let (shutdown_tx, shutdown_rx) = watch::channel(false);
     let mut listeners = JoinSet::new();
     listeners.spawn(serve_plain(
         local_listener,
@@ -339,7 +393,11 @@ pub(crate) async fn serve_secure_pair(
             LocalClient::new().with_pool_dir(&local.pool_dir),
             shutdown_rx,
             udp_follow,
-            local.max_concurrent_tails,
+            test_limit(
+                "PLASMITE_TEST_UDP_SUBSCRIPTION_LIMIT",
+                UDP_SUBSCRIPTION_LIMIT,
+            ),
+            pool_waiters,
         ));
     }
     // Publish readiness only after every listener has bound and started.
@@ -411,6 +469,8 @@ async fn prepare_server_with_access(
     secure_access: Option<Arc<AccessStore>>,
     local_admin: bool,
     activity: ActivityRegistry,
+    shutdown: watch::Receiver<bool>,
+    pool_waiters: PoolWaiters,
 ) -> Result<PreparedServer, Error> {
     validate_config(config)?;
 
@@ -445,10 +505,10 @@ async fn prepare_server_with_access(
         local_admin,
         max_tail_timeout_ms: config.max_tail_timeout_ms,
         tail_semaphore: Arc::new(Semaphore::new(config.max_concurrent_tails)),
-        mcp_semaphore: Arc::new(Semaphore::new(config.max_concurrent_tails)),
-        // Reuse the existing server concurrency budget instead of adding another
-        // public tuning flag. Storage operations are shorter lived than tails.
-        storage_executor: StorageExecutor::new(config.max_concurrent_tails),
+        mcp_semaphore: Arc::new(Semaphore::new(MCP_REQUEST_LIMIT)),
+        fetch_semaphore: Arc::new(Semaphore::new(FETCH_LIMIT)),
+        storage_executor: StorageExecutor::new(SHORT_STORAGE_LIMIT),
+        pool_waiters,
         ui_pool_watch: Mutex::new(None),
         activity,
     });
@@ -462,33 +522,37 @@ async fn prepare_server_with_access(
         .route("/v0/access/check", get(access_check))
         .route("/v0/access/status", get(access_status))
         .route(
-            "/v0/browser/session",
+            "/browser/session",
             get(browser_session_status)
                 .post(browser_login)
                 .delete(browser_logout),
         )
-        .route("/mcp", post(mcp_post).get(mcp_get))
+        .route(
+            "/mcp",
+            post(mcp_post)
+                .get(mcp_get)
+                .layer(Extension(shutdown.clone())),
+        )
         .route("/ui", get(ui_index))
         .route("/ui/map", get(ui_map))
         .route("/ui/assets/inconsolata.woff2", get(ui_inconsolata))
         .route("/ui/assets/common.js", get(ui_common_js))
         .route("/ui/pools/:pool", get(ui_pool))
         .route("/access", get(ui_access))
-        .route("/v0/pools", post(create_pool).get(list_pools))
-        .route("/v0/pools/open", post(open_pool))
-        .route("/v0/pools/:pool/info", get(pool_info))
-        .route("/v0/pools/:pool", delete(delete_pool))
-        .route("/v0/pools/:pool/append", post(append_message))
-        .route("/v0/pools/:pool/append_lite3", post(append_lite3))
-        .route("/v0/pools/:pool/messages/:seq", get(get_message))
-        .route("/v0/pools/:pool/messages/:seq/lite3", get(get_lite3))
-        .route("/v0/pools/:pool/tail", get(tail_messages))
-        .route("/v0/pools/:pool/tail_lite3", get(tail_lite3))
-        .route("/v0/ui/pools", get(ui_list_pools))
-        .route("/v0/ui/pools/stream", get(ui_pool_stream))
-        .route("/v0/ui/pools/:pool/info", get(ui_pool_info))
-        .route("/v0/ui/pools/:pool/events", get(ui_events))
-        .route("/v0/ui/activity", get(ui_activity))
+        .route("/v0/pools", axum::routing::any(upgrade_pool_protocol))
+        .route(
+            "/v0/pools/*legacy",
+            axum::routing::any(upgrade_pool_protocol),
+        )
+        .route("/v0/ui/*legacy", axum::routing::any(upgrade_pool_protocol))
+        .route(
+            "/v0/browser/session",
+            axum::routing::any(upgrade_pool_protocol),
+        )
+        .route("/v2", axum::routing::any(upgrade_pool_protocol))
+        .route("/v2/*legacy", axum::routing::any(upgrade_pool_protocol))
+        .route("/ui/activity", get(ui_activity))
+        .merge(http_v2::routes(shutdown))
         .layer(middleware::from_fn_with_state(
             state.clone(),
             observe_activity,
@@ -499,6 +563,7 @@ async fn prepare_server_with_access(
     if let Some(oauth) = oauth {
         app = app.merge(oauth.router());
     }
+    app = app.fallback(|| async { StatusCode::NOT_FOUND });
 
     if local_admin {
         app = app.layer(middleware::from_fn(local_request_guard));
@@ -508,7 +573,13 @@ async fn prepare_server_with_access(
 
     app = app
         .layer(DefaultBodyLimit::max(max_body_bytes))
-        .layer(RequestBodyTimeoutLayer::new(REQUEST_BODY_TIMEOUT));
+        .layer(RequestBodyTimeoutLayer::new(REQUEST_BODY_TIMEOUT))
+        .layer(middleware::map_response(|mut response: Response| async {
+            response
+                .headers_mut()
+                .insert("plasmite-version", HeaderValue::from_static("2"));
+            response
+        }));
 
     Ok(PreparedServer { app, tls_config })
 }
@@ -532,7 +603,7 @@ async fn observe_activity(
         .map(|info| info.0);
     let kind = if route == "/mcp" {
         "mcp"
-    } else if route.starts_with("/v0/ui/")
+    } else if request.headers().contains_key("sec-fetch-site")
         || request.headers().contains_key(header::ORIGIN)
         || request
             .headers()
@@ -569,8 +640,7 @@ async fn observe_activity(
 }
 
 fn observes_pool_route(route: &str) -> bool {
-    (route.starts_with("/v0/pools/:pool") && !route.ends_with("/info"))
-        || route == "/v0/ui/pools/:pool/events"
+    route.starts_with("/pools/:pool/")
 }
 
 async fn local_request_guard(request: Request<Body>, next: Next) -> Response {
@@ -619,7 +689,7 @@ async fn remote_browser_guard(
     next: Next,
 ) -> Response {
     let browser_login =
-        request.uri().path() == "/v0/browser/session" && request.method() != Method::GET;
+        request.uri().path() == "/browser/session" && request.method() != Method::GET;
     let cookie_write = !matches!(*request.method(), Method::GET | Method::HEAD)
         && cookie_token(request.headers()).is_some()
         && !request.headers().contains_key(header::AUTHORIZATION);
@@ -632,10 +702,7 @@ async fn remote_browser_guard(
     }
     // Check permission before the extractors buffer or parse the body.
     let path = request.uri().path();
-    let protected_pool = path == "/v0/pools"
-        || path.starts_with("/v0/pools/")
-        || path == "/v0/ui/pools"
-        || path.starts_with("/v0/ui/pools/");
+    let protected_pool = path == "/pools" || path.starts_with("/pools/");
     if protected_pool && let Err(err) = authorize(request.headers(), &state) {
         drain_rejected_body(request).await;
         return error_response(err);
@@ -736,12 +803,14 @@ fn validate_config(config: &ServeConfig) -> Result<(), Error> {
             .with_message("--max-body-bytes must fit in memory and be greater than zero"));
     }
     if config.max_tail_timeout_ms == 0 {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("--max-tail-timeout-ms must be greater than zero"));
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("read timeout must be greater than zero")
+        );
     }
     if config.max_concurrent_tails == 0 {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("--max-tail-concurrency must be greater than zero"));
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("live read limit must be greater than zero")
+        );
     }
     Ok(())
 }
@@ -863,6 +932,37 @@ async fn serve_plain(
     Ok(())
 }
 
+fn tls_connection_limit() -> usize {
+    #[cfg(unix)]
+    {
+        let mut limit = libc::rlimit {
+            rlim_cur: 0,
+            rlim_max: 0,
+        };
+        // Both calls use an initialized rlimit value owned by this thread.
+        unsafe {
+            if libc::getrlimit(libc::RLIMIT_NOFILE, &mut limit) == 0 {
+                let requested = limit
+                    .rlim_max
+                    .min((2 * MAX_TLS_CONNECTIONS) as libc::rlim_t);
+                if limit.rlim_cur < requested {
+                    let raised = libc::rlimit {
+                        rlim_cur: requested,
+                        ..limit
+                    };
+                    if libc::setrlimit(libc::RLIMIT_NOFILE, &raised) == 0 {
+                        limit = raised;
+                    }
+                }
+                // Keep descriptors available for files, local requests, and other sockets.
+                let sockets = limit.rlim_cur / 2;
+                return sockets.min(MAX_TLS_CONNECTIONS as libc::rlim_t).max(1) as usize;
+            }
+        }
+    }
+    MAX_TLS_CONNECTIONS
+}
+
 async fn serve_tls(
     listener: tokio::net::TcpListener,
     app: Router,
@@ -881,6 +981,7 @@ async fn serve_tls(
         .keep_alive_interval(Duration::from_secs(15))
         .keep_alive_timeout(Duration::from_secs(10));
     let mut make_service = app.into_make_service_with_connect_info::<SocketAddr>();
+    let connection_limit = tls_connection_limit();
     let mut tasks = JoinSet::new();
 
     tokio::pin!(shutdown);
@@ -899,9 +1000,14 @@ async fn serve_tls(
                     }
                 };
 
-                if tasks.len() >= MAX_TLS_CONNECTIONS {
+                if tasks.len() >= connection_limit {
                     drop(stream);
                     continue;
+                }
+
+                // Send small stream frames without waiting to coalesce TCP writes.
+                if let Err(error) = stream.set_nodelay(true) {
+                    tracing::debug!(%error, "could not disable Nagle on a TLS socket");
                 }
 
                 let service = match make_service.call(peer_addr).await {
@@ -968,6 +1074,13 @@ async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 
+async fn wait_for_revocation(grant: Option<&AccessGrant>) {
+    match grant {
+        Some(grant) => grant.revoked().await,
+        None => std::future::pending().await,
+    }
+}
+
 pub(crate) async fn wait_for_shutdown(mut shutdown: watch::Receiver<bool>) {
     loop {
         if *shutdown.borrow_and_update() {
@@ -997,6 +1110,14 @@ fn authorize(headers: &HeaderMap, state: &AppState) -> Result<Option<AccessGrant
     authorize_bearer(headers, state)
 }
 
+fn authorize_write(headers: &HeaderMap, state: &AppState) -> Result<Option<AccessGrant>, Error> {
+    let grant = authorize(headers, state)?;
+    if grant.as_ref().is_some_and(AccessGrant::read_only) {
+        return Err(Error::new(ErrorKind::Permission).with_message("access key is read-only"));
+    }
+    Ok(grant)
+}
+
 fn authorize_bearer(headers: &HeaderMap, state: &AppState) -> Result<Option<AccessGrant>, Error> {
     if state.local_admin {
         return Ok(None);
@@ -1021,6 +1142,8 @@ fn authorize_bearer(headers: &HeaderMap, state: &AppState) -> Result<Option<Acce
 struct InviteRequest {
     name: String,
     server_fingerprint: String,
+    #[serde(default)]
+    mode: AccessMode,
 }
 
 async fn access_invite(
@@ -1031,7 +1154,7 @@ async fn access_invite(
         Ok(access) => access,
         Err(err) => return error_response(err),
     };
-    match access.issue(&request.name) {
+    match access.issue(&request.name, request.mode) {
         Ok(access_key) => json_response(json!({"access_key": access_key})),
         Err(err) => error_response(err),
     }
@@ -1129,6 +1252,7 @@ async fn access_status(State(state): State<Arc<AppState>>) -> Response {
         "pool_dir_identity": pool_dir_identity,
         "addresses": addresses,
         "server_fingerprint": access.fingerprint(),
+        "read_only_keys": true,
         "shared_address": access.shared_address(),
         "next_action": if access.shared_address().is_none() {
             Some("Restart with --shared-address to tell recipients where to connect.")
@@ -1174,7 +1298,7 @@ async fn browser_login(
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_str(&format!(
-            "{COOKIE_NAME}={token}; Path=/v0; Max-Age={}; Secure; HttpOnly; SameSite=Strict",
+            "{COOKIE_NAME}={token}; Path=/; Max-Age={}; Secure; HttpOnly; SameSite=Strict",
             LIFETIME.as_secs()
         ))
         .expect("session cookie is ASCII"),
@@ -1187,11 +1311,13 @@ async fn browser_session_status(
     headers: HeaderMap,
 ) -> Response {
     if state.local_admin {
-        return json_response(json!({"authenticated": true, "local": true}));
+        return json_response(json!({"authenticated": true, "local": true, "read_only": false}));
     }
     match cookie_token(&headers).and_then(|token| state.browser_sessions.grant(token)) {
-        Some(_) => {
-            let mut response = json_response(json!({"authenticated": true, "local": false}));
+        Some(grant) => {
+            let mut response = json_response(json!({
+                "authenticated": true, "local": false, "read_only": grant.read_only()
+            }));
             response
                 .headers_mut()
                 .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -1216,7 +1342,7 @@ async fn browser_logout(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     response.headers_mut().insert(
         header::SET_COOKIE,
         HeaderValue::from_static(
-            "plasmite_session=; Path=/v0; Max-Age=0; Secure; HttpOnly; SameSite=Strict",
+            "plasmite_session=; Path=/; Max-Age=0; Secure; HttpOnly; SameSite=Strict",
         ),
     );
     response
@@ -1226,11 +1352,8 @@ async fn browser_logout(State(state): State<Arc<AppState>>, headers: HeaderMap) 
 struct CreatePoolRequest {
     pool: String,
     size_bytes: Option<u64>,
-}
-
-#[derive(Debug, Deserialize)]
-struct PoolRequest {
-    pool: String,
+    #[serde(flatten)]
+    description: plasmite::api::PoolDescription,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1238,27 +1361,6 @@ struct AppendRequest {
     data: serde_json::Value,
     tags: Option<Vec<String>>,
     durability: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TailQuery {
-    since_seq: Option<u64>,
-    max: Option<u64>,
-    timeout_ms: Option<u64>,
-    gap_policy: Option<String>,
-}
-
-#[derive(Copy, Clone, Debug, Eq, PartialEq)]
-enum TailStreamEncoding {
-    Jsonl,
-    Lite3,
-    Sse,
-}
-
-struct TailRuntime {
-    permit: OwnedSemaphorePermit,
-    options: TailOptions,
-    deadline: Instant,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1271,28 +1373,24 @@ async fn healthz() -> Response {
 }
 
 async fn mcp_get() -> Response {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = StatusCode::METHOD_NOT_ALLOWED;
-    response
-        .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
-    response
+    StatusCode::METHOD_NOT_ALLOWED.into_response()
 }
 
 async fn mcp_post(
     State(state): State<Arc<AppState>>,
+    Extension(shutdown): Extension<watch::Receiver<bool>>,
     uri: Uri,
     headers: HeaderMap,
     activity: Option<Extension<RequestActivity>>,
-    Json(payload): Json<Value>,
+    payload: Result<Json<Value>, JsonRejection>,
 ) -> Response {
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "));
     let grant = if state.local_admin {
         None
     } else if let Some(oauth) = &state.oauth {
-        let bearer = headers
-            .get(header::AUTHORIZATION)
-            .and_then(|value| value.to_str().ok())
-            .and_then(|value| value.strip_prefix("Bearer "));
         match bearer.and_then(|token| oauth.grant(token)) {
             Some(grant) => Some(grant),
             None => return oauth.challenge(),
@@ -1304,9 +1402,6 @@ async fn mcp_post(
             StatusCode::SERVICE_UNAVAILABLE,
         );
     };
-    if let Err(response) = validate_mcp_protocol_version(&headers, &payload) {
-        return response;
-    }
     if let Err(err) = validate_mcp_origin_header(&headers) {
         return error_response_with_status(err, StatusCode::FORBIDDEN);
     }
@@ -1323,6 +1418,18 @@ async fn mcp_post(
             StatusCode::FORBIDDEN,
         );
     }
+    let payload = match payload {
+        Ok(Json(payload)) => payload,
+        Err(JsonRejection::JsonSyntaxError(_)) => {
+            return mcp_request_error(
+                &Value::Null,
+                StatusCode::BAD_REQUEST,
+                -32700,
+                "invalid JSON",
+            );
+        }
+        Err(rejection) => return rejection.into_response(),
+    };
     if is_jsonrpc_response_payload(&payload) {
         return mcp_request_error(
             &payload,
@@ -1330,6 +1437,40 @@ async fn mcp_post(
             -32600,
             "JSON-RPC responses are not accepted",
         );
+    }
+    let modern = match validate_mcp_request_headers(&headers, &payload) {
+        Ok(modern) => modern,
+        Err(response) => return response,
+    };
+    if modern && payload.get("id").is_none() {
+        return mcp_request_error(
+            &payload,
+            StatusCode::BAD_REQUEST,
+            -32600,
+            "HTTP MCP only accepts requests",
+        );
+    }
+
+    if modern && payload["method"] == "events/stream" {
+        let authorization = grant.zip(state.oauth.clone().zip(bearer.map(str::to_owned)));
+        return mcp_events::open(state, shutdown, authorization, activity, payload).await;
+    }
+
+    if let Some(request) = HostedFollowRequest::parse(&payload, modern) {
+        if let Some(Extension(activity)) = &activity
+            && let Some((pool, operation)) = mcp_activity_pool(&payload)
+        {
+            activity.pool(pool, operation);
+        }
+        let result = tokio::select! {
+            biased;
+            _ = wait_for_revocation(grant.as_ref()) => mcp_revoked_tool_result(),
+            _ = wait_for_shutdown(shutdown) => HostedFollow::error(
+                Error::new(ErrorKind::Io).with_message("server is shutting down"),
+            ),
+            result = wait_for_mcp_messages(&state, &request) => result,
+        };
+        return json_response(request.response(result, modern));
     }
 
     let permit = match state.mcp_semaphore.clone().try_acquire_owned() {
@@ -1351,13 +1492,9 @@ async fn mcp_post(
     let dispatch = tokio::task::spawn_blocking(move || {
         let _activity = activity;
         let _permit = permit;
-        let handler = ServeMcpHandler::new(
-            dispatch_state.client.clone(),
-            dispatch_state.tail_semaphore.clone(),
-        )
-        .with_grant(grant);
+        let handler = ServeMcpHandler::new(dispatch_state.client.clone()).with_grant(grant);
         let mut dispatcher = McpDispatcher::new(handler);
-        dispatcher.dispatch_value(payload)
+        dispatcher.dispatch_value_with_legacy(payload, !modern)
     })
     .await;
     let outcome = match dispatch {
@@ -1372,11 +1509,12 @@ async fn mcp_post(
     };
 
     match outcome {
-        DispatchOutcome::NoResponse => accepted_response(),
+        DispatchOutcome::NoResponse => StatusCode::ACCEPTED.into_response(),
         DispatchOutcome::Response(response) => {
             let status = match response.error.as_ref().map(|error| error.code) {
-                Some(-32601) => StatusCode::NOT_FOUND,
+                Some(-32601) if modern => StatusCode::NOT_FOUND,
                 Some(-32022..=-32020) => StatusCode::BAD_REQUEST,
+                Some(-32602 | -32600) if modern => StatusCode::BAD_REQUEST,
                 _ => StatusCode::OK,
             };
             let payload = match serde_json::to_value(response) {
@@ -1402,11 +1540,7 @@ fn mcp_activity_pool(payload: &Value) -> Option<(String, String)> {
             let name = payload.pointer("/params/name")?.as_str()?;
             if !matches!(
                 name,
-                "plasmite_pool_delete"
-                    | "plasmite_feed"
-                    | "plasmite_fetch"
-                    | "plasmite_read"
-                    | "plasmite_wait"
+                "plasmite_pool_delete" | "plasmite_feed" | "plasmite_fetch" | "plasmite_follow"
             ) {
                 return None;
             }
@@ -1424,17 +1558,67 @@ fn mcp_activity_pool(payload: &Value) -> Option<(String, String)> {
     }
 }
 
+async fn wait_for_mcp_messages(state: &AppState, request: &HostedFollowRequest) -> ToolCallResult {
+    let Ok(_permit) = acquire_tail_permit(state) else {
+        return mcp_wait_busy_tool_result();
+    };
+    let selection = match request.selection() {
+        Ok(selection) => selection,
+        Err(error) => return error,
+    };
+    let wait = selection.wait();
+    let client = state.client.clone();
+    let waiters = state.pool_waiters.clone();
+    let (mut follow, mut changes) = match state
+        .pool_waiters
+        .read(move || {
+            let (pool, changes) = waiters.subscribe_owned(selection.open_pool(&client)?)?;
+            Ok((selection.open(pool)?, changes))
+        })
+        .await
+    {
+        Ok(opened) => opened,
+        Err(error) => return HostedFollow::error(error),
+    };
+    let deadline = tokio::time::Instant::now() + wait;
+    loop {
+        changes.acknowledge();
+        let (returned, outcome) = match state
+            .pool_waiters
+            .read(move || {
+                let outcome = follow.turn()?;
+                Ok((follow, outcome))
+            })
+            .await
+        {
+            Ok(turn) => turn,
+            Err(error) => return HostedFollow::error(error),
+        };
+        follow = returned;
+        match outcome {
+            FollowTurn::Done => return follow.finish(),
+            FollowTurn::More => {}
+            FollowTurn::Waiting => {
+                if tokio::time::timeout_at(deadline, changes.changed())
+                    .await
+                    .is_err()
+                {
+                    return follow.finish();
+                }
+            }
+        }
+    }
+}
+
 struct ServeMcpHandler {
     inner: PlasmiteMcpHandler,
-    wait_semaphore: Arc<Semaphore>,
     grant: Option<AccessGrant>,
 }
 
 impl ServeMcpHandler {
-    fn new(client: LocalClient, wait_semaphore: Arc<Semaphore>) -> Self {
+    fn new(client: LocalClient) -> Self {
         Self {
             inner: PlasmiteMcpHandler::with_client(client),
-            wait_semaphore,
             grant: None,
         }
     }
@@ -1442,7 +1626,8 @@ impl ServeMcpHandler {
     fn with_grant(mut self, grant: Option<AccessGrant>) -> Self {
         self.inner = self
             .inner
-            .with_cancel(grant.as_ref().map(AccessGrant::cancellation_flag));
+            .with_cancel(grant.as_ref().map(AccessGrant::cancellation_flag))
+            .with_sender(grant.as_ref().map(|grant| grant.sender().to_owned()));
         self.grant = grant;
         self
     }
@@ -1453,27 +1638,31 @@ impl ServeMcpHandler {
 }
 
 impl McpHandler for ServeMcpHandler {
+    fn event_catalog(&self) -> Option<&'static Value> {
+        Some(mcp_events::catalog())
+    }
+
     fn list_tools(&mut self) -> Result<Vec<McpTool>, McpJsonRpcError> {
-        self.inner.list_tools()
+        let mut tools = self.inner.list_tools()?;
+        if self.grant.as_ref().is_some_and(AccessGrant::read_only) {
+            tools.retain(|tool| {
+                PlasmiteMcpHandler::tool_access(&tool.name) != Some(McpToolAccess::Write)
+            });
+        }
+        Ok(tools)
     }
 
     fn call_tool(&mut self, request: ToolCallRequest) -> Result<ToolCallResult, McpJsonRpcError> {
         if self.revoked() {
             return Ok(mcp_revoked_tool_result());
         }
-        let _wait_permit = if request.name == "plasmite_wait" {
-            match self.wait_semaphore.clone().try_acquire_owned() {
-                Ok(permit) => Some(permit),
-                Err(_) => return Ok(mcp_wait_busy_tool_result()),
-            }
-        } else {
-            None
-        };
-        let is_write = self
-            .inner
-            .list_tools()?
-            .iter()
-            .any(|tool| tool.name == request.name && tool.access == McpToolAccess::Write);
+        let is_write = PlasmiteMcpHandler::tool_access(&request.name) == Some(McpToolAccess::Write);
+        if is_write && self.grant.as_ref().is_some_and(AccessGrant::read_only) {
+            return Ok(ToolCallResult::execution_error_with_structured(
+                "access key is read-only",
+                Some(json!({"error_kind": "Permission"})),
+            ));
+        }
         let result = self.inner.call_tool(request);
         if !is_write && self.revoked() {
             Ok(mcp_revoked_tool_result())
@@ -1519,31 +1708,110 @@ fn mcp_revoked_tool_result() -> ToolCallResult {
 
 fn mcp_wait_busy_tool_result() -> ToolCallResult {
     ToolCallResult::execution_error_with_structured(
-        "busy: too many concurrent tail or MCP wait requests",
+        "busy: the server is at its limit of live reads (follows, MCP follow calls and event streams)",
         Some(json!({
             "error_kind": "Busy",
-            "tool": "plasmite_wait",
-            "hint": "Try again later or reduce long-lived read concurrency.",
+            "tool": "plasmite_follow",
+            "hint": "Try again after a live read closes.",
         })),
     )
 }
 
-fn validate_mcp_protocol_version(headers: &HeaderMap, payload: &Value) -> Result<(), Response> {
+fn validate_mcp_request_headers(headers: &HeaderMap, payload: &Value) -> Result<bool, Response> {
     let method = payload.get("method").and_then(Value::as_str);
     let header_version = single_mcp_header(headers, "MCP-Protocol-Version")
         .map_err(|_| mcp_header_mismatch(payload, "invalid MCP-Protocol-Version header"))?;
-    if header_version == Some(MCP_PROTOCOL_VERSION)
-        || (header_version.is_none()
-            && matches!(method, Some("initialize" | "notifications/initialized")))
-    {
-        return Ok(());
+    let modern = header_version == Some(MCP_PROTOCOL_VERSION)
+        || headers.contains_key("Mcp-Method")
+        || headers.contains_key("Mcp-Name")
+        || method.is_some_and(|method| uses_modern_mcp(method, payload.get("params")));
+    if !modern {
+        return match header_version {
+            Some(LEGACY_MCP_PROTOCOL_VERSION) => Ok(false),
+            None if matches!(method, Some("initialize" | "notifications/initialized")) => Ok(false),
+            Some(version) => Err(mcp_protocol_error(
+                payload,
+                StatusCode::BAD_REQUEST,
+                McpJsonRpcError::unsupported_version(version),
+            )),
+            None => Err(mcp_header_mismatch(
+                payload,
+                "missing MCP-Protocol-Version header",
+            )),
+        };
     }
-    Err(mcp_request_error(
-        payload,
-        StatusCode::BAD_REQUEST,
-        -32600,
-        "unsupported or missing MCP-Protocol-Version",
-    ))
+    let header_version = header_version
+        .ok_or_else(|| mcp_header_mismatch(payload, "missing MCP-Protocol-Version header"))?;
+    let Some(body_version) = request_protocol_version(payload) else {
+        return Err(mcp_request_error(
+            payload,
+            StatusCode::BAD_REQUEST,
+            -32602,
+            "missing or invalid protocol version in params._meta",
+        ));
+    };
+    if header_version != body_version {
+        return Err(mcp_header_mismatch(
+            payload,
+            "MCP-Protocol-Version header must match params._meta",
+        ));
+    }
+    if body_version != MCP_PROTOCOL_VERSION {
+        return Err(mcp_protocol_error(
+            payload,
+            StatusCode::BAD_REQUEST,
+            McpJsonRpcError::unsupported_version(body_version),
+        ));
+    }
+    let header_method = single_mcp_header(headers, "Mcp-Method")
+        .map_err(|_| mcp_header_mismatch(payload, "invalid Mcp-Method header"))?;
+    if header_method.is_none() || header_method != method {
+        return Err(mcp_header_mismatch(
+            payload,
+            "Mcp-Method header must match method",
+        ));
+    }
+    let name_field = match method {
+        Some(
+            "tools/call" | "prompts/get" | "events/poll" | "events/stream" | "events/subscribe"
+            | "events/unsubscribe",
+        ) => Some("name"),
+        Some("resources/read") => Some("uri"),
+        _ => None,
+    };
+    if let Some(field) = name_field {
+        let name = payload
+            .get("params")
+            .and_then(|params| params.get(field))
+            .and_then(Value::as_str);
+        let header_name = single_mcp_header(headers, "Mcp-Name")
+            .and_then(|value| value.ok_or(()))
+            .and_then(decode_mcp_header)
+            .map_err(|_| mcp_header_mismatch(payload, "missing or invalid Mcp-Name header"))?;
+        if name != Some(header_name.as_ref()) {
+            return Err(mcp_header_mismatch(
+                payload,
+                "Mcp-Name header must match request name or URI",
+            ));
+        }
+    }
+    Ok(true)
+}
+
+fn decode_mcp_header(value: &str) -> Result<std::borrow::Cow<'_, str>, ()> {
+    if let Some(encoded) = value
+        .strip_prefix("=?base64?")
+        .and_then(|text| text.strip_suffix("?="))
+    {
+        let decoded = STANDARD.decode(encoded).map_err(|_| ())?;
+        return String::from_utf8(decoded)
+            .map(std::borrow::Cow::Owned)
+            .map_err(|_| ());
+    }
+    if value.trim() != value {
+        return Err(());
+    }
+    Ok(std::borrow::Cow::Borrowed(value))
 }
 
 fn single_mcp_header<'a>(headers: &'a HeaderMap, name: &str) -> Result<Option<&'a str>, ()> {
@@ -1562,11 +1830,19 @@ fn mcp_header_mismatch(payload: &Value, message: &str) -> Response {
     mcp_request_error(payload, StatusCode::BAD_REQUEST, -32020, message)
 }
 
-fn mcp_request_error(payload: &Value, status: StatusCode, code: i64, message: &str) -> Response {
-    let id = payload.get("id").cloned().unwrap_or(Value::Null);
+fn mcp_request_error(payload: &Value, status: StatusCode, code: i32, message: &str) -> Response {
+    mcp_protocol_error(payload, status, McpJsonRpcError::new(code, message))
+}
+
+fn mcp_protocol_error(payload: &Value, status: StatusCode, error: McpJsonRpcError) -> Response {
+    let id = payload
+        .get("id")
+        .filter(|id| id.is_string() || id.as_i64().is_some())
+        .cloned()
+        .unwrap_or(Value::Null);
     (
         status,
-        Json(json!({"jsonrpc":"2.0", "id":id, "error":{"code":code,"message":message}})),
+        Json(json!({"jsonrpc":"2.0", "id":id, "error":error})),
     )
         .into_response()
 }
@@ -1608,15 +1884,6 @@ fn is_jsonrpc_response_payload(payload: &Value) -> bool {
         && object.contains_key("id")
         && !object.contains_key("method")
         && (object.contains_key("result") || object.contains_key("error"))
-}
-
-fn accepted_response() -> Response {
-    let mut response = Response::new(Body::empty());
-    *response.status_mut() = StatusCode::ACCEPTED;
-    response
-        .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
-    response
 }
 
 async fn ui_index() -> Response {
@@ -1686,6 +1953,10 @@ struct ErrorBody {
     seq: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     offset: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    missing: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    next_seq: Option<u64>,
 }
 
 async fn create_pool(
@@ -1693,14 +1964,15 @@ async fn create_pool(
     headers: HeaderMap,
     Json(payload): Json<CreatePoolRequest>,
 ) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
+    let grant = authorize_write(&headers, &state)?;
     let pool_ref = pool_ref_from_request(&payload.pool)?;
     let size_bytes = payload.size_bytes.unwrap_or(1024 * 1024);
+    let options = PoolOptions::new(size_bytes).with_description(payload.description);
     let client = state.client.clone();
     let info = state
         .storage_executor
         .run_authorized(grant, move || {
-            client.create_pool(&pool_ref, PoolOptions::new(size_bytes))
+            client.create_pool(&pool_ref, options)?.info()
         })
         .await?;
     Ok(json_response(
@@ -1708,21 +1980,35 @@ async fn create_pool(
     ))
 }
 
-async fn open_pool(
+async fn set_pool_description(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
-    Json(payload): Json<PoolRequest>,
+    AxumPath(name): AxumPath<String>,
+    Json(description): Json<plasmite::api::PoolDescription>,
 ) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    let pool_ref = pool_ref_from_request(&payload.pool)?;
+    let grant = authorize_write(&headers, &state)?;
+    let pool_ref = pool_ref_from_request(&name)?;
     let client = state.client.clone();
     let info = state
         .storage_executor
-        .run_authorized(grant, move || client.pool_info(&pool_ref))
+        .run_authorized(grant, move || {
+            let mut pool = client.open_pool(&pool_ref, false)?;
+            pool.set_description(description)?;
+            pool.info()
+        })
         .await?;
     Ok(json_response(
-        json!({ "pool": pool_info_json(&payload.pool, &info) }),
+        json!({ "pool": pool_info_json(&name, &info) }),
     ))
+}
+
+async fn upgrade_pool_protocol() -> Response {
+    error_response_with_status(
+        Error::new(ErrorKind::Usage)
+            .with_message("This server requires Plasmite HTTP API v2")
+            .with_hint("Use a Plasmite 2 client with unversioned HTTP routes."),
+        StatusCode::UPGRADE_REQUIRED,
+    )
 }
 
 async fn pool_info(
@@ -1735,17 +2021,35 @@ async fn pool_info(
     let client = state.client.clone();
     let info = state
         .storage_executor
-        .run_authorized(grant, move || client.pool_info(&pool_ref))
+        .run_authorized(grant, move || {
+            let opened = client.open_pool(&pool_ref, false)?;
+            let mut info = pool_info_json(&pool, &opened.info()?);
+            info["incarnation"] = json!(opened.incarnation()?);
+            Ok(info)
+        })
         .await?;
-    Ok(json_response(
-        json!({ "pool": pool_info_json(&pool, &info) }),
-    ))
+    Ok(json_response(json!({ "pool": info })))
 }
 
 async fn list_pools(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
+    let mut response = if headers
+        .get(header::ACCEPT)
+        .is_some_and(|value| value == "text/event-stream")
+    {
+        ui_pool_stream(state, headers).await
+    } else {
+        list_pools_json(state, headers).await?
+    };
+    response
+        .headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Accept"));
+    Ok(response)
+}
+
+async fn list_pools_json(state: Arc<AppState>, headers: HeaderMap) -> Result<Response, HttpError> {
     let grant = authorize(&headers, &state)?;
 
     let client = state.client.clone();
@@ -1804,29 +2108,6 @@ struct UiCachedPool {
 
 type UiPoolCache = BTreeMap<PathBuf, UiCachedPool>;
 
-fn ui_pool_info_json(name: &str, pool: &Pool) -> Result<Value, Error> {
-    let mut info = pool_info_json(name, &pool.info()?);
-    info["incarnation"] = json!(pool.incarnation()?);
-    Ok(info)
-}
-
-async fn ui_pool_info(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(name): AxumPath<String>,
-) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    let pool_ref = pool_ref_from_request(&name)?;
-    let client = state.client.clone();
-    let info = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            ui_pool_info_json(&name, &client.open_pool(&pool_ref)?)
-        })
-        .await?;
-    Ok(json_response(json!({ "pool": info })))
-}
-
 /// Pool info without message ages. Ages grow on every read, so comparing them
 /// would count every pool that holds messages as changed on every scan.
 fn settled(info: &PoolInfo) -> PoolInfo {
@@ -1881,22 +2162,6 @@ fn ui_pool_snapshot(client: &LocalClient, cache: &mut UiPoolCache) -> Result<(Va
     Ok((json!({ "pools": pools, "available": true }), changed))
 }
 
-/// The pool list plus each pool's ring layout, so the map can draw each message where it sits.
-async fn ui_list_pools(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    let client = state.client.clone();
-    let snapshot = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            ui_pool_snapshot(&client, &mut UiPoolCache::new()).map(|(snapshot, _)| snapshot)
-        })
-        .await?;
-    Ok(json_response(snapshot))
-}
-
 async fn ui_activity(State(state): State<Arc<AppState>>) -> Response {
     if !state.local_admin {
         return error_response_with_status(
@@ -1924,7 +2189,7 @@ async fn ui_activity(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn ui_pool_stream(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
+async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
     let grant = match authorize(&headers, &state) {
         Ok(grant) => grant,
         Err(err) => return error_response(err),
@@ -2005,7 +2270,7 @@ async fn ui_pool_stream(State(state): State<Arc<AppState>>, headers: HeaderMap) 
     let mut response = Response::new(Body::from_stream(
         ReceiverStream::new(body_rx).map(Ok::<_, std::io::Error>),
     ));
-    apply_tail_response_headers(&mut response, TailStreamEncoding::Sse);
+    apply_sse_headers(&mut response);
     response
 }
 
@@ -2052,7 +2317,7 @@ async fn delete_pool(
     headers: HeaderMap,
     AxumPath(pool): AxumPath<String>,
 ) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
+    let grant = authorize_write(&headers, &state)?;
     let pool_ref = pool_ref_from_request(&pool)?;
     let client = state.client.clone();
     state
@@ -2063,23 +2328,21 @@ async fn delete_pool(
 }
 
 async fn append_message(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(pool): AxumPath<String>,
-    Json(payload): Json<AppendRequest>,
+    state: Arc<AppState>,
+    grant: Option<AccessGrant>,
+    pool: String,
+    payload: AppendRequest,
 ) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
     let pool_ref = pool_ref_from_request(&pool)?;
     let durability = durability_from_str(payload.durability.as_deref());
     let tags = payload.tags.unwrap_or_default();
-    let data = payload.data;
+    let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
     let client = state.client.clone();
     let message = state
         .storage_executor
         .run_authorized(grant, move || {
-            client
-                .open_pool(&pool_ref)
-                .and_then(|mut pool| pool.append_json_now(&data, &tags, durability))
+            let mut pool = client.open_pool(&pool_ref, false)?;
+            pool.feed_received_data(&payload.data, tags, durability, sender.as_deref())
         })
         .await?;
     Ok(json_response(Value::from_iter([(
@@ -2089,22 +2352,13 @@ async fn append_message(
 }
 
 async fn append_lite3(
-    State(state): State<Arc<AppState>>,
+    state: Arc<AppState>,
     headers: HeaderMap,
-    AxumPath(pool): AxumPath<String>,
-    Query(query): Query<AppendLite3Query>,
+    grant: Option<AccessGrant>,
+    pool: String,
+    query: AppendLite3Query,
     payload: Bytes,
 ) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    if let Some(content_type) = headers
-        .get("content-type")
-        .and_then(|value| value.to_str().ok())
-        && !content_type.starts_with("application/x-plasmite-lite3")
-    {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("invalid content-type for lite3 append")
-            .into());
-    }
     if payload.is_empty() {
         return Err(Error::new(ErrorKind::Usage)
             .with_message("lite3 payload is required")
@@ -2112,188 +2366,57 @@ async fn append_lite3(
     }
     let pool_ref = pool_ref_from_request(&pool)?;
     let durability = durability_from_str(query.durability.as_deref());
-    // The sender already owns the encoding. Return only its new identity when
-    // requested, rather than decoding and exporting the entire message again.
-    if headers.get("accept").and_then(|value| value.to_str().ok())
-        == Some("application/x-plasmite-identity")
-    {
-        let client = state.client.clone();
-        let receipt = state
-            .storage_executor
-            .run_authorized(grant, move || {
-                // Acquire one aligned checked snapshot from the arbitrary HTTP
-                // body slice. Reuse its proof when appending, including duplicate
-                // key semantics and validation of the complete envelope.
-                let view = plasmite::view::MessageView::from_bytes(&payload, 0, 0)?;
-                client
-                    .open_pool(&pool_ref)
-                    .and_then(|mut pool| pool.append_view_now(&view, durability))
-            })
-            .await?;
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        response.headers_mut().insert(
-            "plasmite-seq",
-            HeaderValue::from_str(&receipt.seq.to_string()).expect("decimal u64 is a valid header"),
-        );
-        response.headers_mut().insert(
-            "plasmite-timestamp-ns",
-            HeaderValue::from_str(&receipt.timestamp_ns.to_string())
-                .expect("decimal u64 is a valid header"),
-        );
-        response
-            .headers_mut()
-            .insert("plasmite-version", HeaderValue::from_static("0"));
-        return Ok(response);
+    let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
+    let client = state.client.clone();
+    let view = state
+        .storage_executor
+        .run_authorized(grant, move || {
+            let view = plasmite::view::MessageView::from_feed_bytes(&payload)?;
+            let mut pool = client.open_pool(&pool_ref, false)?;
+            pool.feed_received_view(&view, Feed::new().durability(durability), sender.as_deref())
+        })
+        .await?;
+    let accept = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok());
+    if matches!(
+        accept,
+        Some("application/x-plasmite-identity" | "application/x-plasmite-lite3")
+    ) {
+        return Ok(append_view_response(
+            view,
+            accept == Some("application/x-plasmite-lite3"),
+        ));
     }
-    let payload = payload.to_vec();
-    let client = state.client.clone();
-    let message = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            client
-                .open_pool(&pool_ref)
-                .and_then(|mut pool| pool.append_lite3_with_receipt_now(&payload, durability))
-        })
-        .await?;
+    let message = plasmite::api::MessageEnvelope::from_lite3(view.seq, view.time, view.bytes())?;
     Ok(json_response(Value::from_iter([(
         "message",
         message_json(message),
     )])))
 }
 
-async fn get_message(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath((pool, seq)): AxumPath<(String, u64)>,
-) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    let pool_ref = pool_ref_from_request(&pool)?;
-    let client = state.client.clone();
-    let message = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            client
-                .open_pool(&pool_ref)
-                .and_then(|pool| pool.get_message(seq))
-        })
-        .await?;
-    Ok(json_response(Value::from_iter([(
-        "message",
-        message_json(message),
-    )])))
-}
-
-async fn get_lite3(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath((pool, seq)): AxumPath<(String, u64)>,
-) -> Result<Response, HttpError> {
-    let grant = authorize(&headers, &state)?;
-    let pool_ref = pool_ref_from_request(&pool)?;
-    let client = state.client.clone();
-    let frame = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            client.open_pool(&pool_ref).and_then(|pool| {
-                let frame = pool.get_lite3(seq)?;
-                lite3::validate_bytes(&frame.payload)?;
-                Ok(frame)
-            })
-        })
-        .await?;
-    Ok({
-        let mut response = Response::new(Body::from(frame.payload));
+fn append_view_response(view: plasmite::view::MessageView, binary: bool) -> Response {
+    let mut response = if binary {
+        let mut response = Response::new(Body::from(view.bytes().to_vec()));
         response.headers_mut().insert(
-            "content-type",
+            header::CONTENT_TYPE,
             HeaderValue::from_static("application/x-plasmite-lite3"),
         );
-        response.headers_mut().insert(
-            "plasmite-seq",
-            HeaderValue::from_str(&frame.seq.to_string()).expect("decimal u64 is a valid header"),
-        );
-        response.headers_mut().insert(
-            "plasmite-timestamp-ns",
-            HeaderValue::from_str(&frame.timestamp_ns.to_string())
-                .expect("decimal u64 is a valid header"),
-        );
         response
-            .headers_mut()
-            .insert("plasmite-version", HeaderValue::from_static("0"));
+    } else {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
         response
-    })
-}
-
-async fn tail_messages(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(pool): AxumPath<String>,
-    Query(query): Query<TailQuery>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
-    let (pool_ref, grant) = match tail_pool_ref_from_request(&state, &headers, &pool) {
-        Ok(value) => value,
-        Err(err) => return error_response(err),
     };
-    let runtime = match prepare_tail_runtime(
-        &state,
-        &query,
-        raw_query.as_deref(),
-        TailStreamEncoding::Jsonl,
-    ) {
-        Ok(runtime) => runtime,
-        Err(err) => return error_response(err),
-    };
-    spawn_tail_stream_response(&state, pool_ref, runtime, TailStreamEncoding::Jsonl, grant)
-}
-
-async fn tail_lite3(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(pool): AxumPath<String>,
-    Query(query): Query<TailQuery>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
-    let (pool_ref, grant) = match tail_pool_ref_from_request(&state, &headers, &pool) {
-        Ok(value) => value,
-        Err(err) => return error_response(err),
-    };
-    let runtime = match prepare_tail_runtime(
-        &state,
-        &query,
-        raw_query.as_deref(),
-        TailStreamEncoding::Lite3,
-    ) {
-        Ok(runtime) => runtime,
-        Err(err) => return error_response(err),
-    };
-    if let Err(err) = precheck_lite3_since_seq(&state, &pool_ref, query.since_seq).await {
-        return error_response(err);
-    }
-    spawn_tail_stream_response(&state, pool_ref, runtime, TailStreamEncoding::Lite3, grant)
-}
-
-async fn ui_events(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(pool): AxumPath<String>,
-    Query(query): Query<TailQuery>,
-    RawQuery(raw_query): RawQuery,
-) -> Response {
-    let (pool_ref, grant) = match tail_pool_ref_from_request(&state, &headers, &pool) {
-        Ok(value) => value,
-        Err(err) => return error_response(err),
-    };
-    let runtime = match prepare_tail_runtime(
-        &state,
-        &query,
-        raw_query.as_deref(),
-        TailStreamEncoding::Sse,
-    ) {
-        Ok(runtime) => runtime,
-        Err(err) => return error_response(err),
-    };
-    spawn_tail_stream_response(&state, pool_ref, runtime, TailStreamEncoding::Sse, grant)
+    response.headers_mut().insert(
+        "plasmite-seq",
+        HeaderValue::from_str(&view.seq.to_string()).expect("decimal u64 is a valid header"),
+    );
+    response.headers_mut().insert(
+        "plasmite-timestamp-ns",
+        HeaderValue::from_str(&view.time.to_string()).expect("decimal u64 is a valid header"),
+    );
+    response
 }
 
 fn tail_pool_ref_from_request(
@@ -2305,78 +2428,7 @@ fn tail_pool_ref_from_request(
     Ok((pool_ref_from_request(pool)?, grant))
 }
 
-async fn precheck_lite3_since_seq(
-    state: &Arc<AppState>,
-    pool_ref: &PoolRef,
-    since_seq: Option<u64>,
-) -> Result<(), Error> {
-    let Some(since_seq) = since_seq else {
-        return Ok(());
-    };
-    let client = state.client.clone();
-    let pool_ref = pool_ref.clone();
-    let precheck = state
-        .storage_executor
-        .run(move || {
-            client.open_pool(&pool_ref).and_then(|pool| {
-                let frame = pool.get_lite3(since_seq)?;
-                lite3::validate_bytes(&frame.payload)?;
-                Ok(())
-            })
-        })
-        .await;
-    match precheck {
-        Ok(()) => Ok(()),
-        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err),
-    }
-}
-
-fn prepare_tail_runtime(
-    state: &Arc<AppState>,
-    query: &TailQuery,
-    raw_query: Option<&str>,
-    encoding: TailStreamEncoding,
-) -> Result<TailRuntime, Error> {
-    let gap_policy = match query.gap_policy.as_deref() {
-        None | Some("continue") => GapPolicy::Continue,
-        Some("error") => GapPolicy::Error,
-        Some(_) => {
-            return Err(Error::new(ErrorKind::Usage)
-                .with_message("invalid tail gap policy")
-                .with_hint("Use gap_policy=continue or gap_policy=error."));
-        }
-    };
-    if encoding == TailStreamEncoding::Lite3 && gap_policy == GapPolicy::Error {
-        return Err(Error::new(ErrorKind::Usage).with_message(
-            "remote Lite3 tails do not support gap_policy=error because the stream has no error frame",
-        ));
-    }
-    let permit = acquire_tail_permit(state)?;
-    let timeout_ms = query
-        .timeout_ms
-        .unwrap_or(state.max_tail_timeout_ms)
-        .min(state.max_tail_timeout_ms);
-    let timeout = Duration::from_millis(timeout_ms);
-    let deadline = Instant::now()
-        .checked_add(timeout)
-        .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("tail timeout is out of range"))?;
-    let options = TailOptions {
-        since_seq: query.since_seq,
-        max_messages: query.max.map(|value| value as usize),
-        tags: parse_tags_from_query(raw_query),
-        timeout: Some(timeout),
-        gap_policy,
-        ..TailOptions::default()
-    };
-    Ok(TailRuntime {
-        permit,
-        options,
-        deadline,
-    })
-}
-
-fn acquire_tail_permit(state: &Arc<AppState>) -> Result<OwnedSemaphorePermit, Error> {
+fn acquire_tail_permit(state: &AppState) -> Result<OwnedSemaphorePermit, Error> {
     state
         .tail_semaphore
         .clone()
@@ -2386,212 +2438,22 @@ fn acquire_tail_permit(state: &Arc<AppState>) -> Result<OwnedSemaphorePermit, Er
 
 fn tail_busy_error() -> Error {
     Error::new(ErrorKind::Busy)
-        .with_message("too many concurrent tail requests")
-        .with_hint("Try again later or reduce tail concurrency.")
+        .with_message("the server is at its limit of live reads (follows, MCP follow calls and event streams)")
+        .with_hint("Try again after a live read closes.")
 }
 
-fn spawn_tail_stream_response(
-    state: &Arc<AppState>,
-    pool_ref: PoolRef,
-    runtime: TailRuntime,
-    encoding: TailStreamEncoding,
-    grant: Option<AccessGrant>,
-) -> Response {
-    let client = state.client.clone();
-    let TailRuntime {
-        permit,
-        mut options,
-        deadline,
-    } = runtime;
-    options.cancel = grant.as_ref().map(AccessGrant::cancellation_flag);
-    let (tx, rx) = mpsc::channel::<Result<Bytes, Error>>(16);
-    let producer_grant = grant.clone();
-    tokio::task::spawn_blocking(move || {
-        let _permit = permit;
-        if Instant::now() >= deadline
-            || producer_grant.as_ref().is_some_and(AccessGrant::is_revoked)
-        {
-            return;
-        }
-        let result = client.open_pool(&pool_ref).and_then(|pool| {
-            stream_tail_bytes(
-                &pool,
-                options,
-                encoding,
-                &tx,
-                producer_grant.as_ref(),
-                deadline,
-            )
-        });
-        if let Err(err) = result
-            && !producer_grant.as_ref().is_some_and(AccessGrant::is_revoked)
-        {
-            let _ = send_tail_result(&tx, Err(err), producer_grant.as_ref(), deadline);
-        }
-    });
-
-    let stream = ReceiverStream::new(rx)
-        .take_while(move |_| !grant.as_ref().is_some_and(AccessGrant::is_revoked))
-        .map(move |result| match result {
-            Ok(bytes) => Ok(bytes),
-            Err(err) => match encode_tail_terminal_error(&err, encoding) {
-                Some(bytes) => Ok(bytes),
-                None => Err(std::io::Error::other(error_json_string(&err))),
-            },
-        });
-    let mut response = Response::new(Body::from_stream(stream));
-    apply_tail_response_headers(&mut response, encoding);
+fn apply_sse_headers(response: &mut Response) {
+    response.headers_mut().insert(
+        "content-type",
+        HeaderValue::from_static("text/event-stream"),
+    );
+    response.headers_mut().insert(
+        "cache-control",
+        HeaderValue::from_static("no-cache, no-transform"),
+    );
     response
         .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
-    response
-}
-
-fn stream_tail_bytes(
-    pool: &plasmite::api::Pool,
-    mut options: TailOptions,
-    encoding: TailStreamEncoding,
-    tx: &mpsc::Sender<Result<Bytes, Error>>,
-    grant: Option<&AccessGrant>,
-    deadline: Instant,
-) -> Result<(), Error> {
-    if encoding == TailStreamEncoding::Sse {
-        // Private UI streams identify the actual file opened for this reader.
-        let info = ui_pool_info_json(&pool_file_name(&pool.info()?.path), pool)?;
-        let encoded = Bytes::from(format!("event: pool\ndata: {}\n\n", info));
-        if !send_tail_result(tx, Ok(encoded), grant, deadline) {
-            return Ok(());
-        }
-    }
-    // Admission, producer scheduling, reads, and backpressure share one budget.
-    options.timeout = Some(deadline.saturating_duration_since(Instant::now()));
-    match encoding {
-        TailStreamEncoding::Jsonl | TailStreamEncoding::Sse => {
-            let mut tail = pool.tail(options);
-            while let Some(message) = tail.next_message()? {
-                if grant.is_some_and(AccessGrant::is_revoked) {
-                    break;
-                }
-                let encoded = match encoding {
-                    TailStreamEncoding::Jsonl => encode_jsonl_message(message)?,
-                    TailStreamEncoding::Sse => encode_sse_message(message)?,
-                    TailStreamEncoding::Lite3 => unreachable!("handled in separate branch"),
-                };
-                if !send_tail_result(tx, Ok(encoded), grant, deadline) {
-                    break;
-                }
-            }
-        }
-        TailStreamEncoding::Lite3 => {
-            let mut tail = pool.tail_lite3(options);
-            while let Some(frame) = tail.next_frame()? {
-                if grant.is_some_and(AccessGrant::is_revoked) {
-                    break;
-                }
-                lite3::validate_bytes(&frame.payload)?;
-                let encoded = encode_lite3_stream_frame(&frame)?;
-                if !send_tail_result(tx, Ok(encoded), grant, deadline) {
-                    break;
-                }
-            }
-        }
-    }
-    Ok(())
-}
-
-fn send_tail_result(
-    tx: &mpsc::Sender<Result<Bytes, Error>>,
-    mut result: Result<Bytes, Error>,
-    grant: Option<&AccessGrant>,
-    deadline: Instant,
-) -> bool {
-    loop {
-        if Instant::now() >= deadline || grant.is_some_and(AccessGrant::is_revoked) {
-            return false;
-        }
-        match tx.try_send(result) {
-            Ok(()) => return true,
-            Err(mpsc::error::TrySendError::Closed(_)) => return false,
-            Err(mpsc::error::TrySendError::Full(remaining)) => {
-                result = remaining;
-                std::thread::sleep(
-                    Duration::from_millis(10)
-                        .min(deadline.saturating_duration_since(Instant::now())),
-                );
-            }
-        }
-    }
-}
-
-fn encode_message_payload(message: plasmite::api::Message) -> Result<Vec<u8>, Error> {
-    serde_json::to_vec(&message_json(message)).map_err(|err| {
-        Error::new(ErrorKind::Internal)
-            .with_message("failed to encode message")
-            .with_source(err)
-    })
-}
-
-fn encode_jsonl_message(message: plasmite::api::Message) -> Result<Bytes, Error> {
-    let mut payload = encode_message_payload(message)?;
-    payload.push(b'\n');
-    Ok(Bytes::from(payload))
-}
-
-fn encode_sse_message(message: plasmite::api::Message) -> Result<Bytes, Error> {
-    let mut payload = encode_message_payload(message)?;
-    // SSE event frame: clients parse one JSON message per event.
-    let mut frame = b"event: message\ndata: ".to_vec();
-    frame.append(&mut payload);
-    frame.extend_from_slice(b"\n\n");
-    Ok(Bytes::from(frame))
-}
-
-fn encode_tail_terminal_error(err: &Error, encoding: TailStreamEncoding) -> Option<Bytes> {
-    match encoding {
-        TailStreamEncoding::Jsonl => {
-            let mut payload = error_json_string(err).into_bytes();
-            payload.push(b'\n');
-            Some(Bytes::from(payload))
-        }
-        TailStreamEncoding::Sse => {
-            // SSE terminal error frame keeps machine-readable error semantics after streaming starts.
-            let mut frame = b"event: error\ndata: ".to_vec();
-            frame.extend_from_slice(error_json_string(err).as_bytes());
-            frame.extend_from_slice(b"\n\n");
-            Some(Bytes::from(frame))
-        }
-        TailStreamEncoding::Lite3 => None,
-    }
-}
-
-fn apply_tail_response_headers(response: &mut Response, encoding: TailStreamEncoding) {
-    match encoding {
-        TailStreamEncoding::Jsonl => {
-            response.headers_mut().insert(
-                "content-type",
-                HeaderValue::from_static("application/jsonl"),
-            );
-        }
-        TailStreamEncoding::Lite3 => {
-            response.headers_mut().insert(
-                "content-type",
-                HeaderValue::from_static("application/x-plasmite-lite3-stream"),
-            );
-        }
-        TailStreamEncoding::Sse => {
-            response.headers_mut().insert(
-                "content-type",
-                HeaderValue::from_static("text/event-stream"),
-            );
-            response.headers_mut().insert(
-                "cache-control",
-                HeaderValue::from_static("no-cache, no-transform"),
-            );
-            response
-                .headers_mut()
-                .insert("connection", HeaderValue::from_static("keep-alive"));
-        }
-    }
+        .insert("connection", HeaderValue::from_static("keep-alive"));
 }
 
 fn pool_ref_from_request(pool: &str) -> Result<PoolRef, Error> {
@@ -2603,33 +2465,19 @@ fn pool_ref_from_request(pool: &str) -> Result<PoolRef, Error> {
     Ok(PoolRef::name(pool))
 }
 
-fn message_json(message: plasmite::api::Message) -> Value {
-    MessageWire::new(message.seq, message.time, message.meta.tags, message.data).into_json()
-}
-
-fn normalize_tags(raw: Vec<String>) -> Vec<String> {
-    raw.into_iter()
-        .map(|value| value.trim().to_string())
-        .filter(|tag| !tag.is_empty())
-        .collect()
-}
-
-fn parse_tags_from_query(raw_query: Option<&str>) -> Vec<String> {
-    let Some(raw_query) = raw_query else {
-        return Vec::new();
-    };
-    let tags = url::form_urlencoded::parse(raw_query.as_bytes())
-        .filter_map(|(key, value)| (key == "tag").then(|| value.into_owned()))
-        .collect::<Vec<_>>();
-    normalize_tags(tags)
+fn message_json(message: plasmite::api::MessageEnvelope) -> Value {
+    MessageWire::new(
+        message.seq,
+        message.time_rfc3339(),
+        message.meta.tags,
+        message.data,
+    )
+    .with_sender(message.meta.sender)
+    .into_json()
 }
 
 fn json_response(payload: serde_json::Value) -> Response {
-    let mut response = Json(payload).into_response();
-    response
-        .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
-    response
+    Json(payload).into_response()
 }
 
 fn html_response(body: &str) -> Response {
@@ -2638,9 +2486,6 @@ fn html_response(body: &str) -> Response {
         "content-type",
         HeaderValue::from_static("text/html; charset=utf-8"),
     );
-    response
-        .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
@@ -2656,26 +2501,6 @@ fn html_response(body: &str) -> Response {
         HeaderValue::from_static("nosniff"),
     );
     response
-}
-
-fn encode_lite3_stream_frame(frame: &plasmite::api::FrameRef) -> Result<Bytes, Error> {
-    let payload_len: u32 = frame.payload.len().try_into().map_err(|_| {
-        Error::new(ErrorKind::Usage).with_message("lite3 payload exceeds max frame length")
-    })?;
-    let header = Lite3FrameHeader {
-        seq: frame.seq,
-        timestamp_ns: frame.timestamp_ns,
-        payload_len,
-    };
-    let mut buf = Vec::with_capacity(LITE3_FRAME_HEADER_LEN + payload_len as usize);
-    buf.extend_from_slice(&header.encode());
-    buf.extend_from_slice(&frame.payload);
-    Ok(Bytes::from(buf))
-}
-
-fn error_json_string(err: &Error) -> String {
-    serde_json::to_string(&json!({ "error": error_body(err) }))
-        .unwrap_or_else(|_| "{\"error\":{\"kind\":\"Internal\",\"message\":\"error\"}}".to_string())
 }
 
 fn durability_from_str(value: Option<&str>) -> Durability {
@@ -2695,11 +2520,7 @@ fn error_response_with_status(err: Error, status: StatusCode) -> Response {
     let body = ErrorEnvelope {
         error: error_body(&err),
     };
-    let mut response = (status, Json(body)).into_response();
-    response
-        .headers_mut()
-        .insert("plasmite-version", HeaderValue::from_static("0"));
-    response
+    (status, Json(body)).into_response()
 }
 
 fn error_body(err: &Error) -> ErrorBody {
@@ -2711,6 +2532,8 @@ fn error_body(err: &Error) -> ErrorBody {
         path: err.path().map(|path| path.to_string_lossy().to_string()),
         seq: err.seq(),
         offset: err.offset(),
+        missing: err.missing(),
+        next_seq: err.next_seq(),
     }
 }
 
@@ -2733,15 +2556,15 @@ mod pool_name_tests {
 mod tests {
     use super::{
         AccessStore, AppState, BrowserSessions, Error, ErrorKind, LocalClient, McpHandler,
-        ServeConfig, ServeMcpHandler, StorageExecutor, ToolCallRequest, error_response, healthz,
-        list_pools, mcp_post, normalize_tags, parse_tags_from_query, same_origin, ui_pool_snapshot,
-        validate_config, validate_mcp_origin_header, validate_mcp_protocol_version,
+        PoolWaiters, ServeConfig, ServeMcpHandler, StorageExecutor, error_response, healthz,
+        list_pools, mcp_post, same_origin, ui_pool_snapshot, validate_config,
+        validate_mcp_origin_header, validate_mcp_request_headers,
     };
     use axum::Json;
     use axum::extract::State;
     use axum::http::{HeaderMap, HeaderValue, Uri, header};
     use axum::response::IntoResponse;
-    use plasmite::api::PoolApiExt;
+    use plasmite::api::internal::LocalPoolTransport;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::sync::Semaphore;
@@ -2763,7 +2586,9 @@ mod tests {
             max_tail_timeout_ms: 30_000,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
+            fetch_semaphore: Arc::new(Semaphore::new(1)),
             storage_executor: StorageExecutor::new(1),
+            pool_waiters: PoolWaiters::default(),
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
@@ -2786,10 +2611,11 @@ mod tests {
                 0
             );
             let response = super::append_lite3(
-                State(state.clone()),
+                state.clone(),
                 headers,
-                axum::extract::Path("receipts".into()),
-                axum::extract::Query(super::AppendLite3Query { durability: None }),
+                None,
+                "receipts".into(),
+                super::AppendLite3Query { durability: None },
                 payload,
             )
             .await
@@ -2807,9 +2633,13 @@ mod tests {
                     .unwrap()
                     .parse()
                     .unwrap();
-                let frame = client.open_pool(&pool_ref).unwrap().get_lite3(seq).unwrap();
+                let frame = client
+                    .open_pool(&pool_ref, false)
+                    .unwrap()
+                    .get(seq)
+                    .unwrap();
                 assert_eq!(frame.payload, view.bytes());
-                assert_eq!(frame.timestamp_ns, timestamp);
+                assert_eq!(frame.time, timestamp);
                 assert!(
                     axum::body::to_bytes(response.into_body(), 65536)
                         .await
@@ -2828,7 +2658,7 @@ mod tests {
         // These names share their native hash. The last metadata object wins
         // at the checked view boundary, even when an earlier duplicate is scalar.
         let encoded = plasmite::api::lite3::Lite3Buf::from_json_str(
-            r#"{"data":{},"meta":7,"mfSa":{"tags":[]}}"#,
+            r#"{"data":{},"meta":7,"mfSa":{"tags":["duplicate"]}}"#,
         )
         .unwrap();
         let mut bytes = encoded.as_slice().to_vec();
@@ -2843,10 +2673,11 @@ mod tests {
             HeaderValue::from_static("application/x-plasmite-identity"),
         );
         let response = super::append_lite3(
-            State(state),
+            state,
             headers,
-            axum::extract::Path("receipts".into()),
-            axum::extract::Query(super::AppendLite3Query { durability: None }),
+            None,
+            "receipts".into(),
+            super::AppendLite3Query { durability: None },
             bytes::Bytes::from(bytes),
         )
         .await
@@ -2858,7 +2689,16 @@ mod tests {
             .unwrap()
             .parse()
             .unwrap();
-        let retained = client.open_pool(&pool_ref).unwrap().get_view(seq).unwrap();
+        let retained = client
+            .open_pool(&pool_ref, false)
+            .unwrap()
+            .fetch_view(
+                plasmite::api::Read::since(plasmite::api::Since::Seq(seq)).tags(["duplicate"]),
+            )
+            .unwrap()
+            .next_view()
+            .unwrap()
+            .unwrap();
         assert_eq!(
             retained
                 .root()
@@ -2870,7 +2710,7 @@ mod tests {
                 .unwrap()
                 .len()
                 .unwrap(),
-            0
+            1
         );
     }
 
@@ -2901,67 +2741,16 @@ mod tests {
     }
 
     #[test]
-    fn tail_backpressure_expires_and_releases_permit_without_draining_queued_data() {
-        use bytes::Bytes;
-        use std::time::{Duration, Instant};
-        use tokio::sync::mpsc;
-
-        // Both ordinary frames and terminal errors use the same bounded send.
-        for result in [
-            Ok(Bytes::from_static(b"next")),
-            Err(Error::new(ErrorKind::Corrupt).with_message("terminal error")),
-        ] {
-            let semaphore = Arc::new(Semaphore::new(1));
-            let permit = semaphore.clone().try_acquire_owned().unwrap();
-            let (tx, mut rx) = mpsc::channel(1);
-            tx.try_send(Ok(Bytes::from_static(b"queued"))).unwrap();
-            let deadline = Instant::now() + Duration::from_millis(20);
-            let (done_tx, done_rx) = std::sync::mpsc::channel();
-            let producer = std::thread::spawn(move || {
-                let sent = {
-                    let _permit = permit;
-                    super::send_tail_result(&tx, result, None, deadline)
-                };
-                done_tx.send(sent).unwrap();
-            });
-            let completion = done_rx.recv_timeout(Duration::from_millis(300));
-            let available_before_drain = semaphore.available_permits();
-            assert_eq!(
-                rx.try_recv().unwrap().unwrap(),
-                Bytes::from_static(b"queued")
-            );
-            // Cleanup also bounds this regression when the sender fails to expire.
-            drop(rx);
-            producer.join().unwrap();
-            assert!(
-                !completion.unwrap(),
-                "full sender must stop at its deadline"
-            );
-            assert_eq!(
-                available_before_drain, 1,
-                "stalled client must release its tail slot"
-            );
-        }
-    }
-
-    #[test]
     fn activity_ignores_map_reads_and_identifies_mcp_pool_use() {
-        assert!(super::observes_pool_route("/v0/ui/pools/:pool/events"));
-        assert!(super::observes_pool_route("/v0/pools/:pool/tail"));
-        for route in [
-            "/v0/ui/activity",
-            "/v0/ui/pools",
-            "/v0/ui/pools/stream",
-            "/v0/ui/pools/:pool/info",
-            "/v0/pools/:pool/info",
-        ] {
+        assert!(super::observes_pool_route("/pools/:pool/follow"));
+        for route in ["/ui/activity", "/pools", "/pools/:pool"] {
             assert!(!super::observes_pool_route(route));
         }
         assert_eq!(
             super::mcp_activity_pool(
-                &json!({"method":"tools/call","params":{"name":"plasmite_wait","arguments":{"pool":"events"}}})
+                &json!({"method":"tools/call","params":{"name":"plasmite_follow","arguments":{"pool":"events"}}})
             ),
-            Some(("events".to_owned(), "plasmite_wait".to_owned()))
+            Some(("events".to_owned(), "plasmite_follow".to_owned()))
         );
         assert_eq!(
             super::mcp_activity_pool(
@@ -2990,13 +2779,22 @@ mod tests {
         cfg.pool_dir = temp.path().to_owned();
         cfg.max_tail_timeout_ms = 1_000;
         let activity = super::ActivityRegistry::default();
-        let mut app = super::prepare_server_with_access(&cfg, None, true, activity.clone())
-            .await
-            .unwrap()
-            .app;
+        let (_stop, shutdown) = tokio::sync::watch::channel(false);
+        let mut app = super::prepare_server_with_access(
+            &cfg,
+            None,
+            true,
+            activity.clone(),
+            shutdown,
+            PoolWaiters::default(),
+        )
+        .await
+        .unwrap()
+        .app;
         let mut follow = Request::builder()
-            .uri("/v0/ui/pools/events/events")
+            .uri("/pools/events/follow")
             .header("host", "localhost")
+            .header("sec-fetch-site", "same-origin")
             .header("user-agent", "Browser test")
             .body(Body::empty())
             .unwrap();
@@ -3008,7 +2806,7 @@ mod tests {
         let snapshot = app
             .call(
                 Request::builder()
-                    .uri("/v0/ui/activity")
+                    .uri("/ui/activity")
                     .header("host", "localhost")
                     .body(Body::empty())
                     .unwrap(),
@@ -3037,14 +2835,21 @@ mod tests {
                 .any(|entry| entry["kind"] == "browser")
         );
 
-        let mut remote = super::prepare_server_with_access(&cfg, None, false, activity)
-            .await
-            .unwrap()
-            .app;
+        let mut remote = super::prepare_server_with_access(
+            &cfg,
+            None,
+            false,
+            activity,
+            tokio::sync::watch::channel(false).1,
+            PoolWaiters::default(),
+        )
+        .await
+        .unwrap()
+        .app;
         let forbidden = remote
             .call(
                 Request::builder()
-                    .uri("/v0/ui/activity")
+                    .uri("/ui/activity")
                     .header("host", "example.test")
                     .body(Body::empty())
                     .unwrap(),
@@ -3079,7 +2884,7 @@ mod tests {
 
     #[test]
     fn pool_snapshot_invalidates_equal_summary_layout_on_replacement() {
-        use plasmite::api::{AppendOptions, Durability, Pool, PoolApiExt, PoolOptions, PoolRef};
+        use plasmite::api::{AppendOptions, Durability, Pool, PoolOptions, PoolRef};
         let dir = tempfile::tempdir().unwrap();
         let client = LocalClient::new().with_pool_dir(dir.path());
         let name = PoolRef::name("same");
@@ -3088,9 +2893,13 @@ mod tests {
         let write = |large_first: bool| {
             let mut pool = Pool::create(&path, PoolOptions::new(64 * 1024)).unwrap();
             for large in [large_first, !large_first] {
-                pool.append_json(
+                let view = plasmite::view::MessageView::encode(
                     &json!({"body": if large { "x".repeat(2000) } else { "x".into() }}),
                     &[],
+                )
+                .unwrap();
+                pool.append_with_options(
+                    view.bytes(),
                     AppendOptions::new(1_000_000_000, Durability::Fast),
                 )
                 .unwrap();
@@ -3160,14 +2969,14 @@ mod tests {
             header::ORIGIN,
             HeaderValue::from_static("https://localhost:9743"),
         );
-        let uri: Uri = "https://localhost:9743/v0/browser/session".parse().unwrap();
+        let uri: Uri = "https://localhost:9743/browser/session".parse().unwrap();
         assert!(same_origin(&headers, &uri, "https"));
 
         headers.insert(header::HOST, HeaderValue::from_static("localhost:9743"));
         assert!(same_origin(&headers, &uri, "https"));
         assert!(same_origin(
             &headers,
-            &"/v0/browser/session".parse().unwrap(),
+            &"/browser/session".parse().unwrap(),
             "https"
         ));
         headers.insert(header::HOST, HeaderValue::from_static("evil.example"));
@@ -3188,7 +2997,7 @@ mod tests {
         assert!(!same_origin(&headers, &uri, "https"));
         assert!(!same_origin(
             &headers,
-            &"/v0/browser/session".parse().unwrap(),
+            &"/browser/session".parse().unwrap(),
             "https"
         ));
     }
@@ -3231,33 +3040,37 @@ mod tests {
     }
 
     #[test]
-    fn mcp_http_requires_the_negotiated_version_after_initialize() {
-        let payload = json!({"jsonrpc":"2.0","id":1,"method":"tools/list"});
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "MCP-Protocol-Version",
-            HeaderValue::from_static("2025-11-25"),
-        );
-        validate_mcp_protocol_version(&headers, &payload).unwrap();
+    fn mcp_http_requires_stateless_protocol_headers() {
+        let payload = discovery_payload();
+        let mut headers = discovery_headers();
+        validate_mcp_request_headers(&headers, &payload).unwrap();
         headers.remove("MCP-Protocol-Version");
         assert_eq!(
-            validate_mcp_protocol_version(&headers, &payload)
+            validate_mcp_request_headers(&headers, &payload)
                 .unwrap_err()
                 .status(),
             axum::http::StatusCode::BAD_REQUEST
         );
         let initialize = json!({"jsonrpc":"2.0","id":2,"method":"initialize"});
-        validate_mcp_protocol_version(&headers, &initialize).unwrap();
+        headers.clear();
+        assert!(!validate_mcp_request_headers(&headers, &initialize).unwrap());
+    }
+
+    fn discovery_payload() -> serde_json::Value {
+        json!({"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{
+            "io.modelcontextprotocol/protocolVersion": super::MCP_PROTOCOL_VERSION,
+            "io.modelcontextprotocol/clientCapabilities": {}
+        }}})
+    }
+
+    fn discovery_headers() -> HeaderMap {
+        let mut headers = HeaderMap::new();
         headers.insert(
             "MCP-Protocol-Version",
-            HeaderValue::from_static("not-supported"),
+            HeaderValue::from_static(super::MCP_PROTOCOL_VERSION),
         );
-        assert_eq!(
-            validate_mcp_protocol_version(&headers, &initialize)
-                .unwrap_err()
-                .status(),
-            axum::http::StatusCode::BAD_REQUEST
-        );
+        headers.insert("Mcp-Method", HeaderValue::from_static("server/discover"));
+        headers
     }
 
     #[tokio::test]
@@ -3288,7 +3101,9 @@ mod tests {
     async fn admitted_storage_work_may_finish_after_revocation_but_new_work_fails() {
         let temp = tempfile::tempdir().unwrap();
         let access = AccessStore::open(temp.path(), None, None, None).unwrap();
-        let key = access.issue("writer").unwrap();
+        let key = access
+            .issue("writer", crate::access_store::AccessMode::Full)
+            .unwrap();
         let grant = access
             .authorize_secret(key.rsplit('.').next().unwrap())
             .unwrap();
@@ -3314,13 +3129,9 @@ mod tests {
                     .run_authorized(Some(grant), move || {
                         started_tx.send(()).unwrap();
                         release_rx.recv().unwrap();
-                        let mut pool = client.open_pool(&pool_ref)?;
-                        pool.append_json_now(
-                            &json!({"admitted": true}),
-                            &[],
-                            plasmite::api::Durability::Fast,
-                        )
-                        .map(|message| message.seq)
+                        let mut pool = client.open_pool(&pool_ref, false)?;
+                        pool.feed(&json!({"admitted": true}), super::Feed::default())
+                            .map(|message| message.seq)
                     })
                     .await
             })
@@ -3340,12 +3151,16 @@ mod tests {
         let seq = admitted.await.unwrap().unwrap();
         assert_eq!(
             client
-                .open_pool(&pool_ref)
+                .open_pool(&pool_ref, false)
                 .unwrap()
-                .get_message(seq)
+                .fetch(plasmite::api::Read::since(plasmite::api::Since::Seq(seq)))
                 .unwrap()
-                .data,
-            json!({"admitted": true})
+                .next_message()
+                .unwrap()
+                .unwrap()
+                .data()
+                .unwrap(),
+            &json!({"admitted": true})
         );
         let rejected = executor
             .run_authorized(Some(grant), || Ok(8))
@@ -3366,7 +3181,9 @@ mod tests {
             max_tail_timeout_ms: 30_000,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
+            fetch_semaphore: Arc::new(Semaphore::new(1)),
             storage_executor: StorageExecutor::new(1),
+            pool_waiters: PoolWaiters::default(),
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
@@ -3392,21 +3209,18 @@ mod tests {
                 .status(),
             axum::http::StatusCode::LOCKED
         );
-        let payload = json!({"jsonrpc":"2.0", "id":1, "method":"initialize", "params":{"protocolVersion":super::MCP_PROTOCOL_VERSION,"capabilities":{},"clientInfo":{"name":"test","version":"1"}}});
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "MCP-Protocol-Version",
-            HeaderValue::from_static(super::MCP_PROTOCOL_VERSION),
-        );
+        let payload = discovery_payload();
+        let headers = discovery_headers();
         tokio::time::timeout(std::time::Duration::from_millis(100), async {
             assert_eq!(healthz().await.status(), axum::http::StatusCode::OK);
             assert_eq!(
                 mcp_post(
                     State(state.clone()),
+                    axum::Extension(tokio::sync::watch::channel(false).1),
                     "/mcp".parse().unwrap(),
                     headers.clone(),
                     None,
-                    Json(payload.clone()),
+                    Ok(Json(payload.clone())),
                 )
                 .await
                 .status(),
@@ -3419,10 +3233,11 @@ mod tests {
         assert_eq!(
             mcp_post(
                 State(state),
+                axum::Extension(tokio::sync::watch::channel(false).1),
                 "/mcp".parse().unwrap(),
                 headers,
                 None,
-                Json(payload)
+                Ok(Json(payload))
             )
             .await
             .status(),
@@ -3444,14 +3259,16 @@ mod tests {
             max_tail_timeout_ms: 30_000,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
+            fetch_semaphore: Arc::new(Semaphore::new(1)),
             storage_executor: StorageExecutor::new(1),
+            pool_waiters: PoolWaiters::default(),
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
         use tower_service::Service;
         let mut app = axum::Router::new()
             .route("/json", axum::routing::post(super::create_pool))
-            .route("/raw/:pool", axum::routing::post(super::append_lite3))
+            .route("/raw/:pool", axum::routing::post(super::http_v2::feed))
             .with_state(state);
         for (uri, content_type, body, expected) in [
             ("/json", "application/json", "{", 400),
@@ -3479,7 +3296,9 @@ mod tests {
             max_tail_timeout_ms: 30_000,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
+            fetch_semaphore: Arc::new(Semaphore::new(1)),
             storage_executor: StorageExecutor::new(1),
+            pool_waiters: PoolWaiters::default(),
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         };
@@ -3494,84 +3313,104 @@ mod tests {
     }
 
     #[test]
-    fn mcp_wait_shares_reader_budget() {
-        let temp = tempfile::tempdir().unwrap();
-        let semaphore = Arc::new(Semaphore::new(1));
-        let _permit = semaphore.clone().try_acquire_owned().unwrap();
-        let mut handler =
-            ServeMcpHandler::new(LocalClient::new().with_pool_dir(temp.path()), semaphore);
-        let result = handler
-            .call_tool(ToolCallRequest {
-                name: "plasmite_wait".to_string(),
-                arguments: json!({"pool":"events","after_seq":0,"timeout_ms":10})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            })
-            .unwrap();
-        assert!(result.is_error);
-        assert_eq!(
-            result.structured_content.unwrap()["error_kind"],
-            json!("Busy")
-        );
+    fn https_and_stdio_mcp_register_the_same_tools() {
+        let client = LocalClient::new();
+        let mut stdio = super::PlasmiteMcpHandler::with_client(client.clone());
+        let mut https = ServeMcpHandler::new(client);
+        assert_eq!(stdio.list_tools().unwrap(), https.list_tools().unwrap());
     }
 
-    #[test]
-    fn revocation_wakes_an_idle_mcp_wait() {
+    #[tokio::test]
+    async fn waiting_mcp_calls_leave_short_requests_available() {
+        use super::*;
+        use plasmite::api::{Feed, PoolOptions};
+
         let temp = tempfile::tempdir().unwrap();
-        let access = AccessStore::open(temp.path(), None, None, None).unwrap();
-        let key = access.issue("reader").unwrap();
-        let grant = access
-            .authorize_secret(key.rsplit('.').next().unwrap())
-            .unwrap();
-        let id = serde_json::to_value(access.list().unwrap()).unwrap()[0]["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
         let client = LocalClient::new().with_pool_dir(temp.path());
-        client
-            .create_pool(
-                &plasmite::api::PoolRef::name("events"),
-                plasmite::api::PoolOptions::new(1024 * 1024),
-            )
+        let mut pool = client
+            .create_pool(&PoolRef::name("events"), PoolOptions::new(65536))
             .unwrap();
-        let wait_semaphore = Arc::new(Semaphore::new(1));
-        let (result_tx, result_rx) = std::sync::mpsc::channel();
-        let thread_semaphore = wait_semaphore.clone();
-        std::thread::spawn(move || {
-            let mut handler =
-                ServeMcpHandler::new(client, thread_semaphore).with_grant(Some(grant));
-            let result = handler.call_tool(ToolCallRequest {
-                name: "plasmite_wait".into(),
-                arguments: json!({"pool":"events","after_seq":0,"timeout_ms":60_000})
-                    .as_object()
-                    .unwrap()
-                    .clone(),
-            });
-            result_tx.send(result).unwrap();
+        let state = Arc::new(AppState {
+            client,
+            secure_access: None,
+            oauth: None,
+            browser_sessions: BrowserSessions::new(None).unwrap(),
+            local_admin: true,
+            max_tail_timeout_ms: 30_000,
+            tail_semaphore: Arc::new(Semaphore::new(2)),
+            mcp_semaphore: Arc::new(Semaphore::new(1)),
+            fetch_semaphore: Arc::new(Semaphore::new(1)),
+            storage_executor: StorageExecutor::new(1),
+            pool_waiters: PoolWaiters::default(),
+            ui_pool_watch: Mutex::new(None),
+            activity: Default::default(),
         });
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-        while wait_semaphore.available_permits() != 0 {
-            assert!(
-                std::time::Instant::now() < deadline,
-                "MCP wait was not admitted"
-            );
-            std::thread::yield_now();
-        }
-        assert!(matches!(
-            result_rx.recv_timeout(std::time::Duration::from_millis(100)),
-            Err(std::sync::mpsc::RecvTimeoutError::Timeout)
-        ));
-        access.revoke(&id).unwrap();
-        let result = result_rx
-            .recv_timeout(std::time::Duration::from_secs(2))
-            .expect("revocation should wake the idle wait")
-            .unwrap();
-        assert!(result.is_error);
-        assert_eq!(
-            result.structured_content.unwrap()["error_kind"],
-            "Permission"
+        let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+            "name":"plasmite_follow","arguments":{"pool":"events","since":1,"count":1,"timeout_ms":3000}
+        }});
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "MCP-Protocol-Version",
+            HeaderValue::from_static(LEGACY_MCP_PROTOCOL_VERSION),
         );
+        let (_stop, shutdown) = watch::channel(false);
+        let mut tasks = JoinSet::new();
+        for _ in 0..2 {
+            tasks.spawn(mcp_post(
+                State(state.clone()),
+                Extension(shutdown.clone()),
+                "/mcp".parse().unwrap(),
+                headers.clone(),
+                None,
+                Ok(Json(call.clone())),
+            ));
+        }
+        tokio::time::timeout(Duration::from_secs(1), async {
+            while state.tail_semaphore.available_permits() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        let ordinary = json!({"jsonrpc":"2.0","id":2,"method":"tools/list"});
+        let response = mcp_post(
+            State(state.clone()),
+            Extension(shutdown.clone()),
+            "/mcp".parse().unwrap(),
+            headers.clone(),
+            None,
+            Ok(Json(ordinary)),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let denied = mcp_post(
+            State(state.clone()),
+            Extension(shutdown.clone()),
+            "/mcp".parse().unwrap(),
+            headers,
+            None,
+            Ok(Json(call)),
+        )
+        .await;
+        let denied = axum::body::to_bytes(denied.into_body(), 65536)
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_slice::<Value>(&denied).unwrap()["result"]["structuredContent"]["error_kind"],
+            "Busy"
+        );
+        pool.feed_json(br#"{"ready":true}"#, Feed::new()).unwrap();
+        while let Some(response) = tasks.join_next().await {
+            let body = axum::body::to_bytes(response.unwrap().into_body(), 65536)
+                .await
+                .unwrap();
+            let response: Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(
+                response["result"]["structuredContent"]["messages"][0]["data"]["ready"],
+                true
+            );
+        }
+        assert_eq!(state.tail_semaphore.available_permits(), 2);
     }
 
     #[test]
@@ -3587,23 +3426,6 @@ mod tests {
                 .status()
                 .as_u16(),
             423
-        );
-    }
-
-    #[test]
-    fn tags_preserve_values_and_drop_empty_entries() {
-        assert_eq!(
-            normalize_tags(vec![
-                "keep".into(),
-                " prod ".into(),
-                "a,b".into(),
-                "".into()
-            ]),
-            vec!["keep", "prod", "a,b"]
-        );
-        assert_eq!(
-            parse_tags_from_query(Some("tag=keep%2Cprod")),
-            vec!["keep,prod"]
         );
     }
 }

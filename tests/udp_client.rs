@@ -1,8 +1,14 @@
+use plasmite::api::internal::UdpPoolTransport;
 use plasmite::api::{
-    ErrorKind, PoolRef, UdpClient, UdpEvent, UdpFollowOptions, UdpSkipReason, UdpStart, lite3,
+    ErrorKind, Feed, PoolRef, Read, Since, UdpClient, UdpEvent, UdpSkipReason, lite3,
 };
 use serde_json::{Value, json};
 use std::net::UdpSocket;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+    mpsc,
+};
 use std::thread;
 use std::time::Duration;
 
@@ -59,14 +65,15 @@ fn sends_complete_routed_lite3_datagrams_and_checks_both_sizes() {
     let tags = vec!["lab".to_string()];
     let expected = lite3::encode_message(&tags, &data).expect("encode");
 
-    pool.send_json(&data, &tags).expect("send json message");
+    pool.feed(&data, Feed::new().tags(tags))
+        .expect("send json message");
     let mut received = [0u8; 65_507];
     let (length, _) = peer.recv_from(&mut received).expect("receive json message");
     let mut expected_packet = b"sensors\0".to_vec();
     expected_packet.extend_from_slice(expected.as_slice());
     assert_eq!(&received[..length], expected_packet);
 
-    pool.send_lite3(expected.as_slice())
+    pool.feed_lite3(expected.as_slice(), Feed::new())
         .expect("send Lite3 message");
     let (length, _) = peer
         .recv_from(&mut received)
@@ -74,18 +81,48 @@ fn sends_complete_routed_lite3_datagrams_and_checks_both_sizes() {
     assert_eq!(&received[..length], expected_packet);
 
     let oversized = vec![0; 65_468];
-    let error = pool.send_lite3(&oversized).expect_err("oversized payload");
+    let error = pool
+        .feed_lite3(&oversized, Feed::new())
+        .expect_err("oversized payload");
     assert_eq!(error.kind(), ErrorKind::Usage);
     assert!(error.message().unwrap_or_default().contains("65508"));
 
     let uri_pool = client
         .open_pool(&PoolRef::uri(format!("udp://{endpoint}/sensors")))
         .expect("same endpoint URL");
-    assert!(uri_pool.send_lite3(&[0]).is_err());
+    assert!(uri_pool.feed_lite3(&[0], Feed::new()).is_err());
 }
 
 #[test]
-fn follows_arrival_order_across_progress_skips_duplicates_and_timestamp_filters() {
+fn cancellation_during_udp_handshake_finishes_without_peer_response() {
+    let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+    peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let client = UdpClient::new(format!("udp://{}", peer.local_addr().unwrap())).unwrap();
+    let pool = client.open_pool(&PoolRef::name("sensors")).unwrap();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let read = Read::new().cancel(cancel.clone());
+    let (send, result) = mpsc::channel();
+    let opening = thread::spawn(move || {
+        let outcome = pool.follow(read).map(|follow| follow.is_finished());
+        send.send(outcome).unwrap();
+    });
+
+    let mut packet = [0; 1024];
+    let (size, _) = peer.recv_from(&mut packet).unwrap();
+    assert!(size >= HEADER);
+    assert_eq!(packet[6], SUBSCRIBE);
+    cancel.store(true, Ordering::Release);
+    assert!(
+        result
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap()
+            .unwrap()
+    );
+    opening.join().unwrap();
+}
+
+#[test]
+fn follows_arrival_order_across_progress_skips_duplicates_and_clock_steps() {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let endpoint = peer.local_addr().unwrap();
     let timestamp = 1_700_000_000_000_000_000u64;
@@ -129,23 +166,18 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_timestamp_filters(
         for seq in [12, 11, 12] {
             send_data(seq, timestamp);
         }
-        send_data(13, timestamp - 1); // The requested timestamp filter still applies.
+        send_data(13, timestamp - 1); // Time can step back after the starting record.
         peer.send_to(&progress(21), address).unwrap();
     });
     let pool = UdpClient::new(format!("udp://{endpoint}"))
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow(UdpFollowOptions {
-            start: UdpStart::Since(timestamp),
-            live: true,
-        })
-        .unwrap();
+    let mut follow = pool.follow(Read::since(Since::At(timestamp))).unwrap();
     let mut sequences = Vec::new();
     let mut progress = Vec::new();
     let mut skips = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         match follow
             .next_event_timeout(Duration::from_secs(1))
             .unwrap()
@@ -153,14 +185,19 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_timestamp_filters(
         {
             UdpEvent::Frame(frame) => {
                 sequences.push(frame.seq);
-                assert_eq!(frame.timestamp_ns, timestamp);
-                assert_eq!(frame.payload, original);
-                let message = frame.message().unwrap();
-                assert_eq!(message.seq, frame.seq);
-                assert_eq!(message.meta.tags, ["lab"]);
-                assert_eq!(message.data, json!({"temperature": 23}));
+                assert_eq!(
+                    frame.time,
+                    if frame.seq == 13 {
+                        timestamp - 1
+                    } else {
+                        timestamp
+                    }
+                );
+                assert_eq!(frame.raw(), original);
+                assert_eq!(frame.tags().unwrap(), ["lab"]);
+                assert_eq!(frame.data().unwrap(), &json!({"temperature": 23}));
             }
-            UdpEvent::Gap {
+            UdpEvent::Skip {
                 first,
                 last,
                 reason,
@@ -168,7 +205,7 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_timestamp_filters(
             UdpEvent::Progress { next_seq, .. } => progress.push(next_seq),
         }
     }
-    assert_eq!(sequences, [10, 12, 11, 12]);
+    assert_eq!(sequences, [10, 12, 11, 12, 13]);
     assert_eq!(progress, [20, 11, 21]);
     assert_eq!(skips, [(11, 11, UdpSkipReason::Pressure)]);
     assert!(
@@ -215,12 +252,7 @@ fn finite_terminal_progress_ends_without_waiting_for_late_data() {
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow(UdpFollowOptions {
-            start: UdpStart::Last(2),
-            live: false,
-        })
-        .unwrap();
+    let mut follow = pool.fetch(Read::last(2)).unwrap();
     assert!(
         matches!(follow.next_event().unwrap(), Some(UdpEvent::Frame(frame)) if frame.seq == 10)
     );
@@ -271,18 +303,13 @@ fn finite_follow_drains_early_skips_and_terminal_progress_after_close() {
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow(UdpFollowOptions {
-            start: UdpStart::Last(3),
-            live: false,
-        })
-        .unwrap();
+    let mut follow = pool.fetch(Read::last(3)).unwrap();
     assert!(follow.is_finished(), "SKIP alone must not finish opening");
     follow.close();
     follow.close();
     assert_eq!(
         follow.next_event().unwrap(),
-        Some(UdpEvent::Gap {
+        Some(UdpEvent::Skip {
             first: 2,
             last: 2,
             reason: UdpSkipReason::Oversized
@@ -290,7 +317,7 @@ fn finite_follow_drains_early_skips_and_terminal_progress_after_close() {
     );
     assert_eq!(
         follow.next_event().unwrap(),
-        Some(UdpEvent::Gap {
+        Some(UdpEvent::Skip {
             first: 3,
             last: 3,
             reason: UdpSkipReason::Pressure
@@ -303,7 +330,6 @@ fn finite_follow_drains_early_skips_and_terminal_progress_after_close() {
             next_seq: 5,
             end_seq: Some(4),
             terminal: true,
-            retention_gap: false
         })
     );
     assert_eq!(follow.next_event().unwrap(), None);
@@ -337,12 +363,7 @@ fn follow_rejects_progress_that_changes_the_opening_range() {
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow(UdpFollowOptions {
-            start: UdpStart::Last(2),
-            live: false,
-        })
-        .unwrap();
+    let mut follow = pool.fetch(Read::last(2)).unwrap();
     let timeout = Duration::from_secs(1);
     assert!(matches!(
         follow.next_event_timeout(timeout).unwrap(),
@@ -421,7 +442,7 @@ fn unknown_skip_reason_is_reserved_in_both_receive_phases() {
             .unwrap()
             .open_pool(&PoolRef::name("events"))
             .unwrap();
-        let result = pool.follow(UdpFollowOptions::new());
+        let result = pool.follow(Read::new());
         let error = if opening {
             result.err().expect("unknown startup skip reason")
         } else {
@@ -490,24 +511,19 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
         for seq in [12, 11, 12] {
             send_data(seq, timestamp);
         }
-        send_data(13, timestamp - 1); // The requested timestamp filter still applies.
+        send_data(13, timestamp - 1); // Time can step back after the starting record.
         peer.send_to(&progress(21), address).unwrap();
     });
     let pool = UdpClient::new(format!("udp://{endpoint}"))
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow_views(UdpFollowOptions {
-            start: UdpStart::Since(timestamp),
-            live: true,
-        })
-        .unwrap();
+    let mut follow = pool.follow_view(Read::since(Since::At(timestamp))).unwrap();
     let mut retained = Vec::new();
     let mut sequences = Vec::new();
     let mut progress = Vec::new();
     let mut skips = Vec::new();
-    for _ in 0..8 {
+    for _ in 0..9 {
         match follow
             .next_event_timeout(Duration::from_secs(1))
             .unwrap()
@@ -515,7 +531,14 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
         {
             plasmite::api::UdpViewEvent::Frame(frame) => {
                 sequences.push(frame.seq);
-                assert_eq!(frame.timestamp_ns, timestamp);
+                assert_eq!(
+                    frame.time,
+                    if frame.seq == 13 {
+                        timestamp - 1
+                    } else {
+                        timestamp
+                    }
+                );
                 assert_eq!(frame.bytes(), original);
                 assert_eq!(
                     frame.data().get("temperature").unwrap().unwrap().integer(),
@@ -555,7 +578,7 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
                 assert_eq!(bytes.span(), Some(b"native bytes\0".as_slice()));
                 retained.push(frame);
             }
-            plasmite::api::UdpViewEvent::Gap {
+            plasmite::api::UdpViewEvent::Skip {
                 first,
                 last,
                 reason,
@@ -563,7 +586,7 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
             plasmite::api::UdpViewEvent::Progress { next_seq, .. } => progress.push(next_seq),
         }
     }
-    assert_eq!(sequences, [10, 12, 11, 12]);
+    assert_eq!(sequences, [10, 12, 11, 12, 13]);
     assert_eq!(progress, [20, 11, 21]);
     assert_eq!(skips, [(11, 11, UdpSkipReason::Pressure)]);
     assert!(
@@ -577,7 +600,7 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
     server.join().unwrap();
     drop(follow);
     drop(pool);
-    assert_eq!(retained.len(), 4);
+    assert_eq!(retained.len(), 5);
     assert_eq!(
         retained[0]
             .data()
@@ -623,12 +646,7 @@ fn view_follow_ends_at_terminal_progress_without_waiting_for_late_data() {
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    let mut follow = pool
-        .follow_views(UdpFollowOptions {
-            start: UdpStart::Last(2),
-            live: false,
-        })
-        .unwrap();
+    let mut follow = pool.fetch_view(Read::last(2)).unwrap();
     assert!(
         matches!(follow.next_event().unwrap(), Some(plasmite::api::UdpViewEvent::Frame(frame)) if frame.seq == 10)
     );
@@ -656,8 +674,6 @@ fn view_follow_rejects_malformed_data_before_exposure() {
         .unwrap()
         .open_pool(&PoolRef::name("sensors"))
         .unwrap();
-    assert!(
-        matches!(pool.follow_views(UdpFollowOptions::new()),Err(error) if error.kind()==ErrorKind::Corrupt)
-    );
+    assert!(matches!(pool.follow_view(Read::new()),Err(error) if error.kind()==ErrorKind::Corrupt));
     server.join().unwrap();
 }

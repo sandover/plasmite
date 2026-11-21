@@ -1,6 +1,6 @@
 /*
 Purpose: Backend-agnostic Go contracts and shared model types for Plasmite.
-Key Exports: Client, Pool, Message, MessageMeta, Stream, TailOptions, Error.
+Key Exports: Pool, Message, Reader, Error.
 Role: Stable pure-Go surface consumed by local/fake/future transport backends.
 Invariants: No cgo imports; error kinds are stable; stream APIs remain cancel-safe.
 Invariants: Pool ordering and bounded buffering semantics are preserved by implementations.
@@ -10,13 +10,12 @@ Notes: Numeric error-kind values match include/plasmite.h for cross-binding pari
 package api
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"path/filepath"
 	"strings"
-	"time"
+
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
 type ErrorKind int32
@@ -39,12 +38,9 @@ type Error struct {
 	Path    string
 	Seq     *uint64
 	Offset  *uint64
+	Missing uint64
+	NextSeq uint64
 }
-
-var (
-	ErrClosed          = errors.New("plasmite: closed")
-	ErrInvalidArgument = errors.New("plasmite: invalid argument")
-)
 
 func (e *Error) Error() string {
 	if e == nil {
@@ -57,11 +53,11 @@ func (e *Error) Error() string {
 }
 
 func ClosedError(target string) error {
-	return fmt.Errorf("%w: %s is closed", ErrClosed, target)
+	return &Error{Kind: ErrorUsage, Message: target + " is closed"}
 }
 
 func InvalidArgumentError(message string) error {
-	return fmt.Errorf("%w: %s", ErrInvalidArgument, message)
+	return &Error{Kind: ErrorUsage, Message: message}
 }
 
 type Durability uint32
@@ -71,20 +67,20 @@ const (
 	DurabilityFlush Durability = 1
 )
 
-type AppendConfig struct {
+type FeedConfig struct {
 	Durability Durability
 }
 
-type AppendOption func(*AppendConfig)
+type FeedOption func(*FeedConfig)
 
-func WithDurability(d Durability) AppendOption {
-	return func(cfg *AppendConfig) {
+func WithDurability(d Durability) FeedOption {
+	return func(cfg *FeedConfig) {
 		cfg.Durability = d
 	}
 }
 
-func ApplyAppendOptions(opts ...AppendOption) AppendConfig {
-	cfg := AppendConfig{Durability: DurabilityFast}
+func ApplyFeedOptions(opts ...FeedOption) FeedConfig {
+	cfg := FeedConfig{Durability: DurabilityFast}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(&cfg)
@@ -94,7 +90,6 @@ func ApplyAppendOptions(opts ...AppendOption) AppendConfig {
 }
 
 const DefaultPoolSizeBytes uint64 = 1024 * 1024
-const DefaultPoolSize = DefaultPoolSizeBytes
 
 type PoolRef string
 
@@ -109,235 +104,45 @@ func PoolRefPath(path string) PoolRef {
 
 func PoolRefURI(uri string) PoolRef { return PoolRef(uri) }
 
-type MessageMeta struct {
-	Tags []string `json:"tags"`
-}
+// Message is an immutable record returned by Feed, Follow and Fetch.
+type Message = message.Message
 
-type Message struct {
-	Seq         uint64          `json:"seq"`
-	Time        time.Time       `json:"-"`
-	TimeRFC3339 string          `json:"time"`
-	Data        json.RawMessage `json:"data"`
-	Meta        MessageMeta     `json:"meta"`
-	Raw         []byte          `json:"-"`
-}
+// JSON passes an explicitly encoded data object to Feed.
+type JSON = json.RawMessage
 
-func (m *Message) Tags() []string {
-	if m == nil {
-		return nil
-	}
-	return m.Meta.Tags
-}
-
-func DecodeMessage(raw []byte) (*Message, error) {
-	return decodeMessage(raw, false)
-}
-
-// DecodeOwnedMessage takes ownership of raw. The caller must not mutate or reuse
-// it after this call. Data keeps its own copy, independent of Raw.
-func DecodeOwnedMessage(raw []byte) (*Message, error) {
-	return decodeMessage(raw, true)
-}
-
-func decodeMessage(raw []byte, owned bool) (*Message, error) {
-	var payload struct {
-		Seq  uint64          `json:"seq"`
-		Time string          `json:"time"`
-		Data json.RawMessage `json:"data"`
-		Meta MessageMeta     `json:"meta"`
-	}
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return nil, fmt.Errorf("plasmite: decode message: %w", err)
-	}
-	parsedTime, err := time.Parse(time.RFC3339Nano, payload.Time)
-	if err != nil {
-		return nil, fmt.Errorf("plasmite: parse message time: %w", err)
-	}
-	if !owned {
-		raw = append([]byte(nil), raw...)
-	}
-	return &Message{
-		Seq:         payload.Seq,
-		Time:        parsedTime.UTC(),
-		TimeRFC3339: payload.Time,
-		Data:        payload.Data,
-		Meta:        payload.Meta,
-		Raw:         raw,
-	}, nil
-}
-
-type Lite3Frame struct {
-	Seq         uint64
-	TimestampNs uint64
-	Flags       uint32
-	Payload     []byte
-}
-
-func (f *Lite3Frame) Time() time.Time {
-	if f == nil {
-		return time.Time{}
-	}
-	return time.Unix(0, int64(f.TimestampNs)).UTC()
-}
-
-type TailOptions struct {
-	SinceSeq    *uint64
-	MaxMessages *uint64
-	Tags        []string
-	Timeout     time.Duration
-	Buffer      int
-	ErrorOnGap  bool
-}
-
-type Client interface {
-	Close()
-	CreatePool(ref PoolRef, sizeBytes uint64) (Pool, error)
-	OpenPool(ref PoolRef) (Pool, error)
-	Pool(ref PoolRef, sizeBytes uint64) (Pool, error)
-}
-
-// AppendReceipt identifies a successful commit without echoing its payload.
-// TimestampNs is unsigned Unix time in nanoseconds.
-type AppendReceipt struct {
-	Seq         uint64
-	TimestampNs uint64
-}
-
-// AppendIdentity requests only a numeric receipt from a supporting backend.
-// Unsupported backends fail before appending; a later Get cannot recover an
-// identity reliably once another writer overwrites the record.
-func AppendIdentity(pool Pool, value any, tags []string, opts ...AppendOption) (*AppendReceipt, error) {
-	writer, ok := pool.(interface {
-		AppendJSONIdentity([]byte, []string, Durability) (*AppendReceipt, error)
-	})
-	if !ok {
-		return nil, InvalidArgumentError("backend does not support append identity")
-	}
-	payload, err := json.Marshal(value)
-	if err != nil {
-		return nil, fmt.Errorf("plasmite: marshal payload: %w", err)
-	}
-	return writer.AppendJSONIdentity(payload, tags, ApplyAppendOptions(opts...).Durability)
-}
-
-func AppendJSONIdentity(pool Pool, payload []byte, tags []string, durability Durability) (*AppendReceipt, error) {
-	writer, ok := pool.(interface {
-		AppendJSONIdentity([]byte, []string, Durability) (*AppendReceipt, error)
-	})
-	if !ok {
-		return nil, InvalidArgumentError("backend does not support append identity")
-	}
-	return writer.AppendJSONIdentity(payload, tags, durability)
-}
-
-func AppendLite3Identity(pool Pool, payload []byte, durability Durability) (*AppendReceipt, error) {
-	writer, ok := pool.(interface {
-		AppendLite3Identity([]byte, Durability) (*AppendReceipt, error)
-	})
-	if !ok {
-		return nil, InvalidArgumentError("backend does not support append identity")
-	}
-	return writer.AppendLite3Identity(payload, durability)
-}
+// Lite3 passes the stored encoding of a message to Feed.
+type Lite3 []byte
 
 type Pool interface {
 	Close()
-	AppendJSON(payload []byte, tags []string, durability Durability) ([]byte, error)
-	Append(value any, tags []string, opts ...AppendOption) (*Message, error)
-	AppendLite3(payload []byte, durability Durability) (uint64, error)
-	GetJSON(seq uint64) ([]byte, error)
-	Get(seq uint64) (*Message, error)
-	GetLite3(seq uint64) (*Lite3Frame, error)
-	OpenStream(sinceSeq *uint64, maxMessages *uint64, timeoutMs *uint64) (Stream, error)
-	OpenLite3Stream(sinceSeq *uint64, maxMessages *uint64, timeoutMs *uint64) (Lite3Stream, error)
-	Tail(ctx context.Context, opts TailOptions) (<-chan *Message, <-chan error)
-	TailLite3(ctx context.Context, opts TailOptions) (<-chan *Lite3Frame, <-chan error)
-}
-
-type Stream interface {
-	NextJSON() ([]byte, error)
-	Close()
-}
-
-type Lite3Stream interface {
-	Next() (*Lite3Frame, error)
-	Close()
-}
-
-type UDPStartKind uint32
-
-const (
-	UDPStartNew UDPStartKind = iota
-	UDPStartLast
-	UDPStartSince
-	UDPStartSequence
-)
-
-// UdpStart chooses the history position for a UDP follow. Since is Unix time
-// in nanoseconds; Sequence starts at the named sequence.
-type UDPStart struct {
-	Kind  UDPStartKind
-	Value uint64
-}
-
-func UDPStartNewPosition() UDPStart { return UDPStart{Kind: UDPStartNew} }
-func UDPStartLastCount(count uint64) UDPStart {
-	return UDPStart{Kind: UDPStartLast, Value: count}
-}
-func UDPStartSinceNs(timestamp uint64) UDPStart {
-	return UDPStart{Kind: UDPStartSince, Value: timestamp}
-}
-func UDPStartAtSequence(seq uint64) UDPStart {
-	return UDPStart{Kind: UDPStartSequence, Value: seq}
-}
-
-type UDPFollowOptions struct {
-	Start UDPStart
-	Live  bool
-}
-
-func NewUDPFollowOptions() UDPFollowOptions {
-	return UDPFollowOptions{Start: UDPStartNewPosition(), Live: true}
+	Info() (PoolInfo, error)
+	Feed(value any, tags []string, opts ...FeedOption) (*Message, error)
+	Follow(opts ...ReadOption) (Reader, error)
+	Fetch(opts ...ReadOption) (Reader, error)
 }
 
 type UDPEvent interface {
 	udpEvent()
 }
 
-type UDPFrame struct {
-	Seq         uint64
-	TimestampNs uint64
-	Payload     []byte
-	Message     *Message
-}
+type UDPFrame struct{ Message *Message }
 
 func (*UDPFrame) udpEvent() {}
 
-// UDPViewFrame carries a backend's immutable view without tying these contracts
-// to cgo. Concrete bindings choose the view type; ordinary messages need no Close.
-type UDPViewFrame[V any] struct {
-	Seq         uint64
-	TimestampNs uint64
-	View        V
-}
-
-func (*UDPViewFrame[V]) udpEvent() {}
-
-// UDPGap is the compatibility name for an explicit server skip, never inferred loss.
-type UDPGap struct {
+// UDPSkip reports a range the server explicitly skipped.
+type UDPSkip struct {
 	First  uint64
 	Last   uint64
 	Reason string
 }
 
-func (*UDPGap) udpEvent() {}
+func (*UDPSkip) udpEvent() {}
 
 type UDPProgress struct {
-	StartSeq     uint64
-	NextSeq      uint64
-	EndSeq       *uint64
-	Terminal     bool
-	RetentionGap bool
+	StartSeq uint64
+	NextSeq  uint64
+	EndSeq   *uint64
+	Terminal bool
 }
 
 func (*UDPProgress) udpEvent() {}

@@ -3,14 +3,14 @@
 use super::message_stream::{InputFormat, InputRecord, read_records};
 use super::output::OutputMode;
 use super::output_support::{emit_lite3, emit_message};
-use super::support::{RetryConfig, message_to_json, now_ns, retry_append};
+use super::support::message_from_lite3;
 use crate::ColorMode;
 use plasmite::api::{
-    AppendOptions, Durability, Error, ErrorKind, Message, Pool, PoolApiExt, RemotePool, lite3,
+    Durability, Error, ErrorKind, Feed, FeedInput, Message, Pool, RemotePool, lite3,
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::io::{self, Read};
+use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 #[derive(Deserialize)]
@@ -23,7 +23,6 @@ struct MessageInput {
 }
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 struct MessageMeta {
     tags: Vec<String>,
 }
@@ -38,7 +37,7 @@ fn is_message_shape(value: &Value) -> bool {
                 .all(|key| object.contains_key(*key))
             && object["meta"]
                 .as_object()
-                .is_some_and(|meta| meta.len() == 1 && meta.contains_key("tags"))
+                .is_some_and(|meta| meta.contains_key("tags"))
     })
 }
 
@@ -74,8 +73,16 @@ pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec
                         )
                         .with_source(err)
                 })?;
-                // Identity belongs to the source pool. The append assigns its own identity.
-                let _ = message.seq;
+                if message.seq == 0 {
+                    return Err(Error::new(ErrorKind::Usage)
+                        .with_message("source message seq must be positive"));
+                }
+                // The time crate also accepts arbitrary date/time separators.
+                if !matches!(message.time.as_bytes().get(10), Some(b'T' | b't')) {
+                    return Err(Error::new(ErrorKind::Usage)
+                        .with_message("invalid source message time")
+                        .with_hint("Use an RFC 3339 timestamp."));
+                }
                 time::OffsetDateTime::parse(
                     &message.time,
                     &time::format_description::well_known::Rfc3339,
@@ -99,25 +106,12 @@ pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec
 pub(crate) fn missing_feed_data_error() -> Error {
     Error::new(ErrorKind::Usage)
         .with_message("missing message input")
-        .with_hint("Pipe messages to feed, use --file, or provide a message argument.")
-}
-
-pub(crate) fn open_feed_reader(path: &str) -> Result<Box<dyn Read>, Error> {
-    if path == "-" {
-        return Ok(Box::new(io::stdin()));
-    }
-    Ok(Box::new(std::fs::File::open(path).map_err(|err| {
-        Error::new(ErrorKind::Io)
-            .with_message("failed to read message file")
-            .with_path(path)
-            .with_source(err)
-    })?))
+        .with_hint("Pipe messages to feed or provide a message argument.")
 }
 
 pub(crate) struct FeedIngestContext<'a> {
     pub(crate) tags: &'a [String],
     pub(crate) durability: Durability,
-    pub(crate) retry_config: Option<RetryConfig>,
     pub(crate) pool_handle: &'a mut Pool,
     pub(crate) color_mode: ColorMode,
     pub(crate) output_mode: OutputMode,
@@ -128,7 +122,6 @@ pub(crate) struct FeedIngestContext<'a> {
 pub(crate) struct RemoteFeedIngestContext<'a> {
     pub(crate) tags: &'a [String],
     pub(crate) durability: Durability,
-    pub(crate) retry_config: Option<RetryConfig>,
     pub(crate) remote_pool: &'a RemotePool,
     pub(crate) color_mode: ColorMode,
     pub(crate) output_mode: OutputMode,
@@ -146,15 +139,10 @@ struct IngestOptions<'a> {
     stop: Option<&'a AtomicBool>,
 }
 
-enum Receipt {
-    Text(Message),
-    Binary { seq: u64, timestamp_ns: u64 },
-}
-
 fn ingest_with_append(
     reader: impl Read,
     options: IngestOptions<'_>,
-    mut append: impl FnMut(&[u8]) -> Result<Receipt, Error>,
+    mut append: impl FnMut(&[u8]) -> Result<Message, Error>,
 ) -> Result<u64, Error> {
     let count = read_records(reader, options.input, |record| {
         let payload = record_payload(record, options.tags)?;
@@ -167,13 +155,14 @@ fn ingest_with_append(
         let receipt = append(&payload)?;
         // A stdout error stops ingestion after the append has succeeded.
         if options.emit {
-            match receipt {
-                Receipt::Text(message) => {
-                    emit_message(message_to_json(message), options.output, options.color)?;
-                }
-                Receipt::Binary { seq, timestamp_ns } => {
-                    emit_lite3(seq, timestamp_ns, &payload, options.output)?;
-                }
+            if options.output.is_binary() {
+                emit_lite3(receipt.seq, receipt.time, receipt.raw(), options.output)?;
+            } else {
+                emit_message(
+                    message_from_lite3(receipt.seq, receipt.time, receipt.raw())?,
+                    options.output,
+                    options.color,
+                )?;
             }
         }
         Ok(())
@@ -194,20 +183,10 @@ pub(crate) fn ingest_from_stdin(
         emit: emit_receipt,
         stop: ctx.stop,
     };
+    let feed = Feed::new().durability(ctx.durability);
     ingest_with_append(reader, options, |payload| {
-        retry_append(ctx.retry_config, || {
-            if options.output.is_binary() {
-                let timestamp_ns = now_ns()?;
-                let seq = ctx
-                    .pool_handle
-                    .append_lite3(payload, AppendOptions::new(timestamp_ns, ctx.durability))?;
-                Ok(Receipt::Binary { seq, timestamp_ns })
-            } else {
-                ctx.pool_handle
-                    .append_lite3_with_receipt_now(payload, ctx.durability)
-                    .map(Receipt::Text)
-            }
-        })
+        ctx.pool_handle
+            .feed(FeedInput::Lite3(payload), feed.clone())
     })
 }
 
@@ -224,18 +203,10 @@ pub(crate) fn ingest_from_stdin_remote(
         emit: emit_receipt,
         stop: ctx.stop,
     };
+    let feed = Feed::new().durability(ctx.durability);
     ingest_with_append(reader, options, |payload| {
-        retry_append(ctx.retry_config, || {
-            let append = AppendOptions::new(0, ctx.durability);
-            if options.output.is_binary() {
-                let (seq, timestamp_ns) = ctx.remote_pool.append_lite3_identity(payload, append)?;
-                Ok(Receipt::Binary { seq, timestamp_ns })
-            } else {
-                ctx.remote_pool
-                    .append_lite3_with_receipt(payload, append)
-                    .map(Receipt::Text)
-            }
-        })
+        ctx.remote_pool
+            .feed(FeedInput::Lite3(payload), feed.clone())
     })
 }
 
@@ -251,7 +222,7 @@ pub(crate) fn ingest_from_stdin_udp(
         if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
             return Ok(());
         }
-        pool.send_lite3(&payload)
+        pool.feed(FeedInput::Lite3(&payload), Feed::new())
     })
 }
 
@@ -264,14 +235,29 @@ mod tests {
     fn only_full_output_shape_is_reserved_and_validated() {
         let message = json!({"seq": 7, "time": "2026-10-14T00:00:00Z",
             "meta": {"tags": ["source"]}, "data": {"x": 1}});
-        assert!(record_payload(InputRecord::Json(message.clone()), &[]).is_ok());
+        for time in [
+            "2026-10-14T00:00:00Z",
+            "2026-10-14T05:30:00+05:30",
+            "2026-10-14t00:00:00.123456789012z",
+            "2016-12-31T23:59:60Z",
+        ] {
+            let mut value = message.clone();
+            value["time"] = json!(time);
+            assert!(
+                record_payload(InputRecord::Json(value), &[]).is_ok(),
+                "{time}"
+            );
+        }
         assert!(record_payload(InputRecord::Json(message.clone()), &["outer".into()]).is_err());
         for (field, invalid) in [
             ("seq", Value::Null),
+            ("seq", json!(0)),
             ("seq", json!(-1)),
             ("seq", json!(1.5)),
             ("time", Value::Null),
             ("time", json!("bad")),
+            ("time", json!("2026-10-14X00:00:00Z")),
+            ("time", json!("2026-10-14T00:00:00")),
             ("meta", json!({"tags": null})),
             ("meta", json!({"tags": [1]})),
             ("data", json!([])),
@@ -289,11 +275,21 @@ mod tests {
             json!({"seq": null, "data": {}}),
             json!({"time": "bad", "data": {}}),
             json!({"seq": 7, "time": "bad", "meta": {}, "data": {}}),
-            json!({"seq": 7, "time": "bad", "meta": {"tags": [], "app": true}, "data": {}}),
         ] {
             assert!(!is_message_shape(&value));
             assert!(record_payload(InputRecord::Json(value), &[]).is_ok());
         }
+    }
+
+    #[test]
+    fn forwarding_ignores_other_metadata() {
+        let input = json!({"seq":7,"time":"2026-10-14T00:00:00Z",
+            "meta":{"tags":["keep"],"sender":"old","custom":true},"data":{"value":1}});
+        let bytes = record_payload(InputRecord::Json(input), &[]).unwrap();
+        let message = Message::from_lite3(1, 1, &bytes).unwrap();
+        assert_eq!(message.tags().unwrap(), ["keep"]);
+        assert_eq!(message.data().unwrap(), &json!({"value":1}));
+        assert_eq!(message.sender(), None);
     }
 
     #[test]

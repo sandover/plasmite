@@ -1,37 +1,26 @@
 //! Purpose: Define the canonical serialized data shared by interface adapters.
 //! Exports: Internal message, Lite3 header, pool-info, bounds, metrics, and error wire types.
-//! Role: Single source of truth for stable v0 field names and omission rules.
+//! Role: Single source of truth for stable interface field names and omission rules.
 //! Invariants: This module contains representation only, not transport policy.
 
 use crate::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub(crate) const LITE3_FRAME_HEADER_LEN: usize = 20;
+pub(crate) const LITE3_RECORD_HEADER_LEN: usize = 5;
+pub(crate) const LITE3_MESSAGE_ID_LEN: usize = 16;
+pub(crate) const LITE3_MESSAGE_RECORD: u8 = b'M';
+pub(crate) const LITE3_CONTROL_RECORD: u8 = b'C';
 
-pub(crate) struct Lite3FrameHeader {
-    pub(crate) seq: u64,
-    pub(crate) timestamp_ns: u64,
-    pub(crate) payload_len: u32,
-}
-
-impl Lite3FrameHeader {
-    #[allow(dead_code, reason = "Only the CLI binary writes Lite3 stream headers.")]
-    pub(crate) fn encode(self) -> [u8; LITE3_FRAME_HEADER_LEN] {
-        let mut bytes = [0; LITE3_FRAME_HEADER_LEN];
-        bytes[..8].copy_from_slice(&self.seq.to_be_bytes());
-        bytes[8..16].copy_from_slice(&self.timestamp_ns.to_be_bytes());
-        bytes[16..].copy_from_slice(&self.payload_len.to_be_bytes());
-        bytes
-    }
-
-    pub(crate) fn decode(bytes: [u8; LITE3_FRAME_HEADER_LEN]) -> Self {
-        Self {
-            seq: u64::from_be_bytes(bytes[..8].try_into().expect("sequence field")),
-            timestamp_ns: u64::from_be_bytes(bytes[8..16].try_into().expect("timestamp field")),
-            payload_len: u32::from_be_bytes(bytes[16..].try_into().expect("length field")),
-        }
-    }
+#[allow(
+    dead_code,
+    reason = "The CLI and HTTP server write record headers in the binary crate."
+)]
+pub(crate) fn encode_lite3_record_header(kind: u8, length: u32) -> [u8; LITE3_RECORD_HEADER_LEN] {
+    let mut header = [0; LITE3_RECORD_HEADER_LEN];
+    header[0] = kind;
+    header[1..].copy_from_slice(&length.to_be_bytes());
+    header
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +34,8 @@ pub(crate) struct MessageWire<D = Value, T = Vec<String>> {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MessageMetaWire<T = Vec<String>> {
     pub(crate) tags: T,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) sender: Option<String>,
 }
 
 impl<D, T> MessageWire<D, T> {
@@ -52,22 +43,28 @@ impl<D, T> MessageWire<D, T> {
         Self {
             seq,
             time,
-            meta: MessageMetaWire { tags },
+            meta: MessageMetaWire { tags, sender: None },
             data,
         }
+    }
+
+    pub(crate) fn with_sender(mut self, sender: Option<String>) -> Self {
+        self.meta.sender = sender;
+        self
     }
 }
 
 impl MessageWire {
     /// Move the existing data tree into the JSON envelope.
     pub(crate) fn into_json(self) -> Value {
+        let mut meta = Value::from_iter([("tags", Value::from(self.meta.tags))]);
+        if let Some(sender) = self.meta.sender {
+            meta["sender"] = sender.into();
+        }
         Value::from_iter([
             ("seq", self.seq.into()),
             ("time", self.time.into()),
-            (
-                "meta",
-                Value::from_iter([("tags", Value::from(self.meta.tags))]),
-            ),
+            ("meta", meta),
             ("data", self.data),
         ])
     }
@@ -99,6 +96,10 @@ pub(crate) struct PoolInfoWire {
     pub(crate) bounds: BoundsWire,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) metrics: Option<PoolMetricsWire>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) about: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) example: Option<Value>,
 }
 
 macro_rules! pool_info_wire {
@@ -118,6 +119,8 @@ macro_rules! pool_info_wire {
                 oldest: info.bounds.oldest_seq,
                 newest: info.bounds.newest_seq,
             },
+            about: info.description.about.clone(),
+            example: info.description.example.clone(),
             metrics: info
                 .metrics
                 .as_ref()
@@ -191,6 +194,8 @@ pub(crate) struct HttpErrorWire {
     path: Option<String>,
     seq: Option<u64>,
     offset: Option<u64>,
+    missing: Option<u64>,
+    next_seq: Option<u64>,
 }
 
 impl HttpErrorWire {
@@ -210,7 +215,12 @@ impl HttpErrorWire {
     }
 
     pub(crate) fn into_error(self, kind: ErrorKind) -> Error {
-        let mut error = Error::new(kind);
+        let mut error = match (kind, self.missing, self.next_seq) {
+            (ErrorKind::RetentionGap, Some(missing), Some(next_seq)) if next_seq > missing => {
+                Error::retention_gap(missing, next_seq)
+            }
+            _ => Error::new(kind),
+        };
         if let Some(message) = self.message {
             error = error.with_message(message);
         }
@@ -324,6 +334,7 @@ mod tests {
             time: "2026-07-28T12:00:00Z".to_string(),
             meta: MessageMetaWire {
                 tags: vec!["build".to_string(), "green".to_string()],
+                sender: None,
             },
             data: json!({"ok": true}),
         };
@@ -370,6 +381,8 @@ mod tests {
             ring_size: 3712,
             bounds: BoundsWire::default(),
             metrics: None,
+            about: None,
+            example: None,
         };
 
         let value = serde_json::to_value(wire).expect("serialize pool info");

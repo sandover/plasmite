@@ -8,12 +8,13 @@ fn top_level_help_orients_and_routes_readers() {
     let output = cmd().arg("--help").output().expect("help");
     assert!(output.status.success());
     let stdout = std::str::from_utf8(&output.stdout).expect("utf8");
-    assert!(stdout.contains("persistent, bounded stream"));
-    assert!(stdout.contains("feed` appends"));
+    assert!(stdout.contains("keeps a fixed amount of history"));
+    assert!(stdout.contains("Feed adds a message"));
     assert!(stdout.contains("FIRST LOCAL WORKFLOW"));
     assert!(stdout.contains("plasmite pool create chat"));
     assert!(stdout.contains("--format <FORMAT>"));
-    assert!(stdout.contains("pretty in a terminal, json in a pipe"));
+    assert!(stdout.contains("readable in a terminal, json in a pipe"));
+    assert!(stdout.contains("follow, fetch, and duplex show one line per message in a terminal"));
     assert!(stdout.contains("Global options work before or after commands"));
     assert!(stdout.contains("plasmite <command> --help"));
     assert!(stdout.contains("/blob/main/docs/cli.md"));
@@ -31,7 +32,6 @@ fn top_level_help_orients_and_routes_readers() {
         "mcp",
         "fetch",
         "follow",
-        "tap",
         "duplex",
         "doctor",
         "version",
@@ -49,7 +49,7 @@ fn top_level_help_orients_and_routes_readers() {
 #[test]
 fn every_public_command_has_usable_help() {
     let cases: &[(&[&str], &str)] = &[
-        (&["--help"], "plasmite [OPTIONS] <COMMAND>"),
+        (&["--help"], "plasmite [OPTIONS] [COMMAND]"),
         (&["pool", "--help"], "plasmite pool"),
         (&["pool", "create", "--help"], "plasmite pool create"),
         (&["pool", "info", "--help"], "plasmite pool info"),
@@ -81,12 +81,11 @@ fn every_public_command_has_usable_help() {
         (&["mcp", "--help"], "plasmite mcp"),
         (&["fetch", "--help"], "plasmite fetch"),
         (&["follow", "--help"], "plasmite follow"),
-        (&["tap", "--help"], "plasmite tap"),
         (&["duplex", "--help"], "plasmite duplex"),
         (&["doctor", "--help"], "plasmite doctor"),
         (&["version", "--help"], "plasmite version"),
         (&["completion", "--help"], "plasmite completion"),
-        (&["help"], "plasmite [OPTIONS] <COMMAND>"),
+        (&["help"], "plasmite [OPTIONS] [COMMAND]"),
     ];
 
     for (args, usage_path) in cases {
@@ -110,28 +109,14 @@ fn short_help_exposes_material_command_constraints() {
         (
             &["feed", "-h"],
             &[
-                "creates if missing",
-                "requires --retry > 0",
+                "Create the pool if it is missing",
                 "Choose one input source",
                 "Invalid input stops immediately",
             ],
         ),
         (
             &["follow", "-h"],
-            &[
-                "finite SPEED >= 0",
-                "requires --tail or --since",
-                "HTTP(S) refs reject --create",
-                "Exit 124",
-            ],
-        ),
-        (
-            &["tap", "-h"],
-            &[
-                "<POOL> -- <COMMAND>...",
-                "creates if missing",
-                "wrapped command's exit status",
-            ],
+            &["Use fetch to read retained messages", "--one"],
         ),
         (
             &["duplex", "-h"],
@@ -264,7 +249,7 @@ fn not_found_exit_code() {
             pool_dir.to_str().unwrap(),
             "fetch",
             "testpool",
-            "999",
+            "1",
             "--format",
             "json",
         ])
@@ -280,7 +265,7 @@ fn not_found_exit_code() {
         inner.get("kind").and_then(|v| v.as_str()).unwrap(),
         "NotFound"
     );
-    assert_eq!(inner.get("seq").and_then(|v| v.as_u64()).unwrap(), 999);
+    assert_eq!(inner.get("seq").and_then(|v| v.as_u64()).unwrap(), 1);
     let hint = inner.get("hint").and_then(|v| v.as_str()).unwrap_or("");
     assert!(hint.contains("pool info") || hint.contains("follow"));
 }
@@ -310,7 +295,7 @@ fn usage_exit_code_for_tag_on_complete_message() {
             "testpool",
             "--tag",
             "orphan",
-            r#"{"seq":7,"time":"2000-01-01T00:00:00Z","meta":{"tags":[]},"data":{"x":1}}"#,
+            r#"{"seq":7,"time":"2000-01-01T00:00:00.000000000Z","meta":{"tags":[]},"data":{"x":1}}"#,
             "--format",
             "json",
         ])
@@ -436,7 +421,7 @@ fn color_always_does_not_color_json() {
             pool_dir.to_str().unwrap(),
             "follow",
             "demo",
-            "--tail",
+            "--last",
             "1",
             "--format",
             "json",
@@ -538,8 +523,8 @@ fn misuse_feedback_matrix_is_actionable_across_command_families() {
     let cases: [(&[&str], &str, &str); 4] = [
         (
             &["feed", "demo", "{\"x\":1}", "--retry-delay", "1s"],
-            "--retry-delay requires --retry",
-            "Add --retry",
+            "unexpected argument",
+            "feed --help",
         ),
         (
             &["doctor", "demo", "--all"],
@@ -638,4 +623,20 @@ fn completion_invalid_shell_fails() {
         !output.status.success(),
         "completion with unsupported shell should fail"
     );
+}
+
+#[test]
+fn bare_command_lists_pools() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().to_str().expect("utf8 path");
+    let created = cmd()
+        .args(["--dir", dir, "pool", "create", "project"])
+        .output()
+        .expect("pool create");
+    assert!(created.status.success());
+
+    let output = cmd().args(["--dir", dir]).output().expect("bare plasmite");
+    assert!(output.status.success(), "bare plasmite should list pools");
+    let listed: serde_json::Value = serde_json::from_slice(&output.stdout).expect("json pool list");
+    assert_eq!(listed["pools"][0]["name"], "project");
 }

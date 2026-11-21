@@ -4,10 +4,16 @@
 //! Invariants: Wait results are best-effort; callers must fall back to polling.
 //! Invariants: Unavailable notify never blocks progress.
 
-use crate::core::notify::{NotifyError, WaitOutcome, open_for_path as core_open_for_path};
+#[cfg(not(any(target_os = "linux", windows)))]
+use crate::core::notify::open_for_path as core_open_for_path;
+use crate::core::notify::{NotifyError, WaitOutcome};
 use crate::core::pool::{Pool, ProgressWatch};
 use std::path::Path;
 use std::time::Duration;
+
+mod shared;
+#[doc(hidden)]
+pub use shared::{PoolSubscription, SharedPoolWaiters};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum NotifyWait {
@@ -17,8 +23,12 @@ pub enum NotifyWait {
 }
 
 enum Source {
+    #[cfg(not(any(target_os = "linux", windows)))]
     Semaphore(crate::core::notify::PoolSemaphore),
-    Progress { watch: ProgressWatch, observed: u64 },
+    Progress {
+        watch: ProgressWatch,
+        observed: u64,
+    },
 }
 
 pub struct NotifyHandle {
@@ -26,12 +36,23 @@ pub struct NotifyHandle {
 }
 
 impl NotifyHandle {
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    pub(crate) fn uses_progress(&self) -> bool {
+        matches!(self.inner, Source::Progress { .. })
+    }
+
     pub fn wait(&mut self, timeout: Duration) -> NotifyWait {
         let observed = match &self.inner {
             Source::Progress { observed, .. } => *observed,
+            #[cfg(not(any(target_os = "linux", windows)))]
             Source::Semaphore(_) => 0,
         };
-        match self.wait_for_generation(observed, timeout) {
+        match self.wait_for_generation(
+            observed,
+            timeout,
+            #[cfg(any(target_os = "linux", windows))]
+            None,
+        ) {
             Ok(WaitOutcome::Signaled) => NotifyWait::Signaled,
             Ok(WaitOutcome::TimedOut) => NotifyWait::TimedOut,
             Err(_) => NotifyWait::Unavailable,
@@ -42,11 +63,20 @@ impl NotifyHandle {
         &mut self,
         expected: u64,
         timeout: Duration,
+        #[cfg(any(target_os = "linux", windows))] cancel: Option<
+            &crate::core::notify::CancelSignal,
+        >,
     ) -> Result<WaitOutcome, NotifyError> {
         match &mut self.inner {
+            #[cfg(not(any(target_os = "linux", windows)))]
             Source::Semaphore(semaphore) => semaphore.wait(timeout),
             Source::Progress { watch, observed } => {
-                let result = watch.wait(expected, timeout);
+                let result = watch.wait(
+                    expected,
+                    timeout,
+                    #[cfg(any(target_os = "linux", windows))]
+                    cancel,
+                );
                 *observed = watch.generation();
                 result
             }
@@ -64,6 +94,9 @@ pub fn open_for_pool(pool: &Pool) -> Option<NotifyHandle> {
             inner: Source::Progress { watch, observed },
         })
     } else {
+        #[cfg(any(target_os = "linux", windows))]
+        return None;
+        #[cfg(not(any(target_os = "linux", windows)))]
         core_open_for_path(pool.path())
             .ok()
             .map(|inner| NotifyHandle {
@@ -74,6 +107,9 @@ pub fn open_for_pool(pool: &Pool) -> Option<NotifyHandle> {
 
 /// Some backends require an existing openable pool. Poll if hints are unavailable.
 pub fn open_for_path(path: &Path) -> Option<NotifyHandle> {
+    #[cfg(any(target_os = "linux", windows))]
+    return open_for_pool(&Pool::open(path).ok()?);
+    #[cfg(not(any(target_os = "linux", windows)))]
     if crate::core::notify::shared_address_available() {
         open_for_pool(&Pool::open(path).ok()?)
     } else {

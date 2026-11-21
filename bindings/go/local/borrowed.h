@@ -3,6 +3,7 @@
 /* Binding-private synchronous reader. Only views.go may supply proof offsets.
  * The input is an unexported immutable Go allocation validated once. C retains
  * no pointers. Every pointer-free slot refers to that same allocation. */
+#define PLSM_INTERNAL_ABI
 #include "plasmite.h"
 typedef struct {
     uint32_t kind, reserved;
@@ -19,12 +20,6 @@ int plsm_go_message_json(const uint8_t *, size_t, const size_t *, size_t, size_t
 
 /* Return small C results by value. Go need not heap-allocate one escaping output
  * variable per pointer argument, and every result pointer owns native memory. */
-typedef struct { int status; plsm_error_t *error; size_t len; uint64_t timestamp; uint32_t flags; } plsm_go_get_result_t;
-static inline plsm_go_get_result_t plsm_go_get_into(plsm_pool_t *pool, uint64_t seq, uint8_t *data, size_t capacity) {
-    plsm_go_get_result_t result = {0};
-    result.status = plsm_pool_get_into(pool,seq,data,capacity,&result.len,&result.timestamp,&result.flags,&result.error);
-    return result;
-}
 typedef struct { int status; plsm_error_t *error; size_t data,meta; plsm_buf_t proof; } plsm_go_validation_t;
 static inline plsm_go_validation_t plsm_go_validate_result(const uint8_t *data,size_t len) {
     plsm_go_validation_t result = {0};
@@ -93,7 +88,7 @@ static inline plsm_go_input_result_t plsm_go_append_input(plsm_pool_t *pool,cons
     result.status=plsm_go_append_nodes(pool,nodes,count,tags,tag_count,durability,&result.owner,&result.error);
     if (result.status) return result;
     result.bytes=plsm_view_bytes(result.owner,&result.len);
-    result.seq=plsm_view_seq(result.owner);result.timestamp=plsm_view_timestamp_ns(result.owner);
+    result.seq=plsm_view_seq(result.owner);result.timestamp=plsm_view_time(result.owner);
     result.data=plsm_view_data(result.owner).offset;
     plsm_value_ref_t meta={0};
     result.status=plsm_value_get(plsm_view_root(result.owner),(const uint8_t *)"meta",4,&meta,&result.error);
@@ -104,17 +99,23 @@ static inline plsm_go_input_result_t plsm_go_append_input(plsm_pool_t *pool,cons
 
 
 /* Return-by-value adapters keep pointer-free output temporaries off Go's heap. */
-typedef struct { int status; plsm_error_t *error; const plsm_message_view_t *owner; size_t count; } plsm_go_view_next_t;
+typedef struct { int status; plsm_error_t *error; const plsm_message_t *owner; } plsm_go_view_next_t;
 static inline plsm_go_view_next_t plsm_go_next_view(plsm_stream_t *stream,uint64_t wait) {
     plsm_go_view_next_t result={0};
-    result.status=plsm_view_stream_next(stream,wait,1,256*1024*1024,&result.owner,&result.count,&result.error);
+    result.status=plsm_stream_next_message(stream,wait,&result.owner,&result.error);
     return result;
 }
 int plsm_go_append_sealed(plsm_pool_t *,const uint8_t *,size_t,uint32_t,uint64_t *,uint64_t *,plsm_error_t **);
+int plsm_go_append_checked_view(plsm_pool_t *,const uint8_t *,size_t,size_t,uint32_t,uint64_t *,uint64_t *,plsm_error_t **);
 typedef struct { int status; plsm_error_t *error; uint64_t seq,timestamp; } plsm_go_sealed_result_t;
 static inline plsm_go_sealed_result_t plsm_go_forward_view(plsm_pool_t *pool,const uint8_t *data,size_t len,uint32_t durability) {
     plsm_go_sealed_result_t result={0};
     result.status=plsm_go_append_sealed(pool,data,len,durability,&result.seq,&result.timestamp,&result.error);
+    return result;
+}
+static inline plsm_go_sealed_result_t plsm_go_forward_checked_view(plsm_pool_t *pool,const uint8_t *data,size_t len,size_t meta,uint32_t durability) {
+    plsm_go_sealed_result_t result={0};
+    result.status=plsm_go_append_checked_view(pool,data,len,meta,durability,&result.seq,&result.timestamp,&result.error);
     return result;
 }
 

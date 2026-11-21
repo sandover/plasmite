@@ -18,6 +18,7 @@ extern "C" {
 
 /* Check JSON readability without export; 1 reports native bytes needing base64. */
 int plasmite_lite3_verify_json(const unsigned char *buf, size_t len, size_t ofs);
+int plasmite_lite3_verify_json_counts(const unsigned char *buf, size_t len, size_t ofs);
 
 /* Private borrowed views. First verify the immutable tree with verify_json >= 0;
  * offsets must come from that root or its entries. Pointers borrow buf.
@@ -92,6 +93,8 @@ int plasmite_lite3_get_val_ofs(
         const char *key,
         size_t *out_ofs);
 
+int plasmite_lite3_get_str(const unsigned char *buf, size_t len, size_t ofs,
+        const char *key, const char **out_ptr, size_t *out_len);
 int plasmite_lite3_get_bool(
         const unsigned char *buf,
         size_t buf_len,

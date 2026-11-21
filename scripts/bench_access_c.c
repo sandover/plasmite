@@ -4,6 +4,7 @@
  * Output: One JSON result per request, with raw message envelopes for verification.
  */
 
+#define PLSM_INTERNAL_ABI
 #include "plasmite.h"
 
 #include <errno.h>
@@ -152,18 +153,26 @@ static int run_request(const char *operation, size_t count, plsm_pool_t *pool, u
         plsm_error_t *err = NULL;
         int rc;
         if (strcmp(operation, "append") == 0) {
-            rc = plsm_pool_append_json(pool, (const uint8_t *)lines[i], strlen(lines[i]),
-                                       NULL, 0, 0, &messages[i], &err);
+            rc = plsm_pool_feed_json(pool, (const uint8_t *)lines[i], strlen(lines[i]),
+                                       NULL, &messages[i], &err);
             if (rc != 0) {
-                result = fail("plsm_pool_append_json", err);
+                result = fail("plsm_pool_feed_json", err);
                 goto done;
             }
         } else {
             uint64_t seq;
             (void)parse_u64(lines[i], &seq);
-            rc = plsm_pool_get_json(pool, seq, &messages[i], &err);
+            plsm_read_options_t options = {sizeof(options), PLSM_READ_SEQUENCE, seq, NULL, 0};
+            plsm_stream_t *stream = NULL;
+            rc = plsm_pool_fetch(pool, &options, &stream, &err);
             if (rc != 0) {
-                result = fail("plsm_pool_get_json", err);
+                result = fail("plsm_pool_fetch", err);
+                goto done;
+            }
+            rc = plsm_stream_next_wait(stream, UINT64_MAX, &messages[i], &err);
+            plsm_stream_free(stream);
+            if (rc != 1) {
+                result = fail("plsm_stream_next_wait", err);
                 goto done;
             }
         }
@@ -214,7 +223,7 @@ int main(int argc, char **argv) {
         plsm_client_free(client);
         return fail("plsm_client_new", err);
     }
-    if (plsm_pool_open(client, argv[2], &pool, &err) != 0) {
+    if (plsm_pool_open(client, argv[2], 0, &pool, &err) != 0) {
         plsm_client_free(client);
         return fail("plsm_pool_open", err);
     }

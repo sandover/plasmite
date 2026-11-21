@@ -1,88 +1,39 @@
 //! Explicit bounded acquisition of independent message owners.
 use super::*;
 use crate::abi_views::{plsm_message_view, publish};
-use crate::view::MessageView;
 
 #[repr(C)]
 pub struct ViewStreamText {
-    data: *const u8,
-    len: usize,
+    pub(super) data: *const u8,
+    pub(super) len: usize,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_view_stream_open(
-    pool: *mut plsm_pool,
-    options: *const plsm_stream_options,
+// The caller keeps the array and each byte span valid for the whole call.
+pub(super) unsafe fn tag_spans<'a>(
     tags: *const ViewStreamText,
-    tag_count: usize,
-    out: *mut *mut plsm_stream,
-    error: *mut *mut plsm_error,
-) -> i32 {
-    let options = match parse_stream_options(options, error) {
-        Ok(options) => options,
-        Err(code) => return code,
-    };
-    let pool = match borrow_pool(pool, error) {
-        Ok(pool) => pool,
-        Err(code) => return code,
-    };
-    let result = (|| {
-        if out.is_null() || (tag_count > 0 && tags.is_null()) {
-            return Err(Error::new(ErrorKind::Usage).with_message("null view stream argument"));
-        }
-        let spans = if tag_count == 0 {
-            &[][..]
-        } else {
-            unsafe { std::slice::from_raw_parts(tags, tag_count) }
-        };
-        let tags = spans
-            .iter()
-            .map(|span| {
-                if span.len > 0 && span.data.is_null() {
-                    return Err(Error::new(ErrorKind::Usage).with_message("null tag span"));
-                }
-                let bytes = if span.len == 0 {
-                    &[][..]
-                } else {
-                    unsafe { std::slice::from_raw_parts(span.data, span.len) }
-                };
-                std::str::from_utf8(bytes)
-                    .map(str::to_owned)
-                    .map_err(|_| Error::new(ErrorKind::Usage).with_message("tag is not UTF-8"))
-            })
-            .collect::<Result<Vec<_>, _>>()?;
-        let cancel = Arc::new(AtomicBool::new(false));
-        let state = TailState::new(
-            &pool.pool,
-            TailOptions {
-                since_seq: options.since_seq,
-                max_messages: options.max_messages,
-                timeout: options.timeout,
-                gap_policy: options.gap_policy,
-                tags,
-                notify: true,
-                cancel: Some(cancel.clone()),
-                ..TailOptions::default()
-            },
-        );
-        let info = pool.pool.info()?;
-        let pool = Pool::open(&info.path)?;
-        unsafe {
-            *out = Box::into_raw(Box::new(plsm_stream {
-                pool,
-                state: Mutex::new(state),
-                cancel,
-            }));
-        }
-        Ok(())
-    })();
-    match result {
-        Ok(()) => 0,
-        Err(err) => fail(error, err),
+    count: usize,
+) -> Result<Vec<&'a str>, Error> {
+    if count == 0 {
+        return Ok(Vec::new());
     }
+    if tags.is_null() {
+        return Err(Error::new(ErrorKind::Usage).with_message("null tag array"));
+    }
+    unsafe { std::slice::from_raw_parts(tags, count) }
+        .iter()
+        .map(|span| {
+            let bytes = if span.len == 0 {
+                &[][..]
+            } else {
+                unsafe { feed_input_bytes(span.data, span.len, "tag bytes") }?
+            };
+            std::str::from_utf8(bytes)
+                .map_err(|_| Error::new(ErrorKind::Usage).with_message("tag is not UTF-8"))
+        })
+        .collect()
 }
 
-#[unsafe(no_mangle)]
+#[unsafe(export_name = "plsm_internal_view_stream_next")]
 pub extern "C" fn plsm_view_stream_next(
     stream: *mut plsm_stream,
     timeout_ms: u64,
@@ -92,14 +43,14 @@ pub extern "C" fn plsm_view_stream_next(
     count: *mut usize,
     error: *mut *mut plsm_error,
 ) -> i32 {
+    if !count.is_null() {
+        unsafe { *count = 0 };
+    }
     if out.is_null() || count.is_null() {
         return fail(
             error,
             Error::new(ErrorKind::Usage).with_message("output is null"),
         );
-    }
-    unsafe {
-        *count = 0;
     }
     let stream = match borrow_stream(stream, error) {
         Ok(stream) => stream,
@@ -109,30 +60,51 @@ pub extern "C" fn plsm_view_stream_next(
         let mut state = stream.state.lock().map_err(|_| {
             Error::new(ErrorKind::Internal).with_message("stream state is unavailable")
         })?;
-        let wait = (timeout_ms != u64::MAX).then(|| Duration::from_millis(timeout_ms));
-        let select = |frame: crate::api::FrameRef, tags: &[String]| {
-            if !stream_frame_matches_tags(&frame, tags)? {
-                return Ok(None);
+        let wait = stream_wait(timeout_ms);
+        let select = crate::api::select_view;
+        if max_count == 0 || max_bytes == 0 {
+            return Err(Error::new(ErrorKind::Usage).with_message("batch bounds must be positive"));
+        }
+        let batch = match &mut *state {
+            StreamState::Local { pool, state } if max_count == 1 => {
+                // No allocation for companions on an ordinary pull.
+                let outcome = if max_bytes == usize::MAX {
+                    state.next_wait(pool, wait, select)?
+                } else {
+                    state.next_wait_bounded(pool, wait, max_bytes, select)?
+                };
+                match outcome {
+                    TailOutcome::Item(message) => {
+                        publish(message, out)?;
+                        unsafe {
+                            *count = 1;
+                        }
+                        TailOutcome::Item(Vec::new())
+                    }
+                    TailOutcome::WaitExpired => TailOutcome::WaitExpired,
+                    TailOutcome::Finished => TailOutcome::Finished,
+                    TailOutcome::Cancelled => TailOutcome::Cancelled,
+                }
             }
-            MessageView::from_owned(frame.payload, frame.seq, frame.timestamp_ns, frame.flags)
-                .map(Some)
-        };
-        // The ordinary iterator never allocates a companion/checkpoint collection.
-        if max_count == 1 {
-            return match state.next_wait_bounded(&stream.pool, wait, max_bytes, select)? {
+            StreamState::Local { pool, state } => {
+                state.next_batch_wait(pool, wait, max_count, max_bytes, select)?
+            }
+            StreamState::Remote(reader) => match reader.next(wait, max_bytes, select)? {
+                // A remote pull owns one complete frame. The caller may ask again
+                // while the network supplies later records.
                 TailOutcome::Item(message) => {
                     publish(message, out)?;
                     unsafe {
                         *count = 1;
                     }
-                    Ok(TailOutcome::Item(Vec::new()))
+                    TailOutcome::Item(Vec::new())
                 }
-                TailOutcome::WaitExpired => Ok(TailOutcome::WaitExpired),
-                TailOutcome::Finished => Ok(TailOutcome::Finished),
-                TailOutcome::Cancelled => Ok(TailOutcome::Cancelled),
-            };
-        }
-        state.next_batch_wait(&stream.pool, wait, max_count, max_bytes, select)
+                TailOutcome::WaitExpired => TailOutcome::WaitExpired,
+                TailOutcome::Finished => TailOutcome::Finished,
+                TailOutcome::Cancelled => TailOutcome::Cancelled,
+            },
+        };
+        Ok(batch)
     })();
     match result {
         Ok(TailOutcome::Item(messages)) => {

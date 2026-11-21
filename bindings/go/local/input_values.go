@@ -26,15 +26,21 @@ const inputSource = 10
 
 var marshalType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 var textMarshalType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
-var sourceValueType = reflect.TypeOf(Value{})
+var sourceValueType = reflect.TypeOf(viewValue{})
 var stringAnyMapType = reflect.TypeOf(map[string]any(nil))
+
+type inputPointer struct {
+	typ     reflect.Type
+	address uintptr
+}
 
 // All referenced Go allocations remain pinned only through the native call.
 // Mutable bytes and JSON hook output receive private snapshots at encounter.
 type nativeInput struct {
-	pin   runtime.Pinner
-	nodes []C.plsm_go_input_node_t
-	tags  []C.plsm_go_input_span_t
+	pointers map[inputPointer]bool
+	pin      runtime.Pinner
+	nodes    []C.plsm_go_input_node_t
+	tags     []C.plsm_go_input_span_t
 }
 
 func (in *nativeInput) bytes(data []byte) C.plsm_go_input_span_t {
@@ -126,8 +132,8 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		return nil
 	}
 	if value.Type() == sourceValueType {
-		source := value.Interface().(Value)
-		if len(source.owner.encoded) == 0 || source.kind == KindMissing {
+		source := value.Interface().(viewValue)
+		if len(source.owner.encoded) == 0 || source.kind == kindMissing {
 			return invalidArgumentError("cannot append a missing value")
 		}
 		index := in.add(parent, key, hasKey, depth, inputSource)
@@ -142,6 +148,15 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		return in.json(value.Interface(), parent, key, hasKey, depth)
 	}
 	if value.Kind() == reflect.Pointer {
+		pointer := inputPointer{value.Type(), value.Pointer()}
+		if in.pointers[pointer] {
+			return invalidArgumentError("cyclic feed value")
+		}
+		if in.pointers == nil {
+			in.pointers = make(map[inputPointer]bool)
+		}
+		in.pointers[pointer] = true
+		defer delete(in.pointers, pointer)
 		return in.collect(value.Elem(), parent, key, hasKey, depth)
 	}
 	switch value.Kind() {
@@ -243,7 +258,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		for iterator.Next() {
 			name, err := inputMapKey(iterator.Key())
 			if err != nil {
-				return fmt.Errorf("json: encoding error for type %q: %q", value.Type().String(), err.Error())
+				return invalidArgumentError(fmt.Sprintf("JSON encoding error for type %q: %v", value.Type(), err))
 			}
 			entries = append(entries, entry{key: name, value: iterator.Value()})
 		}
