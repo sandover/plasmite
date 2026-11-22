@@ -71,8 +71,8 @@ impl PoolHandle {
         }
     }
 
-    pub(crate) fn stores_text_payloads(&self) -> bool {
-        matches!(self, Self::Local(pool) if pool.stores_text_payloads())
+    pub(crate) fn stores_plaintext(&self) -> bool {
+        matches!(self, Self::Local(pool) if pool.stores_plaintext())
     }
 
     pub(crate) fn feed_prepared_json(

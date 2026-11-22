@@ -401,7 +401,7 @@ pub unsafe extern "C" fn plsm_internal_views_share_storage(
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plsm_internal_pool_is_text(pool: *mut plsm_pool) -> bool {
-    borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_text_payloads())
+    borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_plaintext())
 }
 
 /// Paths parsed once for repeated coarse selection from immutable snapshots.

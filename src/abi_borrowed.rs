@@ -123,7 +123,7 @@ pub unsafe extern "C" fn plsm_go_append_checked_view(
         Ok(handle) => handle,
         Err(code) => return code,
     };
-    if handle.pool.stores_text_payloads()
+    if handle.pool.stores_plaintext()
         || matches!(handle.pool, crate::abi_remote::PoolHandle::Remote(_))
     {
         return 1;

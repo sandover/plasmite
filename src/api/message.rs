@@ -440,7 +440,7 @@ impl LocalPoolTransport for Pool {
         durability: Durability,
         sender: Option<&str>,
     ) -> Result<MessageEnvelope, Error> {
-        if self.stores_text_payloads() {
+        if self.stores_plaintext() {
             let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
             let view = crate::view::MessageView::from_text_value(data, &labels)?;
             let view =
@@ -500,7 +500,7 @@ impl Pool {
         options: Feed,
     ) -> Result<Message, Error> {
         let input = input.into();
-        if self.stores_text_payloads() {
+        if self.stores_plaintext() {
             let tags = options.tags.as_deref().unwrap_or_default();
             let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
             let view = match input {
@@ -552,7 +552,7 @@ impl Pool {
         tags: &[&str],
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
-        let view = if self.stores_text_payloads() {
+        let view = if self.stores_plaintext() {
             crate::view::MessageView::from_text_json(data, tags)?
         } else {
             crate::view::MessageView::from_json(data, tags)?
@@ -567,7 +567,7 @@ impl Pool {
     ) -> Result<crate::view::MessageView, Error> {
         let time = now_ns()?;
         let options = AppendOptions::new(time, durability);
-        if self.stores_text_payloads() {
+        if self.stores_plaintext() {
             let view = if view.text_body().is_some() {
                 view
             } else {

@@ -163,7 +163,7 @@ pub(super) fn fetch(
                 }
                 return Ok(CommandResult::ok());
             }
-            if handle.stores_text_payloads() && !mode.is_binary() {
+            if handle.stores_plaintext() && !mode.is_binary() {
                 let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
                 while let plasmite::api::ReadStatus::Message(line) = reader.next_cli_json(None)? {
                     super::output::emit_json_line(line, mode, context.color_mode())?;

@@ -46,7 +46,7 @@ impl FrameView<'_> {
     }
 }
 
-// This flag belongs to the trial's on-disk frames. Callers still consume Lite3.
+// Marks frames that hold a canonical text body. Callers still consume Lite3.
 pub(crate) const TEXT_FRAME: u32 = 1 << 31;
 pub(crate) use crate::view::text::CANONICAL_TEXT;
 

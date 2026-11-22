@@ -104,7 +104,7 @@ pub(super) fn follow_local(
                 if watch && stdout_closed() {
                     return Ok(());
                 }
-                if pool.stores_text_payloads() && !context.output_mode().is_binary() {
+                if pool.stores_plaintext() && !context.output_mode().is_binary() {
                     use plasmite::api::ReadStatus;
                     match reader.next_cli_json(watch.then_some(Duration::from_millis(50)))? {
                         ReadStatus::Message(line) => {

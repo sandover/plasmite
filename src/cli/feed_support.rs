@@ -183,7 +183,7 @@ pub(crate) fn ingest_from_stdin(
     ctx: FeedIngestContext<'_>,
     emit_receipt: bool,
 ) -> Result<u64, Error> {
-    if ctx.pool_handle.stores_text_payloads() {
+    if ctx.pool_handle.stores_plaintext() {
         return read_records(reader, ctx.input, |record| {
             if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
                 return Ok(());

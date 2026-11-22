@@ -1757,7 +1757,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("sensor.plasmite");
-        let mut writer = Pool::create(&path, PoolOptions::new(65536).with_text_payloads()).unwrap();
+        let mut writer = Pool::create(&path, PoolOptions::new(65536).with_plaintext()).unwrap();
         let pool = Box::into_raw(Box::new(plsm_pool {
             pool: Pool::open(&path).unwrap().into(),
         }));

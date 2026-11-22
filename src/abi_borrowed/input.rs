@@ -317,7 +317,7 @@ pub unsafe extern "C" fn plsm_go_append_nodes(
             };
             let nodes = unsafe { slice(nodes, count)? };
             let tag_spans = unsafe { slice(tag_spans, tag_count)? };
-            if pool.pool.stores_text_payloads() {
+            if pool.pool.stores_plaintext() {
                 let root = input_root(nodes)?;
                 if root.kind == 9 {
                     if nodes.len() != 1 {

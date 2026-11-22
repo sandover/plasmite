@@ -25,7 +25,6 @@ use crate::core::plan;
 use crate::core::text_pool;
 use crate::core::validate;
 
-const TEXT_PAYLOADS: u64 = 1 << 63;
 const MAGIC: [u8; 4] = *b"PLSM";
 const ENDIANNESS_LE: u8 = 1;
 const HEADER_SIZE: usize = 4096;
@@ -97,18 +96,10 @@ impl PoolHeader {
         })
     }
 
-    fn format_version(&self) -> u32 {
-        if self.flags & TEXT_PAYLOADS != 0 {
-            format::TEXT_PAYLOAD_TRIAL_VERSION
-        } else {
-            format::POOL_FORMAT_VERSION
-        }
-    }
-
     fn encode(&self) -> [u8; HEADER_SIZE] {
         let mut buf = [0u8; HEADER_SIZE];
         buf[0..4].copy_from_slice(&MAGIC);
-        buf[4..8].copy_from_slice(&self.format_version().to_le_bytes());
+        buf[4..8].copy_from_slice(&format::POOL_FORMAT_VERSION.to_le_bytes());
         buf[8] = ENDIANNESS_LE;
 
         write_u64(&mut buf, 16, self.file_size);
@@ -147,10 +138,6 @@ impl PoolHeader {
         let ring_offset = read_u64(buf, 40);
         let ring_size = read_u64(buf, 48);
         let flags = read_u64(buf, 56);
-        if (version == format::TEXT_PAYLOAD_TRIAL_VERSION) != (flags & TEXT_PAYLOADS != 0) {
-            return Err(Error::new(ErrorKind::Corrupt)
-                .with_message("pool version and payload codec disagree"));
-        }
         let head_off = read_u64(buf, 64);
         let tail_off = read_u64(buf, 72);
         let tail_next_off = read_u64(buf, 80);
@@ -359,7 +346,6 @@ pub struct PoolOptions {
     pub file_size: u64,
     pub index_capacity: Option<u32>,
     pub description: PoolDescription,
-    text_payloads: bool,
     plaintext: bool,
 }
 
@@ -369,7 +355,6 @@ impl PoolOptions {
             file_size,
             index_capacity: None,
             description: PoolDescription::default(),
-            text_payloads: false,
             plaintext: false,
         }
     }
@@ -381,13 +366,6 @@ impl PoolOptions {
 
     pub fn with_description(mut self, description: PoolDescription) -> Self {
         self.description = description;
-        self
-    }
-
-    /// Compare text encoding inside the existing ring on the prototype branch.
-    #[doc(hidden)]
-    pub fn with_text_payloads(mut self) -> Self {
-        self.text_payloads = true;
         self
     }
 
@@ -605,14 +583,11 @@ impl Pool {
             .plaintext
             .then(|| text_pool::Layout::create(options.file_size))
             .transpose()?;
-        let mut header = if options.plaintext {
+        let header = if options.plaintext {
             text_pool::geometry(options.file_size).expect("validated geometry")
         } else {
             PoolHeader::new(options.file_size, options.resolved_index_capacity())?
         };
-        if options.text_payloads && !options.plaintext {
-            header.flags |= TEXT_PAYLOADS;
-        }
         let description = options.description.encode()?;
 
         // Creating a pool is a mutating operation; ensure the parent directory exists so
@@ -1270,7 +1245,7 @@ impl Pool {
         payload: &[u8],
         options: AppendOptions,
     ) -> Result<u64, Error> {
-        if self.stores_text_payloads() {
+        if self.stores_plaintext() {
             let view = crate::view::MessageView::from_bytes(payload, 0, options.timestamp_ns)?;
             return self.append_view_with_options(&view, options);
         }
@@ -1282,7 +1257,7 @@ impl Pool {
         view: &crate::view::MessageView,
         options: AppendOptions,
     ) -> Result<u64, Error> {
-        if self.stores_text_payloads() {
+        if self.stores_plaintext() {
             if let Some(body) = view.text_body() {
                 return self.append_stored(body, options);
             }
@@ -1292,9 +1267,8 @@ impl Pool {
         }
     }
 
-    #[doc(hidden)]
-    pub fn stores_text_payloads(&self) -> bool {
-        self.header.flags & TEXT_PAYLOADS != 0 || self.plaintext.is_some()
+    pub fn stores_plaintext(&self) -> bool {
+        self.plaintext.is_some()
     }
 
     pub(crate) fn append_stored(
@@ -1874,7 +1848,7 @@ fn write_header(
 
 fn write_pool_header(mmap: &mut MmapMut, header: &PoolHeader) {
     mmap[0..4].copy_from_slice(&MAGIC);
-    mmap[4..8].copy_from_slice(&header.format_version().to_le_bytes());
+    mmap[4..8].copy_from_slice(&format::POOL_FORMAT_VERSION.to_le_bytes());
     mmap[8] = ENDIANNESS_LE;
     write_u64(mmap, 16, header.file_size);
     write_u64(mmap, 24, header.index_offset);
@@ -2014,11 +1988,7 @@ fn apply_append(
 
     let header = FrameHeader::new(
         FrameState::Writing,
-        if plan.next_header.flags & TEXT_PAYLOADS == 0 {
-            0
-        } else {
-            crate::core::cursor::TEXT_FRAME | crate::core::cursor::CANONICAL_TEXT
-        },
+        0,
         plan.seq,
         timestamp_ns,
         payload.len() as u32,
