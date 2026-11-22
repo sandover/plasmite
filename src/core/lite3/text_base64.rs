@@ -38,13 +38,33 @@ pub(crate) fn decode(input: &[u8]) -> Result<Vec<u8>, Error> {
             .with_source(err)
     })?;
     output.resize(capacity, 0);
-    let len = decode_slice(input, &mut output).map_err(|err| {
-        Error::new(ErrorKind::Corrupt)
-            .with_message("invalid base64 in text message body")
-            .with_source(err)
-    })?;
+    let len = decode_slice(input, &mut output).map_err(invalid_encoding)?;
     output.truncate(len);
     Ok(output)
+}
+
+fn invalid_encoding(error: DecodeSliceError) -> Error {
+    Error::new(ErrorKind::Corrupt)
+        .with_message("invalid base64 in text message body")
+        .with_source(error)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn validate(input: &[u8]) -> Result<(), Error> {
+    // Reuse the regular decoder with bounded scratch space. Every nonfinal
+    // chunk contains whole groups of four and must decode without padding.
+    const CHUNK: usize = 4096;
+    let mut scratch = [0; CHUNK / 4 * 3];
+    let mut chunks = input.chunks(CHUNK).peekable();
+    while let Some(chunk) = chunks.next() {
+        let len = decode_slice(chunk, &mut scratch).map_err(invalid_encoding)?;
+        if chunks.peek().is_some() && len != scratch.len() {
+            return Err(invalid_encoding(DecodeSliceError::DecodeError(
+                base64::DecodeError::InvalidPadding,
+            )));
+        }
+    }
+    Ok(())
 }
 
 fn encode_slice(input: &[u8], output: &mut [u8]) -> Result<usize, EncodeSliceError> {
@@ -86,6 +106,30 @@ mod tests {
             assert_eq!(encoded, STANDARD.encode(&source).as_bytes(), "{len}");
             assert_eq!(decode(encoded).unwrap(), source, "{len}");
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn validation_matches_decode_across_chunk_boundaries() {
+        for len in [0, 1, 2, 3, 3070, 3071, 3072, 3073, 6144, 6145] {
+            let encoded = STANDARD.encode(vec![0x41; len]);
+            assert!(validate(encoded.as_bytes()).is_ok());
+        }
+        for join in [4092, 4096, 4100] {
+            let mut encoded = STANDARD.encode(vec![0x41; join / 4 * 3 - 1]);
+            encoded.push_str("QQ==");
+            assert!(validate(encoded.as_bytes()).is_err());
+        }
+        let mut encoded = STANDARD.encode(vec![0x41; 3073]).into_bytes();
+        for position in [0, 4095, 4096, 4097, 4098, 4099] {
+            let original = encoded[position];
+            for invalid in *b"!=AB\n" {
+                encoded[position] = invalid;
+                assert_eq!(validate(&encoded).is_ok(), decode(&encoded).is_ok());
+            }
+            encoded[position] = original;
+        }
+        assert!(validate(&encoded[..encoded.len() - 1]).is_err());
     }
 
     #[test]

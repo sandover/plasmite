@@ -58,61 +58,83 @@ pub(super) fn find(node: usize, key: &str) -> Option<usize> {
     (offset != 0).then_some(offset)
 }
 
+fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize), Error> {
+    let parsed = ParsedJson::parse_view(body).map_err(|_| corrupt())?;
+    if parsed.node_bytes() > u32::MAX as usize {
+        return Err(corrupt());
+    }
+    let root = parsed.root();
+    if unsafe { sys::plasmite_json_count(root) } != 2 {
+        return Err(corrupt());
+    }
+    let data = find(root, "data").ok_or_else(corrupt)?;
+    parsed.value().child(data).check_text_data()?;
+    let meta_offset = find(root, "meta").ok_or_else(corrupt)?;
+    Ok((parsed, data, meta_offset))
+}
+
+fn visit_byte_fields(
+    parsed: &ParsedJson,
+    data: usize,
+    types: &BTreeMap<String, String>,
+    mut visit: impl FnMut(usize, &[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for (path, kind) in types {
+        if kind != BASE64 {
+            return Err(corrupt());
+        }
+        let mut offset = data;
+        for segment in path.strip_prefix("/data/").ok_or_else(corrupt)?.split('/') {
+            match parsed.value().child(offset).kind() {
+                sys::LITE3_TYPE_ARRAY => {
+                    if segment.is_empty()
+                        || (segment.len() > 1 && segment.starts_with('0'))
+                        || !segment.bytes().all(|byte| byte.is_ascii_digit())
+                    {
+                        return Err(corrupt());
+                    }
+                    let index = segment.parse().map_err(|_| corrupt())?;
+                    offset = unsafe { sys::plasmite_json_index(offset, index) };
+                    if offset == 0 {
+                        return Err(corrupt());
+                    }
+                }
+                sys::LITE3_TYPE_OBJECT if !segment.contains('~') => {
+                    offset = find(offset, segment).ok_or_else(corrupt)?;
+                }
+                sys::LITE3_TYPE_OBJECT => {
+                    let key = segment.replace("~1", "/").replace("~0", "~");
+                    let mut canonical = String::new();
+                    append_segment(&mut canonical, Some(&key), 0);
+                    if canonical[1..] != *segment {
+                        return Err(corrupt());
+                    }
+                    offset = find(offset, &key).ok_or_else(corrupt)?;
+                }
+                _ => return Err(corrupt()),
+            }
+        }
+        let node = parsed.value().child(offset).view();
+        if node.kind != sys::LITE3_TYPE_STRING {
+            return Err(corrupt());
+        }
+        // The checked parser owns this string for the duration of the visit.
+        let base64 = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
+        visit(offset, base64)?;
+    }
+    Ok(())
+}
+
 impl TextSnapshot {
     fn new(body: Vec<u8>) -> Result<Self, Error> {
         let (meta, _) = text_parts(&body)?;
-        let parsed = ParsedJson::parse_view(&body).map_err(|_| corrupt())?;
-        if parsed.node_bytes() > u32::MAX as usize {
-            return Err(corrupt());
-        }
-        let root = parsed.root();
-        if unsafe { sys::plasmite_json_count(root) } != 2 {
-            return Err(corrupt());
-        }
-        let data = find(root, "data").ok_or_else(corrupt)?;
-        parsed.value().child(data).check_text_data()?;
-        let meta_offset = find(root, "meta").ok_or_else(corrupt)?;
+        let (parsed, data, meta_offset) = parse_text_body(&body)?;
         let mut native_bytes = HashMap::new();
-        for (path, kind) in meta.types {
-            if kind != BASE64 {
-                return Err(corrupt());
-            }
-            let mut offset = data;
-            for segment in path.strip_prefix("/data/").ok_or_else(corrupt)?.split('/') {
-                match parsed.value().child(offset).kind() {
-                    sys::LITE3_TYPE_ARRAY => {
-                        if segment.is_empty()
-                            || (segment.len() > 1 && segment.starts_with('0'))
-                            || !segment.bytes().all(|byte| byte.is_ascii_digit())
-                        {
-                            return Err(corrupt());
-                        }
-                        let index = segment.parse().map_err(|_| corrupt())?;
-                        offset = unsafe { sys::plasmite_json_index(offset, index) };
-                        if offset == 0 {
-                            return Err(corrupt());
-                        }
-                    }
-                    sys::LITE3_TYPE_OBJECT => {
-                        let key = segment.replace("~1", "/").replace("~0", "~");
-                        let mut canonical = String::new();
-                        append_segment(&mut canonical, Some(&key), 0);
-                        if canonical[1..] != *segment {
-                            return Err(corrupt());
-                        }
-                        offset = find(offset, &key).ok_or_else(corrupt)?;
-                    }
-                    _ => return Err(corrupt()),
-                }
-            }
-            let node = parsed.value().child(offset).view();
-            if node.kind != sys::LITE3_TYPE_STRING {
-                return Err(corrupt());
-            }
-            let base64 = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
-            let bytes = crate::core::lite3::text_base64::decode(base64)?;
+        visit_byte_fields(&parsed, data, &meta.types, |offset, encoded| {
+            let bytes = crate::core::lite3::text_base64::decode(encoded)?;
             native_bytes.insert(offset, bytes);
-        }
+            Ok(())
+        })?;
         let types = find(meta_offset, "types").unwrap_or_default();
         Ok(Self {
             body,
@@ -292,8 +314,8 @@ impl MessageView {
 }
 
 /// Render a stored text record through the same envelope formatter used for
-/// binary pools. Byte markers take the full decoder so bad pointers can't
-/// disappear from the output without being checked.
+/// binary pools. Check byte markers and their encodings before filtering.
+/// JSON output needs the encoded strings, so it can discard the decoded bytes.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn text_frame_json(
     frame: &crate::core::cursor::FrameRef,
@@ -302,17 +324,17 @@ pub(crate) fn text_frame_json(
 ) -> Result<Option<Vec<u8>>, Error> {
     let (meta, data) = text_parts(&frame.payload)?;
     let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
-    if !meta.types.is_empty() {
-        let view =
-            MessageView::from_text_body(frame.payload.clone(), frame.seq, frame.time, frame.flags)?;
-        if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
-            return Ok(None);
-        }
-        return view.to_json_with_order(cli_order).map(Some);
-    }
-    let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
-    let value = parsed.value();
-    value.check_text_data()?;
+    let (parsed, data_node) = if meta.types.is_empty() {
+        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        parsed.value().check_text_data()?;
+        (parsed, None)
+    } else {
+        let (parsed, data_node, _) = parse_text_body(&frame.payload)?;
+        visit_byte_fields(&parsed, data_node, &meta.types, |_, encoded| {
+            crate::core::lite3::text_base64::validate(encoded)
+        })?;
+        (parsed, Some(data_node))
+    };
     if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
         return Ok(None);
     }
@@ -322,7 +344,11 @@ pub(crate) fn text_frame_json(
         .with_sender(meta.sender)
         .write_json_envelope(estimated_size, cli_order, |output| {
             if frame.flags & CANONICAL_TEXT == 0 {
-                return value.write_json(output);
+                let value = parsed.value();
+                return match data_node {
+                    Some(node) => value.child(node).write_json(output),
+                    None => value.write_json(output),
+                };
             }
             output.extend_from_slice(data);
             Ok(())
@@ -448,6 +474,49 @@ mod tests {
         );
         assert_eq!(raw.sender(), Some("reader"));
         assert_eq!(exported.as_ptr(), second.to_lite3().unwrap().as_ptr());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typed_json_reads_match_native_views_and_validate_before_filtering() {
+        use crate::core::cursor::FrameRef;
+        let mut frame = FrameRef {
+            seq: 7,
+            time: 4,
+            flags: CANONICAL_TEXT,
+            payload: br#"{"meta":{"tags":["keep"],"sender":"reader","types":{"/data/a~1~0/0":"bytes/base64"}},"data":{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}}"#.to_vec(),
+        };
+        for flags in [CANONICAL_TEXT, 0] {
+            frame.flags = flags;
+            let view =
+                MessageView::from_text_body(frame.payload.clone(), frame.seq, frame.time, flags)
+                    .unwrap();
+            for cli_order in [false, true] {
+                let tags = ["keep".to_owned()];
+                assert_eq!(
+                    text_frame_json(&frame, &tags, cli_order).unwrap().unwrap(),
+                    view.to_json_with_order(cli_order).unwrap()
+                );
+                assert!(
+                    text_frame_json(&frame, &["skip".to_owned()], cli_order)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        for bad in [
+            br#"{"meta":{"tags":[],"types":{"/data/a":"bytes/base64"}},"data":{"a":"AB=="}}"#
+                .as_slice(),
+            br#"{"meta":{"tags":[],"types":{"/data/missing":"bytes/base64"}},"data":{"a":"AP8="}}"#,
+        ] {
+            frame.payload = bad.to_vec();
+            assert_eq!(
+                text_frame_json(&frame, &["skip".to_owned()], true)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Corrupt
+            );
+        }
     }
 
     #[test]
