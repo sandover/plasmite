@@ -27,6 +27,7 @@ can cost more for another.
 | How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
 | How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) |
 | What does HTTP encoding and forwarding cost? | [HTTP views](language-boundary-results/http-views/README.md) |
+| How fast can Python publish over HTTPS? | [Async HTTPS publishing](async-https-feed.md) |
 | How does portable JavaScript compare with JSON? | [Portable views](language-boundary-results/portable-views/README.md) |
 | How do plaintext and binary pools compare? | [Pool formats](pool-formats/README.md), [Cross-language plaintext trials](results/plaintext-cross-language.md) |
 | How does Plasmite compare with a Python pipe? | [Pipe comparison](pipe-comparison.md) |

@@ -150,8 +150,73 @@ pub(super) async fn connect(
     accept: &'static str,
     key: Option<AccessKey>,
 ) -> ApiResult<(Option<header::HeaderValue>, Body)> {
-    let (headers, body) = request(url, accept, key, None).await?;
+    let (headers, body, _) = request(url, accept, key, None, None, &mut false).await?;
     Ok((headers.get("plasmite-incarnation").cloned(), body))
+}
+
+pub(super) struct Connection {
+    sender: http1::SendRequest<Body>,
+    origin: url::Origin,
+    pin: Option<[u8; 32]>,
+    certificate_validity: Option<(i64, i64)>,
+}
+
+impl Connection {
+    fn eligible(&self, origin: &url::Origin, pin: Option<[u8; 32]>) -> bool {
+        if &self.origin != origin || self.pin != pin || self.sender.is_closed() {
+            return false;
+        }
+        let now = rustls::pki_types::UnixTime::now().as_secs() as i64;
+        match self.certificate_validity {
+            Some((start, end)) => (start..=end).contains(&now),
+            None => matches!(origin, url::Origin::Tuple(scheme, _, _) if scheme == "http"),
+        }
+    }
+
+    async fn open(url: &Url, pin: Option<[u8; 32]>, for_feed: bool) -> ApiResult<Self> {
+        let host = match url.host().expect("validated server URL") {
+            Host::Domain(name) => name.to_owned(),
+            Host::Ipv4(ip) => ip.to_string(),
+            Host::Ipv6(ip) => ip.to_string(),
+        };
+        let address = (
+            host.as_str(),
+            url.port_or_known_default().expect("HTTP port"),
+        );
+        let socket = tokio::net::TcpStream::connect(address)
+            .await
+            .map_err(|error| transport_error("could not connect to stream server", error))?;
+        let (sender, certificate_validity) = if url.scheme() == "https" {
+            let name = rustls::pki_types::ServerName::try_from(host)
+                .map_err(|error| transport_error("invalid TLS server name", error))?;
+            let connector = tokio_rustls::TlsConnector::from(Arc::new(access_tls_config(pin)));
+            let socket = connector
+                .connect(name, socket)
+                .await
+                .map_err(|error| transport_error("could not verify the stream server", error))?;
+            // Record the already verified leaf's validity for future POSTs. Streaming
+            // GETs only use this socket once and need no further certificate checks.
+            let validity = if for_feed {
+                socket
+                    .get_ref()
+                    .1
+                    .peer_certificates()
+                    .and_then(|chain| chain.first())
+                    .and_then(|leaf| crate::api::access::certificate_validity(leaf.as_ref()).ok())
+            } else {
+                None
+            };
+            (handshake(socket).await?, validity)
+        } else {
+            (handshake(socket).await?, None)
+        };
+        Ok(Self {
+            sender,
+            certificate_validity,
+            origin: url.origin(),
+            pin,
+        })
+    }
 }
 
 pub(super) async fn request(
@@ -159,66 +224,62 @@ pub(super) async fn request(
     accept: &'static str,
     key: Option<AccessKey>,
     payload: Option<Bytes>,
-) -> ApiResult<(hyper::HeaderMap, Body)> {
+    idle: Option<Connection>,
+    submitted: &mut bool,
+) -> ApiResult<(hyper::HeaderMap, Body, Connection)> {
     if key.is_some() && url.scheme() != "https" {
         return Err(
             Error::new(ErrorKind::Corrupt).with_message("saved native connections must use HTTPS")
         );
     }
-    let host = match url.host().expect("validated server URL") {
-        Host::Domain(name) => name.to_owned(),
-        Host::Ipv4(ip) => ip.to_string(),
-        Host::Ipv6(ip) => ip.to_string(),
+    let pin = key.as_ref().map(|key| *key.spki_fingerprint());
+    let mut connection = match idle {
+        Some(mut idle) if idle.eligible(&url.origin(), pin) => {
+            // Readiness can fail after the peer closes an idle socket. No POST has been sent.
+            if idle.sender.ready().await.is_ok() {
+                idle
+            } else {
+                Connection::open(&url, pin, payload.is_some()).await?
+            }
+        }
+        _ => Connection::open(&url, pin, payload.is_some()).await?,
     };
-    let address = (
-        host.as_str(),
-        url.port_or_known_default().expect("HTTP port"),
-    );
-    let socket = tokio::net::TcpStream::connect(address)
-        .await
-        .map_err(|error| transport_error("could not connect to stream server", error))?;
     let target = &url[Position::BeforePath..Position::AfterQuery];
     let mut request = if payload.is_some() {
         Request::post(target).header(header::CONTENT_TYPE, "application/x-plasmite-lite3")
     } else {
-        Request::get(target)
+        Request::get(target).header(header::CONNECTION, "close")
     };
     request = request
         .header(
             header::HOST,
             &url[Position::BeforeHost..Position::AfterPort],
         )
-        .header(header::ACCEPT, accept)
-        .header(header::CONNECTION, "close");
-    let response = if url.scheme() == "https" {
-        let pin = key.as_ref().map(|key| *key.spki_fingerprint());
-        if let Some(key) = key {
-            request = request.header(
-                header::AUTHORIZATION,
-                format!("Bearer {}", key.secret_hex()),
-            );
-        }
-        let name = rustls::pki_types::ServerName::try_from(host)
-            .map_err(|error| transport_error("invalid TLS server name", error))?;
-        let connector = tokio_rustls::TlsConnector::from(Arc::new(access_tls_config(pin)));
-        let socket = connector
-            .connect(name, socket)
-            .await
-            .map_err(|error| transport_error("could not verify the stream server", error))?;
-        send(
-            socket,
-            request,
-            payload.map_or_else(Body::empty, Body::from),
-        )
-        .await?
-    } else {
-        send(
-            socket,
-            request,
-            payload.map_or_else(Body::empty, Body::from),
-        )
-        .await?
-    };
+        .header(header::ACCEPT, accept);
+    if let Some(key) = key {
+        request = request.header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", key.secret_hex()),
+        );
+    }
+    let is_feed = payload.is_some();
+    let request = request
+        .body(payload.map_or_else(Body::empty, Body::from))
+        .map_err(|error| transport_error("could not construct stream request", error))?;
+    // A send error can follow a committed write. Never replay the request.
+    *submitted = is_feed;
+    let response = connection
+        .sender
+        .send_request(request)
+        .await
+        .map_err(|error| {
+            let error = transport_error("stream request failed", error);
+            if is_feed {
+                super::uncertain_feed(error)
+            } else {
+                error
+            }
+        })?;
     let status = response.status();
     let version_is_2 = response
         .headers()
@@ -227,7 +288,7 @@ pub(super) async fn request(
     let (parts, incoming) = response.into_parts();
     let body = Body::new(incoming);
     if status.is_success() {
-        return Ok((parts.headers, body));
+        return Ok((parts.headers, body, connection));
     }
     if status.as_u16() == 404 && !version_is_2 {
         return Err(Error::new(ErrorKind::Io)
@@ -238,26 +299,139 @@ pub(super) async fn request(
     Err(error_response_body(status.as_u16(), &bytes))
 }
 
-async fn send(
+async fn handshake(
     socket: impl tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Unpin + 'static,
-    request: axum::http::request::Builder,
-    body: Body,
-) -> ApiResult<hyper::Response<hyper::body::Incoming>> {
-    let (mut sender, connection) = http1::handshake(TokioIo::new(socket))
+) -> ApiResult<http1::SendRequest<Body>> {
+    let (sender, connection) = http1::handshake(TokioIo::new(socket))
         .await
         .map_err(|error| transport_error("could not open HTTP stream", error))?;
     tokio::spawn(connection);
-    let request = request
-        .body(body)
-        .map_err(|error| transport_error("could not construct stream request", error))?;
-    sender
-        .send_request(request)
-        .await
-        .map_err(|error| transport_error("stream request failed", error))
+    Ok(sender)
 }
 
 fn transport_error(message: &str, error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::new(ErrorKind::Io)
         .with_message(message)
         .with_source(error)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Durability, PoolRef, RemoteClient, RemotePool};
+    use crate::view::MessageView;
+    use hyper::{Response, service::service_fn};
+    use std::sync::atomic::AtomicUsize;
+    use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn warmed_feed_reuses_only_eligible_connections_and_never_replays() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base_url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let client = RemoteClient::for_access_probe(base_url.clone());
+        let pool = RemotePool {
+            client,
+            base_url,
+            pool: "events".into(),
+            pool_ref: PoolRef::name("events"),
+        };
+        let connections = Arc::new(AtomicUsize::new(0));
+        let requests = Arc::new(AtomicUsize::new(0));
+        let received = Arc::new(Notify::new());
+        let accept = {
+            let connections = connections.clone();
+            let requests = requests.clone();
+            let received = received.clone();
+            tokio::spawn(async move {
+                loop {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    connections.fetch_add(1, Ordering::SeqCst);
+                    let requests = requests.clone();
+                    let received = received.clone();
+                    tokio::spawn(async move {
+                        let service = service_fn(|request: Request<hyper::body::Incoming>| {
+                            let requests = requests.clone();
+                            let received = received.clone();
+                            async move {
+                                let payload = to_bytes(Body::new(request.into_body()), 4096)
+                                    .await
+                                    .unwrap();
+                                let seq = requests.fetch_add(1, Ordering::SeqCst) + 1;
+                                match seq {
+                                    // The server has consumed this publication. The response is lost.
+                                    5 => return Err(io::Error::other("lost receipt")),
+                                    7 => {
+                                        received.notify_one();
+                                        std::future::pending::<()>().await;
+                                    }
+                                    _ => {}
+                                }
+                                Ok(Response::builder()
+                                    .header("plasmite-seq", seq)
+                                    .header("plasmite-timestamp-ns", 123)
+                                    .body(Body::from(payload))
+                                    .unwrap())
+                            }
+                        });
+                        let _ = hyper::server::conn::http1::Builder::new()
+                            .serve_connection(TokioIo::new(socket), service)
+                            .await;
+                    });
+                }
+            })
+        };
+        let view = MessageView::encode(&serde_json::json!({"id": 1}), &[]).unwrap();
+        let feed = || pool.feed_view_async(view.clone(), Durability::Fast);
+        assert_eq!(feed().await.unwrap().seq, 1);
+        let text = MessageView::from_text_json(br#"{"id":2}"#, &["from-text"]).unwrap();
+        let receipt = pool
+            .feed_view_async(text.clone(), Durability::Fast)
+            .await
+            .unwrap();
+        assert_eq!(receipt.seq, 2);
+        assert_eq!(receipt.to_lite3().unwrap(), text.to_lite3().unwrap());
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+
+        // Simulate a pin change and the old leaf reaching its expiry on an idle connection.
+        pool.client
+            .inner
+            .idle_feed
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .pin = Some([1; 32]);
+        assert_eq!(feed().await.unwrap().seq, 3);
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+        pool.client
+            .inner
+            .idle_feed
+            .lock()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .certificate_validity = Some((0, 1));
+        assert_eq!(feed().await.unwrap().seq, 4);
+        assert_eq!(connections.load(Ordering::SeqCst), 3);
+
+        let error = feed().await.err().expect("lost receipt");
+        assert_eq!(error.kind(), ErrorKind::Io);
+        assert!(error.hint().unwrap().contains("already be stored"));
+        assert_eq!(requests.load(Ordering::SeqCst), 5);
+        assert_eq!(feed().await.unwrap().seq, 6);
+        assert_eq!(connections.load(Ordering::SeqCst), 4);
+
+        {
+            let pending = feed();
+            tokio::pin!(pending);
+            tokio::select! {
+                _ = &mut pending => panic!("cancelled feed unexpectedly finished"),
+                _ = received.notified() => {},
+                _ = tokio::time::sleep(Duration::from_secs(3)) => panic!("server never received feed"),
+            }
+        }
+        assert_eq!(feed().await.unwrap().seq, 8);
+        assert_eq!(connections.load(Ordering::SeqCst), 5);
+        accept.abort();
+    }
 }

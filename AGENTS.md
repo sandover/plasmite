@@ -21,6 +21,7 @@ docs/
 ├── performance/README.md                      — Read before scheduling a benchmark, reusing a result, or saving new evidence
 ├── performance/catalog.json                   — Read when locating saved results by workload, language, platform, or version
 ├── performance/pool-formats/README.md         — Read when comparing plaintext and binary pools or reproducing the matched suite
+├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
 ├── performance/results/                        — Read when restoring archived benchmarks or evaluating plaintext trials
 │   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
 │   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3

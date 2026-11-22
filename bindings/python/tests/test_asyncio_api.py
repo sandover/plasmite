@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from plasmite import Message, NotFoundError, RetentionGapError, UsageError, aio
+from plasmite import Message, NotFoundError, PermissionDeniedError, RetentionGapError, UsageError, aio
 
 
 class AsyncReadDeadlineTests(unittest.IsolatedAsyncioTestCase):
@@ -283,7 +283,25 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(message.to_lite3(), sent.to_lite3())
                 self.assertEqual(message.sender, "async-test")
             self.assertEqual([m.seq async for m in pool.fetch(last=1)], [sent.seq])
-            await pool.feed(sent)
+            forwarded = await pool.feed(sent)
+
+            # The TLS connection stays open while the server revokes this credential.
+            keys = await asyncio.create_subprocess_exec(
+                self.binary, "--dir", str(self.pool_dir), "access", "keys", "--format", "json",
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+            output, error = await keys.communicate()
+            self.assertEqual(keys.returncode, 0, error.decode())
+            key_id = next(row["id"] for row in json.loads(output)["keys"] if row["name"] == "async-test")
+            revoke = await asyncio.create_subprocess_exec(
+                self.binary, "--dir", str(self.pool_dir), "access", "revoke", key_id,
+                stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+            )
+            _, error = await revoke.communicate()
+            self.assertEqual(revoke.returncode, 0, error.decode())
+            with self.assertRaises(PermissionDeniedError):
+                await pool.feed({"denied": True})
+            self.assertEqual([m.seq async for m in self.local.fetch(last=1)], [forwarded.seq])
 
     async def test_udp_feed_follow_and_finite_fetch(self):
         async with aio.UdpClient(f"udp://127.0.0.1:{self.udp}") as client:

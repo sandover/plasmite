@@ -48,6 +48,7 @@ struct RemoteClientInner {
     credentials: CredentialSource,
     agent: ureq::Agent,
     saved_agent: Mutex<Option<([u8; 32], ureq::Agent)>>,
+    idle_feed: Mutex<Option<cancellable_read::Connection>>,
 }
 
 enum CredentialSource {
@@ -141,6 +142,7 @@ impl RemoteClient {
                 credentials: CredentialSource::Explicit(key),
                 agent: super::access::access_agent(Some(fingerprint)),
                 saved_agent: Mutex::new(None),
+                idle_feed: Mutex::new(None),
             }),
         }
     }
@@ -152,6 +154,7 @@ impl RemoteClient {
                 credentials: CredentialSource::None,
                 agent: super::access::access_agent(None),
                 saved_agent: Mutex::new(None),
+                idle_feed: Mutex::new(None),
             }),
         }
     }
@@ -163,6 +166,7 @@ impl RemoteClient {
                 credentials: CredentialSource::Saved,
                 agent: ureq::AgentBuilder::new().redirects(0).build(),
                 saved_agent: Mutex::new(None),
+                idle_feed: Mutex::new(None),
             }),
         }
     }
@@ -485,12 +489,24 @@ impl RemotePool {
             .client
             .key_for_request(&url)?
             .map(std::borrow::Cow::into_owned);
+        let mut submitted = false;
         tokio::time::timeout(REQUEST_TIMEOUT, async {
-            let (headers, body) = cancellable_read::request(
+            let payload = bytes::Bytes::copy_from_slice(view.to_lite3()?);
+            // Check out one idle sender without serializing concurrent publications.
+            let idle = self
+                .client
+                .inner
+                .idle_feed
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .take();
+            let (headers, body, connection) = cancellable_read::request(
                 url,
                 "application/x-plasmite-lite3",
                 key,
-                Some(bytes::Bytes::copy_from_slice(view.to_lite3()?)),
+                Some(payload),
+                idle,
+                &mut submitted,
             )
             .await?;
             let identity = |name| {
@@ -503,24 +519,43 @@ impl RemotePool {
                             .with_message(format!("missing feed response header {name}"))
                     })
             };
-            let seq = identity("plasmite-seq")?;
-            let time = identity("plasmite-timestamp-ns")?;
+            let seq = identity("plasmite-seq").map_err(uncertain_feed)?;
+            let time = identity("plasmite-timestamp-ns").map_err(uncertain_feed)?;
             let payload = axum::body::to_bytes(body, MAX_REMOTE_RESPONSE_BYTES)
                 .await
                 .map_err(|err| {
                     Error::new(ErrorKind::Io)
                         .with_message("could not read stored message")
                         .with_source(err)
-                })?;
-            crate::view::MessageView::from_bytes(&payload, seq, time)
+                })
+                .map_err(uncertain_feed)?;
+            let message = crate::view::MessageView::from_bytes(&payload, seq, time)
+                .map_err(uncertain_feed)?;
+            // A partial or cancelled POST leaves its connection out of the cache.
+            *self
+                .client
+                .inner
+                .idle_feed
+                .lock()
+                .unwrap_or_else(|error| error.into_inner()) = Some(connection);
+            Ok(message)
         })
         .await
         .map_err(|err| {
-            Error::new(ErrorKind::Io)
+            let error = Error::new(ErrorKind::Io)
                 .with_message("feed timed out")
-                .with_source(err)
+                .with_source(err);
+            if submitted {
+                uncertain_feed(error)
+            } else {
+                error
+            }
         })?
     }
+}
+
+fn uncertain_feed(error: Error) -> Error {
+    error.with_hint("The message may already be stored. Check the pool before retrying.")
 }
 
 fn normalize_base_url(raw: String) -> ApiResult<Url> {
