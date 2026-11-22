@@ -24,6 +24,26 @@ recover the runner and samples. The baseline source is `109b222`. The archive
 holds the candidate source patch and exact library hashes.
 [Shared benchmark archive](shared-binary-fast-paths-2026-11-22.tar.gz)
 
+### Go and Node publishing
+
+Seven alternating Apple silicon runs used the public local APIs, with
+Go 1.27.3 and Node 26.13.0. Each publisher checked every returned sequence.
+The large message carried 16 KiB of native bytes in a Go slice or a Node
+Buffer. These timings cover publishing into a 1 MiB binary pool and
+reading the assigned sequence. Both variants used the same binding code.
+
+| Binding and workload | Baseline messages/s | Current messages/s |
+| --- | ---: | ---: |
+| Go, small JSON | 298,540 | 296,245 |
+| Go, 16 KiB bytes | 141,431 | 160,144 |
+| Node, small JSON | 93,296 | 93,170 |
+| Node, 16 KiB bytes | 67,477 | 72,514 |
+
+The baseline uses `109b222` and the current library uses `15b3bb1`. Restore
+the harness and raw results with
+`python3 scripts/benchmark_catalog.py restore shared-binary-fast-paths go-node-mac OUTPUT`.
+[Go and Node benchmark archive](go-node-binary-publish-2026-11-22.tar.gz)
+
 ### Streaming JSON into the CLI
 
 Local `plasmite feed` sends parsed data to the checked builder and renders a
