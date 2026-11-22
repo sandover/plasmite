@@ -1163,12 +1163,11 @@ impl Lite3Follow<'_> {
 
     /// Snapshot a bounded group under one lock and render after releasing it.
     #[doc(hidden)]
-    pub fn poll_json_batch(
+    pub fn poll_cli_json_batch(
         &mut self,
         wait: Duration,
         max_count: usize,
         max_bytes: usize,
-        cli_order: bool,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
         Ok(
             match self.0.state.next_batch_wait(
@@ -1176,7 +1175,7 @@ impl Lite3Follow<'_> {
                 Some(wait),
                 max_count,
                 max_bytes,
-                |frame, required| frame_json_with_order(&frame, Some(required), cli_order),
+                |frame, required| frame_json_with_order(&frame, Some(required), true),
             )? {
                 TailOutcome::Item(messages) => ReadStatus::Message(messages),
                 TailOutcome::WaitExpired => ReadStatus::Waiting,
@@ -1572,6 +1571,27 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         }
         self.write_json_envelope(estimated_size, false, |out| self.data.write_json(out))
     }
+
+    fn to_cli_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
+        // Preserve the map ordering used by the CLI's JSON value formatter.
+        let mut out = Vec::with_capacity(estimated_size);
+        out.extend_from_slice(b"{\"data\":");
+        self.data.write_json(&mut out)?;
+        out.extend_from_slice(b",\"meta\":{");
+        if let Some(sender) = &self.meta.sender {
+            out.extend_from_slice(b"\"sender\":");
+            serde_json::to_writer(&mut out, sender)?;
+            out.push(b',');
+        }
+        out.extend_from_slice(b"\"tags\":");
+        serde_json::to_writer(&mut out, &self.meta.tags)?;
+        out.extend_from_slice(b"},\"seq\":");
+        serde_json::to_writer(&mut out, &self.seq)?;
+        out.extend_from_slice(b",\"time\":");
+        serde_json::to_writer(&mut out, &self.time)?;
+        out.push(b'}');
+        Ok(out)
+    }
 }
 
 fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
@@ -1610,9 +1630,7 @@ fn frame_json_with_order(
     )
     .with_sender(meta_sender(doc)?);
     let result = if cli_order {
-        wire.write_json_envelope(frame.payload.len(), true, |output| {
-            wire.data.write_json(output)
-        })
+        wire.to_cli_json_bytes(frame.payload.len())
     } else {
         wire.to_json_bytes(frame.payload.len())
     };

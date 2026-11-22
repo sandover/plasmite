@@ -1245,3 +1245,47 @@ fn binary_fetch_validates_before_filtering() {
         }
     }
 }
+
+#[test]
+fn json_follow_keeps_its_position_after_draining_the_lookback() {
+    use plasmite::api::{Feed, Pool, PoolOptions};
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("events.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(1 << 20)).unwrap();
+    for seq in 1..=40 {
+        pool.feed(&json!({"id":seq}), Feed::new()).unwrap();
+    }
+    let mut follower = KillOnDrop(
+        cmd()
+            .arg("follow")
+            .arg(&path)
+            .args(["--last", "40", "--format", "json"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let output = follower.0.stdout.take().unwrap();
+    let (send, receive) = mpsc::channel();
+    let drain = thread::spawn(move || {
+        for line in BufReader::new(output).lines() {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    for seq in 1..=41 {
+        if seq == 41 {
+            pool.feed(&json!({"id":seq}), Feed::new()).unwrap();
+        }
+        let line = receive
+            .recv_timeout(Duration::from_secs(5))
+            .unwrap()
+            .unwrap();
+        let message: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["seq"], seq);
+        assert_eq!(message["data"]["id"], seq);
+    }
+    drop(follower);
+    drain.join().unwrap();
+}
