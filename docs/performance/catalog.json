@@ -708,6 +708,12 @@
           "archive": "docs/performance/results/node-local-reads-2026-11-22.tar.gz",
           "prefix": "mac-node-local-reads",
           "sha256": "d22cc3ab3ebc4eb40ad338a437c70b729bdad851476b9ec91e9e4daf3f4f5798"
+        },
+        {
+          "id": "typed-bytes-json",
+          "archive": "docs/performance/results/plaintext-typed-bytes-json-2026-11-22.tar.gz",
+          "prefix": "typed-bytes-json",
+          "sha256": "79ef7b255894d3c6f18c3c1b6aff867c7a51a614532c6a9fffede622e189acae"
         }
       ]
     }
