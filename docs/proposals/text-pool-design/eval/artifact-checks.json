@@ -1,5 +1,0 @@
-{
-  "passed": true,
-  "checks": 579,
-  "scope": "Generated stable reference fixtures only; no process, write-order, power-loss or platform implementation proof"
-}

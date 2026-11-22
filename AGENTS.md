@@ -47,20 +47,9 @@ docs/
 ├── performance/pipe-comparison-results/         — Read when checking the raw pipe runs and append timing evidence
 │
 │   Text-pool proposal
-├── proposals/text-pool-design/README.md       — Read when reviewing the proposed text-pool research, scope and adoption decision
-├── proposals/text-pool-design/index-research.md — Read when choosing message-index placement, sizing and OS/cache experiments
-├── proposals/text-pool-design/end-to-end.md  — Read when tracing each language/operation's computation, copies and ownership
-├── proposals/text-pool-design/optimization.md — Read when choosing complete-path optimizations before freezing interfaces and layout
-├── proposals/text-pool-design/preflight-results.md — Read when implementing the language, result, layout and wakeup choices selected by focused experiments
-├── proposals/text-pool-design/storage-boundary-trial.md — Read when evaluating the 2.0 message API and conversion costs with text on disk
-├── proposals/text-pool-design/technical-design.md — Read when interpreting the candidate UTF-8 file and its publication/value contract
-├── proposals/text-pool-design/worked-example.md — Read when tracing a historical prototype's message layout
-├── proposals/text-pool-design/performance.md — Read when judging the plaintext candidate's live delivery, retention, memory, or cross-language costs
-├── proposals/text-pool-design/description-eval.md — Read when reproducing the blind Luna comprehension evaluation and its limits
-├── proposals/text-pool-design/astra-review.md — Read when checking the independent review and the corrections it prompted
-├── proposals/text-pool-design/implementation-plan.md — Read when executing the hard-cutover backlog and checking its dependencies
-├── proposals/text-pool-design/implementation-review.md — Read when checking Astra feedback and the resulting backlog corrections
-├── proposals/text-pool-design/eval/           — Read when checking frozen prompts, answer keys, exact fixture bytes and analytical oracles
+├── proposals/text-pool-design/README.md       — Read when deciding whether to ship the opt-in plaintext pool, or when trying it from the CLI
+├── proposals/text-pool-design/technical-design.md — Read when interpreting the plaintext file layout, recovery rules, or extension policy
+├── proposals/text-pool-design/performance.md  — Read when comparing plaintext and binary delivery, retention, memory, or per-language costs
 │
 │   Docs of record
 ├── record/vision.md                           — Product scope + principles; read when breaking scope ties

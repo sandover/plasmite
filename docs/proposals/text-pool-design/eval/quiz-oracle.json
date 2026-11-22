@@ -1,8 +1,0 @@
-{
-  "known_crc": "e3069283",
-  "fixture_size": 32768,
-  "fixture_sha256": "1b108d5dc130052ae0770d33f597216b61fca6a96657a19df438578b5ac67d4f",
-  "checkpoint128_actual_record": "00000000000000000128",
-  "initial_questions": 24,
-  "heldout_questions": 8
-}

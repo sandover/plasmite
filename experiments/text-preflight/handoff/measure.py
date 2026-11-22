@@ -48,8 +48,10 @@ for repeat in range(6):
                     directory = Path(directory)
                     input_path = directory / "input.json"
                     input_path.write_bytes(payload)
-                    subprocess.run([release / "examples" / "bench_text_payloads", "create-pool", codec,
-                                    directory / "events.plasmite"], env=env, check=True, timeout=10)
+                    size = 4 * 1024 * 1024 + (len(payload) + 4096) * count
+                    subprocess.run([release / "plasmite", "--dir", directory, "pool", "create",
+                                    "--size", str(size), *(["--text"] if codec == "plaintext" else []),
+                                    "events"], env=env, check=True, timeout=10, capture_output=True)
                     command = lanes[lane] + [directory, input_path, str(count)]
                     if args.rss:
                         command = ["/usr/bin/time", "-l", "/usr/bin/env",
