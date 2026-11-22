@@ -1064,13 +1064,21 @@ fn shutdown_signal() -> impl Future<Output = ()> {
     }
 }
 
-#[cfg(not(unix))]
+#[cfg(windows)]
 async fn shutdown_signal() {
-    #[cfg(windows)]
     if crate::serve_service::windows::registry_directory().is_some() {
         crate::serve_service::windows::shutdown_requested().await;
         return;
     }
+    let mut ctrl_break = tokio::signal::windows::ctrl_break().expect("install Ctrl+Break handler");
+    tokio::select! {
+        _ = tokio::signal::ctrl_c() => {}
+        _ = ctrl_break.recv() => {}
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+async fn shutdown_signal() {
     let _ = tokio::signal::ctrl_c().await;
 }
 

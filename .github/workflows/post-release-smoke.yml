@@ -68,25 +68,32 @@ jobs:
           path: .scratch/post-release-smoke-*
           if-no-files-found: ignore
 
-  pypi-smoke:
-    runs-on: macos-latest
+  desktop-delivery-smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-latest, macos-15-intel, windows-latest]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: v${{ inputs.release_version }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
       - uses: actions/setup-python@v5
         with:
           # Test interpreter covers 1.2.1 cp311 wheels and newer py3-none wheels.
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v5
-      - name: Install and run the published Python wheel
+      - name: Check published Python and npm packages and runners
         shell: bash
         env:
           VERSION: ${{ inputs.release_version }}
           MAX_WAIT_MINUTES: ${{ inputs.max_wait_minutes }}
         run: |
           bash scripts/post_release_delivery_smoke.sh \
-            --version "$VERSION" --channels pypi \
+            --version "$VERSION" --channels pypi,npm \
             --max-wait-minutes "$MAX_WAIT_MINUTES"
 
   homebrew-smoke:

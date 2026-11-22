@@ -56,6 +56,12 @@ Bob can also browse the pools at `https://alice.local:9743` once his browser tru
 
 #### Agents
 
+Give your coding agent this line to set up Plasmite and watch its progress in the browser:
+
+> Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
+
+The guide starts with a cached runner such as `uvx --from "plasmite>=2,<3" plasmite` or `npx -y plasmite@2`. [Run without installing](docs/record/distribution.md#run-without-installing)
+
 Agents come and go too, so pools suit them. Claude Code, Codex or any other MCP client can share a pool, and an agent that starts fresh reads the history to catch up.
 
 ```bash

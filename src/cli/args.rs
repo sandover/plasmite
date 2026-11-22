@@ -90,6 +90,7 @@ Reading:
   -n, --last N       Start N messages back
   --tag TAG          Keep only messages with this tag (repeatable)
   --one              With follow, exit after one message
+  --timeout DURATION With follow, stop after this long (30s)
 
 Output:
   A terminal gets readable output; follow, fetch and duplex show one line per
@@ -364,11 +365,12 @@ OUTPUT
         long_about = r#"Follow a pool and stream messages as they arrive.
 
 By default, follow waits for new messages. Use --since or --last to begin with
-retained history. Use --one to wait for one matching message and exit."#,
+retained history. Use --one to wait for one matching message and exit.
+Use --timeout to bound the time spent following."#,
         after_help = r#"EXAMPLES
   $ plasmite follow builds
   $ plasmite follow builds --last 10 --tag error
-  $ plasmite follow builds --tag deploy --one
+  $ plasmite follow builds --tag deploy --one --timeout 30s
   $ plasmite follow builds | plasmite feed archive --create
 
 LOCAL AND REMOTE
@@ -404,6 +406,8 @@ LOCAL AND REMOTE
         tags: Vec<String>,
         #[arg(long, help = "Exit after one matching message")]
         one: bool,
+        #[arg(long, value_name = "DURATION", value_parser = follow_timeout, help = "Stop following after this long (for example, 30s)")]
+        timeout: Option<std::time::Duration>,
         #[arg(long, help = "Create the pool if it's missing")]
         create: bool,
     },
@@ -817,4 +821,11 @@ pub(crate) struct ServeRunArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) legacy_tail_concurrency: Option<usize>,
+}
+
+fn follow_timeout(input: &str) -> Result<std::time::Duration, &'static str> {
+    match input.parse::<plasmite::api::Since>() {
+        Ok(plasmite::api::Since::Ago(duration)) => Ok(duration),
+        _ => Err("timeout requires a duration such as 30s"),
+    }
 }

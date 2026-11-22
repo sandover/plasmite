@@ -70,6 +70,7 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
             one,
             since,
             tags,
+            timeout,
         } => stream::follow(
             stream::FollowArgs {
                 pool,
@@ -78,6 +79,7 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
                 one,
                 since,
                 tags,
+                timeout,
             },
             &context,
         ),

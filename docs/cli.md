@@ -39,6 +39,7 @@ plasmite follow events --tag deploy | jq -c 'select(.data.service == "api")'
 `fetch` stops at the newest message present when it started, even while writers keep going. `follow` runs until you stop it, with two exceptions that make it useful in scripts:
 
 - `follow --one` exits after the first matching message: `plasmite follow builds --tag ci --one && ./deploy.sh`.
+- `follow --timeout 30s` ends the read after 30 seconds. It exits successfully and keeps any messages it printed before the timeout. Combine it with `--one` to wait for one message within a time limit.
 - On Linux and macOS, `follow` exits when the command it pipes into closes, as in `plasmite follow events | head -1`. PowerShell can leave the pipe open, so use `--one` in scripts that must run there too.
 
 To read one message by sequence, pass it after the pool name:

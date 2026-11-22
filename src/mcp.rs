@@ -1444,6 +1444,11 @@ fn prompt_list() -> Value {
             "title": "Catch up on a pool",
             "description": "Read what happened in a pool and summarize it.",
             "arguments": [pool, {"name": "since", "description": "A sequence, duration such as 2h, or time to start from; defaults to the last 20 messages", "required": false}]
+        },
+        {
+            "name": "setup",
+            "title": "Set up Plasmite for this project",
+            "description": "Wire this project to Plasmite and show a live setup checklist."
         }
     ]})
 }
@@ -1468,10 +1473,13 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
             ))),
         }
     };
-    let pool = argument("pool")?
-        .ok_or_else(|| JsonRpcError::invalid_params("prompt argument pool is required"))?;
+    let require_pool = || {
+        argument("pool")?
+            .ok_or_else(|| JsonRpcError::invalid_params("prompt argument pool is required"))
+    };
     let (description, text) = match name {
         "coordinate" => {
+            let pool = require_pool()?;
             let signing = match argument("name")? {
                 Some(name) => format!("Sign your messages with \"from\": \"{name}\" in data."),
                 None => "Put a short name for yourself in data.from so others know who wrote each message.".to_string(),
@@ -1490,6 +1498,7 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
             )
         }
         "catch_up" => {
+            let pool = require_pool()?;
             let start = match argument("since")? {
                 Some(since) => format!("with since set to {since:?}"),
                 None => "with last 20".to_string(),
@@ -1502,6 +1511,20 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
                 ),
             )
         }
+        "setup" => (
+            "Set up Plasmite for this project",
+            "Read the Plasmite setup guide at https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md. \
+             Skip running Plasmite for the first time and adding the MCP server. \
+             Use the guide's major-pinned runner for any CLI step, including starting a local server if needed. \
+             Use the project's package manager to add Plasmite to the app. Open the onboarding pool page so the person can watch.\n\
+             Report through plasmite_feed, following the guide's plan, step and question message shapes. \
+             On this MCP route, mark the run and connect steps skipped. \
+             To wait for an answer, call plasmite_follow with since set to the question's seq, tags [\"answer:<seq>\"], count 1 and a bounded timeout_ms. \
+             Continue from next_seq if you still need an answer.\n\
+             Run the app's message path, ask the person to confirm the result on the page, and finish with the changes, pool locations and commands. \
+             Ask before installing globally or starting a boot service."
+                .to_string(),
+        ),
         _ => {
             return Err(JsonRpcError::invalid_params(format!(
                 "unknown prompt: {name}"
@@ -3163,7 +3186,7 @@ mod tests {
             .iter()
             .map(|prompt| prompt["name"].as_str().unwrap().to_string())
             .collect();
-        assert_eq!(names, ["coordinate", "catch_up"]);
+        assert_eq!(names, ["coordinate", "catch_up", "setup"]);
 
         let rendered = prompt_get(&map_args(
             json!({"name": "coordinate", "arguments": {"pool": "project", "name": "claude:api"}}),
@@ -3183,6 +3206,18 @@ mod tests {
                 .unwrap()
                 .contains("\"2h\"")
         );
+
+        let setup = prompt_get(&map_args(json!({"name": "setup"}))).expect("setup prompt");
+        let text = setup["messages"][0]["content"]["text"].as_str().unwrap();
+        for expected in [
+            "docs/setup-with-an-agent.md",
+            "plasmite_feed",
+            "answer:<seq>",
+            "plasmite_follow",
+            "major-pinned runner",
+        ] {
+            assert!(text.contains(expected), "setup prompt lost {expected}");
+        }
 
         for bad in [
             json!({"name": "coordinate"}),

@@ -17,6 +17,7 @@ docs/
 ├── cli.md                                     — CLI guide; read when predicting how reads start, gaps, input/output formats, or exit codes
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
+├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
 ├── performance/README.md                      — Read when choosing a performance report or measuring a change
 ├── performance/watcher-capacity/              — Read when measuring idle watchers, delivery or competing short requests
 ├── performance/udp-transport.md               — Read when assessing UDP versus HTTP delivery, measured latency, or maximum datagram support

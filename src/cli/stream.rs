@@ -23,6 +23,7 @@ pub(super) struct FollowArgs {
     pub(super) one: bool,
     pub(super) since: Option<String>,
     pub(super) tags: Vec<String>,
+    pub(super) timeout: Option<std::time::Duration>,
 }
 
 pub(super) struct DuplexArgs {
@@ -87,6 +88,7 @@ pub(super) fn duplex(args: DuplexArgs, context: &CliContext) -> Result<CommandRe
         since: args.since,
         tags: Vec::new(),
         one: false,
+        timeout: None,
     };
     let read = follow.read()?;
     let color_mode = context.color_mode();

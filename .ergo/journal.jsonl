@@ -1305,3 +1305,12 @@
 {"version":1,"task_id":"MWG2L3","kind":"created","at":"2026-11-22T19:45:35.617778Z"}
 {"version":1,"task_id":"RYVMG6","kind":"created","at":"2026-11-22T19:45:35.61778Z"}
 {"version":1,"task_id":"VNLKGH","kind":"created","at":"2026-11-22T19:45:35.617782Z"}
+{"version":1,"task_id":"5U5WZH","kind":"created","at":"2026-11-22T19:47:03.489366Z"}
+{"version":1,"task_id":"EPEP2B","kind":"created","at":"2026-11-22T19:47:03.489711Z"}
+{"version":1,"task_id":"N2EEOI","kind":"open","at":"2026-11-22T19:47:30.41647Z","text":"Build the full experience now; no wait for raw-view feedback"}
+{"version":1,"task_id":"GIDGAV","kind":"created","at":"2026-11-22T19:52:47.402237Z"}
+{"version":1,"task_id":"EPEP2B","kind":"done","at":"2026-11-22T20:06:59.922903Z","text":"Documented plan, step, question, and answer messages. The release gate and tagged CLI round trip passed."}
+{"version":1,"task_id":"N2EEOI","kind":"done","at":"2026-11-22T20:06:59.967919Z","text":"Implemented live checklist, answer cards, linked result stream, copyable commands, and completion. Node tests and real Chrome passed for updates, reply tags, result delivery, and light and dark views."}
+{"version":1,"task_id":"GIDGAV","kind":"result","at":"2026-11-22T20:07:05.525465Z","text":"Mac arm64 local uvx and npx pass with no Plasmite on PATH. Published package checks await 2.x."}
+{"version":1,"task_id":"473WRH","kind":"result","at":"2026-11-22T20:07:05.566685Z","text":"Runner-first guide and live Chrome workflow pass. Fresh-account agent runs await the public 2.x artifacts."}
+{"version":1,"task_id":"STONEA","kind":"result","at":"2026-11-22T20:07:05.608963Z","text":"Setup prompt tests and Claude MCP connection pass. The full Claude-driven setup remains to verify."}

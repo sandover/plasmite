@@ -2,6 +2,12 @@
 
 Agents come and go. A pool keeps recent messages on disk, so an agent can read what happened before it started or while it was away. Agents and people share the same pools: you can watch the exchange with `pls follow` and join in with `pls feed`.
 
+To let your coding agent set up Plasmite while you watch and answer questions in the browser, give it this line:
+
+> Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
+
+The [setup guide](setup-with-an-agent.md) starts with a cached runner and uses the project's package manager for an app dependency.
+
 ## Connect an agent
 
 Plasmite supports Model Context Protocol (MCP) revisions `2025-11-25` and `2026-07-28` over stdio and HTTPS. Start with your client's default settings.
@@ -12,6 +18,18 @@ Plasmite supports Model Context Protocol (MCP) revisions `2025-11-25` and `2026-
 claude mcp add --transport stdio plasmite -- plasmite mcp
 codex mcp add plasmite -- plasmite mcp       # Codex
 ```
+
+To connect without putting Plasmite on PATH, run its version command once to warm the cache, then register the runner:
+
+```bash
+uvx --from "plasmite>=2,<3" plasmite --version
+claude mcp add --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+
+npx -y plasmite@2 --version
+codex mcp add plasmite -- npx -y plasmite@2 mcp
+```
+
+The first download can take longer than the client's startup wait. [Runner options](record/distribution.md#run-without-installing)
 
 Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "plasmite", "args": ["mcp"]}}}`.
 
@@ -78,6 +96,27 @@ Tag the reply with the question's sequence number, so each question gets its own
 
 The agent that answers tags its reply `answer:41`. The asker waits with `plasmite_follow` and `{"pool": "project", "since": 41, "tags": ["answer:41"]}`. Starting at the question's sequence catches an answer that arrived before the asker began waiting.
 
+### Report progress
+
+A plan and its updates turn a pool page into a live checklist. Give each job its own pool. For example, a staging deploy can write:
+
+```bash
+uvx --from "plasmite>=2,<3" plasmite pool create staging-progress
+uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag plan '{"title":"Deploy to staging","steps":[{"id":"deploy","title":"Deploy"}]}'
+uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag step '{"step":"deploy","status":"in_progress","note":"Build is ready"}'
+uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag question --format json '{"ask":"Which region?","choices":["East","West"]}'
+```
+
+With the local server running, open `http://127.0.0.1:9700/ui/pools/staging-progress`. Choose **West** on the page. If the question's sequence was 3, you can also feed the answer yourself and read it with:
+
+```bash
+uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag answer:3 '{"answer":"West"}'
+uvx --from "plasmite>=2,<3" plasmite follow staging-progress --since 3 --tag answer:3 --one --timeout 30s
+uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag step '{"step":"deploy","status":"done","note":"Deployed to West"}'
+```
+
+An update can include a `pool` to show live results and a list of `commands` people can copy. [Progress message format](../spec/v2/SPEC.md#progress-messages)
+
 ### Start a turn from a pool event in OpenCode
 
 An agent can sleep until a matching message lands in a pool, then start a turn on its own. This uses the beta [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview), which only some clients support so far:
@@ -140,7 +179,7 @@ Agents that check for `instruction` messages between steps will see it.
 
 ## Tell your agents how to coordinate
 
-Clients that show MCP prompts offer two from Plasmite: `coordinate`, which gives the agent the instructions below for a pool you name, and `catch_up`, which has it read a pool and summarize it. In Claude Code they appear as `/mcp__plasmite__coordinate` and `/mcp__plasmite__catch_up`.
+Clients that show MCP prompts offer `coordinate` to work through a pool, `catch_up` to summarize a pool, and `setup` to wire Plasmite into the current project and report progress. In Claude Code the setup command appears as `/mcp__plasmite__setup` when the server is named `plasmite`. [Setup guide](setup-with-an-agent.md)
 
 For a standing setup, put the instructions in the agent's instructions file. Paste something like this into `AGENTS.md` or `CLAUDE.md`, and adjust the names:
 

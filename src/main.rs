@@ -362,7 +362,9 @@ mod tests {
             ),
             (
                 "plasmite follow",
-                vec!["create", "format", "help", "last", "one", "since", "tag"],
+                vec![
+                    "create", "format", "help", "last", "one", "since", "tag", "timeout",
+                ],
             ),
             ("plasmite help", vec![]),
             ("plasmite mcp", vec!["format", "help"]),

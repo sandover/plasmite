@@ -5,7 +5,22 @@ use plasmite::api::internal::{LocalPoolTransport, RemotePoolTransport};
 use plasmite::api::{Error, Pool, UdpEvent};
 use plasmite::notice::Notice;
 use serde_json::{Map, json};
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const STDOUT_CHECK: Duration = Duration::from_millis(50);
+
+fn wait_for(deadline: Option<Instant>, watch: bool) -> Option<Duration> {
+    match (deadline, watch) {
+        (Some(deadline), true) => Some(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .min(STDOUT_CHECK),
+        ),
+        (Some(deadline), false) => Some(deadline.saturating_duration_since(Instant::now())),
+        (None, true) => Some(STDOUT_CHECK),
+        (None, false) => None,
+    }
+}
 
 use super::output_support::{emit_error, emit_lite3, emit_message, emit_notice, notice_time_now};
 use super::support::message_from_lite3;
@@ -80,12 +95,16 @@ pub(super) fn follow_local(
     use plasmite::api::ReadPoll;
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
+    let deadline = args
+        .timeout
+        .and_then(|duration| Instant::now().checked_add(duration));
     loop {
         let result = (|| {
             let mut reader = pool.follow_lite3(options)?;
             signal();
             if context.output_mode() == super::output::OutputMode::Json
                 && !args.one
+                && deadline.is_none()
                 && (args.last.is_some() || args.since.is_some())
             {
                 use plasmite::api::ReadStatus;
@@ -104,8 +123,12 @@ pub(super) fn follow_local(
                 if watch && stdout_closed() {
                     return Ok(());
                 }
-                let status = if watch {
-                    reader.poll(Duration::from_millis(50))?
+                let wait = wait_for(deadline, watch);
+                if wait == Some(Duration::ZERO) {
+                    return Ok(());
+                }
+                let status = if let Some(wait) = wait {
+                    reader.poll(wait)?
                 } else {
                     match reader.next_frame()? {
                         Some(frame) => ReadPoll::Message(frame),
@@ -166,6 +189,9 @@ pub(super) fn follow_udp(
 ) -> Result<RunOutcome, Error> {
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
+    let deadline = args
+        .timeout
+        .and_then(|duration| Instant::now().checked_add(duration));
     loop {
         let result = (|| {
             let mut reader = pool.follow(options)?;
@@ -174,8 +200,12 @@ pub(super) fn follow_udp(
                 if watch && stdout_closed() {
                     return Ok(());
                 }
-                let event = if watch {
-                    reader.next_event_timeout(Duration::from_millis(50))?
+                let wait = wait_for(deadline, watch);
+                if wait == Some(Duration::ZERO) {
+                    return Ok(());
+                }
+                let event = if let Some(wait) = wait {
+                    reader.next_event_timeout(wait)?
                 } else {
                     reader.next_event()?
                 };
@@ -219,15 +249,20 @@ pub(super) fn follow_remote(
     use std::sync::atomic::{AtomicBool, Ordering};
 
     let cancel = Arc::new(AtomicBool::new(false));
+    let watch = watches_stdout();
+    let deadline = args
+        .timeout
+        .and_then(|duration| Instant::now().checked_add(duration));
     std::thread::scope(|scope| {
-        let watcher = watches_stdout().then(|| {
+        let watcher = (watch || deadline.is_some()).then(|| {
             scope.spawn(|| {
                 while !cancel.load(Ordering::Acquire) {
-                    if stdout_closed() {
+                    let wait = wait_for(deadline, watch).expect("deadline or stdout watch");
+                    if wait.is_zero() || (watch && stdout_closed()) {
                         cancel.store(true, Ordering::Release);
                         break;
                     }
-                    std::thread::park_timeout(Duration::from_millis(50));
+                    std::thread::park_timeout(wait);
                 }
             })
         });
