@@ -574,6 +574,29 @@
           "sha256": "8090058f001c6f8c2e524538946cfa4637eb1210d325bd35909242ca5068d947"
         }
       ]
+    },
+    {
+      "id": "cli-json-feed",
+      "description": "Local CLI streaming JSON input with every returned receipt checked.",
+      "labels": [
+        "CLI",
+        "macOS",
+        "2.0",
+        "JSON",
+        "stdin",
+        "throughput",
+        "binary"
+      ],
+      "report": "docs/performance/results/plaintext-optimization.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/cli-json-feed-2026-11-22.tar.gz",
+          "prefix": "cli-feed",
+          "sha256": "da13f1005258769d49a9c1d94ed14bce1ebf7f9cec56f2796c3e7bad71f59b29"
+        }
+      ]
     }
   ]
 }

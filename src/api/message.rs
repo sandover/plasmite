@@ -117,6 +117,18 @@ impl Message {
     pub fn to_json(&self) -> Result<Vec<u8>, Error> {
         self.view.to_json()
     }
+
+    #[doc(hidden)]
+    pub fn to_cli_json(&self) -> Result<Vec<u8>, Error> {
+        let doc = Lite3DocRef::new(self.raw());
+        let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
+        // The immutable Message has already checked the whole payload.
+        let data = unsafe { crate::core::lite3::JsonValue::from_validated(doc, offset) };
+        crate::interface_wire::MessageWire::new(self.seq, format_ts(self.time)?, self.tags()?, data)
+            .with_sender(self.sender().map(str::to_owned))
+            .to_cli_json_bytes(self.raw().len())
+            .map_err(payload_json_error)
+    }
 }
 
 impl PartialEq for Message {

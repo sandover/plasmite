@@ -41,6 +41,45 @@ fn is_message_shape(value: &Value) -> bool {
     })
 }
 
+fn record_data(value: Value, tags: &[String]) -> Result<(Value, Vec<String>), Error> {
+    if !is_message_shape(&value) {
+        return Ok((value, tags.to_vec()));
+    }
+    if !tags.is_empty() {
+        return Err(Error::new(ErrorKind::Usage)
+            .with_message("complete messages supply their own tags")
+            .with_hint("Remove --tag to preserve the message's original tags."));
+    }
+    let message: MessageInput = serde_json::from_value(value).map_err(|err| {
+        Error::new(ErrorKind::Usage)
+            .with_message("invalid complete message")
+            .with_hint("Expected seq, RFC 3339 time, meta.tags strings, and object data.")
+            .with_source(err)
+    })?;
+    if message.seq == 0 {
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("source message seq must be positive")
+        );
+    }
+    // The time crate also accepts arbitrary date/time separators.
+    if !matches!(message.time.as_bytes().get(10), Some(b'T' | b't')) {
+        return Err(Error::new(ErrorKind::Usage)
+            .with_message("invalid source message time")
+            .with_hint("Use an RFC 3339 timestamp."));
+    }
+    time::OffsetDateTime::parse(
+        &message.time,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|err| {
+        Error::new(ErrorKind::Usage)
+            .with_message("invalid source message time")
+            .with_hint("Use an RFC 3339 timestamp.")
+            .with_source(err)
+    })?;
+    Ok((message.data, message.meta.tags))
+}
+
 pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec<u8>, Error> {
     match record {
         InputRecord::Lite3 {
@@ -57,44 +96,7 @@ pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec
             Ok(payload)
         }
         InputRecord::Json(value) => {
-            let (data, tags) = if !is_message_shape(&value) {
-                (value, tags.to_vec())
-            } else {
-                if !tags.is_empty() {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("complete messages supply their own tags")
-                        .with_hint("Remove --tag to preserve the message's original tags."));
-                }
-                let message: MessageInput = serde_json::from_value(value).map_err(|err| {
-                    Error::new(ErrorKind::Usage)
-                        .with_message("invalid complete message")
-                        .with_hint(
-                            "Expected seq, RFC 3339 time, meta.tags strings, and object data.",
-                        )
-                        .with_source(err)
-                })?;
-                if message.seq == 0 {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("source message seq must be positive"));
-                }
-                // The time crate also accepts arbitrary date/time separators.
-                if !matches!(message.time.as_bytes().get(10), Some(b'T' | b't')) {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("invalid source message time")
-                        .with_hint("Use an RFC 3339 timestamp."));
-                }
-                time::OffsetDateTime::parse(
-                    &message.time,
-                    &time::format_description::well_known::Rfc3339,
-                )
-                .map_err(|err| {
-                    Error::new(ErrorKind::Usage)
-                        .with_message("invalid source message time")
-                        .with_hint("Use an RFC 3339 timestamp.")
-                        .with_source(err)
-                })?;
-                (message.data, message.meta.tags)
-            };
+            let (data, tags) = record_data(value, tags)?;
             Ok(lite3::encode_message(&tags, &data)
                 .map_err(|err| err.with_hint("Put message contents in an object."))?
                 .as_slice()
@@ -170,23 +172,55 @@ fn ingest_with_append(
     Ok(count)
 }
 
+fn emit_receipt(receipt: Message, output: OutputMode, color: ColorMode) -> Result<(), Error> {
+    // A stdout error stops ingestion after the append has succeeded.
+    match output {
+        OutputMode::Json => {
+            let mut json = receipt.to_cli_json()?;
+            json.push(b'\n');
+            super::output::write_stdout(&json)
+        }
+        mode if mode.is_binary() => emit_lite3(receipt.seq, receipt.time, receipt.raw(), mode),
+        mode => emit_message(
+            message_from_lite3(receipt.seq, receipt.time, receipt.raw())?,
+            mode,
+            color,
+        ),
+    }
+}
+
 pub(crate) fn ingest_from_stdin(
     reader: impl Read,
     ctx: FeedIngestContext<'_>,
-    emit_receipt: bool,
+    emit: bool,
 ) -> Result<u64, Error> {
-    let options = IngestOptions {
-        tags: ctx.tags,
-        input: ctx.input,
-        output: ctx.output_mode,
-        color: ctx.color_mode,
-        emit: emit_receipt,
-        stop: ctx.stop,
-    };
-    let feed = Feed::new().durability(ctx.durability);
-    ingest_with_append(reader, options, |payload| {
-        ctx.pool_handle
-            .feed(FeedInput::Lite3(payload), feed.clone())
+    read_records(reader, ctx.input, |record| {
+        let feed = Feed::new().durability(ctx.durability);
+        let receipt = match record {
+            InputRecord::Json(value) => {
+                let (data, tags) = record_data(value, ctx.tags)?;
+                if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+                    return Ok(());
+                }
+                if !data.is_object() {
+                    return Err(Error::new(ErrorKind::Usage)
+                        .with_message("data must be object")
+                        .with_hint("Put message contents in an object."));
+                }
+                ctx.pool_handle.feed(&data, feed.tags(tags))?
+            }
+            record => {
+                let payload = record_payload(record, ctx.tags)?;
+                if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
+                    return Ok(());
+                }
+                ctx.pool_handle.feed(FeedInput::Lite3(&payload), feed)?
+            }
+        };
+        if emit {
+            emit_receipt(receipt, ctx.output_mode, ctx.color_mode)?;
+        }
+        Ok(())
     })
 }
 
@@ -230,6 +264,32 @@ pub(crate) fn ingest_from_stdin_udp(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn local_typed_feed_matches_legacy_bytes_and_cli_receipts() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pool = Pool::create(
+            dir.path().join("events"),
+            plasmite::api::PoolOptions::new(1024 * 1024),
+        )
+        .unwrap();
+        let mut data = json!({
+            "z": [1, -0.0, i64::MIN, i64::MAX, "é\n\u{0000}"],
+            "a": {"nested": "x".repeat(16 * 1024), "empty": {}}
+        });
+        // Object keys cannot contain NUL, but JSON strings can.
+        for tags in [vec![], vec!["plain tag".into(), "🐍".into()]] {
+            let expected = record_payload(InputRecord::Json(data.clone()), &tags).unwrap();
+            let receipt = pool.feed(&data, Feed::new().tags(tags)).unwrap();
+            assert_eq!(receipt.raw(), expected);
+            let original = message_from_lite3(receipt.seq, receipt.time, &expected).unwrap();
+            assert_eq!(
+                receipt.to_cli_json().unwrap(),
+                serde_json::to_vec(&original).unwrap()
+            );
+            data["z"][0] = json!(3);
+        }
+    }
 
     #[test]
     fn only_full_output_shape_is_reserved_and_validated() {

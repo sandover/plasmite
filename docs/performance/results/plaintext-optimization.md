@@ -24,6 +24,24 @@ recover the runner and samples. The baseline source is `109b222`. The archive
 holds the candidate source patch and exact library hashes.
 [Shared benchmark archive](shared-binary-fast-paths-2026-11-22.tar.gz)
 
+### Streaming JSON into the CLI
+
+Local `plasmite feed` sends parsed data to the checked builder and renders a
+JSON receipt directly from the returned message. This removes the extra
+serialization and parsing between those operations. It still flushes each
+receipt so a process waiting for an acknowledgment can proceed.
+
+In seven paired runs on this Mac, one CLI process read JSON from stdin and
+wrote one receipt per message. The harness checked every sequence, tag,
+and data value. The comparison used `8c636a4` as its baseline.
+
+| Workload | Baseline messages/s | Candidate messages/s |
+| --- | ---: | ---: |
+| Small JSON reading | 154,246 | 173,345 |
+| 16 KiB JSON | 13,056 | 16,139 |
+
+[CLI feed samples and harness](cli-json-feed-2026-11-22.tar.gz)
+
 ## Checked implementation
 
 The plaintext branch candidate keeps direct Base64 encoding and the faster
