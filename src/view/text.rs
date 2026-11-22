@@ -245,8 +245,7 @@ impl MessageView {
     }
 
     /// Encode the text pool's checked message body. The record holds sequence and time.
-    #[doc(hidden)]
-    pub fn encode_text_body(&self) -> Result<Vec<u8>, Error> {
+    pub(crate) fn encode_text_body(&self) -> Result<Vec<u8>, Error> {
         if let Some(body) = self.text_body() {
             return Ok(body.to_vec());
         }
