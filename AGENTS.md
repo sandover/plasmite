@@ -18,7 +18,12 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
-├── performance/README.md                      — Read when choosing a performance report or measuring a change
+├── performance/README.md                      — Read before scheduling a benchmark, reusing a result, or saving new evidence
+├── performance/catalog.json                   — Read when locating saved results by workload, language, platform, or version
+├── performance/pool-formats/README.md         — Read when comparing plaintext and binary pools or reproducing the matched suite
+├── performance/results/                        — Read when restoring archived benchmarks or evaluating plaintext trials
+│   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
+│   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3
 ├── performance/watcher-capacity/              — Read when measuring idle watchers, delivery or competing short requests
 ├── performance/udp-transport.md               — Read when assessing UDP versus HTTP delivery, measured latency, or maximum datagram support
 ├── performance/udp-transport-results/          — Read when checking the raw runs and host setup behind the UDP measurements
@@ -107,6 +112,7 @@ When you add, rename, move, or delete a doc in `docs/` or `spec/`, update the tr
 - Keep the repository small, readable, and useful to future contributors.
 - Use Git history to preserve source versions. Keep disposable experiment and build output outside the repository.
 - Performance evidence should support review and reproduction through runnable benchmarks, concise measurements, and source revision references.
+- Check the benchmark catalog before rerunning a workload. Reuse matching results and register new evidence there.
 - Each commit should express one coherent change and preserve unrelated work.
 
 # Guidance

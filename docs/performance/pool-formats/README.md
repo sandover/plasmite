@@ -1,0 +1,318 @@
+# Python performance across pool formats
+
+Keep binary as the default for applications that already send large Lite3
+messages. On this Mac, 2.0 binary completed 16 KiB Lite3 round trips at 2.4×
+the 1.3.0 rate. Plaintext reached about 85% of 1.3.0. For small JSON readings, both
+2.0 formats were much faster than 1.3.0. At the same 1 MiB pool size,
+plaintext held over twice as many small readings and about 21% fewer 16 KiB
+Lite3 messages.
+
+## Workloads
+
+- `reading` sends a Python dictionary with a device name, temperature, and
+  sequence field. `json-1k` adds a roughly 1 KiB detail string.
+- `bytes-64` and `bytes-16k` feed and read Python dictionaries containing
+  deterministic random bytes. Plasmite 1.3 Python accepts JSON values through
+  its dictionary API. The Lite3 rows cover 1.3's explicit binary path.
+- `lite3-64` and `lite3-16k` send pre-encoded Lite3. The harness verifies
+  the output on every read. It checks that 1.3 returns the input bytes and
+  that both 2.0 outputs preserve native data. The plaintext build converts
+  through JSON and Base64.
+
+Throughput is the median of five runs. Feed measures through the producer's
+returned sequence. Feed plus read waits for a checked read from a pre-opened
+follower before sending the next message. The live test runs a writer at
+250 messages/s with one or four separate reader processes. Each reader
+checks every message. P95 is the time for 95% of messages to reach the last
+reader. Peak memory includes the runtime and pool mappings. Retention counts
+constant-size records after the pool wraps.
+
+## Mac, Apple silicon
+
+CPython 3.12.14 and arm64 release libraries running natively. The 2.0 builds
+use the native Python extension. The 1.3 build uses its ctypes binding.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 45.9 | 37.4 | 51.509 / 53.516 | 29.5 / 28.8 | 1,826 / 14,664 |
+| reading | binary | 225.1 | 152.1 | 0.113 / 0.150 | 27.7 / 27.2 | 1,826 / 14,664 |
+| reading | text | 206.7 | 130.7 | 0.143 / 0.132 | 28.1 / 27.5 | 3,967 / 32,197 |
+| json-1k | 1.3 | 39.5 | 31.6 | 51.290 / 53.936 | 29.6 / 29.0 | 644 / 5,171 |
+| json-1k | binary | 195.8 | 132.5 | 0.127 / 0.172 | 27.9 / 27.4 | 644 / 5,171 |
+| json-1k | text | 171.7 | 110.8 | 0.135 / 0.169 | 28.4 / 27.8 | 793 / 6,439 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 214.0 | 144.5 | 0.126 / 0.160 | 27.8 / 27.2 | 1,610 / 12,928 |
+| bytes-64 | text | 172.2 | 105.8 | 0.158 / 0.163 | 28.5 / 27.7 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 102.8 | 70.3 | 0.368 / 0.388 | 31.7 / 31.2 | 57 / 464 |
+| bytes-16k | text | 35.9 | 23.7 | 0.316 / 0.349 | 33.6 / 33.0 | 45 / 371 |
+| lite3-64 | 1.3 | 55.2 | 49.6 | 51.423 / 53.617 | 29.5 / 28.5 | 1,748 / 14,036 |
+| lite3-64 | binary | 175.4 | 134.9 | 0.122 / 0.170 | 27.8 / 27.3 | 1,748 / 14,036 |
+| lite3-64 | text | 155.3 | 102.7 | 0.151 / 0.197 | 28.4 / 27.7 | 2,644 / 21,465 |
+| lite3-16k | 1.3 | 31.8 | 28.0 | 51.559 / 53.244 | 33.5 / 32.4 | 57 / 465 |
+| lite3-16k | binary | 90.5 | 66.7 | 0.375 / 0.420 | 31.7 / 31.2 | 57 / 465 |
+| lite3-16k | text | 36.2 | 23.6 | 0.320 / 0.364 | 33.7 / 33.0 | 45 / 372 |
+
+Both 2.0 formats delivered every paced message to every reader. With four
+readers, both were below 0.5 ms p95 for all workloads. The 1.3 runs were around
+53 ms. The large throughput gap between the 2.0 formats matters most when
+the producer and consumer need to keep up with continuous large binary data.
+The test at 250 messages/s left both formats time to spare on this Mac.
+
+The Debian VM uses the Mac's processor and virtual storage. Linux resource limits
+restrict it for comparison. The main Debian runs used /tmp on tmpfs. The extra
+durability run below used the guest’s ext4 virtual disk. Raspberry Pi hardware
+remains a separate benchmark.
+
+## Debian 13 VM
+
+CPython 3.13.5 and native arm64 binaries.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 73.5 | 51.1 | 48.008 / 49.585 | 22.7 / 19.9 | 1,826 / 14,664 |
+| reading | binary | 569.9 | 262.6 | 0.156 / 0.222 | 22.7 / 19.0 | 1,826 / 14,664 |
+| reading | text | 352.6 | 198.0 | 0.209 / 0.252 | 22.7 / 19.8 | 3,967 / 32,197 |
+| json-1k | 1.3 | 56.2 | 43.3 | 48.070 / 49.338 | 22.7 / 20.0 | 644 / 5,171 |
+| json-1k | binary | 504.9 | 222.3 | 0.175 / 0.222 | 22.7 / 19.2 | 644 / 5,171 |
+| json-1k | text | 262.1 | 125.6 | 0.178 / 0.232 | 22.7 / 19.9 | 793 / 6,439 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 558.5 | 256.4 | 0.164 / 0.257 | 22.7 / 19.0 | 1,610 / 12,928 |
+| bytes-64 | text | 295.8 | 163.3 | 0.177 / 0.248 | 22.7 / 19.8 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 255.8 | 140.2 | 0.194 / 0.251 | 23.7 / 22.8 | 57 / 464 |
+| bytes-16k | text | 37.2 | 22.9 | 0.270 / 0.327 | 25.8 / 24.8 | 45 / 371 |
+| lite3-64 | 1.3 | 137.5 | 99.5 | 47.709 / 49.371 | 22.7 / 20.2 | 1,748 / 14,036 |
+| lite3-64 | binary | 326.1 | 212.2 | 0.169 / 0.219 | 22.7 / 19.8 | 1,748 / 14,036 |
+| lite3-64 | text | 213.0 | 130.9 | 0.179 / 0.264 | 22.7 / 20.4 | 2,644 / 21,465 |
+| lite3-16k | 1.3 | 50.8 | 40.6 | 47.908 / 49.546 | 24.3 / 23.5 | 57 / 465 |
+| lite3-16k | binary | 203.9 | 129.0 | 0.203 / 0.242 | 23.9 / 22.8 | 57 / 465 |
+| lite3-16k | text | 35.5 | 22.4 | 0.278 / 0.327 | 25.9 / 25.0 | 45 / 372 |
+
+## Debian with one vCPU
+
+All workers shared one vCPU.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 73.4 | 54.0 | 48.279 / 50.320 | 23.1 / 19.8 | 1,826 / 14,664 |
+| reading | binary | 587.2 | 279.3 | 0.110 / 0.211 | 23.1 / 19.0 | 1,826 / 14,664 |
+| reading | text | 385.5 | 210.2 | 0.088 / 0.207 | 23.1 / 19.8 | 3,967 / 32,197 |
+| json-1k | 1.3 | 63.2 | 44.3 | 48.561 / 50.159 | 23.1 / 20.0 | 644 / 5,171 |
+| json-1k | binary | 516.4 | 248.5 | 0.104 / 0.216 | 23.1 / 19.2 | 644 / 5,171 |
+| json-1k | text | 278.2 | 150.9 | 0.107 / 0.254 | 23.1 / 20.0 | 793 / 6,439 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 562.7 | 267.9 | 0.107 / 0.217 | 23.1 / 19.0 | 1,610 / 12,928 |
+| bytes-64 | text | 300.4 | 165.0 | 0.126 / 0.301 | 23.1 / 19.8 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 274.1 | 147.6 | 0.109 / 0.252 | 23.9 / 23.0 | 57 / 464 |
+| bytes-16k | text | 37.5 | 24.4 | 0.180 / 0.379 | 25.8 / 24.9 | 45 / 371 |
+| lite3-64 | 1.3 | 133.7 | 95.3 | 47.942 / 49.801 | 23.1 / 20.2 | 1,748 / 14,036 |
+| lite3-64 | binary | 325.7 | 206.9 | 0.120 / 0.255 | 23.1 / 19.8 | 1,748 / 14,036 |
+| lite3-64 | text | 223.7 | 138.4 | 0.144 / 0.292 | 23.1 / 20.4 | 2,644 / 21,465 |
+| lite3-16k | 1.3 | 48.5 | 43.0 | 47.802 / 49.897 | 24.4 / 23.6 | 57 / 465 |
+| lite3-16k | binary | 218.6 | 138.3 | 0.148 / 0.305 | 24.0 / 23.0 | 57 / 465 |
+| lite3-16k | text | 38.3 | 22.9 | 0.167 / 0.380 | 25.9 / 25.0 | 45 / 372 |
+
+## Debian under CPU and memory limits
+
+The group had 25% of one vCPU and 512 MiB of memory. Some short runs could finish within one 25 ms allocation. Use the sustained run to judge steady CPU cost.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 19.9 | 13.5 | 48.119 / 49.252 | 22.9 / 19.8 | 1,826 / 14,664 |
+| reading | binary | 90.0 | 76.9 | 0.097 / 0.201 | 22.9 / 19.0 | 1,826 / 14,664 |
+| reading | text | 83.1 | 69.1 | 0.121 / 0.175 | 22.9 / 19.8 | 3,967 / 32,197 |
+| json-1k | 1.3 | 16.2 | 11.3 | 47.855 / 49.725 | 22.9 / 20.0 | 644 / 5,171 |
+| json-1k | binary | 442.8 | 71.1 | 0.112 / 0.184 | 22.9 / 19.1 | 644 / 5,171 |
+| json-1k | text | 73.7 | 37.8 | 0.131 / 0.171 | 22.9 / 19.9 | 793 / 6,439 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 89.4 | 75.4 | 0.170 / 0.211 | 22.9 / 19.0 | 1,610 / 12,928 |
+| bytes-64 | text | 78.8 | 40.5 | 0.126 / 0.234 | 22.9 / 19.8 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 254.4 | 143.6 | 0.155 / 0.208 | 23.8 / 22.8 | 57 / 464 |
+| bytes-16k | text | 9.6 | 6.5 | 0.183 / 0.289 | 25.8 / 24.9 | 45 / 371 |
+| lite3-64 | 1.3 | 38.6 | 26.2 | 48.040 / 49.319 | 23.1 / 20.2 | 1,748 / 14,036 |
+| lite3-64 | binary | 80.6 | 43.0 | 0.128 / 0.163 | 23.1 / 19.8 | 1,748 / 14,036 |
+| lite3-64 | text | 72.1 | 27.9 | 0.205 / 0.221 | 23.1 / 20.4 | 2,644 / 21,465 |
+| lite3-16k | 1.3 | 10.4 | 10.2 | 47.922 / 48.996 | 24.2 / 23.5 | 57 / 465 |
+| lite3-16k | binary | 23.8 | 22.3 | 0.176 / 0.221 | 24.0 / 22.9 | 57 / 465 |
+| lite3-16k | text | 10.0 | 5.2 | 0.226 / 0.467 | 25.9 / 25.0 | 45 / 372 |
+
+## Debian under limits, sustained 16 KiB Lite3
+
+The same limits, with 50,000 messages per throughput sample.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| lite3-16k | 1.3 | 12.6 | 10.2 | — / — | — / — | — / — |
+| lite3-16k | binary | 69.8 | 38.5 | — / — | — / — | — / — |
+| lite3-16k | text | 9.6 | 5.7 | — / — | — / — | — / — |
+
+## Debian with an explicit flush after each write
+
+One run per supported workload, with the guest’s default memory-backed temporary directory.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 79.3 | 51.4 | 47.773 / 49.164 | 22.7 / 19.9 | 1,826 / 14,664 |
+| reading | binary | 487.6 | 251.6 | 0.147 / 0.196 | 22.7 / 19.0 | 1,826 / 14,664 |
+| reading | text | 363.6 | 206.2 | 0.108 / 0.157 | 22.7 / 19.7 | 3,967 / 32,197 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 466.3 | 244.2 | 0.107 / 0.226 | 22.7 / 19.0 | 1,610 / 12,928 |
+| bytes-64 | text | 294.0 | 164.0 | 0.173 / 0.201 | 22.7 / 19.7 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 252.0 | 150.3 | 0.192 / 0.170 | 23.8 / 22.7 | 57 / 464 |
+| bytes-16k | text | 40.1 | 25.6 | 0.184 / 0.463 | 25.8 / 25.0 | 45 / 371 |
+
+## Windows 11 VM
+
+CPython 3.13.15 and x86-64 release binaries running under emulation on an ARM64 guest.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | 1.3 | 12.2 | 9.5 | 48.591 / 50.422 | 39.9 / 38.6 | 1,826 / 14,664 |
+| reading | binary | 29.7 | 19.8 | 0.451 / 0.738 | 40.6 / 39.4 | 1,826 / 14,664 |
+| reading | text | 23.9 | 16.8 | 0.541 / 0.430 | 40.5 / 39.5 | 3,967 / 32,197 |
+| json-1k | 1.3 | 11.4 | 8.8 | 48.192 / 50.130 | 40.0 / 38.7 | 644 / 5,171 |
+| json-1k | binary | 29.1 | 19.8 | 0.316 / 0.633 | 40.6 / 39.4 | 644 / 5,171 |
+| json-1k | text | 22.9 | 16.4 | 0.336 / 0.779 | 40.5 / 39.5 | 793 / 6,439 |
+| bytes-64 | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-64 | binary | 29.4 | 19.9 | 0.322 / 0.837 | 40.8 / 39.3 | 1,610 / 12,928 |
+| bytes-64 | text | 23.2 | 15.4 | 0.484 / 0.654 | 40.6 / 39.3 | 2,267 / 18,398 |
+| bytes-16k | 1.3 | n/a | n/a | n/a | n/a | n/a |
+| bytes-16k | binary | 25.6 | 16.5 | 0.461 / 0.553 | 43.8 / 42.6 | 57 / 464 |
+| bytes-16k | text | 9.6 | 6.3 | 0.577 / 0.771 | 45.5 / 44.2 | 45 / 371 |
+| lite3-64 | 1.3 | 16.0 | 13.3 | 48.226 / 50.193 | 40.1 / 38.9 | 1,748 / 14,036 |
+| lite3-64 | binary | 26.2 | 19.0 | 0.535 / 0.753 | 41.3 / 39.5 | 1,748 / 14,036 |
+| lite3-64 | text | 21.4 | 15.0 | 0.518 / 0.576 | 41.5 / 39.3 | 2,644 / 21,465 |
+| lite3-16k | 1.3 | 10.5 | 8.8 | 48.338 / 50.266 | 43.0 / 41.8 | 57 / 465 |
+| lite3-16k | binary | 24.5 | 15.9 | 0.442 / 0.800 | 44.1 / 42.8 | 57 / 465 |
+| lite3-16k | text | 9.4 | 6.0 | 0.506 / 0.619 | 45.7 / 44.4 | 45 / 372 |
+
+## Debian ext4 virtual disk
+
+One 500-message run per format and workload, with pools on the virtual disk.
+Each pair reports fast mode followed by flush mode.
+
+| Job | Pool | Feed k/s | Feed + read k/s |
+| --- | --- | ---: | ---: |
+| reading | 1.3 | 60.1 / 6.7 | 52.1 / 5.4 |
+| reading | binary | 504.8 / 5.8 | 244.2 / 6.9 |
+| reading | text | 368.6 / 18.8 | 189.8 / 20.5 |
+| bytes-64 | 1.3 | n/a | n/a |
+| bytes-64 | binary | 516.9 / 5.1 | 242.6 / 6.3 |
+| bytes-64 | text | 290.1 / 21.4 | 162.9 / 19.1 |
+| bytes-16k | 1.3 | n/a | n/a |
+| bytes-16k | binary | 165.7 / 3.0 | 96.1 / 2.9 |
+| bytes-16k | text | 36.4 / 12.7 | 22.1 / 10.6 |
+
+Flush dominated the throughput cost on the virtual disk. Binary flushes
+the frame, index, and header separately. Plaintext flushes the mapping once
+after publication and promises no ordering across power loss. The two
+flush results measure those implementations and do not establish equal
+crash behavior.
+
+## Byte accounting and smaller binary nodes
+
+An empty message occupies 480 bytes in the binary pool. The frame header
+takes 64 bytes and the commit marker takes 8. The 408-byte Lite3 envelope
+contains four 96-byte nodes for the root object, the `meta` object, the
+empty `tags` array, and the `data` object. Each of the keys `meta`, `tags`,
+and `data` takes six bytes with its length tag and terminator. Two padding
+bytes per key align the next node. The three-field reading uses 458 payload
+bytes and 536 bytes after the frame rounds up to an eight-byte boundary.
+A 3,012-byte JSON object with one string used 3,421 payload bytes and 3,496
+framed bytes.
+
+The prototype uses the 48-byte, three-key node layout described in the
+vendored Lite3 source. It uses a different pool signature so normal builds
+reject its files. Python reads the same values. The saved layout and exported
+Lite3 bytes differ, so it requires separate files and matching clients.
+
+| Job | Pool | Feed k/s | Feed + read k/s | 1 / 4 reader p95, ms | 4-reader peak MiB, writer / reader | Retained at 1 / 8 MiB |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| reading | binary | 202.6 | 141.4 | — / — | — / — | 1,826 / 14,664 |
+| reading | compact | 208.6 | 151.9 | — / — | — / — | 2,845 / 22,849 |
+| json-1k | binary | 186.4 | 127.9 | — / — | — / — | 644 / 5,171 |
+| json-1k | compact | 187.0 | 123.1 | — / — | — / — | 687 / 5,519 |
+| bytes-64 | binary | 206.6 | 131.6 | — / — | — / — | 1,610 / 12,928 |
+| bytes-64 | compact | 174.9 | 140.8 | — / — | — / — | 1,882 / 15,115 |
+| bytes-16k | binary | 93.7 | 62.5 | — / — | — / — | 57 / 464 |
+| bytes-16k | compact | 94.1 | 49.2 | — / — | — / — | 58 / 466 |
+
+The prototype retained 56% more small readings. The 1 KiB and 16 KiB
+workloads gained little space, and checked 16 KiB round trips lost
+throughput. The experiment accounts for the overhead and gives little
+reason to replace the binary format for 2.0.
+
+Shrinking the builder's initial allocation can reduce temporary memory.
+The serialized node size sets retention. Reducing the pool index recovers
+some space and trades away faster lookups. Storing a compact envelope and
+reconstructing the established Lite3 bytes could preserve exports. It
+would need a new way to mark and read those records, and would add work to
+binary reads.
+
+## Decision
+
+Keep binary as the default. Offer plaintext as an opt-in if users
+value recovery and inspection with ordinary tools enough to support two file
+formats. The throughput and retention costs vary with the kind of data. At 250
+messages/s, every reader received every message on all three platforms.
+
+| Host | 2.0 binary vs 1.3, 16 KiB Lite3 | 2.0 plaintext vs 1.3, 16 KiB Lite3 |
+| --- | ---: | ---: |
+| Mac | 2.39× | 0.85× |
+| Debian | 3.18× | 0.55× |
+| Debian, one vCPU | 3.22× | 0.53× |
+| Debian, limited (sustained) | 3.79× | 0.56× |
+| Windows | 1.81× | 0.68× |
+
+- **Binary only** keeps a single format and the fastest measured large
+  Lite3 round trips. It gives up a self-describing pool that stock text
+  tools can recover.
+- **Plaintext opt-in** gives small JSON workloads a longer history at a
+  fixed file size and lets users choose file readability where it matters.
+  Large native binary values use Base64 and cost throughput and space.
+- **Plaintext default** makes files inspectable without a format choice.
+  New pools for existing Lite3 applications would take the conversion cost
+  unless the operator requested binary. The results favor an explicit choice.
+
+The [benchmark catalog](../catalog.json) lists each saved Mac, Debian and
+Windows dataset, including the constrained Debian runs. The raw samples
+include source revisions and library hashes.
+
+```sh
+python3 scripts/benchmark_catalog.py show pool-formats
+python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-saved-mac
+python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
+```
+
+## Reproduce
+
+The reference revisions are `v1.3.0` (`04db8c0`), `0038ae2` (2.0 binary),
+and `8e72329` (2.0 plaintext). Extract them into separate directories named
+`1.3`, `binary`, and `text`. Put each full Git commit ID in a file named
+`revision` in that directory. Each sample records the OS, interpreter,
+architecture, source revision, and library hash.
+
+1. Use standard CPython 3.11 or later. On macOS and Linux, set `BENCH_PYTHON`
+   and run `bash build-unix.sh BUILDS` from this directory. Linux needs
+   matching Python headers. Use `BENCH_INCLUDE` and `BENCH_ARCH_INCLUDE`
+   for headers unpacked outside the system directories.
+2. On Windows, build the CLI and library from each revision with the
+   toolchain matching CPython. Stage `plasmite2.dll` for 2.0. For each
+   2.0 Python source tree, build the extension in place with
+   `uv run --with setuptools --with wheel python setup.py build_ext --inplace`.
+3. Run `python measure.py BUILDS RESULTS --label HOST --library-arch ARCH`,
+   then `python summary.py RESULTS`. Use a fresh results directory for
+   each machine or constraint. To reuse a saved dataset or resume a run, point
+   the driver at its results directory. It checks the recorded settings and
+   fixtures, then reports how many samples it reused or measured.
+
+To reproduce the sustained run, apply the resource limits before running
+`measure.py` with `--jobs lite3-16k --modes feed handoff --throughput-count 50000`.
+
+The compact experiment is commit `255af13`. Build its CLI, library and native extension with
+`bash build-unix.sh BUILDS compact` after extracting it into `compact`. Run
+`measure.py` with `--lanes binary compact --jobs reading json-1k bytes-64 bytes-16k --modes feed handoff retention`.
