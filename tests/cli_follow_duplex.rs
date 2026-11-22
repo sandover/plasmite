@@ -1289,3 +1289,79 @@ fn json_follow_keeps_its_position_after_draining_the_lookback() {
     drop(follower);
     drain.join().unwrap();
 }
+
+#[test]
+fn follow_timeout_ends_an_idle_wait_and_keeps_a_matching_message() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let dir = temp.path().to_str().unwrap();
+    let cli = || {
+        let mut command = cmd();
+        command.args(["--dir", dir, "--format", "json"]);
+        command
+    };
+
+    let created = cli().args(["pool", "create", "answers"]).output().unwrap();
+    assert!(created.status.success(), "{created:?}");
+    let seeded = cli()
+        .args([
+            "feed",
+            "answers",
+            "--tag",
+            "answer:41",
+            r#"{"answer":"West"}"#,
+        ])
+        .output()
+        .unwrap();
+    assert!(seeded.status.success(), "{seeded:?}");
+
+    let mut idle = cli()
+        .args([
+            "follow",
+            "answers",
+            "--since",
+            "1",
+            "--tag",
+            "missing",
+            "--one",
+            "--timeout",
+            "40ms",
+        ])
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(wait_within(&mut idle, Duration::from_secs(5), "follow --timeout").success());
+    let mut result = String::new();
+    idle.stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut result)
+        .unwrap();
+    assert!(result.is_empty(), "{result}");
+
+    let matched = cli()
+        .args([
+            "follow",
+            "answers",
+            "--since",
+            "1",
+            "--tag",
+            "answer:41",
+            "--one",
+            "--timeout",
+            "1s",
+        ])
+        .output()
+        .unwrap();
+    assert!(matched.status.success(), "{matched:?}");
+    assert_eq!(
+        parse_json(std::str::from_utf8(&matched.stdout).unwrap())["data"]["answer"],
+        "West"
+    );
+
+    let invalid = cli()
+        .args(["follow", "answers", "--timeout", "1"])
+        .output()
+        .unwrap();
+    assert_eq!(invalid.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("timeout requires a duration"));
+}

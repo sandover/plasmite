@@ -37,7 +37,7 @@ A local or HTTP reader checks sequence continuity before it applies the tag filt
 
 ### Stopping a read
 
-The caller stops a read by closing or dropping the reader, or by cancelling through a supported signal. Use the binding's cleanup mechanism when you leave the loop early. Cancellation keeps messages already returned. Library read options leave counts, idle timeouts and gap policy to the caller. The CLI offers `follow --one` to wait for a single matching message. C, Python and JavaScript readers offer a per-call wait for the next record, which can expire while the reader stays open. Python and JavaScript accept seconds, and Python also accepts a `timedelta`. C takes milliseconds. Go passes a context to each read.
+The caller stops a read by closing or dropping the reader, or by cancelling through a supported signal. Use the binding's cleanup mechanism when you leave the loop early. Cancellation keeps messages already returned. Library read options leave counts, idle timeouts and gap policy to the caller. The CLI offers `follow --one` to wait for a single matching message and `follow --timeout DURATION` to bound the read. A timeout exits successfully with the complete messages already written. C, Python and JavaScript readers offer a per-call wait for the next record, which can expire while the reader stays open. Python and JavaScript accept seconds, and Python also accepts a `timedelta`. C takes milliseconds. Go passes a context to each read.
 
 ### Checkpoints
 
@@ -162,7 +162,20 @@ With `2026-07-28`, [Streamable HTTP](https://modelcontextprotocol.io/specificati
 
 Retention loss returns a structured `RetentionGap` error with `missing` and `next_seq`. If the reader finds an error after collecting messages, it first returns the collected prefix with `ended: "limit"` and points `next_seq` at the first unread sequence. Resume there to check that sequence. Reading a pool resource returns the same result shape as a fetch of the last 20 messages with `include_time: true`. A successful `plasmite_feed` returns only the stored message's `seq` and `time`, because the caller already holds its data and tags.
 
-The server offers two prompts through `prompts/list` and `prompts/get`, so clients can present them as commands. `coordinate` takes a required `pool` and an optional `name` and asks the agent to work with others through that pool. `catch_up` takes a required `pool` and an optional `since` and asks the agent to read the pool and summarize it. An unknown prompt or a missing `pool` returns invalid params.
+The server offers three prompts through `prompts/list` and `prompts/get`. `coordinate` takes a required `pool` and an optional `name` and asks the agent to work with others through that pool. `catch_up` takes a required `pool` and an optional `since` and asks the agent to read the pool and summarize it. `setup` takes no arguments and directs an agent with an active MCP connection through project setup and reporting progress. An unknown prompt or a missing required argument returns invalid params.
+
+### Progress messages
+
+The browser pool page reads this convention from ordinary messages. Store one job per progress pool and size it to keep the plan and updates for that job.
+
+| Tag | Data |
+| --- | --- |
+| `plan` | `{"title":"Deploy to staging","steps":[{"id":"deploy","title":"Deploy"}]}`. Step IDs must be unique and nonempty. |
+| `step` | `{"step":"deploy","status":"in_progress","note":"Preparing the staging build"}`. Status can be `in_progress`, `done`, `failed` or `skipped`. Optional `pool` names a result pool to show live. Optional `commands` lists commands to show with copy buttons. |
+| `question` | `{"ask":"Which region?","choices":["East","West"]}`. Omit `choices` for free text. |
+| `answer:<question seq>` | `{"answer":"West"}`. The tag carries the question's decimal sequence exactly. |
+
+The page reads these messages in sequence order. The newest plan defines the title and step order. Steps with an ID still in the plan keep their latest update. A step with no update shows as pending. A question sits under the active step when it arrives, or under the checklist if no step is active. The first answer to a question closes it. The job finishes when each step is done or skipped. [Example](../../docs/agents.md#report-progress)
 
 ### Events
 

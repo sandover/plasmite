@@ -278,8 +278,15 @@ messages/s, every reader received every message on all three platforms.
   New pools for existing Lite3 applications would take the conversion cost
   unless the operator requested binary. The results favor an explicit choice.
 
-Raw JSON results, including source revisions and library hashes, are in the
-workspace's ignored `tmp/pool-formats-2026-11-22/` directory.
+The [benchmark catalog](../catalog.json) lists each saved Mac, Debian and
+Windows dataset, including the constrained Debian runs. The raw samples
+include source revisions and library hashes.
+
+```sh
+python3 scripts/benchmark_catalog.py show pool-formats
+python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-saved-mac
+python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
+```
 
 ## Reproduce
 
@@ -299,8 +306,9 @@ architecture, source revision, and library hash.
    `uv run --with setuptools --with wheel python setup.py build_ext --inplace`.
 3. Run `python measure.py BUILDS RESULTS --label HOST --library-arch ARCH`,
    then `python summary.py RESULTS`. Use a fresh results directory for
-   each machine or constraint. The driver resumes matching samples.
-   It checks the labels and hashes before reusing them.
+   each machine or constraint. To reuse a saved dataset or resume a run, point
+   the driver at its results directory. It checks the recorded settings and
+   fixtures, then reports how many samples it reused or measured.
 
 To reproduce the sustained run, apply the resource limits before running
 `measure.py` with `--jobs lite3-16k --modes feed handoff --throughput-count 50000`.

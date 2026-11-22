@@ -10,87 +10,119 @@ use std::path::PathBuf;
 #[command(
     name = "plasmite",
     version = env!("PLASMITE_BUILD_VERSION"),
-    about = "Persistent JSON message pools for local and host-adjacent IPC",
-    help_template = r#"{about-with-newline}
-{before-help}USAGE
-  {usage}
-  Run with no command to list your pools.
-
-COMMANDS
-  Send and read
-    feed POOL [MESSAGE]                 Send a JSON object, or messages from stdin
-    follow POOL [--since POSITION | --last N] [--tag TAG] [--one]
-                                        Stream new messages by default
-    fetch POOL [SEQ | --since POSITION | --last N]
-                                        Read retained messages and exit
-    duplex POOL                         Send and receive in one session
-
-  Manage pools
-    pool create NAME... [--size SIZE]   Create local pools
-    pool list [SERVER]                  List local or remote pools
-    pool info POOL                      Inspect capacity, bounds, and metrics
-    pool delete POOL...                 Delete local pools
-    doctor <POOL | --all>               Check local pool integrity
-
-  Share and connect
-    serve [SERVER]                      Run a server for this directory
-    serve install [SERVER]              Install this server as a background service
-    serve start|stop|restart|uninstall  Control the installed service
-    serve logs [--follow]               Read or follow service logs
-    serve status [--all]                List running servers or all saved setups
-    access invite NAME                  Create a full-access directory key
-    access keys                         List server-side keys
-    access revoke ID                    Revoke a server-side key
-    access connect SERVER               Verify a key and save a connection
-    access list                         List saved server destinations
-    access status SERVER                Check access, reachability, browser trust
-    access disconnect SERVER            Forget saved credentials
-    access untrust SHA256               Remove trust for one certificate
-
-  Integrate and learn
-    mcp                                 Run local Model Context Protocol on stdin/stdout
-    completion SHELL                    Print shell completion code
-    version                             Print the build version
-    help [COMMAND...]                   Show root or command help
-
-OPTIONS
-{options}{after-help}
-"#,
-    long_about = None,
+    about = "Easy messaging between programs and agents",
+    // `-h` prints the short screen and `--help` the full one; both are written
+    // by hand so commands can be grouped by task.
+    help_template = "{before-help}",
+    // `--version` works after any command, as scripts may rely on.
     propagate_version = true,
-    before_help = r#"A pool is a pipe that remembers. It keeps a fixed amount of history and drops
-the oldest messages as it fills. Feed adds a message, follow listens for new
-messages, and fetch reads retained history or one sequence. Use --since to
-start at oldest, a sequence, a time, or a duration. Use --last to start N
-messages back.
+    before_help = r#"Plasmite: easy messaging between programs and agents.
 
-FIRST LOCAL WORKFLOW
-  $ plasmite pool create chat
-  $ plasmite follow chat                                      # Terminal 1
-  $ plasmite feed chat '{"from":"alice","msg":"hello"}'       # Terminal 2"#,
-    after_help = r#"OUTPUT
-  Readable in a terminal; compact JSON in a pipe or file.
-  follow, fetch, and duplex show one line per message in a terminal.
-  Use -o or --format to choose compact, pretty, json, yaml, lite3, or lite3-raw.
-  Pipes preserve complete messages, including data and tags.
-  YAML marks each document with --- and ...; Lite3 marks each binary message with its length.
-  Errors and notices go to stderr. Help and completion stay text.
+Programs and agents send JSON messages into a pool, a ring buffer on disk
+that keeps recent history. Run plasmite with no command to list your pools.
 
-OPTIONS AND HELP
-  Global options work before or after commands.
-  One --dir selects pools and server-side keys, including mcp; conflicting repeats fail.
-  $ plasmite follow chat --dir ./pools --last 10
-  $ plasmite <command> --help
+Usage: plasmite <COMMAND> [OPTIONS]
 
-GUIDES
-  CLI model: https://github.com/sandover/plasmite/blob/main/docs/cli.md
-  Recipes:   https://github.com/sandover/plasmite/blob/main/docs/cookbook.md"#,
+Messages:
+  feed     Send a message
+  fetch    Read what a pool holds, then stop
+  follow   Wait for new messages
+  duplex   Send and receive in one session
+
+Pools:
+  pool     Create, list, inspect, describe and delete pools
+  doctor   Check pools for damage
+
+Sharing:
+  serve    Share pools over HTTPS
+  access   Invite people and save connections
+  mcp      Connect an AI agent
+
+Examples:
+  plasmite feed chat --create '{"msg": "hello"}'
+  plasmite follow chat
+  plasmite fetch chat --last 10
+
+Options: --dir <DIR>, -o/--format <FORMAT>, --color <WHEN>
+Run plasmite <command> -h for details, or plasmite --help for everything.
+Docs: https://github.com/sandover/plasmite
+"#,
+    before_long_help = r#"Plasmite: easy messaging between programs and agents.
+
+Programs and agents send JSON messages into a pool, a ring buffer on disk
+that keeps recent history after writers exit. feed writes a message, fetch
+reads what a pool holds and stops, and follow waits for new messages. Run
+plasmite with no command to list your pools.
+
+Usage: plasmite <COMMAND> [OPTIONS]
+
+Messages:
+  feed POOL [MESSAGE]                 Send a JSON object, or messages from stdin
+  fetch POOL [SEQ]                    Read what a pool holds, then stop
+  follow POOL                         Wait for new messages
+  duplex POOL                         Send and receive in one session
+
+Pools:
+  pool create NAME... [--size SIZE]   Create pools
+  pool list [SERVER]                  List local or remote pools
+  pool info POOL                      Show size, retained range and metrics
+  pool describe POOL                  Set a pool's description and example
+  pool delete POOL...                 Delete pools
+  doctor <POOL | --all>               Check pools for damage
+
+Sharing:
+  serve [SERVER]                      Share this directory's pools over HTTPS
+  serve install|start|stop|restart|uninstall|logs|status
+                                      Run the server as a background service
+  access invite NAME [--read-only]    Create an access key
+  access keys | revoke ID             List or revoke keys
+  access connect SERVER               Save a connection to a server
+  access list|status|disconnect       Manage saved connections
+  access untrust SHA256               Remove trust for one certificate
+  mcp                                 Connect an AI agent over stdin and stdout
+
+Other:
+  completion SHELL                    Print shell completion code
+  version                             Print the build version
+
+Reading:
+  --since POSITION   Start at a sequence, oldest, a time, or a duration (5m)
+  -n, --last N       Start N messages back
+  --tag TAG          Keep only messages with this tag (repeatable)
+  --one              With follow, exit after one message
+  --timeout DURATION With follow, stop after this long (30s)
+
+Output:
+  A terminal gets readable output; follow, fetch and duplex show one line per
+  message. A pipe or file gets one JSON message per line. Errors and notices
+  go to stderr.
+
+Options:
+  --dir <DIR>          Pool directory (default ~/.plasmite/pools)
+  -o, --format <FMT>   compact, pretty, json, yaml, lite3 or lite3-raw
+  --color <WHEN>       auto, always or never; NO_COLOR is honored
+  -h, --help           Short help; --help prints this full version
+  -V, --version        Print the version
+
+Global options work before or after the command.
+
+Examples:
+  plasmite feed chat --create '{"msg": "hello"}'
+  plasmite follow chat
+  plasmite fetch chat --last 10 --tag error
+  plasmite follow chat | plasmite feed archive --create
+
+Guides:
+  https://github.com/sandover/plasmite/blob/main/docs/cli.md
+  https://github.com/sandover/plasmite/blob/main/docs/cookbook.md
+"#,
     disable_help_subcommand = false
 )]
 pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
+        hide_short_help = true,
         action = clap::ArgAction::Append,
         help_heading = "Global options",
         help = "Directory for local pools and server-side keys (default: ~/.plasmite/pools)",
@@ -100,6 +132,7 @@ pub(crate) struct Cli {
     #[arg(
         long,
         global = true,
+        hide_short_help = true,
         default_value = "auto",
         value_enum,
         help_heading = "Global options",
@@ -110,6 +143,7 @@ pub(crate) struct Cli {
         long,
         short = 'o',
         global = true,
+        hide_short_help = true,
         value_enum,
         help_heading = "Global options",
         help = "Choose an output format (default: readable in a terminal, json in a pipe)"
@@ -195,7 +229,7 @@ INPUT AND OUTPUT
   - stdout holds messages; stderr holds errors and notices"#
     )]
     Feed {
-        #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
+        #[arg(help = "Pool name, path, or https:// or udp:// pool URL")]
         pool: String,
         #[arg(help = "Application object or complete message")]
         data: Option<String>,
@@ -299,12 +333,13 @@ OUTPUT
   Local and remote reads share these formats. Errors go to stderr."#
     )]
     Fetch {
-        #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
+        #[arg(help = "Pool name, path, or https:// or udp:// pool URL")]
         pool: String,
         #[arg(help = "Fetch this exact sequence", conflicts_with_all = ["since", "last", "tags"])]
         seq: Option<u64>,
         #[arg(
             long,
+            value_name = "POSITION",
             help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
         )]
         since: Option<String>,
@@ -312,24 +347,30 @@ OUTPUT
             long,
             short = 'n',
             conflicts_with = "since",
+            value_name = "N",
             help = "Start N messages back"
         )]
         last: Option<u64>,
-        #[arg(long = "tag", help = "Require a tag (repeatable)")]
+        #[arg(
+            long = "tag",
+            value_name = "TAG",
+            help = "Keep only messages with this tag (repeatable)"
+        )]
         tags: Vec<String>,
     },
     #[command(
         arg_required_else_help = true,
         display_order = 1,
-        about = "Follow messages from a pool",
+        about = "Wait for new messages and print them as they arrive",
         long_about = r#"Follow a pool and stream messages as they arrive.
 
 By default, follow waits for new messages. Use --since or --last to begin with
-retained history. Use --one to wait for one matching message and exit."#,
+retained history. Use --one to wait for one matching message and exit.
+Use --timeout to bound the time spent following."#,
         after_help = r#"EXAMPLES
   $ plasmite follow builds
   $ plasmite follow builds --last 10 --tag error
-  $ plasmite follow builds --tag deploy --one
+  $ plasmite follow builds --tag deploy --one --timeout 30s
   $ plasmite follow builds | plasmite feed archive --create
 
 LOCAL AND REMOTE
@@ -341,26 +382,34 @@ LOCAL AND REMOTE
   UDP delivers messages in arrival order, including late messages and duplicates."#
     )]
     Follow {
-        #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
+        #[arg(help = "Pool name, path, or https:// or udp:// pool URL")]
         pool: String,
-        #[arg(long, help = "Create the pool if missing")]
-        create: bool,
+        #[arg(
+            long,
+            value_name = "POSITION",
+            help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
+        )]
+        since: Option<String>,
         #[arg(
             long,
             short = 'n',
             conflicts_with = "since",
+            value_name = "N",
             help = "Start N messages back"
         )]
         last: Option<u64>,
-        #[arg(long, help = "Exit after emitting one matching message")]
-        one: bool,
         #[arg(
-            long,
-            help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
+            long = "tag",
+            value_name = "TAG",
+            help = "Keep only messages with this tag (repeatable)"
         )]
-        since: Option<String>,
-        #[arg(long = "tag", value_name = "TAG", help = "Require a tag (repeatable)")]
         tags: Vec<String>,
+        #[arg(long, help = "Exit after one matching message")]
+        one: bool,
+        #[arg(long, value_name = "DURATION", value_parser = follow_timeout, help = "Stop following after this long (for example, 30s)")]
+        timeout: Option<std::time::Duration>,
+        #[arg(long, help = "Create the pool if it's missing")]
+        create: bool,
     },
     #[command(
         arg_required_else_help = true,
@@ -383,14 +432,20 @@ INPUT AND OUTPUT
   UDP refs do not support --create."#
     )]
     Duplex {
-        #[arg(help = "Pool name/path or http(s)://host:port/<pool> or udp://host:port/<pool>")]
+        #[arg(help = "Pool name, path, or https:// or udp:// pool URL")]
         pool: String,
         #[arg(long, help = "Create a missing local or HTTP(S) pool")]
         create: bool,
-        #[arg(long = "last", short = 'n', help = "Print the last N messages first")]
+        #[arg(
+            long = "last",
+            short = 'n',
+            value_name = "N",
+            help = "Start N messages back"
+        )]
         last: Option<u64>,
         #[arg(
             long,
+            value_name = "POSITION",
             help = "Start at a sequence, oldest, an RFC 3339 time, or a duration",
             conflicts_with = "last"
         )]
@@ -772,4 +827,11 @@ pub(crate) struct ServeRunArgs {
         skip_serializing_if = "Option::is_none"
     )]
     pub(crate) legacy_tail_concurrency: Option<usize>,
+}
+
+fn follow_timeout(input: &str) -> Result<std::time::Duration, &'static str> {
+    match input.parse::<plasmite::api::Since>() {
+        Ok(plasmite::api::Since::Ago(duration)) => Ok(duration),
+        _ => Err("timeout requires a duration such as 30s"),
+    }
 }

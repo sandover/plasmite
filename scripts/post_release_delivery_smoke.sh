@@ -6,6 +6,8 @@
 # Notes: Homebrew installation is checked separately on macOS by post-release-smoke.yml.
 set -euo pipefail
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
 usage() {
   cat <<'USAGE'
 Usage: post_release_delivery_smoke.sh --version <X.Y.Z> [options]
@@ -145,6 +147,10 @@ check_npm_channel() {
     [[ "$actual" == "plasmite $VERSION" ]] || exit 1
   ) || return 1
 
+  if [[ "${VERSION%%.*}" -ge 2 ]]; then
+    python "$script_dir/package_runner_smoke.py" npx "plasmite@$VERSION" "$VERSION" || return 1
+  fi
+
   local -a pnpm_cmd=()
   if command -v pnpm >/dev/null 2>&1; then
     pnpm_cmd=(pnpm)
@@ -177,6 +183,9 @@ check_pypi_channel() {
   local actual
   actual="$(UV_CACHE_DIR="$uv_cache_dir" uv tool run --python 3.11 --from "plasmite==$VERSION" plasmite --version)" || return 1
   [[ "$actual" == "plasmite $VERSION" ]] || return 1
+  if [[ "${VERSION%%.*}" -ge 2 ]]; then
+    python "$script_dir/package_runner_smoke.py" uvx "plasmite==$VERSION" "$VERSION" || return 1
+  fi
 }
 
 check_crates_channel() {

@@ -52,7 +52,7 @@ function browser(page, exports = '') {
 }
 
 const poolExports = `window.testPage = { state, addMessage, flush, appendRows, fromRaw, loadEarlier,
-    copy, toLogin, messageLink, boot, followPool, acceptPool, showMissing, get pending() { return pending; },
+    copy, toLogin, messageLink, boot, followPool, acceptPool, showMissing, restoreProgress, get pending() { return pending; },
   quietRendering() { renderFacts = () => {}; renderRows = () => {}; renderDetail = () => {}; applyFilter = () => {}; } };`;
 const mapExports = `window.testPage = { state, addMessage, segmentOf, ageGroups, follow, startList, showPools, startReader, stopReader,
   quietPresentation() {
@@ -511,4 +511,84 @@ test('a deleted pool clears old rows and recreation restores the controls', () =
   assert.equal(env.nodes.get('log-head').hidden, false);
   assert.equal(env.nodes.get('live').hidden, false);
   assert.equal(env.page.state.nextSeq, 1n);
+});
+
+function progressMessage(api, seq, tag, data) {
+  return api.parseJSON(`{"seq":${seq},"time":"2026-01-01T00:00:00Z","meta":{"tags":[${JSON.stringify(tag)}]},"data":${JSON.stringify(data)}}`);
+}
+
+test('the progress checklist updates, answers exact questions and shows live results', async () => {
+  const env = browser('pool', poolExports);
+  const { page, context, nodes, api } = env;
+  page.quietRendering();
+  page.state.canWrite = true;
+  page.state.nextSeq = 9007199254740992n;
+  const requests = [];
+  const writes = [];
+  context.fetch = async (url, options) => {
+    if (options.method === 'POST') {
+      requests.push([url, JSON.parse(options.body)]);
+      return { ok: true };
+    }
+    assert.equal(url, '/pools/app/follow?last=3');
+    return jsonStream('app-current', '{"seq":1,"data":{"sample":"ready"}}\n');
+  };
+  context.navigator.clipboard.writeText = async text => writes.push(text);
+  const add = (seq, tag, data) => {
+    page.addMessage(progressMessage(api, seq, tag, data));
+    page.flush();
+  };
+  add('9007199254740992', 'plan', { title: 'Set up a sample app',
+    steps: [{ id: 'wire', title: 'Wire the app' }, { id: 'review', title: 'Review' }] });
+  assert.equal(nodes.get('progress').hidden, false);
+  const row = () => nodes.get('progress-steps').children[0];
+  assert.match(row().children[1].textContent, /Pending/);
+  add('9007199254740993', 'step', { step: 'wire', status: 'failed', note: 'The test failed.' });
+  assert.match(row().children[1].textContent, /Failed/);
+  assert.equal(row().children[2].textContent, 'The test failed.');
+  add('9007199254740994', 'step', { step: 'wire', status: 'in_progress', note: 'Retrying.', pool: 'app' });
+  add('9007199254740995', 'question', { ask: 'Do you see a sample?', choices: ['Yes', 'No'] });
+  await new Promise(setImmediate);
+  assert.match(row().children[1].textContent, /In progress/);
+  assert.equal(row().children[2].textContent, 'Retrying.');
+  assert.match(row().children[3].children[1].textContent, /#1.*ready/);
+  const question = row().children[4];
+  await question.children[1].children[0].listeners.click();
+  assert.deepEqual(requests, [['/pools/test/feed', { data: { answer: 'Yes' }, tags: ['answer:9007199254740995'] }]]);
+  add('9007199254740996', 'answer:9007199254740995', { answer: 'Yes' });
+  assert.equal(row().children[4].children.length, 2, 'answered questions only show the readback');
+  assert.equal(row().children[4].children[1].textContent, 'Answer: Yes');
+  // A single frame can receive more progress updates than the raw log can fit.
+  page.state.keep = 1;
+  page.addMessage(progressMessage(api, '9007199254740997', 'step',
+    { step: 'wire', status: 'done', note: 'Confirmed.', pool: 'app' }));
+  page.addMessage(progressMessage(api, '9007199254740998', 'step',
+    { step: 'review', status: 'skipped', note: 'No global install.', commands: ['uvx plasmite follow app'] }));
+  page.flush();
+  assert.equal(nodes.get('progress').dataset.finished, 'true');
+  assert.match(nodes.get('progress-title').textContent, /Complete/);
+  const status = nodes.get('progress-steps').children[1];
+  await status.children[3].children[1].listeners.click();
+  assert.deepEqual(writes, ['uvx plasmite follow app']);
+  page.showMissing();
+  assert.equal(nodes.get('progress').hidden, true);
+});
+
+test('reload restores a retained progress plan older than the visible log', async () => {
+  const env = historyBrowser();
+  const { page, context, nodes } = env;
+  page.state.info.bounds = { oldest: 1n, newest: 9n };
+  const plan = '{"seq":1,"time":"2026-01-01T00:00:00Z","meta":{"tags":["plan"]},"data":{"title":"Deploy","steps":[{"id":"deploy","title":"Deploy"}]}}\n';
+  const done = '{"seq":2,"time":"2026-01-01T00:00:00Z","meta":{"tags":["step"]},"data":{"step":"deploy","status":"done","note":"Site is ready"}}\n';
+  const requests = [];
+  context.fetch = async url => {
+    requests.push(new URL(url, context.location.origin).searchParams);
+    return jsonStream('current', requests.length === 1 ? plan : plan + done);
+  };
+  await page.restoreProgress(8n);
+  assert.equal(requests[0].get('tag'), 'plan');
+  assert.equal(requests[0].get('until'), '7');
+  assert.equal(requests[1].get('tag'), null);
+  assert.equal(nodes.get('progress-title').textContent, 'Deploy · Complete');
+  assert.equal(nodes.get('progress-steps').children[0].children[2].textContent, 'Site is ready');
 });

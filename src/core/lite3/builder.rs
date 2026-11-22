@@ -98,8 +98,21 @@ impl Builder {
                     .with_source(std::io::Error::from_raw_os_error(errno)));
             }
             self.growth_retries += 1;
-            self.words
-                .resize((self.words.len() * 2).min(MAX_LITE3_BUF / 4), 0);
+            let current = self.words.len();
+            let field = value.text_len.div_ceil(4);
+            let doubled = (current * 2).min(MAX_LITE3_BUF / 4);
+            if field <= current {
+                self.words.resize(doubled, 0);
+                continue;
+            }
+            let next = current.saturating_add(field).min(MAX_LITE3_BUF / 4);
+            if let Err(err) = self.words.try_reserve_exact(next - current) {
+                self.failed = true;
+                return Err(Error::new(ErrorKind::Internal)
+                    .with_message("could not grow Lite3 encoding")
+                    .with_source(err));
+            }
+            self.words.resize(next, 0);
         }
     }
     pub fn container(

@@ -90,6 +90,12 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
                 } else {
                     err.print()
                 };
+                // A reader such as `head` may stop early; that ends help normally.
+                if let Err(io_err) = &written
+                    && io_err.kind() == std::io::ErrorKind::BrokenPipe
+                {
+                    return Ok(RunOutcome::with_code(0));
+                }
                 written.map_err(|io_err| {
                     (
                         Error::new(ErrorKind::Io)
@@ -356,7 +362,9 @@ mod tests {
             ),
             (
                 "plasmite follow",
-                vec!["create", "format", "help", "last", "one", "since", "tag"],
+                vec![
+                    "create", "format", "help", "last", "one", "since", "tag", "timeout",
+                ],
             ),
             ("plasmite help", vec![]),
             ("plasmite mcp", vec!["format", "help"]),

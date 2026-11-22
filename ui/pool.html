@@ -110,6 +110,46 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
       .facts .fact { white-space: nowrap; }
       .facts b { color: var(--text); font-weight: 400; }
 
+      .progress {
+        flex: none; max-height: 52vh; overflow: auto; padding: 12px 18px;
+        border-bottom: 1px solid var(--line); background: var(--panel);
+        color: var(--text); overflow-wrap: anywhere;
+      }
+      .progress h2 { margin: 0; color: var(--bright); font-size: 18px; font-weight: 600; }
+      .progress ol { list-style: none; margin: 6px 0; padding: 0; }
+      .progress li { padding: 7px 0; border-bottom: 1px solid var(--rule); }
+      .progress .step-title { color: var(--bright); margin-right: 8px; }
+      .progress .status { display: inline-block; padding: 0 6px; border: 1px solid currentColor; border-radius: 4px; font-size: 12px; }
+      .progress .status.done { color: var(--ok); }
+      .progress .status.in_progress { color: var(--warn); }
+      .progress .status.failed, .progress .error { color: var(--error); }
+      .progress p { margin: 4px 0; }
+      .progress footer { color: var(--muted); font-size: 12px; }
+      .progress .command, .progress .commands, .progress .result { display: flex; align-items: baseline; gap: 6px; flex-wrap: wrap; margin: 4px 0; }
+      .progress .result { display: block; }
+      .progress .result pre { margin: 3px 0; white-space: pre-wrap; font: 13px var(--mono); }
+      .progress[data-finished="true"] .commands { padding: 6px; background: var(--panel-raised); }
+      .progress .question { margin: 6px 0; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+      .progress .answer { display: flex; gap: 6px; flex-wrap: wrap; }
+      .progress button, .progress input {
+        min-width: 0; padding: 4px 8px; border: 1px solid var(--line); border-radius: 5px;
+        color: var(--bright); background: var(--panel-raised); font: inherit;
+      }
+      .progress button:focus-visible, .progress input:focus-visible { outline: 2px solid var(--accent); }
+      .progress input { flex: 1 1 10em; width: 100%; }
+      .progress button:disabled { opacity: .6; cursor: default; }
+      @media (max-width: 520px) {
+        .progress { padding: 8px 10px; }
+      }
+      @media (prefers-color-scheme: light) {
+        .progress {
+          color-scheme: light;
+          --panel: #f5f7f6; --panel-raised: #e6eeeb; --line: #baccc6; --rule: #d3ded9;
+          --text: #293a38; --bright: #192a28; --muted: #516360;
+          --accent: #226561; --ok: #276447; --warn: #744c17; --error: #912d2d;
+        }
+      }
+
       /* The open message takes the lower part, so the log keeps its full width. */
       .body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
       .body.open { grid-template-rows: minmax(0, 1fr) min(50%, 480px); }
@@ -310,6 +350,13 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           <span class="count" id="matches"></span>
           <span class="hint" id="hint"><kbd>/</kbd> to filter · <kbd>↑</kbd><kbd>↓</kbd> or <kbd>j</kbd><kbd>k</kbd> to move · <kbd>Esc</kbd> to close</span>
         </label>
+      </section>
+
+      <section class="progress" id="progress" aria-labelledby="progress-title" hidden>
+        <h2 id="progress-title"></h2>
+        <ol id="progress-steps"></ol>
+        <div id="progress-questions"></div>
+        <footer id="progress-time"></footer>
       </section>
 
       <div class="body" id="body">
@@ -655,7 +702,9 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           if (typeof raw.seq !== "bigint") return;
           if (state.nextSeq != null && raw.seq < state.nextSeq) return;
           state.nextSeq = raw.seq + 1n;
-          pending.push(fromRaw(raw));
+          const message = fromRaw(raw);
+          rememberProgress(message);
+          pending.push(message);
           if (pending.length > state.keep) pending.shift();
           if (!frame) frame = requestAnimationFrame(flush);
           if (cursor(state.nextSeq) == null) {
@@ -701,6 +750,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             $("jump").hidden = !state.unseen;
           }
           renderFacts();
+          observeProgress();
           openTarget();
         }
 
@@ -1021,6 +1071,274 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           $("live").className = "live " + (on ? "on" : "off");
         }
 
+        // The checklist is a projection of ordinary messages, independent of the log window.
+        const progressEvents = new Map();
+        const resultPools = new Map();
+        const drafts = new Map();
+        const statuses = {
+          pending: ["○", "Pending"], in_progress: ["◐", "In progress"],
+          done: ["✓", "Done"], failed: ["!", "Failed"], skipped: ["–", "Skipped"],
+        };
+        let progressView = null;
+        let progressDirty = false;
+
+        function progressRecord(message) {
+          const { tags, data } = message;
+          if (!isObject(data)) return false;
+          if (tags.includes("plan") && typeof data.title === "string" && Array.isArray(data.steps) &&
+              data.steps.length && data.steps.every(step => isObject(step) &&
+                typeof step.id === "string" && step.id && typeof step.title === "string") &&
+              new Set(data.steps.map(step => step.id)).size === data.steps.length) return "plan";
+          if (tags.includes("step") && typeof data.step === "string" &&
+              typeof data.status === "string" && Object.hasOwn(statuses, data.status) && data.status !== "pending" &&
+              typeof data.note === "string") return "step";
+          if (tags.includes("question") && typeof data.ask === "string") return "question";
+          const tag = tags.find(value => value.startsWith("answer:"));
+          if (tag && typeof data.answer === "string") return sequence(tag.slice(7));
+          return false;
+        }
+
+        function foldProgress(events) {
+          let plan = null, active = null, updated = null;
+          let steps = new Map();
+          const questions = new Map();
+          for (const { message, record } of [...events.values()].sort((a, b) =>
+            a.message.seq < b.message.seq ? -1 : 1)) {
+            const { data, seq, time } = message;
+            if (record === "plan") {
+              plan = data;
+              steps = new Map(plan.steps.map(({ id }) => [id, steps.get(id)]));
+              if (!steps.has(active)) active = null;
+            } else if (!plan) {
+              continue;
+            } else if (record === "step" && steps.has(data.step)) {
+              steps.set(data.step, data);
+              if (data.status === "in_progress") active = data.step;
+              else if (active === data.step) {
+                active = [...steps].reverse().find(([, step]) => step?.status === "in_progress")?.[0] ?? null;
+              }
+            } else if (record === "question") {
+              questions.set(seq, { data, step: active, seq, answer: null });
+            } else if (questions.has(record) && questions.get(record).answer == null) {
+              questions.get(record).answer = data.answer;
+            } else {
+              continue;
+            }
+            updated = time;
+          }
+          return plan && { plan, steps, questions, updated };
+        }
+
+        function rememberProgress(message) {
+          const oldest = oldestHeld();
+          if (oldest != null && message.seq < oldest) return;
+          const record = progressRecord(message);
+          if (record && !progressEvents.has(message.seq)) {
+            progressEvents.set(message.seq, { message, record });
+            progressDirty = true;
+          }
+        }
+
+        function observeProgress(messages = []) {
+          const oldest = oldestHeld();
+          for (const seq of progressEvents.keys()) {
+            if (oldest != null && seq < oldest) {
+              progressEvents.delete(seq);
+              drafts.delete(seq);
+              progressDirty = true;
+            }
+          }
+          for (const message of messages) rememberProgress(message);
+          if (progressDirty) {
+            progressDirty = false;
+            renderProgress();
+          }
+        }
+
+        function resetProgress() {
+          progressEvents.clear();
+          drafts.clear();
+          progressDirty = false;
+          renderProgress();
+        }
+
+        function progressTime() {
+          if (!progressView) return;
+          const elapsed = Math.max(0, Math.floor((Date.now() - Date.parse(progressView.updated)) / 1000));
+          const active = [...progressView.steps.values()].some(step => step?.status === "in_progress");
+          const age = elapsed < 60 ? elapsed + (elapsed === 1 ? " second" : " seconds") :
+            Math.floor(elapsed / 60) + (elapsed < 120 ? " minute" : " minutes");
+          $("progress-time").textContent = (Number.isFinite(elapsed) ? "Last update " + age + " ago" : "") +
+            (active && elapsed >= 120 ? " · The agent has gone quiet. Check its terminal." : "");
+        }
+
+        function progressButton(label) {
+          const button = document.createElement("button");
+          button.type = "button";
+          button.textContent = label;
+          return button;
+        }
+
+        function questionCard(question) {
+          const card = document.createElement("div");
+          card.className = "question";
+          const title = document.createElement("p");
+          title.textContent = question.data.ask;
+          card.append(title);
+          if (question.answer != null) {
+            drafts.delete(question.seq);
+            const answer = document.createElement("p");
+            answer.textContent = "Answer: " + question.answer;
+            card.append(answer);
+            return card;
+          }
+          if (!state.canWrite) return card;
+          const form = document.createElement("form");
+          form.className = "answer";
+          const input = document.createElement("input");
+          input.id = "progress-draft-" + question.seq;
+          input.setAttribute("aria-label", "Answer: " + question.data.ask);
+          input.placeholder = "Type an answer";
+          input.value = drafts.get(question.seq) || "";
+          input.addEventListener("input", () => drafts.set(question.seq, input.value));
+          const choices = Array.isArray(question.data.choices) ? question.data.choices.filter(choice => typeof choice === "string" && choice.trim()) : [];
+          const buttons = choices.map(choice => {
+            const button = progressButton(choice);
+            button.addEventListener("click", () => answer(choice));
+            return button;
+          });
+          const send = progressButton("Send");
+          send.type = "submit";
+          const error = span("error", "");
+          error.setAttribute("role", "status");
+          form.append(...buttons, input, send);
+          card.append(form, error);
+          form.addEventListener("submit", event => {
+            event.preventDefault();
+            return answer(input.value);
+          });
+          async function answer(value) {
+            if (!value.trim() || send.disabled) return;
+            for (const control of [...buttons, input, send]) control.disabled = true;
+            error.textContent = "";
+            try { await feed({ answer: value.trim() }, ["answer:" + question.seq]); }
+            catch (err) {
+              error.textContent = String(err.message || err);
+              for (const control of [...buttons, input, send]) control.disabled = false;
+            }
+          }
+          return card;
+        }
+
+        function showResult(name, needed) {
+          needed.add(name);
+          let result = resultPools.get(name);
+          if (result) return result.element;
+          const element = document.createElement("div");
+          element.className = "result";
+          const link = document.createElement("a");
+          const path = encodeURIComponent(name);
+          link.href = "/ui/pools/" + path;
+          link.textContent = "Live messages in " + name;
+          const lines = document.createElement("pre");
+          lines.textContent = "Waiting for messages…";
+          element.append(link, lines);
+          const controller = new AbortController();
+          resultPools.set(name, { element, controller });
+          let next = null, incarnation = null;
+          const recent = [];
+          followEvents({
+            signal: controller.signal,
+            read: readJsonEvents,
+            url: () => "/pools/" + path + "/follow?" + (next == null ? "last=3" : "since=" + next),
+            onResponse(response) {
+              if (response.status === 401) { toLogin(); return false; }
+              if (response.status === 404) { lines.textContent = "Waiting for the pool…"; return; }
+              if (!response.ok) return;
+              const current = response.headers.get("plasmite-incarnation");
+              if (incarnation != null && current !== incarnation) {
+                next = null;
+                recent.length = 0;
+                lines.textContent = "Waiting for messages…";
+                incarnation = current;
+                throw new Error("Pool replaced");
+              }
+              incarnation = current;
+            },
+            onEvent(event) {
+              if (event.name === "error" || event.name === "cutoff") {
+                next = event.data.error?.next_seq ?? event.data.next_seq ?? null;
+                throw new Error("Reconnect result stream");
+              }
+              if (event.name !== "message") return;
+              next = cursor(event.data.seq + 1n);
+              const text = JSON.stringify(event.data.data);
+              recent.push("#" + event.data.seq + " " + (text.length > 240 ? text.slice(0, 240) + "…" : text));
+              if (recent.length > 3) recent.shift();
+              lines.textContent = recent.join("\n");
+              return next != null;
+            },
+          });
+          return element;
+        }
+
+        function renderProgress() {
+          progressView = foldProgress(progressEvents);
+          $("progress").hidden = !progressView;
+          const needed = new Set();
+          if (progressView) {
+            const focused = document.activeElement?.id;
+            const { plan, steps, questions } = progressView;
+            const finished = plan.steps.every(({ id }) => ["done", "skipped"].includes(steps.get(id)?.status));
+            $("progress").dataset.finished = finished;
+            $("progress-title").textContent = finished ? plan.title + " · Complete" : plan.title;
+            const rows = plan.steps.map(({ id, title }, index) => {
+              const row = document.createElement("li");
+              const update = steps.get(id);
+              const status = update?.status ?? "pending";
+              const [icon, label] = statuses[status];
+              const badge = span("status " + status, icon + " " + label);
+              row.append(span("step-title", title), badge);
+              if (update?.note) {
+                const note = document.createElement("p");
+                note.textContent = update.note;
+                row.append(note);
+              }
+              if (typeof update?.pool === "string" && update.pool && update.pool !== poolName &&
+                  !needed.has(update.pool)) row.append(showResult(update.pool, needed));
+              for (const question of questions.values()) if (question.step === id) row.append(questionCard(question));
+              if (Array.isArray(update?.commands)) {
+                for (const command of update.commands.filter(value => typeof value === "string")) {
+                  const line = document.createElement("div");
+                  line.className = finished && index === plan.steps.length - 1 ? "commands" : "command";
+                  const code = document.createElement("code");
+                  code.textContent = command;
+                  const button = progressButton("Copy");
+                  button.setAttribute("aria-label", "Copy command");
+                  button.addEventListener("click", () => navigator.clipboard.writeText(command).then(() => {
+                    button.textContent = "Copied";
+                  }, () => showNotice("Could not copy. Select the command and copy it manually.")));
+                  line.append(code, button);
+                  row.append(line);
+                }
+              }
+              return row;
+            });
+            $("progress-steps").replaceChildren(...rows);
+            $("progress-questions").replaceChildren(...[...questions.values()]
+              .filter(question => !steps.has(question.step)).map(questionCard));
+            if (focused?.startsWith("progress-draft-")) $(focused)?.focus();
+            progressTime();
+          } else {
+            $("progress-steps").replaceChildren();
+            $("progress-questions").replaceChildren();
+          }
+          for (const [name, result] of resultPools) if (!needed.has(name)) {
+            result.controller.abort();
+            resultPools.delete(name);
+          }
+        }
+
         // Server.
 
         function toLogin() {
@@ -1050,9 +1368,14 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             renderRows();
             applyFilter();
             showNotice("This pool was replaced. Showing its retained messages.");
-            if (restart) followPool();
+            resetProgress();
+            if (restart) {
+              restoreProgress(state.nextSeq);
+              followPool();
+            }
           }
           renderFacts();
+          observeProgress();
           return replaced;
         }
 
@@ -1084,6 +1407,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           $("empty").hidden = false;
           $("empty").textContent = "No pool named “" + poolName + "” here.";
           $("append").hidden = true;
+          resetProgress();
         }
 
         // Earlier messages: the batch before the oldest one shown, so a reader can go back
@@ -1164,6 +1488,51 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           applyFilter();
           log.scrollTop = log.scrollHeight - fromBottom;
           renderFacts();
+          observeProgress(older);
+        }
+
+        async function restoreProgress(start) {
+          const oldest = oldestHeld();
+          const incarnation = state.info?.incarnation;
+          const generation = state.generation;
+          if (start == null || oldest == null || start <= oldest) return;
+          const controller = new AbortController();
+          const timer = setTimeout(() => controller.abort(), 5000);
+          async function scan(next, tag, observe) {
+            while (next != null && generation === state.generation) {
+              const query = new URLSearchParams({ since: next, until: start - 1n, incarnation });
+              if (tag) query.set("tag", tag);
+              const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/fetch?" + query,
+                { cache: "no-store", signal: controller.signal });
+              if (!response.ok || !response.body || response.headers.get("plasmite-incarnation") !== incarnation) {
+                await response.body?.cancel();
+                return;
+              }
+              next = null;
+              await readJsonEvents(response.body, event => {
+                if (generation !== state.generation) return false;
+                if (event.name === "cutoff") next = event.data.next_seq;
+                if (event.name === "message") return observe(event.data);
+              }, controller.signal);
+            }
+          }
+          try {
+            let first = null;
+            await scan(oldest, "plan", raw => {
+              const message = fromRaw(raw);
+              if (progressRecord(message) !== "plan") return;
+              first = message.seq;
+              return false;
+            });
+            if (first == null) return;
+            const history = [];
+            await scan(first, null, raw => {
+              const message = fromRaw(raw);
+              if (progressRecord(message)) history.push(message);
+            });
+            if (generation === state.generation) observeProgress(history);
+          } catch (_) { /* The live stream and Load earlier still offer retained progress. */ }
+          finally { clearTimeout(timer); controller.abort(); }
         }
 
         // Follows the pool from the next unseen message, reconnecting after any drop.
@@ -1271,6 +1640,14 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           else if (event.key === "k" || event.key === "ArrowUp") { event.preventDefault(); step(-1); }
         });
 
+        async function feed(data, tags) {
+          const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/feed", {
+            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data, tags }),
+          });
+          if (response.status === 401) { toLogin(); return; }
+          if (!response.ok) throw new Error("Feed failed (" + response.status + ")");
+        }
+
         // Plain text goes in as {"text": ...}; anything that parses as JSON goes in as is, as `feed` takes it.
         $("append").addEventListener("submit", async (event) => {
           event.preventDefault();
@@ -1281,11 +1658,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           let data;
           try { data = JSON.parse(input.value); } catch (_) { data = { text: input.value }; }
           try {
-            const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/feed", {
-              method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data }),
-            });
-            if (response.status === 401) { toLogin(); return; }
-            if (!response.ok) throw new Error("Feed failed (" + response.status + ")");
+            await feed(data);
             input.value = "";
             scrollToBottom();
           } catch (err) { error.textContent = String(err.message || err); }
@@ -1329,8 +1702,10 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           applyFilter();
           // Rows take their height from the font, so the first scroll to the newest waits for it.
           await document.fonts.ready;
+          restoreProgress(state.nextSeq);
           followPool();
           setInterval(() => { if (!document.hidden) loadInfo().catch(() => {}); }, 3000);
+          setInterval(progressTime, 1000);
         }
 
         boot();

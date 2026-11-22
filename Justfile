@@ -100,6 +100,7 @@ ui-smoke:
 # Check benchmark fetch requests and OAuth cleanup without a server.
 benchmark-harness-test:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_bench_transport_comparison.py
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/benchmark_catalog.py verify
 
 # Check development server readiness and process ownership with disposable children.
 serve-dev-test:

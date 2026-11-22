@@ -56,6 +56,34 @@ The npm package needs Node.js 24 or newer. The Python package needs Python 3.10 
 
 Read the [2.0 upgrade guide](upgrading-2.0.md) before replacing a 1.x installation.
 
+## Run without installing
+
+On macOS or on x64 Linux or Windows, use one of the package runners to run the
+bundled CLI from a cache:
+
+```bash
+uvx --from "plasmite>=2,<3" plasmite --version
+npx -y plasmite@2 --version
+```
+
+The version range keeps the command on the 2.x API. Replace `--version` with
+any CLI command, including `serve` or `mcp`. Run the version command once
+before connecting an MCP client so the first download does not count against
+the client's startup wait. To run a known build, replace the range with
+`plasmite==2.0.0` for uv or `plasmite@2.0.0` for npm.
+
+With neither runner, download the archive for your platform and
+`sha256sums.txt` from the same [GitHub release](https://github.com/sandover/plasmite/releases).
+Verify the archive against the published SHA-256, extract it into a directory
+such as `~/.cache/plasmite/2.0.0` or your OS's equivalent cache directory, and
+run `bin/plasmite` by its absolute path. On a platform with a wheel or npm
+package and no SDK archive, use one of the package runners. The
+[ARM archive instructions](#linux-arm-sdk-preview-install) show the checksum
+check for Linux ARM.
+
+When an app needs a binding, add the 2.x dependency to the project through
+its package manager. [Agent setup guide](../setup-with-an-agent.md)
+
 ## Native library versions
 
 Install bindings and the native library from the same major version. The library's file name carries the major version, so a 1.x and a 2.x library can sit side by side: `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows. Python, Go and the Node add-on check that the loaded library reports major version 2 and refuse anything else. The npm package places the library beside the add-on.

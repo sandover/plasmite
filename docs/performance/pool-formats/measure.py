@@ -8,6 +8,7 @@ from pathlib import Path
 import platform
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 LANES = ("1.3", "binary", "text")
 JOBS = ("reading", "json-1k", "bytes-64", "bytes-16k", "lite3-64", "lite3-16k")
@@ -58,7 +59,21 @@ def main():
             "revision": (source / "revision").read_text().strip(),
             "library_sha256": hashlib.sha256((lib / shared).read_bytes()).hexdigest(),
         }
-    subprocess.run(commands["binary"] + ["--mode", "seed"], env=envs["binary"], check=True)
+    with TemporaryDirectory() as temporary:
+        seeded = Path(temporary) / "fixtures"
+        command = commands["binary"].copy()
+        command[command.index("--fixtures") + 1] = seeded
+        subprocess.run(command + ["--mode", "seed"], env=envs["binary"], check=True)
+        fixtures.mkdir(exist_ok=True)
+        for source in seeded.glob("*.lite3"):
+            target = fixtures / source.name
+            contents = source.read_bytes()
+            if target.exists():
+                if contents != target.read_bytes():
+                    raise ValueError(f"{target} has different fixture bytes. Use a fresh results directory.")
+            else:
+                target.write_bytes(contents)
+    reused = measured = 0
     for repeat in range(args.samples):
         lanes = args.lanes if repeat % 2 == 0 else args.lanes[::-1]
         for job, mode in itertools.product(args.jobs, args.modes):
@@ -79,7 +94,8 @@ def main():
                     if path.exists():
                         previous = json.loads(path.read_text())
                         if any(previous.get(key) != value for key, value in record.items()):
-                            raise ValueError(f"{path} has different run settings")
+                            raise ValueError(f"{path} has different run settings. Use a fresh results directory.")
+                        reused += 1
                         continue
                     result = subprocess.run(
                         commands[lane] + ["--mode", mode, "--job", job, "--readers", str(readers),
@@ -90,8 +106,10 @@ def main():
                         raise RuntimeError(f"{name}: {result.stderr}")
                     record.update(json.loads(result.stdout))
                     path.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+                    measured += 1
                     if repeat == 0:
                         print(name, flush=True)
+    print(f"{reused} samples reused, {measured} measured")
 
 
 if __name__ == "__main__":
