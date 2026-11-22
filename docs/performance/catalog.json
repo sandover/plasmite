@@ -102,6 +102,18 @@
           "archive": "docs/performance/results/plaintext-optimization-2026-11-22.tar.gz",
           "prefix": "",
           "sha256": "4eb2ab26446c73c4b7e690ba14954be734a0c23c562920e5afca3d2ab2cddee2"
+        },
+        {
+          "id": "checked-fast-paths",
+          "archive": "docs/performance/results/plaintext-checked-fast-paths-2026-11-22.tar.gz",
+          "prefix": "checked",
+          "sha256": "9fd9d7d310183dd540f9d1e5b6f15436fb64c9de210f1f0292bb7fcfbd4c15ef"
+        },
+        {
+          "id": "read-trial",
+          "archive": "docs/performance/results/plaintext-checked-fast-paths-2026-11-22.tar.gz",
+          "prefix": "reads",
+          "sha256": "9fd9d7d310183dd540f9d1e5b6f15436fb64c9de210f1f0292bb7fcfbd4c15ef"
         }
       ]
     },

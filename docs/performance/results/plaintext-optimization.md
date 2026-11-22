@@ -1,5 +1,31 @@
 # Plaintext pool optimization trial
 
+## Checked implementation
+
+The plaintext branch candidate keeps direct Base64 encoding and the faster
+latest-message and pool inspection paths. Encoding checks its output size and
+reports allocation failures. Reading still validates the stored body. A writer
+validates the returned message before publishing it.
+
+Seven alternating runs on the same Apple silicon Mac compared the checked
+candidate against the existing plaintext build. Each Python run used the public
+API and wrapped its 1 MiB pool. Numbers are median messages per second.
+
+| Workload | Previous feed | Checked feed | Previous feed and read | Checked feed and read |
+| --- | ---: | ---: | ---: | ---: |
+| Small JSON reading | 192,134 | 190,346 | 127,338 | 128,277 |
+| 16 KiB Python bytes | 36,161 | 56,215 | 23,906 | 33,006 |
+| 16 KiB explicit Lite3 | 36,127 | 55,612 | 23,075 | 31,378 |
+
+In a separate Rust trial, a reader on its own handle fetched and checked the
+latest 16 KiB message in 6.43 µs, down from 9.36 µs. Inspecting a pool with
+16 KiB boundary messages took 19.28 µs, down from 24.51 µs. The archive includes
+these trials and the writer-cache and Linux wake experiments. The writer cache
+and alternate wake protocol stayed in the experiments.
+[Checked benchmark archive](plaintext-checked-fast-paths-2026-11-22.tar.gz)
+
+## Original prototype
+
 The combined prototype beats the released binary 1.3 adoption baseline on
 the Mac. For a 16 KiB Lite3 round trip, it raises plaintext throughput from
 23.9k to 41.8k messages/s against 33.9k on binary 1.3. Direct Base64 output and
