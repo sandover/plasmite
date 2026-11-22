@@ -316,9 +316,11 @@ pub(crate) fn text_frame_json(
     if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
         return Ok(None);
     }
+    // Leave room for the sequence and timestamp, including their JSON keys.
+    let estimated_size = frame.payload.len() + 80;
     crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
         .with_sender(meta.sender)
-        .write_json_envelope(frame.payload.len(), cli_order, |output| {
+        .write_json_envelope(estimated_size, cli_order, |output| {
             if frame.flags & CANONICAL_TEXT == 0 {
                 return value.write_json(output);
             }
