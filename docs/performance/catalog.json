@@ -630,6 +630,67 @@
           "sha256": "10d6c634cdda967e440c2d55a6aa24de7a3ec59c09b8470d698dd1529f6dc5f4"
         }
       ]
+    },
+    {
+      "id": "release-2.0-decision",
+      "description": "Matched release 1.3.0, current binary 2.0, and opt-in plaintext 2.0 across local and remote workloads.",
+      "labels": [
+        "1.3.0",
+        "2.0",
+        "plaintext",
+        "binary",
+        "macOS",
+        "Debian",
+        "Linux",
+        "ARM64",
+        "CLI",
+        "Rust",
+        "C",
+        "Go",
+        "Python",
+        "JavaScript",
+        "Node",
+        "HTTPS",
+        "UDP",
+        "MCP",
+        "latency",
+        "retention",
+        "memory"
+      ],
+      "report": "docs/performance/2.0-decision.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac-cli",
+          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "prefix": "mac-cli",
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        },
+        {
+          "id": "mac-local",
+          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "prefix": "mac-local",
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        },
+        {
+          "id": "mac-network",
+          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "prefix": "mac-network",
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        },
+        {
+          "id": "debian",
+          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "prefix": "debian",
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        },
+        {
+          "id": "debian-native",
+          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "prefix": "debian-native",
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        }
+      ]
     }
   ]
 }

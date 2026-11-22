@@ -20,6 +20,7 @@ docs/
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
 ├── performance/README.md                      — Read before scheduling a benchmark, reusing a result, or saving new evidence
 ├── performance/catalog.json                   — Read when locating saved results by workload, language, platform, or version
+├── performance/2.0-decision.md                — Read when deciding which pool format to ship or comparing 2.0 with 1.3
 ├── performance/pool-formats/README.md         — Read when comparing plaintext and binary pools or reproducing the matched suite
 ├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
 ├── performance/results/                        — Read when restoring archived benchmarks or evaluating plaintext trials
