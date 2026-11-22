@@ -16,6 +16,7 @@ use crate::core::error::{Error, ErrorKind};
 pub(crate) mod builder;
 mod json;
 pub mod sys;
+mod text_base64;
 pub(crate) use json::JsonValue;
 
 /// Maximum buffer size for encoded messages and single-document CLI input.

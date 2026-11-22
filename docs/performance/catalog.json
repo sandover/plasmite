@@ -550,6 +550,30 @@
       "evidence": [
         "bindings/python/benchmarks/async_*"
       ]
+    },
+    {
+      "id": "shared-binary-fast-paths",
+      "description": "Local Python binary publishing and CLI JSON fetch of binary payloads, with an ordinary small JSON control.",
+      "labels": [
+        "Python",
+        "CLI",
+        "macOS",
+        "2.0",
+        "binary",
+        "Base64",
+        "Lite3",
+        "throughput"
+      ],
+      "report": "docs/performance/results/plaintext-optimization.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/shared-binary-fast-paths-2026-11-22.tar.gz",
+          "prefix": "shared",
+          "sha256": "8090058f001c6f8c2e524538946cfa4637eb1210d325bd35909242ca5068d947"
+        }
+      ]
     }
   ]
 }

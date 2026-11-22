@@ -1,5 +1,29 @@
 # Plaintext pool optimization trial
 
+## Shared fast paths
+
+The Lite3 builder grows straight to a capacity that can hold a large byte or
+string field. The shared JSON formatter writes Base64 straight to its output
+buffer. Both changes apply to binary pools.
+
+Seven alternating Mac trials read and checked Python messages through a
+separate pool handle. The CLI fetched a retained set of 3,000 records and
+produced byte-identical JSON output on both builds. Rates are median messages
+per second.
+
+| Workload | Baseline | Shared improvements |
+| --- | ---: | ---: |
+| Python feed, small JSON | 277,284 | 277,508 |
+| Python feed and read, small JSON | 171,168 | 170,636 |
+| Python feed, 16 KiB bytes | 186,754 | 231,560 |
+| Python feed and read, 16 KiB bytes | 108,217 | 116,117 |
+| CLI fetch to JSON, 16 KiB bytes | 41,978 | 62,763 |
+
+Use `benchmark_catalog.py restore shared-binary-fast-paths mac OUTPUT` to
+recover the runner and samples. The baseline source is `109b222`. The archive
+holds the candidate source patch and exact library hashes.
+[Shared benchmark archive](shared-binary-fast-paths-2026-11-22.tar.gz)
+
 ## Checked implementation
 
 The plaintext branch candidate keeps direct Base64 encoding and the faster
