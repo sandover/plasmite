@@ -3,6 +3,8 @@
 //! Role: Canonical JSON <-> Lite3 boundary for payloads stored in pool frames.
 //! Invariants: Buffer growth is capped (`MAX_LITE3_BUF`) to avoid unbounded allocation.
 //! Invariants: All FFI interaction is confined to this module + `sys`.
+pub(crate) mod text_base64;
+
 #[cfg(test)]
 use std::cell::Cell;
 use std::ffi::{CStr, CString};

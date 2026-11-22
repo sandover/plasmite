@@ -790,14 +790,18 @@ impl Pool {
     }
 
     pub(crate) fn header_locked(&self) -> Result<PoolHeader, Error> {
+        self.header_with_last_locked().map(|(header, _)| header)
+    }
+
+    pub(crate) fn header_with_last_locked(&self) -> Result<(PoolHeader, Option<usize>), Error> {
         if let Some(layout) = &self.plaintext {
             return layout
-                .header(&self.mmap)
+                .header_with_last(&self.mmap)
                 .map_err(|err| err.with_path(&self.path));
         }
         let header = PoolHeader::decode(&self.mmap[0..HEADER_SIZE])?;
         header.validate(self.mmap.len() as u64)?;
-        Ok(header)
+        Ok((header, None))
     }
 
     #[doc(hidden)]
@@ -970,13 +974,15 @@ impl Pool {
     }
 
     pub fn get(&self, seq: u64) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.lookup(seq, None)
+        self.snapshot(seq, None)?.into_message_frame()
     }
 
     fn get_via_index(
         &self,
         header: PoolHeader,
         seq: u64,
+        last: Option<usize>,
+        check_body: bool,
     ) -> Option<(usize, crate::core::cursor::FrameView<'_>)> {
         let index_capacity = header.index_capacity as u64;
         if index_capacity == 0 {
@@ -984,10 +990,14 @@ impl Pool {
         }
 
         if header.is_plaintext() {
-            let (anchor, mut offset) = text_pool::checkpoint(self.mmap(), header, seq)?;
+            let newest = last.filter(|_| seq == header.newest_seq);
+            let (anchor, mut offset) = match newest {
+                Some(offset) => (seq, offset),
+                None => text_pool::checkpoint(self.mmap(), header, seq)?,
+            };
             for expected in anchor..=seq {
                 let result = self
-                    .read_frame_locked(header, offset, expected == seq)
+                    .read_frame_locked(header, offset, check_body && expected == seq)
                     .ok()?;
                 let (frame, next) = match result {
                     crate::core::cursor::ReadResult::Message { frame, next_off } => {
@@ -996,7 +1006,7 @@ impl Pool {
                     crate::core::cursor::ReadResult::Wrap if offset != 0 => {
                         offset = 0;
                         if let crate::core::cursor::ReadResult::Message { frame, next_off } = self
-                            .read_frame_locked(header, offset, expected == seq)
+                            .read_frame_locked(header, offset, check_body && expected == seq)
                             .ok()?
                         {
                             (frame, next_off)
@@ -1006,7 +1016,7 @@ impl Pool {
                     }
                     _ => return None,
                 };
-                if frame.seq != expected {
+                if frame.seq != expected || (newest.is_some() && next != header.head_off as usize) {
                     return None;
                 }
                 if frame.seq == seq {
@@ -1050,8 +1060,9 @@ impl Pool {
         cursor: &mut crate::core::cursor::Cursor,
         header: PoolHeader,
         seq: u64,
+        last: Option<usize>,
     ) {
-        if let Some((offset, _)) = self.get_via_index(header, seq) {
+        if let Some((offset, _)) = self.get_via_index(header, seq, last, false) {
             cursor.seek_to(offset);
         }
     }
@@ -1063,18 +1074,16 @@ impl Pool {
         seq: u64,
         cache: &mut SeqOffsetCache,
     ) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.lookup(seq, Some(cache))
+        self.snapshot(seq, Some(cache))?.into_message_frame()
     }
 
-    fn lookup(
+    fn snapshot(
         &self,
         seq: u64,
         cache: Option<&mut SeqOffsetCache>,
     ) -> Result<crate::core::cursor::FrameRef, Error> {
         let _lock = self.read_lock()?;
-        let stored = self.lookup_locked(seq, cache)?.into_owned();
-        drop(_lock);
-        stored.into_message_frame()
+        Ok(self.lookup_locked(seq, cache)?.into_owned())
     }
 
     fn lookup_locked(
@@ -1082,7 +1091,7 @@ impl Pool {
         seq: u64,
         mut cache: Option<&mut SeqOffsetCache>,
     ) -> Result<crate::core::cursor::FrameView<'_>, Error> {
-        let header = self.header_locked()?;
+        let (header, last) = self.header_with_last_locked()?;
         let bounds = bounds_from_header(header);
         let (oldest, newest) = match (bounds.oldest_seq, bounds.newest_seq) {
             (Some(oldest), Some(newest)) => (oldest, newest),
@@ -1111,7 +1120,7 @@ impl Pool {
             cache.remove(seq);
         }
 
-        if let Some((offset, frame)) = self.get_via_index(header, seq) {
+        if let Some((offset, frame)) = self.get_via_index(header, seq, last, true) {
             if let Some(cache) = cache {
                 cache.insert(seq, offset);
             }
@@ -1425,7 +1434,12 @@ impl Pool {
     }
 
     fn frame_timestamp_ns_for_seq(&self, seq: u64) -> Option<u64> {
-        self.get(seq).ok().map(|frame| frame.time)
+        let frame = self.snapshot(seq, None).ok()?;
+        if self.stores_plaintext() {
+            // Validate the stored body after releasing the lock.
+            return frame.into_view().ok().map(|view| view.time);
+        }
+        Some(frame.time)
     }
 }
 

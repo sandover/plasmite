@@ -578,7 +578,10 @@ impl Pool {
                     crate::core::cursor::CANONICAL_TEXT,
                 )?
             };
-            let seq = self.append_stored(view.text_body().expect("canonical text"), options)?;
+            let body = view.text_body().ok_or_else(|| {
+                Error::new(ErrorKind::Internal).with_message("plaintext feed has no encoded body")
+            })?;
+            let seq = self.append_stored(body, options)?;
             return Ok(view.with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT));
         }
         let view = view.lite3_view()?;
@@ -621,7 +624,7 @@ impl Pool {
         let mut cursor = Cursor::new();
         let (first, upper) = {
             let _lock = self.read_lock()?;
-            let header = self.header_locked()?;
+            let (header, last) = self.header_with_last_locked()?;
             let oldest = header.oldest_seq.max(1);
             let newest = header.newest_seq;
             let next = newest.checked_add(1);
@@ -659,7 +662,7 @@ impl Pool {
                         ReadStart::Last(_) | ReadStart::Since(Since::Seq(_))
                     )
                 {
-                    self.seek_index_locked(&mut cursor, header, first);
+                    self.seek_index_locked(&mut cursor, header, first, last);
                 }
             }
             if until.is_some_and(|until| until > newest) {
@@ -1239,11 +1242,7 @@ pub(crate) fn select_view(
     frame: FrameRef,
     tags: &[String],
 ) -> Result<Option<crate::view::MessageView>, Error> {
-    let view = if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        crate::view::MessageView::from_text_body(frame.payload, frame.seq, frame.time, frame.flags)?
-    } else {
-        crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)?
-    };
+    let view = frame.into_view()?;
     Ok(view_matches_tags(&view, tags)?.then_some(view))
 }
 

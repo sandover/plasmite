@@ -202,6 +202,11 @@ impl<'a> JsonValue<'a> {
                     unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
                 quote_long_string(out, bytes).map_err(serde_json::Error::io)
             }
+            sys::LITE3_TYPE_BYTES => {
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
+                super::text_base64::append_quoted(bytes, out).map_err(serde_json::Error::io)
+            }
             sys::LITE3_TYPE_ARRAY => {
                 out.push(b'[');
                 for (index, entry) in self

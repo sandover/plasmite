@@ -3,7 +3,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
@@ -111,7 +110,7 @@ impl TextSnapshot {
                 return Err(corrupt());
             }
             let base64 = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
-            let bytes = STANDARD.decode(base64).map_err(|_| corrupt())?;
+            let bytes = crate::core::lite3::text_base64::decode(base64)?;
             native_bytes.insert(offset, bytes);
         }
         let types = find(meta_offset, "types").unwrap_or_default();
@@ -281,7 +280,11 @@ impl MessageView {
                 .map_err(|_| corrupt())?;
         } else {
             let data = unsafe { JsonValue::from_validated(self.doc(), self.data().offset) };
-            data.write_json(&mut body).map_err(|_| corrupt())?;
+            data.write_json(&mut body).map_err(|err| {
+                Error::new(ErrorKind::Internal)
+                    .with_message("could not encode plaintext message")
+                    .with_source(err)
+            })?;
         }
         body.push(b'}');
         Ok(body)

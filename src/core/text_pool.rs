@@ -277,8 +277,21 @@ impl Layout {
     }
 
     pub(crate) fn header(&self, raw: &[u8]) -> Result<PoolHeader, Error> {
+        self.header_with_last(raw).map(|(header, _)| header)
+    }
+
+    pub(crate) fn header_with_last(
+        &self,
+        raw: &[u8],
+    ) -> Result<(PoolHeader, Option<usize>), Error> {
         let (_, control) = self.controls(raw)?;
-        self.to_header(control)
+        let header = self.to_header(control)?;
+        let last = control
+            .last
+            .0
+            .checked_sub(header.ring_offset)
+            .map(|at| at as usize);
+        Ok((header, last))
     }
 
     fn controls(&self, raw: &[u8]) -> Result<(usize, Control), Error> {
@@ -978,7 +991,7 @@ pub(crate) fn validate_records(header: PoolHeader, raw: &[u8]) -> Result<Option<
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::{Feed, Pool, PoolOptions};
+    use crate::api::{Feed, Pool, PoolOptions, Read};
     use serde_json::json;
 
     #[test]
@@ -1017,6 +1030,34 @@ mod tests {
             .feed(&json!({"n":last + 1}), Feed::default())
             .unwrap();
         assert_eq!(result.seq, last + 1);
+    }
+
+    #[test]
+    fn info_checks_boundary_data_without_exporting_lite3() {
+        use crate::core::pool::{AppendOptions, Durability};
+        let dir = tempfile::tempdir().unwrap();
+        let mut pool = Pool::create(
+            dir.path().join("events"),
+            PoolOptions::new(32768).with_plaintext(),
+        )
+        .unwrap();
+        pool.feed(&json!({"n":1}), Feed::default()).unwrap();
+        let first = pool.info().unwrap().metrics.unwrap().age;
+        assert!(first.oldest_time.is_some());
+        assert_eq!(first.oldest_time, first.newest_time);
+
+        // A valid frame checksum does not make an invalid typed body readable.
+        let bad = br#"{"meta":{"tags":[],"types":{"/data/missing":"bytes/base64"}},"data":{}}"#;
+        pool.append_stored(bad, AppendOptions::new(2, Durability::Fast))
+            .unwrap();
+        let age = pool.info().unwrap().metrics.unwrap().age;
+        assert_eq!(age.oldest_time, first.oldest_time);
+        assert!(age.newest_time.is_none());
+        let mut reader = pool.fetch(Read::last(1)).unwrap();
+        assert_eq!(
+            reader.next().unwrap().unwrap_err().kind(),
+            ErrorKind::Corrupt
+        );
     }
 
     #[test]

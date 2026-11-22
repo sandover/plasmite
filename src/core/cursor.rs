@@ -51,6 +51,14 @@ pub(crate) const TEXT_FRAME: u32 = 1 << 31;
 pub(crate) use crate::view::text::CANONICAL_TEXT;
 
 impl FrameRef {
+    pub(crate) fn into_view(self) -> Result<crate::view::MessageView, Error> {
+        if self.flags & TEXT_FRAME != 0 {
+            crate::view::MessageView::from_text_body(self.payload, self.seq, self.time, self.flags)
+        } else {
+            crate::view::MessageView::from_owned(self.payload, self.seq, self.time, self.flags)
+        }
+    }
+
     pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
         if self.flags & TEXT_FRAME != 0 {
             let view = crate::view::MessageView::from_text_body(
@@ -217,7 +225,7 @@ impl Cursor {
             && seq <= header.newest_seq
         {
             if header.is_plaintext() {
-                pool.seek_index_locked(self, header, seq);
+                pool.seek_index_locked(self, header, seq, None);
             }
             if !self.started
                 && let Some((offset, _)) =
