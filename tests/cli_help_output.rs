@@ -8,23 +8,19 @@ fn top_level_help_orients_and_routes_readers() {
     let output = cmd().arg("--help").output().expect("help");
     assert!(output.status.success());
     let stdout = std::str::from_utf8(&output.stdout).expect("utf8");
-    assert!(stdout.contains("keeps a fixed amount of history"));
-    assert!(stdout.contains("Feed adds a message"));
-    assert!(stdout.contains("FIRST LOCAL WORKFLOW"));
-    assert!(stdout.contains("plasmite pool create chat"));
-    assert!(stdout.contains("--format <FORMAT>"));
-    assert!(stdout.contains("readable in a terminal, json in a pipe"));
-    assert!(stdout.contains("follow, fetch, and duplex show one line per message in a terminal"));
-    assert!(stdout.contains("Global options work before or after commands"));
-    assert!(stdout.contains("plasmite <command> --help"));
+    assert!(stdout.contains("ring buffer on disk"));
+    assert!(stdout.contains("feed writes a message"));
+    assert!(stdout.contains("Usage: plasmite <COMMAND> [OPTIONS]"));
+    assert!(stdout.contains("-o, --format <FMT>"));
+    assert!(stdout.contains("follow, fetch and duplex show one line per"));
+    assert!(stdout.contains("Global options work before or after the command"));
     assert!(stdout.contains("/blob/main/docs/cli.md"));
     assert!(stdout.contains("/blob/main/docs/cookbook.md"));
     assert!(stdout.contains("pool create NAME... [--size SIZE]"));
-    assert!(stdout.contains("access list"));
-    assert!(stdout.contains("serve start|stop|restart|uninstall"));
-    assert!(stdout.contains("serve logs [--follow]"));
-    assert!(stdout.find("Send and read").unwrap() < stdout.find("Manage pools").unwrap());
-    assert!(stdout.find("Manage pools").unwrap() < stdout.find("Share and connect").unwrap());
+    assert!(stdout.contains("access list|status|disconnect"));
+    assert!(stdout.contains("serve install|start|stop|restart|uninstall|logs|status"));
+    assert!(stdout.find("Messages:").unwrap() < stdout.find("Pools:").unwrap());
+    assert!(stdout.find("Pools:").unwrap() < stdout.find("Sharing:").unwrap());
     for command in [
         "feed",
         "serve",
@@ -47,9 +43,29 @@ fn top_level_help_orients_and_routes_readers() {
 }
 
 #[test]
+fn short_root_help_fits_one_screen() {
+    let output = cmd().arg("-h").output().expect("short help");
+    assert!(output.status.success());
+    let stdout = std::str::from_utf8(&output.stdout).expect("utf8");
+    assert!(
+        stdout.lines().count() <= 35,
+        "short help grew past one screen"
+    );
+    for command in ["feed", "fetch", "follow", "pool", "serve", "access", "mcp"] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.trim_start().starts_with(command)),
+            "short help omitted {command}"
+        );
+    }
+    assert!(stdout.contains("plasmite --help for everything"));
+}
+
+#[test]
 fn every_public_command_has_usable_help() {
     let cases: &[(&[&str], &str)] = &[
-        (&["--help"], "plasmite [OPTIONS] [COMMAND]"),
+        (&["--help"], "plasmite <COMMAND> [OPTIONS]"),
         (&["pool", "--help"], "plasmite pool"),
         (&["pool", "create", "--help"], "plasmite pool create"),
         (&["pool", "info", "--help"], "plasmite pool info"),
@@ -85,7 +101,7 @@ fn every_public_command_has_usable_help() {
         (&["doctor", "--help"], "plasmite doctor"),
         (&["version", "--help"], "plasmite version"),
         (&["completion", "--help"], "plasmite completion"),
-        (&["help"], "plasmite [OPTIONS] [COMMAND]"),
+        (&["help"], "plasmite <COMMAND> [OPTIONS]"),
     ];
 
     for (args, usage_path) in cases {
@@ -186,8 +202,8 @@ fn help_subcommand_is_enabled() {
     let output = cmd().arg("help").output().expect("help");
     assert!(output.status.success());
     let stdout = std::str::from_utf8(&output.stdout).expect("utf8");
-    assert!(stdout.contains("USAGE"));
-    assert!(stdout.contains("COMMANDS"));
+    assert!(stdout.contains("Usage:"));
+    assert!(stdout.contains("Messages:"));
 }
 
 #[test]
