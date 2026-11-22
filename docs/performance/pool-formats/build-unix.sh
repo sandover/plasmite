@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Build the source snapshots into separate release binaries and Python packages.
 set -euo pipefail
-bench_root="$(cd "$1" && pwd)"
+bench_root="$(cd "${1:?usage: build-unix.sh BUILDS [LANE ...]}" && pwd)"
+shift
+if [ "$#" -eq 0 ]; then
+  set -- 1.3 binary text
+fi
 bench_python="${BENCH_PYTHON:-python3}"
 bench_include=${BENCH_INCLUDE:-$("$bench_python" -c "import sysconfig; print(sysconfig.get_path('include'))")}
 test -f "$bench_include/Python.h"
@@ -9,7 +13,7 @@ arch_include=()
 if [ -n "${BENCH_ARCH_INCLUDE:-}" ]; then
   arch_include=(-I"$BENCH_ARCH_INCLUDE")
 fi
-for lane in 1.3 binary text; do
+for lane in "$@"; do
   source_dir="$bench_root/$lane"
   (
     cd "$source_dir"

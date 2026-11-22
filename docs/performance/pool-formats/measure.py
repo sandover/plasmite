@@ -22,6 +22,7 @@ def main():
     parser.add_argument("--library-arch", required=True, help="record native or emulated architecture")
     parser.add_argument("--samples", type=int, default=5)
     parser.add_argument("--live-count", type=int, default=250)
+    parser.add_argument("--throughput-count", type=int, help="override the count for feed and handoff")
     parser.add_argument("--jobs", choices=JOBS, nargs="+", default=JOBS)
     parser.add_argument("--modes", choices=["feed", "handoff", "live", "retention"],
                         nargs="+", default=["feed", "handoff", "live", "retention"])
@@ -68,7 +69,7 @@ def main():
                     continue
                 variations = [(1, size * MIB, 0) for size in (1, 8)]
             else:
-                variations = [(1, 8 * MIB, 2000 if "16k" in job else 8000)]
+                variations = [(1, 8 * MIB, args.throughput_count or (2000 if "16k" in job else 8000))]
             for readers, size, count in variations:
                 for lane in lanes:
                     name = f"{lane}-{job}-{mode}-{readers}r-{size // MIB}m-{repeat}.json"

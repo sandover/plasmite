@@ -7,6 +7,7 @@ can cost more for another.
 | Question | Read |
 | --- | --- |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
+| How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
 | How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) |
 | What does HTTP encoding and forwarding cost? | [HTTP views](language-boundary-results/http-views/README.md) |
 | How does portable JavaScript compare with JSON? | [Portable views](language-boundary-results/portable-views/README.md) |
