@@ -553,7 +553,7 @@
     },
     {
       "id": "shared-binary-fast-paths",
-      "description": "Local Python binary publishing and CLI JSON fetch of binary payloads, with an ordinary small JSON control.",
+      "description": "Local Python, Go and Node binary publishing, CLI JSON fetch of large bytes, and small JSON controls.",
       "labels": [
         "Python",
         "CLI",
@@ -562,7 +562,10 @@
         "binary",
         "Base64",
         "Lite3",
-        "throughput"
+        "throughput",
+        "Go",
+        "JavaScript",
+        "Node"
       ],
       "report": "docs/performance/results/plaintext-optimization.md",
       "evidence": [],
@@ -572,6 +575,12 @@
           "archive": "docs/performance/results/shared-binary-fast-paths-2026-11-22.tar.gz",
           "prefix": "shared",
           "sha256": "8090058f001c6f8c2e524538946cfa4637eb1210d325bd35909242ca5068d947"
+        },
+        {
+          "id": "go-node-mac",
+          "archive": "docs/performance/results/go-node-binary-publish-2026-11-22.tar.gz",
+          "prefix": "go-node",
+          "sha256": "356e188401f45d24d829190e59acfec23add26fba4239394d00a18c4c0d55dae"
         }
       ]
     },
