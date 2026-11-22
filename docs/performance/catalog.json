@@ -696,6 +696,12 @@
           "archive": "docs/performance/results/python-image-handoff-2026-11-22.tar.gz",
           "prefix": "mac-images",
           "sha256": "a66b5df44bf409ee5e0f5dff0061ddcfd42651dad8e9b1343a4423bd9d922538"
+        },
+        {
+          "id": "debian-cli-catchup",
+          "archive": "docs/performance/results/debian-cli-catchup-2026-11-22.tar.gz",
+          "prefix": "debian-cli-catchup",
+          "sha256": "cc47210d7744121b9ed336ad92ef430533110a848cdf1f97c77c5501e16b9f18"
         }
       ]
     }
