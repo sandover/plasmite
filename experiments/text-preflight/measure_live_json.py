@@ -67,16 +67,17 @@ def main():
     parser.add_argument("--revision", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--text-codec", choices=["text", "plaintext"], default="text")
     args = parser.parse_args()
     runs = []
     for repeat in range(args.repeats):
-        codecs = ("lite3", "text") if repeat % 2 == 0 else ("text", "lite3")
+        codecs = ("lite3", args.text_codec) if repeat % 2 == 0 else (args.text_codec, "lite3")
         for codec in codecs:
             for readers, count, rate in [(1, 600, 250), (4, 600, 250), (1, 4000, 0)]:
                 runs.append(run(args.seeder.resolve(), codec, readers, count, rate))
     result = {"revision": args.revision, "backend": _views.backend.__name__, "runs": runs}
     args.output.write_text(json.dumps(result, indent=2) + "\n")
-    for pool in ("lite3", "text"):
+    for pool in ("lite3", args.text_codec):
         for readers, rate in [(1, 250), (4, 250), (1, 0)]:
             rows = [r for r in runs if (r["pool"], r["readers"], r["rate_limit"]) == (pool, readers, rate)]
             print(pool, readers, rate,

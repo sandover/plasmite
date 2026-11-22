@@ -1,6 +1,6 @@
 # Plasmite 2.0 contract
 
-This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The corresponding 1.x specifications continue to describe 1.x. Plasmite 2.0 keeps the on-disk pool format and stored message envelope, so old pool files remain readable and writable without migration. The source APIs, native binary interface, HTTP protocol and CLI binary stream format make a major-version cutover.
+This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The corresponding 1.x specifications continue to describe 1.x. Plasmite 2.0 keeps the default binary pool format and stored message envelope, so old pool files remain readable and writable without migration. The text-pool candidate also supports explicit local plaintext creation. The source APIs, native binary interface, HTTP protocol and CLI binary stream format make a major-version cutover.
 
 ## Common operations
 
@@ -75,7 +75,7 @@ determines whether Plasmite can borrow those bytes or must encode them on demand
 The exported payload carries no sequence or timestamp. The JSON export includes
 both and uses the same values as CLI JSON output.
 
-Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go offers `Select` for individual paths. Use the message itself to forward it as a new feed. If you only need the sequence or an encoded export, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
+Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go decodes into a caller-provided value with `Decode`. Use the message itself to forward it as a new feed. If you only need the sequence or an encoded export, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
 ## Native library
 
@@ -91,7 +91,7 @@ The header defines `PLSM_ABI_MAJOR 2`, and the library exports `uint32_t plsm_ab
 
 ## CLI
 
-- `feed POOL [OBJECT]`, `follow POOL` and `fetch POOL [SEQ]` use the shared operations. `--create` asks `feed`, `follow` or `duplex` to create a missing pool at the default size, for local and HTTPS pools. `pool create --size SIZE` sets a custom size. `pool create --about TEXT --example JSON` sets the optional description and example. `pool describe NAME` replaces both, with omitted fields cleared. `pool info` and `pool list` show descriptions.
+- `feed POOL [OBJECT]`, `follow POOL` and `fetch POOL [SEQ]` use the shared operations. `--create` asks `feed`, `follow` or `duplex` to create a missing pool at the default size, for local and HTTPS pools. `pool create --size SIZE` sets a custom size. `pool create --text` selects the [plaintext file format](../../docs/proposals/text-pool-design/technical-design.md) for a local pool. Both formats use the same message and read semantics. `pool create --about TEXT --example JSON` sets the optional description and example. `pool describe NAME` replaces both, with omitted fields cleared. `pool info` and `pool list` show descriptions.
 - `plasmite` with no command lists the pools in the pool directory, like `pool list`, and adds a hint line in a terminal.
 - `--since` accepts a decimal sequence, `oldest`, RFC 3339 or a relative duration. `follow` and `fetch` also accept `--last N` or `-n N`, and a repeatable `--tag TAG`.
 - `follow --one` exits successfully after writing the first matching message on every platform. With the default start, it waits for a new message. On Linux and macOS, local follow also exits successfully when its downstream command closes the pipe, even while the pool is quiet. Use `--one` for scripts that must work across shells, including PowerShell pipelines that keep the pipe open after taking one message.

@@ -2,6 +2,8 @@ package local
 
 import (
 	"encoding/json"
+	"os"
+	"os/exec"
 	"reflect"
 	"strings"
 	"sync"
@@ -142,13 +144,40 @@ type typedReading struct {
 	Metrics struct {
 		Power int64 `json:"power"`
 	} `json:"metrics"`
-	Zero float64 `json:"zero"`
+	Active bool    `json:"active"`
+	Zero   float64 `json:"zero"`
 }
 
 func TestManagedViewTypedDecodeMatchesStandardJSON(t *testing.T) {
-	pool := newTestPool(t, newTestClient(t), "typed-views")
+	checkTypedDecode(t, newTestPool(t, newTestClient(t), "typed-views"))
+}
+
+func TestPlaintextViewTypedDecodeMatchesStandardJSON(t *testing.T) {
+	bin := os.Getenv("PLASMITE_BIN")
+	if bin == "" {
+		t.Skip("set PLASMITE_BIN to the local Plasmite executable")
+	}
+	dir := t.TempDir()
+	if out, err := exec.Command(bin, "--dir", dir, "pool", "create", "--text", "typed").CombinedOutput(); err != nil {
+		t.Fatalf("create plaintext pool: %v\n%s", err, out)
+	}
+	client, err := NewClient(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	pool, err := client.OpenPool("typed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	checkTypedDecode(t, pool)
+}
+
+func checkTypedDecode(t *testing.T, pool *Pool) {
+	t.Helper()
 	for _, text := range []string{
-		`{"sensor":"north","metrics":{"power":9223372036854775807},"zero":-0.0}`,
+		`{"sensor":"north","metrics":{"power":9223372036854775807},"active":true,"zero":-0.0}`,
 		`{"sensor":"north","SENSOR":"later","metrics":{"power":7},"zero":1}`,
 		`{"sensor":"north","SENSOR":123,"metrics":{"power":7},"zero":1}`,
 		`{"sensor":"north","METRICS":{"power":7},"metrics":{},"zero":1}`,

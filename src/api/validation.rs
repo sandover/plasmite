@@ -112,9 +112,28 @@ pub(crate) fn validate_pool_state_report(
     mmap: &[u8],
     path: &Path,
 ) -> ValidationReport {
+    if header.is_plaintext()
+        && let Err(error) = crate::core::text_pool::description(mmap)
+    {
+        return ValidationReport::corrupt(
+            path.to_path_buf(),
+            issue(
+                "corrupt",
+                error
+                    .message()
+                    .unwrap_or("invalid plaintext pool description"),
+                None,
+                None,
+            ),
+            None,
+        );
+    }
     match crate::core::validate::scan_pool_state(header, mmap) {
         Ok(last_good_seq) => {
             let mut report = ValidationReport::ok(path.to_path_buf()).set_last_good(last_good_seq);
+            if header.is_plaintext() {
+                return report;
+            }
             for warning in spot_check_index_warnings(header, mmap) {
                 report.remediation_hints.push(format!("warning: {warning}"));
             }

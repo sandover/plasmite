@@ -54,7 +54,8 @@ docs/
 ├── proposals/text-pool-design/preflight-results.md — Read when implementing the language, result, layout and wakeup choices selected by focused experiments
 ├── proposals/text-pool-design/storage-boundary-trial.md — Read when evaluating the 2.0 message API and conversion costs with text on disk
 ├── proposals/text-pool-design/technical-design.md — Read when interpreting the candidate UTF-8 file and its publication/value contract
-├── proposals/text-pool-design/worked-example.md — Read when checking exact addresses and message bytes in the candidate reference file
+├── proposals/text-pool-design/worked-example.md — Read when tracing a historical prototype's message layout
+├── proposals/text-pool-design/performance.md — Read when judging the plaintext candidate's live delivery, retention, memory, or cross-language costs
 ├── proposals/text-pool-design/description-eval.md — Read when reproducing the blind Luna comprehension evaluation and its limits
 ├── proposals/text-pool-design/astra-review.md — Read when checking the independent review and the corrections it prompted
 ├── proposals/text-pool-design/implementation-plan.md — Read when executing the hard-cutover backlog and checking its dependencies

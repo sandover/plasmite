@@ -12,17 +12,25 @@ import (
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
-// A text snapshot keeps its checked native owner. Children keep the owner
-// alive, as binary values keep their Go-owned Lite3 buffer alive.
-type textOwner struct {
-	pointer *C.plsm_message_t
+// Go owns the immutable text, so its collector sees the memory retained by
+// messages. View operations use a short-lived native owner.
+type textBody []byte
+
+func (body textBody) view(seq, time uint64) (*C.plsm_message_t, error) {
+	var pointer *C.plsm_message_t
+	var nativeErr *C.plsm_error_t
+	status := C.plsm_go_text_view((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(body))), C.size_t(len(body)),
+		C.uint64_t(seq), C.uint64_t(time), &pointer, &nativeErr)
+	if status != 0 {
+		return nil, fromCError(nativeErr)
+	}
+	return pointer, nil
 }
 
-func (o *textOwner) release() { C.plsm_view_release(o.pointer) }
-
 func adoptText(pointer *C.plsm_message_t) *messageView {
-	owner := &textOwner{pointer: pointer}
-	runtime.SetFinalizer(owner, (*textOwner).release)
+	defer C.plsm_view_release(pointer)
+	var length C.size_t
+	body := C.plsm_go_text_body(pointer, &length)
 	root := C.plsm_view_root(pointer)
 	var meta C.plsm_value_ref_t
 	// Every checked owner has a metadata object.
@@ -30,7 +38,7 @@ func adoptText(pointer *C.plsm_message_t) *messageView {
 	return &messageView{
 		seq:           uint64(C.plsm_view_seq(pointer)),
 		timeNS:        uint64(C.plsm_view_time(pointer)),
-		valueSnapshot: valueSnapshot{text: owner},
+		valueSnapshot: valueSnapshot{text: textBody(C.GoBytes(unsafe.Pointer(body), C.int(length)))},
 		dataNode:      C.plsm_view_data(pointer).offset,
 		metaNode:      meta.offset,
 	}
@@ -55,17 +63,19 @@ func (v *messageView) Lite3Bytes() ([]byte, error) {
 	if v.text == nil {
 		return v.encoded, nil
 	}
+	owner, err := v.text.view(v.seq, v.timeNS)
+	if err != nil {
+		return nil, err
+	}
+	defer C.plsm_view_release(owner)
 	var bytes *C.uint8_t
 	var size C.size_t
 	var nativeErr *C.plsm_error_t
-	status := C.plsm_message_to_lite3(v.text.pointer, &bytes, &size, &nativeErr)
+	status := C.plsm_message_to_lite3(owner, &bytes, &size, &nativeErr)
 	if status != 0 {
-		runtime.KeepAlive(v.text)
 		return nil, fromCError(nativeErr)
 	}
-	output := C.GoBytes(unsafe.Pointer(bytes), C.int(size))
-	runtime.KeepAlive(v.text)
-	return output, nil
+	return C.GoBytes(unsafe.Pointer(bytes), C.int(size)), nil
 }
 
 func (s *selector) selectText(v *messageView) ([]viewValue, error) {
@@ -77,10 +87,14 @@ func (s *selector) selectText(v *messageView) ([]viewValue, error) {
 	if s.pointer == nil {
 		return nil, closedError("selector")
 	}
+	owner, err := v.text.view(v.seq, v.timeNS)
+	if err != nil {
+		return nil, err
+	}
+	defer C.plsm_view_release(owner)
 	refs := make([]C.plsm_value_ref_t, s.count)
 	var nativeErr *C.plsm_error_t
-	status := C.plsm_view_select(v.text.pointer, s.pointer, (*C.plsm_value_ref_t)(unsafe.Pointer(unsafe.SliceData(refs))), C.size_t(len(refs)), &nativeErr)
-	defer runtime.KeepAlive(v.text)
+	status := C.plsm_view_select(owner, s.pointer, (*C.plsm_value_ref_t)(unsafe.Pointer(unsafe.SliceData(refs))), C.size_t(len(refs)), &nativeErr)
 	defer runtime.KeepAlive(s)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -94,7 +108,7 @@ func (s *selector) selectText(v *messageView) ([]viewValue, error) {
 		values[i] = viewValue{
 			owner: v.valueSnapshot, node: ref.offset, kind: viewKind(value.kind),
 			integer: int64(value.integer), real: float64(value.real),
-			textSpan: unsafe.Slice((*byte)(unsafe.Pointer(value.bytes)), int(valueLength(value))),
+			textSpan: C.GoBytes(unsafe.Pointer(value.bytes), C.int(valueLength(value))),
 		}
 	}
 	return values, nil
@@ -108,6 +122,11 @@ func valueLength(value C.plsm_view_value_t) C.size_t {
 }
 
 func (p *Pool) forwardText(source *messageView, durability Durability) (*messageView, error) {
+	input, err := source.text.view(source.seq, source.timeNS)
+	if err != nil {
+		return nil, err
+	}
+	defer C.plsm_view_release(input)
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
@@ -119,9 +138,8 @@ func (p *Pool) forwardText(source *messageView, durability Durability) (*message
 	}
 	var owner *C.plsm_message_t
 	var nativeErr *C.plsm_error_t
-	status := C.plsm_pool_feed(p.ptr, C.PLSM_FEED_MESSAGE, unsafe.Pointer(source.text.pointer), 0, &options, &owner, &nativeErr)
+	status := C.plsm_pool_feed(p.ptr, C.PLSM_FEED_MESSAGE, unsafe.Pointer(input), 0, &options, &owner, &nativeErr)
 	p.mu.Unlock()
-	runtime.KeepAlive(source)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}

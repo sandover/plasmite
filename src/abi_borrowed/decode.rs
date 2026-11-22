@@ -4,6 +4,7 @@ use crate::abi::plsm_error;
 use crate::abi_views::PlsmSelector;
 use crate::core::error::Error;
 use crate::core::lite3::{Lite3DocRef, sys};
+use crate::view::ValueRef;
 use std::collections::HashMap;
 
 struct Node {
@@ -55,6 +56,60 @@ impl GoDecoder {
         }
         Ok(Self { nodes })
     }
+    fn visit_text(
+        &self,
+        value: ValueRef<'_>,
+        plan: usize,
+        slots: &mut [BorrowedValue],
+    ) -> Result<bool, Error> {
+        let kind = value.kind();
+        let span = value.span();
+        slots[plan] = BorrowedValue {
+            kind: match kind {
+                sys::LITE3_TYPE_STRING => 5,
+                sys::LITE3_TYPE_BYTES => 6,
+                kind => u32::from(kind) + 1,
+            },
+            integer: value.integer().unwrap_or_default(),
+            real: value.real().unwrap_or_default(),
+            len: span.map_or(0, <[u8]>::len),
+            text: span.map_or(std::ptr::null(), <[u8]>::as_ptr),
+            ..BorrowedValue::default()
+        };
+        if !self.nodes[plan].object || kind != sys::LITE3_TYPE_OBJECT {
+            return Ok(true);
+        }
+        let mut lower = [0u8; 256];
+        let children = &self.nodes[plan].children;
+        for entry in value.iter()? {
+            let (key, child) = entry?;
+            let key = key.ok_or_else(corrupt)?.as_bytes();
+            let target = if key.len() <= lower.len() {
+                for (i, &byte) in key.iter().enumerate() {
+                    if !byte.is_ascii() {
+                        return Ok(false);
+                    }
+                    lower[i] = byte.to_ascii_lowercase();
+                }
+                children.get(&lower[..key.len()]).copied()
+            } else {
+                if !key.is_ascii() {
+                    return Ok(false);
+                }
+                children
+                    .iter()
+                    .find_map(|(name, &index)| name.eq_ignore_ascii_case(key).then_some(index))
+            };
+            if let Some(target) = target {
+                // Distinct Go case aliases can change partial-update semantics.
+                if slots[target].kind != 0 || !self.visit_text(child, target, slots)? {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     fn visit(
         &self,
         reader: &Reader<'_>,
@@ -246,5 +301,33 @@ pub unsafe extern "C" fn plsm_go_decode_fields(
         Ok(true) => 0,
         Ok(false) => 1,
         Err(error_value) => crate::abi::fail(error, error_value),
+    }
+}
+
+/// Apply the same Go field plan to a checked, immutable text message.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_go_decode_text_fields(
+    owner: *const crate::abi_views::plsm_message_view,
+    root: usize,
+    decoder: *const GoDecoder,
+    slots: *mut BorrowedValue,
+    capacity: usize,
+    error: *mut *mut plsm_error,
+) -> i32 {
+    let result = (|| {
+        let owner = unsafe { crate::abi_views::owner_view(owner) }.ok_or_else(usage)?;
+        let decoder = unsafe { decoder.as_ref() }.ok_or_else(usage)?;
+        if !owner.is_text_backed() || slots.is_null() || capacity < decoder.nodes.len() {
+            return Err(usage());
+        }
+        let slots = unsafe { std::slice::from_raw_parts_mut(slots, decoder.nodes.len()) };
+        slots.fill(BorrowedValue::default());
+        // As with the other view entry points, root belongs to this live owner.
+        decoder.visit_text(unsafe { owner.value_at(root) }, 0, slots)
+    })();
+    match result {
+        Ok(true) => 0,
+        Ok(false) => 1,
+        Err(err) => crate::abi::fail(error, err),
     }
 }

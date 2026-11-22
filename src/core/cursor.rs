@@ -215,10 +215,16 @@ impl Cursor {
             && let Some(seq) = expected
             && seq > header.oldest_seq
             && seq <= header.newest_seq
-            && let Some((offset, _)) =
-                pool.scan_history_locked(header, None, |frame| frame.seq >= seq)?
         {
-            self.seek_to(offset);
+            if header.is_plaintext() {
+                pool.seek_index_locked(self, header, seq);
+            }
+            if !self.started
+                && let Some((offset, _)) =
+                    pool.scan_history_locked(header, None, |frame| frame.seq >= seq)?
+            {
+                self.seek_to(offset);
+            }
         }
         Ok(())
     }
@@ -269,12 +275,7 @@ impl Cursor {
         }
 
         loop {
-            let read = read_frame_at(
-                pool.mmap(),
-                header.ring_offset as usize,
-                ring_size,
-                self.next_off,
-            )?;
+            let read = pool.read_frame_locked(header, self.next_off, true)?;
             match read {
                 ReadResult::Wrap => {
                     if self.next_off == 0 {
@@ -292,6 +293,13 @@ impl Cursor {
                     return Ok(CursorViewResult::FellBehind);
                 }
                 ReadResult::Message { frame, next_off } => {
+                    if header.is_plaintext()
+                        && expected.is_some_and(|seq| {
+                            seq >= header.oldest_seq && seq <= header.newest_seq && frame.seq > seq
+                        })
+                    {
+                        return Err(pool.malformed_frame_error(self.next_off));
+                    }
                     if frame.seq < header.oldest_seq
                         || frame.seq > header.newest_seq
                         || (self.last_seq != 0 && frame.seq <= self.last_seq)

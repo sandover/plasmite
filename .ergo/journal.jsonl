@@ -1354,3 +1354,12 @@
 {"version":1,"task_id":"X3IMD5","kind":"claim","at":"2026-11-17T00:23:47.913518Z","agent":"codex@text-design"}
 {"version":1,"task_id":"X3IMD5","kind":"result","at":"2026-11-17T03:26:02.823953Z","agent":"codex@text-design","text":"Selected paths from focused experiments; Astra confirmed closure. Production validation remains in the backlog.","file":{"path":"docs/proposals/text-pool-design/preflight-results.md","sha256":"9c29979ce3449184306db0f9fda67b89ec869d277bb0f9e40381d9797c37869c","mtime":"2026-11-17T03:21:12.471428444Z","git_commit":"44829ebe7899e8388d0aaf68fc29de3837f36be9"}}
 {"version":1,"task_id":"X3IMD5","kind":"done","at":"2026-11-17T03:26:02.865779Z","agent":"codex@text-design","text":"Ran the focused capsules, resolved initial choices, updated design and 19 task bodies, and incorporated Astra closure feedback. No production implementation or adoption."}
+{"version":1,"task_id":"B7HJBU","kind":"created","at":"2026-11-22T02:07:41.785709Z"}
+{"version":1,"task_id":"W5BHJ6","kind":"created","at":"2026-11-22T02:07:41.785722Z"}
+{"version":1,"task_id":"7PBBEN","kind":"created","at":"2026-11-22T02:07:41.785725Z"}
+{"version":1,"task_id":"NT5GTA","kind":"created","at":"2026-11-22T02:07:41.785726Z"}
+{"version":1,"task_id":"VGEZLL","kind":"created","at":"2026-11-22T02:07:41.785728Z"}
+{"version":1,"task_id":"W5BHJ6","kind":"done","at":"2026-11-22T02:40:39.965789Z","text":"Specified checksummed guide and description, frozen record meanings, required capabilities, and degraded recovery rules."}
+{"version":1,"task_id":"7PBBEN","kind":"done","at":"2026-11-22T02:40:40.011949Z","text":"Added the opt-in plaintext file, shared retention and follow behavior, and regressions for wrap, interrupted retirement, and sequence reuse."}
+{"version":1,"task_id":"NT5GTA","kind":"done","at":"2026-11-22T02:40:40.057255Z","text":"Verified the shared operations and matched handoff in Rust, C, Python, Node and Go. Fixed Node native-memory accounting and moved Go retained plaintext to its managed heap."}
+{"version":1,"task_id":"VGEZLL","kind":"done","at":"2026-11-22T02:40:40.099758Z","text":"Passed the macOS release gate. Recovered checksummed wrapped history with stock Python, reproduced truncated recovery after control damage, and measured delivery, throughput, memory, and retention."}

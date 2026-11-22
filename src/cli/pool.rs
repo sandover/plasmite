@@ -31,6 +31,7 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
             names,
             size,
             index_capacity,
+            text,
             about,
             example,
             ..
@@ -50,6 +51,9 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                 .transpose()?
                 .unwrap_or(DEFAULT_POOL_SIZE);
             let mut options = PoolOptions::new(size).with_description(description(about, example)?);
+            if text {
+                options = options.with_plaintext();
+            }
             if let Some(index_capacity) = index_capacity {
                 let index_size_bytes = index_capacity as u64 * 16;
                 if index_size_bytes > size / 2 {

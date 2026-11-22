@@ -521,6 +521,12 @@ NOTES
             help = "Inline index slots (default: auto; 0 disables; may use at most half the pool)"
         )]
         index_capacity: Option<u32>,
+        #[arg(
+            long,
+            conflicts_with = "index_capacity",
+            help = "Store an independently readable plaintext pool"
+        )]
+        text: bool,
         #[arg(long, help = "What the pool carries")]
         about: Option<String>,
         #[arg(long, help = "Example message data as a JSON object")]

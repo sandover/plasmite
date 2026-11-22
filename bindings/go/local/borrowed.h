@@ -10,6 +10,7 @@ typedef struct {
     int64_t integer;
     double real;
     size_t node, offset, len;
+    const uint8_t *text;
 } plsm_go_value;
 int plsm_go_validate(const uint8_t *, size_t, size_t *, size_t *, plsm_buf_t *, plsm_error_t **);
 int plsm_go_select(const uint8_t *, size_t, const size_t *, size_t, size_t,
@@ -53,6 +54,16 @@ typedef struct { int status; plsm_error_t *error; plsm_go_decoder_t *decoder; } 
 static inline plsm_go_decoder_result_t plsm_go_prepare_decoder(const plsm_selector_t *selector,const uint8_t *objects,size_t count) {
     plsm_go_decoder_result_t result={0};
     result.status=plsm_go_decoder_new(selector,objects,count,&result.decoder,&result.error);
+    return result;
+}
+const uint8_t *plsm_go_text_body(const plsm_message_t *owner, size_t *len);
+int32_t plsm_go_text_view(const uint8_t *body, size_t len, uint64_t seq,
+                         uint64_t time, const plsm_message_t **out, plsm_error_t **err);
+
+int plsm_go_decode_text_fields(const plsm_message_t *, size_t, const plsm_go_decoder_t *, plsm_go_value *, size_t, plsm_error_t **);
+static inline plsm_go_status_t plsm_go_decode_text_result(const plsm_message_t *owner, size_t root, const plsm_go_decoder_t *decoder, plsm_go_value *values, size_t capacity) {
+    plsm_go_status_t result = {0};
+    result.status = plsm_go_decode_text_fields(owner, root, decoder, values, capacity, &result.error);
     return result;
 }
 static inline plsm_go_status_t plsm_go_decode_result(const uint8_t *data,size_t len,const size_t *duplicates,size_t count,size_t root,const plsm_go_decoder_t *decoder,plsm_go_value *values,size_t capacity) {

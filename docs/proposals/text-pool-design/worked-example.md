@@ -1,5 +1,7 @@
 # Find message 151 in a 32 KiB file
 
+This example uses the experimental layout that preceded the [current plaintext pool format](technical-design.md). Its addresses describe that experiment.
+
 A reader wants message 151 from the [current example pool](../../../experiments/text-preflight/fixtures/current.pool).
 The file retains messages 108 through 180. This chapter follows its actual byte addresses
 under the layout selected by the focused experiments.

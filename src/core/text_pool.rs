@@ -1,0 +1,1026 @@
+//! The self-describing text pool file. All positions in the file are byte addresses.
+//! Pool owns locking and wakeups; this module encodes and checks stored bytes.
+
+use crate::core::cursor::{CANONICAL_TEXT, FrameView, ReadResult, TEXT_FRAME};
+use crate::core::error::{Error, ErrorKind};
+use crate::core::frame::MAX_PAYLOAD_ABS;
+use crate::core::pool::{PoolDescription, PoolHeader};
+use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
+#[cfg(not(target_os = "linux"))]
+use std::sync::atomic::AtomicU64;
+use std::sync::atomic::Ordering;
+
+pub(crate) const FLAG: u64 = 1 << 62;
+pub(crate) const MAGIC: &str = "plasmite-text-1";
+const GUIDE: usize = 8192;
+const DESCRIPTION: usize = 8192;
+const CONTROL: usize = 256;
+const CONTROLS: usize = GUIDE + DESCRIPTION;
+const WAKE: usize = CONTROLS + 2 * CONTROL;
+pub(crate) const WAKE_WORD: usize = WAKE + b"{\"kind\":\"wake\",\"value\":\"".len();
+pub(crate) const INDEX: usize = WAKE + 64;
+pub(crate) const ENTRY: usize = 128;
+pub(crate) const STRIDE: u64 = 32;
+pub(crate) const PREFIX: usize = 180;
+pub(crate) const MIN_RECORD: usize = 256;
+pub(crate) const MIN_FILE: u64 = 32768;
+const FORMAT_GUIDE: &str = include_str!("text_pool_guide.txt");
+
+fn corrupt(message: &'static str) -> Error {
+    Error::new(ErrorKind::Corrupt).with_message(message)
+}
+
+fn unsupported() -> Error {
+    Error::new(ErrorKind::Usage)
+        .with_message("unsupported plaintext pool format or required feature")
+}
+
+const fn make_crc_table() -> [u32; 256] {
+    let mut table = [0; 256];
+    let mut i = 0;
+    while i < 256 {
+        let mut n = i as u32;
+        let mut bit = 0;
+        while bit < 8 {
+            n = (n >> 1) ^ (0x82f6_3b78 & (0u32.wrapping_sub(n & 1)));
+            bit += 1;
+        }
+        table[i] = n;
+        i += 1;
+    }
+    table
+}
+
+fn crc32c(bytes: &[u8]) -> u32 {
+    #[cfg(target_arch = "aarch64")]
+    if std::arch::is_aarch64_feature_detected!("crc") {
+        // The runtime feature check covers every instruction in crc_arm.
+        return unsafe { crc_arm(bytes) };
+    }
+    #[cfg(target_arch = "x86_64")]
+    if std::arch::is_x86_feature_detected!("sse4.2") {
+        // The runtime feature check covers every instruction in crc_x86.
+        return unsafe { crc_x86(bytes) };
+    }
+    const TABLE: [u32; 256] = make_crc_table();
+    !bytes.iter().fold(!0, |crc, &byte| {
+        TABLE[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
+    })
+}
+
+#[cfg(target_arch = "aarch64")]
+#[target_feature(enable = "crc")]
+fn crc_arm(bytes: &[u8]) -> u32 {
+    use std::arch::aarch64::{__crc32cb, __crc32cd};
+    let (words, tail) = bytes.as_chunks::<8>();
+    let crc = words
+        .iter()
+        .fold(!0, |crc, word| __crc32cd(crc, u64::from_le_bytes(*word)));
+    !tail.iter().fold(crc, |crc, &byte| __crc32cb(crc, byte))
+}
+
+#[cfg(target_arch = "x86_64")]
+#[target_feature(enable = "sse4.2")]
+fn crc_x86(bytes: &[u8]) -> u32 {
+    use std::arch::x86_64::{_mm_crc32_u8, _mm_crc32_u64};
+    let (words, tail) = bytes.as_chunks::<8>();
+    let crc = words.iter().fold(u32::MAX as u64, |crc, word| {
+        _mm_crc32_u64(crc, u64::from_le_bytes(*word))
+    });
+    !tail
+        .iter()
+        .fold(crc as u32, |crc, &byte| _mm_crc32_u8(crc, byte))
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Decimal(u64);
+
+impl Serialize for Decimal {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{:020}", self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Decimal {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = <&str>::deserialize(deserializer)?;
+        if value.len() != 20 || !value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(serde::de::Error::custom(
+                "expected a 20-digit decimal string",
+            ));
+        }
+        value.parse().map(Self).map_err(serde::de::Error::custom)
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Guide<'a> {
+    format: &'a str,
+    pool_id: &'a str,
+    file_bytes: Decimal,
+    description_at: Decimal,
+    description_bytes: Decimal,
+    control_at: Decimal,
+    control_bytes: Decimal,
+    wake_at: Decimal,
+    wake_word: Decimal,
+    index_start: Decimal,
+    index_entries: Decimal,
+    entry_bytes: Decimal,
+    checkpoint_stride: Decimal,
+    ring_start: Decimal,
+    ring_bytes: Decimal,
+    prefix_bytes: Decimal,
+    minimum_record_bytes: Decimal,
+    #[serde(default)]
+    requires: Vec<&'a str>,
+    readme: &'a str,
+    crc32c: Checksum,
+}
+
+pub(crate) struct Layout {
+    header: PoolHeader,
+    pub(crate) id: String,
+}
+
+impl Layout {
+    pub(crate) fn create(file_size: u64) -> Result<Self, Error> {
+        let header = geometry(file_size).ok_or_else(|| {
+            Error::new(ErrorKind::Usage)
+                .with_message("plaintext pool size must be at least 32 KiB and fit the index")
+        })?;
+        let mut bytes = [0u8; 16];
+        getrandom::fill(&mut bytes).map_err(|err| {
+            Error::new(ErrorKind::Io).with_message(format!("cannot allocate pool identity: {err}"))
+        })?;
+        let mut id = String::with_capacity(32);
+        for byte in bytes {
+            write!(id, "{byte:02x}").expect("write to String");
+        }
+        Ok(Self { header, id })
+    }
+
+    pub(crate) fn open(raw: &[u8]) -> Result<Self, Error> {
+        let guide = raw
+            .get(..GUIDE)
+            .ok_or_else(|| corrupt("truncated plaintext pool guide"))?;
+        // This projection does not borrow readme. A JSON string with escapes
+        // needs to be decoded, and normal reads never need the guide prose.
+        #[derive(Deserialize)]
+        struct Fields {
+            format: String,
+            pool_id: String,
+            file_bytes: Decimal,
+            description_at: Decimal,
+            description_bytes: Decimal,
+            control_at: Decimal,
+            control_bytes: Decimal,
+            wake_at: Decimal,
+            wake_word: Decimal,
+            index_start: Decimal,
+            index_entries: Decimal,
+            entry_bytes: Decimal,
+            checkpoint_stride: Decimal,
+            ring_start: Decimal,
+            ring_bytes: Decimal,
+            prefix_bytes: Decimal,
+            minimum_record_bytes: Decimal,
+            #[serde(default)]
+            requires: Vec<String>,
+        }
+        let fields: Fields = checked_object::<_, GUIDE>(guide)
+            .ok_or_else(|| corrupt("plaintext pool guide checksum or syntax is invalid"))?;
+        if fields.format != MAGIC || !fields.requires.is_empty() {
+            return Err(unsupported());
+        }
+        let header =
+            geometry(raw.len() as u64).ok_or_else(|| corrupt("invalid plaintext pool geometry"))?;
+        let valid_id = fields.pool_id.len() == 32
+            && fields
+                .pool_id
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        if !valid_id
+            || fields.file_bytes.0 != header.file_size
+            || fields.description_at.0 != GUIDE as u64
+            || fields.description_bytes.0 != DESCRIPTION as u64
+            || fields.control_at.0 != CONTROLS as u64
+            || fields.control_bytes.0 != CONTROL as u64
+            || fields.wake_at.0 != WAKE as u64
+            || fields.wake_word.0 != WAKE_WORD as u64
+            || fields.index_start.0 != INDEX as u64
+            || fields.index_entries.0 != u64::from(header.index_capacity)
+            || fields.entry_bytes.0 != ENTRY as u64
+            || fields.checkpoint_stride.0 != STRIDE
+            || fields.ring_start.0 != header.ring_offset
+            || fields.ring_bytes.0 != header.ring_size
+            || fields.prefix_bytes.0 != PREFIX as u64
+            || fields.minimum_record_bytes.0 != MIN_RECORD as u64
+        {
+            return Err(corrupt(
+                "plaintext pool guide has inconsistent geometry or identity",
+            ));
+        }
+        Ok(Self {
+            header,
+            id: fields.pool_id,
+        })
+    }
+
+    pub(crate) fn initialize(
+        &self,
+        raw: &mut [u8],
+        description: &PoolDescription,
+    ) -> Result<(), Error> {
+        let header = self.header;
+        let guide = Guide {
+            format: MAGIC,
+            pool_id: &self.id,
+            file_bytes: Decimal(header.file_size),
+            description_at: Decimal(GUIDE as u64),
+            description_bytes: Decimal(DESCRIPTION as u64),
+            control_at: Decimal(CONTROLS as u64),
+            control_bytes: Decimal(CONTROL as u64),
+            wake_at: Decimal(WAKE as u64),
+            wake_word: Decimal(WAKE_WORD as u64),
+            index_start: Decimal(INDEX as u64),
+            index_entries: Decimal(u64::from(header.index_capacity)),
+            entry_bytes: Decimal(ENTRY as u64),
+            checkpoint_stride: Decimal(STRIDE),
+            ring_start: Decimal(header.ring_offset),
+            ring_bytes: Decimal(header.ring_size),
+            prefix_bytes: Decimal(PREFIX as u64),
+            minimum_record_bytes: Decimal(MIN_RECORD as u64),
+            requires: Vec::new(),
+            readme: FORMAT_GUIDE,
+            crc32c: Checksum(0),
+        };
+        let guide = checked_fixed::<GUIDE>(&guide)?;
+        let description = encode_description(description)?;
+        let control = Control::from_header(header, 0, None).encode();
+        let wake = fixed::<64>(&serde_json::json!({"kind":"wake","value":"AAAAAAAA"}))?;
+        let checkpoint = encode_checkpoint(0, 0)?;
+        raw.fill(b' ');
+        raw[..GUIDE].copy_from_slice(&guide);
+        raw[GUIDE..CONTROLS].copy_from_slice(&description);
+        write_control(raw, 0, &control);
+        write_control(raw, 1, &control);
+        raw[WAKE..INDEX].copy_from_slice(&wake);
+        for entry in raw[INDEX..header.ring_offset as usize]
+            .as_chunks_mut::<ENTRY>()
+            .0
+        {
+            *entry = checkpoint;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn header(&self, raw: &[u8]) -> Result<PoolHeader, Error> {
+        let (_, control) = self.controls(raw)?;
+        self.to_header(control)
+    }
+
+    fn controls(&self, raw: &[u8]) -> Result<(usize, Control), Error> {
+        let load = |slot| {
+            let block = raw.get(CONTROLS + slot * CONTROL..CONTROLS + (slot + 1) * CONTROL)?;
+            let control = Control::decode(block)?;
+            self.to_header(control).ok()?;
+            Some(control)
+        };
+        match (load(0), load(1)) {
+            (Some(a), Some(b)) if a.generation.0 > b.generation.0 && a.newest.0 >= b.newest.0 => {
+                Ok((0, a))
+            }
+            (Some(a), Some(b)) if a.generation.0 < b.generation.0 && a.newest.0 <= b.newest.0 => {
+                Ok((1, b))
+            }
+            (Some(a), Some(b)) if a == b => Ok((0, a)),
+            (Some(_), Some(_)) => Err(corrupt("conflicting plaintext pool controls")),
+            (Some(_), None) | (None, Some(_)) => Err(corrupt(
+                "plaintext pool has one valid control; export verified history into a new pool",
+            )),
+            (None, None) => Err(corrupt("plaintext pool has no valid control")),
+        }
+    }
+
+    fn to_header(&self, control: Control) -> Result<PoolHeader, Error> {
+        let base = self.header.ring_offset;
+        let convert = |address: Decimal| {
+            address
+                .0
+                .checked_sub(base)
+                .filter(|offset| *offset < self.header.ring_size && offset.is_multiple_of(64))
+                .ok_or_else(|| corrupt("plaintext control points outside the ring"))
+        };
+        let head = convert(control.head)?;
+        let tail = if control.oldest.0 == 0 {
+            if control.tail.0 != 0 || control.last.0 != 0 {
+                return Err(corrupt("empty plaintext control has retained addresses"));
+            }
+            head
+        } else {
+            if control.oldest.0 > control.newest.0
+                || control.newest.0 - control.oldest.0 >= self.header.ring_size / MIN_RECORD as u64
+            {
+                return Err(corrupt("invalid plaintext sequence range"));
+            }
+            convert(control.last)?;
+            convert(control.tail)?
+        };
+        Ok(PoolHeader {
+            head_off: head,
+            tail_off: tail,
+            tail_next_off: tail,
+            oldest_seq: control.oldest.0,
+            newest_seq: control.newest.0,
+            ..self.header
+        })
+    }
+
+    pub(crate) fn append(
+        &self,
+        raw: &mut [u8],
+        payload: &[u8],
+        body_crc: u32,
+        time: u64,
+    ) -> Result<PoolHeader, Error> {
+        let (active, control) = self.controls(raw)?;
+        let header = self.to_header(control)?;
+        if header.oldest_seq != 0 {
+            let last = (control.last.0 - header.ring_offset) as usize;
+            if !matches!(read_frame(raw, header, last, false)?,
+                ReadResult::Message { frame, next_off } if frame.seq == header.newest_seq && next_off == header.head_off as usize)
+            {
+                return Err(corrupt(
+                    "plaintext newest record disagrees with published control",
+                ));
+            }
+        }
+        let plan = super::plan::plan_append(header, raw, payload.len())?;
+        let mut generation = control.generation.0;
+        let mut active = active;
+        let mut retired = None;
+        if !plan.drops.is_empty() {
+            let remaining = (plan.next_header.oldest_seq != plan.seq).then_some(control.last.0);
+            let tail = if remaining.is_some() {
+                plan.next_header.tail_off
+            } else {
+                header.head_off
+            };
+            let reduced = PoolHeader {
+                oldest_seq: if remaining.is_some() {
+                    plan.next_header.oldest_seq
+                } else {
+                    0
+                },
+                tail_off: tail,
+                tail_next_off: tail,
+                ..header
+            };
+            let first = next_generation(generation)?;
+            let second = next_generation(first)?;
+            retired = Some((
+                Control::from_header(reduced, first, remaining).encode(),
+                Control::from_header(reduced, second, remaining).encode(),
+            ));
+            generation = second;
+        }
+        let ring = header.ring_offset as usize;
+        let start = ring + plan.frame_offset;
+        let end = start + plan.frame_len;
+        let published = Control::from_header(
+            plan.next_header,
+            next_generation(generation)?,
+            Some(start as u64),
+        )
+        .encode();
+        let prefix = encode_prefix(plan.seq, time, payload.len(), body_crc);
+        let checkpoint = plan
+            .seq
+            .is_multiple_of(STRIDE)
+            .then(|| encode_checkpoint(plan.seq, start as u64))
+            .transpose()?;
+
+        // Publish both reduced controls before overwriting any previously
+        // published bytes. All remaining work is bounded mapped writes.
+        if let Some((first, second)) = retired {
+            active = 1 - active;
+            write_control(raw, active, &first);
+            active = 1 - active;
+            write_control(raw, active, &second);
+            #[cfg(test)]
+            if std::env::var_os("PLASMITE_TEST_EXIT_AFTER_TEXT_RETIRE").is_some() {
+                std::process::exit(93);
+            }
+        }
+        for drop in &plan.drops {
+            let from = ring + drop.offset;
+            let until = from + drop.len;
+            if from < start {
+                raw[from..until.min(start)].fill(b' ');
+            }
+            if until > end {
+                raw[from.max(end)..until].fill(b' ');
+            }
+        }
+        if let Some(wrap) = plan.wrap_offset {
+            raw[ring + wrap..ring + header.ring_size as usize].fill(b' ');
+        }
+        raw[start..start + PREFIX].copy_from_slice(&prefix);
+        raw[start + PREFIX..start + PREFIX + payload.len()].copy_from_slice(payload);
+        raw[start + PREFIX + payload.len()..end - 2].fill(b' ');
+        raw[end - 2..end].copy_from_slice(b"}\n");
+        if let Some(checkpoint) = checkpoint {
+            let address = checkpoint_address(header, plan.seq);
+            raw[address..address + ENTRY].copy_from_slice(&checkpoint);
+        }
+        write_control(raw, 1 - active, &published);
+        publish_hint(raw, plan.seq);
+        Ok(plan.next_header)
+    }
+}
+
+pub(crate) fn geometry(file_size: u64) -> Option<PoolHeader> {
+    if file_size < MIN_FILE {
+        return None;
+    }
+    let entries =
+        (file_size - INDEX as u64).div_ceil(STRIDE * MIN_RECORD as u64 + ENTRY as u64) + 1;
+    let index_capacity = u32::try_from(entries).ok()?;
+    let ring_offset = INDEX as u64 + entries * ENTRY as u64;
+    let ring_size = file_size.checked_sub(ring_offset)? / 64 * 64;
+    Some(PoolHeader {
+        file_size,
+        index_offset: INDEX as u64,
+        index_capacity,
+        ring_offset,
+        ring_size,
+        flags: FLAG,
+        head_off: 0,
+        tail_off: 0,
+        tail_next_off: 0,
+        oldest_seq: 0,
+        newest_seq: 0,
+    })
+}
+
+const CONTROL_JSON: &[u8; 228] = br#"{"kind":"control","generation":"00000000000000000000","oldest":"00000000000000000000","newest":"00000000000000000000","head":"00000000000000000000","tail":"00000000000000000000","last":"00000000000000000000","crc32c":"00000000"}"#;
+const CONTROL_FIELDS: [usize; 6] = [32, 64, 96, 126, 156, 186];
+const CONTROL_CRC: usize = 218;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Control {
+    generation: Decimal,
+    oldest: Decimal,
+    newest: Decimal,
+    head: Decimal,
+    tail: Decimal,
+    last: Decimal,
+}
+
+impl Control {
+    fn from_header(header: PoolHeader, generation: u64, last: Option<u64>) -> Self {
+        Self {
+            generation: Decimal(generation),
+            oldest: Decimal(header.oldest_seq),
+            newest: Decimal(header.newest_seq),
+            head: Decimal(header.ring_offset + header.head_off),
+            tail: Decimal(last.map_or(0, |_| header.ring_offset + header.tail_off)),
+            last: Decimal(last.unwrap_or(0)),
+        }
+    }
+
+    fn encode(self) -> [u8; CONTROL] {
+        let mut block = [b' '; CONTROL];
+        block[..CONTROL_JSON.len()].copy_from_slice(CONTROL_JSON);
+        block[CONTROL - 1] = b'\n';
+        let values = [
+            self.generation,
+            self.oldest,
+            self.newest,
+            self.head,
+            self.tail,
+            self.last,
+        ];
+        for (at, value) in CONTROL_FIELDS.into_iter().zip(values) {
+            write_decimal(&mut block[at..at + 20], value.0);
+        }
+        let crc = crc32c(&block);
+        write_hex(&mut block[CONTROL_CRC..CONTROL_CRC + 8], crc);
+        block
+    }
+
+    fn decode(raw: &[u8]) -> Option<Self> {
+        if raw.last() != Some(&b'\n')
+            || !raw[CONTROL_JSON.len()..CONTROL - 1]
+                .iter()
+                .all(|b| *b == b' ')
+        {
+            return None;
+        }
+        if !fixed_fields(raw, CONTROL_JSON, &CONTROL_FIELDS, &[CONTROL_CRC]) {
+            return None;
+        }
+        let block = raw.try_into().ok()?;
+        verify_fixed_crc::<CONTROL>(block, CONTROL_CRC)?;
+        let [generation, oldest, newest, head, tail, last] =
+            CONTROL_FIELDS.map(|at| read_decimal(&raw[at..at + 20]).map(Decimal));
+        Some(Self {
+            generation: generation?,
+            oldest: oldest?,
+            newest: newest?,
+            head: head?,
+            tail: tail?,
+            last: last?,
+        })
+    }
+}
+
+fn write_control(raw: &mut [u8], slot: usize, bytes: &[u8; CONTROL]) {
+    raw[CONTROLS + slot * CONTROL..CONTROLS + (slot + 1) * CONTROL].copy_from_slice(bytes);
+}
+
+fn next_generation(generation: u64) -> Result<u64, Error> {
+    generation.checked_add(1).ok_or_else(|| {
+        Error::new(ErrorKind::Usage)
+            .with_message("plaintext control generation exhausted; create a new pool")
+    })
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Checksum(u32);
+
+impl Serialize for Checksum {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(&format_args!("{:08x}", self.0))
+    }
+}
+
+impl<'de> Deserialize<'de> for Checksum {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let source = <&str>::deserialize(deserializer)?;
+        if source.len() != 8
+            || !source
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(serde::de::Error::custom(
+                "expected eight lowercase hexadecimal digits",
+            ));
+        }
+        u32::from_str_radix(source, 16)
+            .map(Self)
+            .map_err(serde::de::Error::custom)
+    }
+}
+
+fn fixed<const N: usize>(value: &impl Serialize) -> Result<[u8; N], Error> {
+    let json = serde_json::to_vec(value)
+        .map_err(|err| corrupt("cannot encode plaintext metadata").with_source(err))?;
+    if json.len() >= N {
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("plaintext metadata exceeds its record")
+        );
+    }
+    let mut block = [b' '; N];
+    block[..json.len()].copy_from_slice(&json);
+    block[N - 1] = b'\n';
+    Ok(block)
+}
+
+fn crc_field(raw: &[u8], name: &[u8]) -> Option<usize> {
+    let at = raw.windows(name.len()).rposition(|window| window == name)? + name.len();
+    (raw.get(at + 8) == Some(&b'"')).then_some(at)
+}
+
+fn checked_fixed<const N: usize>(value: &impl Serialize) -> Result<[u8; N], Error> {
+    let mut block = fixed(value)?;
+    let field = crc_field(&block, b"\"crc32c\":\"")
+        .ok_or_else(|| corrupt("encoded record has no checksum"))?;
+    let crc = crc32c(&block);
+    block[field..field + 8].copy_from_slice(format!("{crc:08x}").as_bytes());
+    Ok(block)
+}
+
+fn verify_block(raw: &[u8], scratch: &mut [u8], name: &[u8]) -> Option<()> {
+    let at = crc_field(raw, name)?;
+    let expected = u32::from_str_radix(std::str::from_utf8(&raw[at..at + 8]).ok()?, 16).ok()?;
+    scratch.get_mut(..raw.len())?.copy_from_slice(raw);
+    scratch[at..at + 8].fill(b'0');
+    (crc32c(&scratch[..raw.len()]) == expected).then_some(())
+}
+
+fn checked_object<T: serde::de::DeserializeOwned, const N: usize>(raw: &[u8]) -> Option<T> {
+    if raw.last() != Some(&b'\n') {
+        return None;
+    }
+    let mut scratch = [0; N];
+    verify_block(raw, &mut scratch, b"\"crc32c\":\"")?;
+    serde_json::from_slice(raw).ok()
+}
+
+#[derive(Serialize, Deserialize)]
+struct Description {
+    kind: String,
+    #[serde(flatten)]
+    pool: PoolDescription,
+    crc32c: Checksum,
+}
+
+fn encode_description(description: &PoolDescription) -> Result<[u8; DESCRIPTION], Error> {
+    checked_fixed(&Description {
+        kind: "description".into(),
+        pool: description.clone(),
+        crc32c: Checksum(0),
+    })
+}
+
+pub(crate) fn write_description(
+    raw: &mut [u8],
+    description: &PoolDescription,
+) -> Result<(usize, usize), Error> {
+    raw[GUIDE..CONTROLS].copy_from_slice(&encode_description(description)?);
+    Ok((GUIDE, DESCRIPTION))
+}
+
+pub(crate) fn description(raw: &[u8]) -> Result<PoolDescription, Error> {
+    let description: Description = checked_object::<_, DESCRIPTION>(&raw[GUIDE..CONTROLS])
+        .ok_or_else(|| corrupt("plaintext pool description checksum or syntax is invalid"))?;
+    if description.kind != "description" {
+        return Err(corrupt("invalid plaintext pool description record"));
+    }
+    Ok(description.pool)
+}
+
+#[derive(Serialize, Deserialize)]
+struct Checkpoint {
+    kind: String,
+    seq: Decimal,
+    at: Decimal,
+    crc32c: Checksum,
+}
+
+fn encode_checkpoint(seq: u64, at: u64) -> Result<[u8; ENTRY], Error> {
+    checked_fixed(&Checkpoint {
+        kind: "checkpoint".into(),
+        seq: Decimal(seq),
+        at: Decimal(at),
+        crc32c: Checksum(0),
+    })
+}
+
+fn checkpoint_address(header: PoolHeader, seq: u64) -> usize {
+    INDEX + ((seq / STRIDE) % u64::from(header.index_capacity)) as usize * ENTRY
+}
+
+pub(crate) fn checkpoint(raw: &[u8], header: PoolHeader, seq: u64) -> Option<(u64, usize)> {
+    let anchor = seq / STRIDE * STRIDE;
+    if anchor == 0 || anchor < header.oldest_seq {
+        return None;
+    }
+    let start = checkpoint_address(header, anchor);
+    let checkpoint: Checkpoint = checked_object::<_, ENTRY>(raw.get(start..start + ENTRY)?)?;
+    let offset = checkpoint.at.0.checked_sub(header.ring_offset)?;
+    if checkpoint.kind != "checkpoint" || checkpoint.seq.0 != anchor || offset >= header.ring_size {
+        return None;
+    }
+    Some((anchor, offset as usize))
+}
+
+pub(crate) fn frame_len(payload: usize) -> Option<usize> {
+    Some(
+        PREFIX
+            .checked_add(payload)?
+            .checked_add(2)?
+            .checked_add(63)?
+            & !63,
+    )
+}
+
+pub(crate) fn body_crc(payload: &[u8]) -> u32 {
+    crc32c(payload)
+}
+
+const PREFIX_JSON: &[u8; PREFIX] = br#"{"kind":"message","seq":"00000000000000000000","time_ns":"00000000000000000000","body_bytes":"00000000000000000000","body_crc32c":"00000000","header_crc32c":"00000000",  "message":"#;
+const PREFIX_FIELDS: [usize; 3] = [25, 58, 94];
+const BODY_CRC: usize = 131;
+const HEADER_CRC: usize = 158;
+
+fn write_decimal(bytes: &mut [u8], mut value: u64) {
+    for byte in bytes.iter_mut().rev() {
+        *byte = b'0' + (value % 10) as u8;
+        value /= 10;
+    }
+}
+
+fn read_decimal(bytes: &[u8]) -> Option<u64> {
+    let (leading, last) = bytes.split_first()?;
+    let high = match leading {
+        b'0' => 0,
+        b'1' => 10_000_000_000_000_000_000,
+        _ => return None,
+    };
+    // Nineteen remaining decimal digits always fit into u64.
+    let mut value = 0u64;
+    for &byte in last {
+        let n = byte.wrapping_sub(b'0');
+        if n > 9 {
+            return None;
+        }
+        value = value * 10 + u64::from(n);
+    }
+    value.checked_add(high)
+}
+
+fn write_hex(bytes: &mut [u8], mut value: u32) {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    for byte in bytes.iter_mut().rev() {
+        *byte = HEX[(value & 15) as usize];
+        value >>= 4;
+    }
+}
+
+fn read_hex(bytes: &[u8]) -> Option<u32> {
+    let mut value = 0;
+    for &byte in bytes {
+        let digit = match byte {
+            b'0'..=b'9' => byte - b'0',
+            b'a'..=b'f' => byte - b'a' + 10,
+            _ => return None,
+        };
+        value = (value << 4) | u32::from(digit);
+    }
+    Some(value)
+}
+
+fn verify_fixed_crc<const N: usize>(raw: &[u8; N], at: usize) -> Option<()> {
+    let expected = read_hex(&raw[at..at + 8])?;
+    let mut scratch = *raw;
+    scratch[at..at + 8].fill(b'0');
+    (crc32c(&scratch) == expected).then_some(())
+}
+
+fn fixed_fields(raw: &[u8], template: &[u8], decimals: &[usize], checksums: &[usize]) -> bool {
+    let mut start = 0;
+    for (at, width) in decimals
+        .iter()
+        .map(|&at| (at, 20))
+        .chain(checksums.iter().map(|&at| (at, 8)))
+    {
+        if raw[start..at] != template[start..at] {
+            return false;
+        }
+        start = at + width;
+    }
+    raw[start..template.len()] == template[start..]
+}
+
+fn encode_prefix(seq: u64, time: u64, len: usize, body_crc: u32) -> [u8; PREFIX] {
+    let mut prefix = *PREFIX_JSON;
+    for (at, value) in PREFIX_FIELDS.into_iter().zip([seq, time, len as u64]) {
+        write_decimal(&mut prefix[at..at + 20], value);
+    }
+    write_hex(&mut prefix[BODY_CRC..BODY_CRC + 8], body_crc);
+    let crc = crc32c(&prefix);
+    write_hex(&mut prefix[HEADER_CRC..HEADER_CRC + 8], crc);
+    prefix
+}
+
+pub(crate) fn read_frame(
+    raw: &[u8],
+    header: PoolHeader,
+    offset: usize,
+    check_body: bool,
+) -> Result<ReadResult<'_>, Error> {
+    let ring = header.ring_offset as usize;
+    if offset >= header.ring_size as usize || !offset.is_multiple_of(64) {
+        return Ok(ReadResult::FellBehind);
+    }
+    let end = ring + header.ring_size as usize;
+    let start = ring + offset;
+    if end - start < MIN_RECORD || raw[start] == b' ' {
+        return Ok(ReadResult::Wrap);
+    }
+    let prefix = raw[start..start + PREFIX].as_array::<PREFIX>().unwrap();
+    if !fixed_fields(prefix, PREFIX_JSON, &PREFIX_FIELDS, &[BODY_CRC, HEADER_CRC])
+        || verify_fixed_crc(prefix, HEADER_CRC).is_none()
+    {
+        return Ok(ReadResult::FellBehind);
+    }
+    let [seq, time, len] = PREFIX_FIELDS.map(|at| read_decimal(&prefix[at..at + 20]));
+    let (Some(seq), Some(time), Some(len)) = (seq, time, len) else {
+        return Err(corrupt("invalid plaintext frame decimal"));
+    };
+    let len = usize::try_from(len)
+        .ok()
+        .filter(|&len| len <= MAX_PAYLOAD_ABS && len > 0)
+        .ok_or_else(|| corrupt("invalid plaintext frame size"))?;
+    let width = frame_len(len)
+        .filter(|&width| width <= end - start)
+        .ok_or_else(|| corrupt("plaintext record exceeds ring bounds"))?;
+    let payload = &raw[start + PREFIX..start + PREFIX + len];
+    if &raw[start + width - 2..start + width] != b"}\n" {
+        return Err(corrupt("invalid plaintext frame suffix").with_seq(seq));
+    }
+    if check_body {
+        if !raw[start + PREFIX + len..start + width - 2]
+            .iter()
+            .all(|&b| b == b' ')
+        {
+            return Err(corrupt("invalid plaintext frame padding").with_seq(seq));
+        }
+        let checksum = read_hex(&prefix[BODY_CRC..BODY_CRC + 8])
+            .ok_or_else(|| corrupt("invalid plaintext frame body checksum").with_seq(seq))?;
+        if crc32c(payload) != checksum {
+            return Err(corrupt("plaintext frame body checksum mismatch")
+                .with_seq(seq)
+                .with_offset(start as u64));
+        }
+    }
+    Ok(ReadResult::Message {
+        frame: FrameView {
+            seq,
+            time,
+            flags: TEXT_FRAME | CANONICAL_TEXT,
+            payload,
+        },
+        next_off: (offset + width) % header.ring_size as usize,
+    })
+}
+
+pub(crate) fn hint_bits(seq: u64) -> u64 {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let mut bytes = [0; 8];
+    for (index, byte) in bytes.iter_mut().enumerate() {
+        *byte = ALPHABET[((seq >> (42 - index * 6)) & 63) as usize];
+    }
+    u64::from_ne_bytes(bytes)
+}
+
+pub(crate) fn hint_generation(raw: &[u8]) -> u64 {
+    load_hint(raw).to_ne_bytes().into_iter().fold(0, |n, byte| {
+        let bits = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'-' => 62,
+            b'_' => 63,
+            _ => return n << 6,
+        };
+        (n << 6) | u64::from(bits)
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(crate) fn hint_word(raw: &[u8]) -> &AtomicU64 {
+    // Mappings start at a page boundary. The eight ASCII hint bytes are
+    // aligned and only atomically accessed once the file is published.
+    unsafe { AtomicU64::from_ptr(raw.as_ptr().add(WAKE_WORD).cast_mut().cast()) }
+}
+
+#[cfg(target_os = "linux")]
+fn hint_half(raw: &[u8], offset: usize) -> &std::sync::atomic::AtomicU32 {
+    // Use the futex word's access width for every live access to those bytes.
+    unsafe {
+        std::sync::atomic::AtomicU32::from_ptr(
+            raw.as_ptr().add(WAKE_WORD + offset).cast_mut().cast(),
+        )
+    }
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn hint_futex(raw: &[u8]) -> &std::sync::atomic::AtomicU32 {
+    hint_half(raw, 4)
+}
+
+#[cfg(target_os = "linux")]
+fn publish_hint(raw: &[u8], seq: u64) {
+    let bytes = hint_bits(seq).to_ne_bytes();
+    hint_half(raw, 0).store(
+        u32::from_ne_bytes(bytes[..4].try_into().expect("four hint bytes")),
+        Ordering::Release,
+    );
+    hint_futex(raw).store(
+        u32::from_ne_bytes(bytes[4..].try_into().expect("four hint bytes")),
+        Ordering::Release,
+    );
+}
+
+#[cfg(target_os = "linux")]
+fn load_hint(raw: &[u8]) -> u64 {
+    let mut bytes = [0; 8];
+    bytes[4..].copy_from_slice(&hint_futex(raw).load(Ordering::Acquire).to_ne_bytes());
+    bytes[..4].copy_from_slice(&hint_half(raw, 0).load(Ordering::Acquire).to_ne_bytes());
+    u64::from_ne_bytes(bytes)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn publish_hint(raw: &[u8], seq: u64) {
+    hint_word(raw).store(hint_bits(seq), Ordering::Release);
+}
+
+#[cfg(not(target_os = "linux"))]
+fn load_hint(raw: &[u8]) -> u64 {
+    hint_word(raw).load(Ordering::Acquire)
+}
+
+pub(crate) fn validate_records(header: PoolHeader, raw: &[u8]) -> Result<Option<u64>, Error> {
+    header.validate(raw.len() as u64)?;
+    if header.oldest_seq == 0 {
+        return Ok(None);
+    }
+    let mut offset = header.tail_off as usize;
+    let mut last = None;
+    for expected in header.oldest_seq..=header.newest_seq {
+        let result =
+            if offset != 0 && matches!(read_frame(raw, header, offset, false)?, ReadResult::Wrap) {
+                offset = 0;
+                read_frame(raw, header, offset, true)
+            } else {
+                read_frame(raw, header, offset, true)
+            };
+        match result {
+            Ok(ReadResult::Message { frame, next_off }) if frame.seq == expected => {
+                crate::view::MessageView::from_text_body(
+                    frame.payload.to_vec(),
+                    frame.seq,
+                    frame.time,
+                    frame.flags,
+                )
+                .map_err(|err| {
+                    err.with_seq(last.unwrap_or_default())
+                        .with_offset(offset as u64)
+                })?;
+                last = Some(expected);
+                offset = next_off;
+            }
+            Err(error) => {
+                return Err(error
+                    .with_seq(last.unwrap_or_default())
+                    .with_offset(offset as u64));
+            }
+            _ => {
+                return Err(corrupt("plaintext retained sequence mismatch")
+                    .with_seq(last.unwrap_or_default())
+                    .with_offset(offset as u64));
+            }
+        }
+    }
+    if offset != header.head_off as usize {
+        return Err(
+            corrupt("plaintext head does not follow newest record").with_seq(header.newest_seq)
+        );
+    }
+    Ok(last)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::{Feed, Pool, PoolOptions};
+    use serde_json::json;
+
+    #[test]
+    fn interruption_after_retirement_preserves_last_sequence() {
+        const CHILD_PATH: &str = "PLASMITE_TEXT_RETIRE_TEST_POOL";
+        if let Some(path) = std::env::var_os(CHILD_PATH) {
+            let mut pool = Pool::open(path).unwrap();
+            pool.feed(&json!({"data":"z".repeat(14000)}), Feed::default())
+                .unwrap();
+            panic!("the write should have exited after retirement");
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("events.plasmite");
+        let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+        for n in 1..=180 {
+            writer.feed(&json!({"n":n}), Feed::default()).unwrap();
+        }
+        // Fill the rest of the current physical segment so the next write
+        // wraps and must retire published records before it reuses any space.
+        let before = writer.bounds().unwrap();
+        drop(writer);
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "core::text_pool::tests::interruption_after_retirement_preserves_last_sequence",
+            ])
+            .env(CHILD_PATH, &path)
+            .env("PLASMITE_TEST_EXIT_AFTER_TEXT_RETIRE", "1")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(93), "{child:?}");
+        let mut writer = Pool::open(path).unwrap();
+        let last = before.newest_seq.unwrap();
+        let result = writer
+            .feed(&json!({"n":last + 1}), Feed::default())
+            .unwrap();
+        assert_eq!(result.seq, last + 1);
+    }
+
+    #[test]
+    fn crc_matches_the_standard_check_value() {
+        assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+    }
+}

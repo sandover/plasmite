@@ -10,20 +10,13 @@ use serde_json::{Value, json};
 fn main() {
     let args: Vec<_> = std::env::args().collect();
     let lane = args[1].as_str();
-    let text = match args[2].as_str() {
-        "lite3" => false,
-        "text" => true,
-        _ => panic!("codec must be lite3 or text"),
-    };
+    let codec = args[2].as_str();
+    assert!(matches!(codec, "lite3" | "text" | "plaintext"));
     if let Some(readers) = lane.strip_prefix("live-") {
-        return live(lane, text, readers.parse().unwrap());
+        return live(lane, codec, readers.parse().unwrap());
     }
     if lane == "create-pool" || lane == "seed-json" {
-        let mut options = PoolOptions::new(96 * 1024 * 1024);
-        if text {
-            options = options.with_text_payloads();
-        }
-        let mut pool = Pool::create(&args[3], options).unwrap();
+        let mut pool = Pool::create(&args[3], pool_options(codec, 96 * 1024 * 1024)).unwrap();
         if lane == "create-pool" {
             return;
         }
@@ -47,20 +40,22 @@ fn main() {
         }
         _ => panic!("unknown workload"),
     };
-    run(lane, text, count, &data);
+    run(lane, codec, count, &data);
 }
 
-fn run(lane: &str, text: bool, count: u64, data: &Value) {
+fn pool_options(codec: &str, size: u64) -> PoolOptions {
+    let options = PoolOptions::new(size);
+    match codec {
+        "plaintext" => options.with_plaintext(),
+        "text" => options.with_text_payloads(),
+        _ => options,
+    }
+}
+
+fn run(lane: &str, codec: &str, count: u64, data: &Value) {
     let dir = tempfile::tempdir().unwrap();
     let size = 4 * 1024 * 1024 + (data.to_string().len() as u64 + 4096) * count;
-    let options = || {
-        let options = PoolOptions::new(size);
-        if text {
-            options.with_text_payloads()
-        } else {
-            options
-        }
-    };
+    let options = || pool_options(codec, size);
     let mut pool = Pool::create(dir.path().join("source.plasmite"), options()).unwrap();
     let feed = Feed::default();
     if matches!(
@@ -157,19 +152,16 @@ fn run(lane: &str, text: bool, count: u64, data: &Value) {
     }
     println!(
         "{}",
-        json!({"lane":lane,"codec":if text {"text"} else {"lite3"},"count":count,"seconds":seconds,"messages_per_second": count as f64/seconds})
+        json!({"lane":lane,"codec":codec,"count":count,"seconds":seconds,"messages_per_second": count as f64/seconds})
     );
 }
 
-fn live(lane: &str, text: bool, readers: usize) {
+fn live(lane: &str, codec: &str, readers: usize) {
     assert!(matches!(readers, 1 | 4));
     let count = 500;
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("live.plasmite");
-    let mut options = PoolOptions::new(4 * 1024 * 1024);
-    if text {
-        options = options.with_text_payloads();
-    }
+    let options = pool_options(codec, 4 * 1024 * 1024);
     let mut writer = Pool::create(&path, options).unwrap();
     let ready = Arc::new(Barrier::new(readers + 1));
     let epoch = Instant::now();
@@ -221,6 +213,6 @@ fn live(lane: &str, text: bool, readers: usize) {
     let p95 = longest[(95 * count).div_ceil(100) - 1] as f64 / 1e6;
     println!(
         "{}",
-        json!({"lane":lane,"codec":if text {"text"} else {"lite3"},"count":count,"deliveries":count*readers,"p95_ms":p95})
+        json!({"lane":lane,"codec":codec,"count":count,"deliveries":count*readers,"p95_ms":p95})
     );
 }

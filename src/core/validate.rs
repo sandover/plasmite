@@ -35,6 +35,9 @@ pub fn validate_frame_header(header: &FrameHeader, ring_size: usize) -> Result<(
 }
 
 pub(crate) fn scan_pool_state(header: PoolHeader, mmap: &[u8]) -> Result<Option<u64>, Error> {
+    if header.is_plaintext() {
+        return crate::core::text_pool::validate_records(header, mmap);
+    }
     let mut last_good_seq = None;
     let mut current_offset = None;
     let result = (|| {

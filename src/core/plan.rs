@@ -6,6 +6,7 @@
 use crate::core::error::{Error, ErrorKind};
 use crate::core::frame::{self, FRAME_HEADER_LEN, FrameHeader, FrameState};
 use crate::core::pool::PoolHeader;
+use crate::core::text_pool;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DropKind {
@@ -45,13 +46,24 @@ pub fn plan_append(
     })?;
     let ring_offset = header.ring_offset as usize;
     let ring_size = header.ring_size as usize;
-    let max_payload = frame::max_payload(ring_size, FRAME_HEADER_LEN);
+    let text = header.is_plaintext();
+    let max_payload = if text {
+        ring_size
+            .saturating_sub(text_pool::PREFIX + 2)
+            .min(frame::MAX_PAYLOAD_ABS)
+    } else {
+        frame::max_payload(ring_size, FRAME_HEADER_LEN)
+    };
     if payload_len > max_payload {
         return Err(Error::new(ErrorKind::Usage).with_message("payload exceeds ring capacity"));
     }
 
-    let frame_len = frame::frame_total_len(FRAME_HEADER_LEN, payload_len)
-        .ok_or_else(|| Error::new(ErrorKind::Corrupt).with_message("frame length overflow"))?;
+    let frame_len = if text {
+        text_pool::frame_len(payload_len)
+    } else {
+        frame::frame_total_len(FRAME_HEADER_LEN, payload_len)
+    }
+    .ok_or_else(|| Error::new(ErrorKind::Corrupt).with_message("frame length overflow"))?;
     if frame_len > ring_size {
         return Err(Error::new(ErrorKind::Usage).with_message("frame larger than ring"));
     }
@@ -76,7 +88,7 @@ pub fn plan_append(
     let mut required = if oldest_seq == 0 {
         frame_len
     } else {
-        required_space(head, frame_len, ring_size)
+        required_space(head, frame_len, ring_size, text)
     };
     let wrap_required = ring_size - head < frame_len;
     while free_space(head, tail, ring_size, oldest_seq) < required
@@ -84,12 +96,13 @@ pub fn plan_append(
     {
         let outcome = if oldest_seq == 0 {
             None
-        } else if let Some(fast) =
-            plan_drop_step_fast(ring_size, head, tail, tail_next_off, oldest_seq)
+        } else if !text
+            && let Some(fast) =
+                plan_drop_step_fast(ring_size, head, tail, tail_next_off, oldest_seq)
         {
             Some(fast)
         } else {
-            plan_drop_step(storage, ring_offset, ring_size, head, tail, oldest_seq)?
+            plan_drop_step(storage, header, head, tail, oldest_seq)?
         };
         let Some((step, new_tail, new_oldest)) = outcome else {
             return Err(Error::new(ErrorKind::Busy).with_message("unable to make space"));
@@ -103,7 +116,7 @@ pub fn plan_append(
         // message, so move to the next committed frame before publishing it.
         while oldest_seq != 0 && tail != head {
             let Some((step, new_tail, new_oldest)) =
-                plan_drop_step(storage, ring_offset, ring_size, head, tail, oldest_seq)?
+                plan_drop_step(storage, header, head, tail, oldest_seq)?
             else {
                 break;
             };
@@ -121,14 +134,14 @@ pub fn plan_append(
         required = if oldest_seq == 0 {
             frame_len
         } else {
-            required_space(head, frame_len, ring_size)
+            required_space(head, frame_len, ring_size, text)
         };
     }
 
     let mut wrap_offset = None;
     let remaining = ring_size - head;
     if remaining < frame_len {
-        if remaining >= FRAME_HEADER_LEN {
+        if text || remaining >= FRAME_HEADER_LEN {
             wrap_offset = Some(head);
         }
         head = 0;
@@ -147,7 +160,9 @@ pub fn plan_append(
         new_head = 0;
     }
 
-    let tail_next_off = if appending_into_empty {
+    let tail_next_off = if text {
+        tail as u64
+    } else if appending_into_empty {
         new_head as u64
     } else if tail == original_tail {
         original_tail_next_off as u64
@@ -220,14 +235,44 @@ fn plan_drop_step_fast(
 
 fn plan_drop_step(
     storage: &[u8],
-    ring_offset: usize,
-    ring_size: usize,
+    header: PoolHeader,
     head: usize,
     tail: usize,
     oldest_seq: u64,
 ) -> Result<Option<(DropStep, usize, u64)>, Error> {
+    let ring_offset = header.ring_offset as usize;
+    let ring_size = header.ring_size as usize;
     if oldest_seq == 0 {
         return Ok(None);
+    }
+    if header.is_plaintext() {
+        use crate::core::cursor::ReadResult;
+        let (len, next_off, next_seq, kind) =
+            match text_pool::read_frame(storage, header, tail, false)? {
+                ReadResult::Wrap if tail != 0 => (ring_size - tail, 0, oldest_seq, DropKind::Wrap),
+                ReadResult::Message { frame, next_off } if frame.seq == oldest_seq => {
+                    let len = text_pool::frame_len(frame.payload.len()).expect("checked length");
+                    (
+                        len,
+                        next_off,
+                        oldest_seq + 1,
+                        DropKind::Frame { seq: oldest_seq },
+                    )
+                }
+                _ => {
+                    return Err(Error::new(ErrorKind::Corrupt)
+                        .with_message("invalid plaintext tail record"));
+                }
+            };
+        return Ok(Some((
+            DropStep {
+                offset: tail,
+                len,
+                kind,
+            },
+            next_off,
+            next_seq,
+        )));
     }
     let remaining = ring_size.saturating_sub(tail);
     if remaining < FRAME_HEADER_LEN {
@@ -326,11 +371,11 @@ fn used_space(head: usize, tail: usize, ring_size: usize, oldest_seq: u64) -> us
     }
 }
 
-fn required_space(head: usize, frame_len: usize, ring_size: usize) -> usize {
+fn required_space(head: usize, frame_len: usize, ring_size: usize, text: bool) -> usize {
     let remaining = ring_size - head;
     if remaining >= frame_len {
         frame_len
-    } else if remaining >= FRAME_HEADER_LEN {
+    } else if !text && remaining >= FRAME_HEADER_LEN {
         frame_len + FRAME_HEADER_LEN
     } else {
         frame_len + remaining

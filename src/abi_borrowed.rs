@@ -352,6 +352,7 @@ pub struct BorrowedValue {
     pub node: usize,
     pub offset: usize,
     pub len: usize,
+    pub text: *const u8,
 }
 
 #[unsafe(no_mangle)]

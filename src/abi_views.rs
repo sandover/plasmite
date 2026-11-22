@@ -329,6 +329,65 @@ pub unsafe extern "C" fn plsm_internal_view_is_text(owner: *const plsm_message_v
     unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
 }
 
+/// Charge native runtimes for the text body and the parser's retained buffers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_internal_view_external_bytes(
+    owner: *const plsm_message_view,
+) -> usize {
+    unsafe { owner_view(owner) }.map_or(0, |view| {
+        let encoded = view.retained_bytes();
+        if let Some(body) = view.text_body() {
+            // yyjson retains a string buffer and reserves 16-byte value
+            // slots at roughly one slot per six bytes of minified input.
+            encoded.saturating_add(body.len().saturating_mul(4))
+        } else {
+            encoded
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn plsm_go_text_body(
+    owner: *const plsm_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    unsafe { owner_view(owner) }
+        .and_then(MessageView::text_body)
+        .map_or(std::ptr::null(), |body| {
+            unsafe { *len = body.len() };
+            body.as_ptr()
+        })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_go_text_view(
+    body: *const u8,
+    len: usize,
+    seq: u64,
+    time: u64,
+    out: *mut *const plsm_message_view,
+    err: *mut *mut plsm_error,
+) -> i32 {
+    finish(
+        (|| {
+            if body.is_null() {
+                return Err(usage());
+            }
+            let body = unsafe { std::slice::from_raw_parts(body, len) };
+            publish(
+                MessageView::from_text_body(
+                    body.to_vec(),
+                    seq,
+                    time,
+                    crate::core::cursor::CANONICAL_TEXT,
+                )?,
+                out,
+            )
+        })(),
+        err,
+    )
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn plsm_internal_views_share_storage(
     source: *const plsm_message_view,

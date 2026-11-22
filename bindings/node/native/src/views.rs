@@ -62,6 +62,7 @@ unsafe extern "C" {
     fn plsm_view_root(owner: *const Owner) -> ValueRef;
     fn plsm_view_seq(owner: *const Owner) -> u64;
     fn plsm_view_time(owner: *const Owner) -> u64;
+    fn plsm_internal_view_external_bytes(owner: *const Owner) -> usize;
     fn plsm_view_retained_bytes(owner: *const Owner) -> usize;
     fn plsm_view_json_native_safe(owner: *const Owner) -> bool;
     fn plsm_value_to_json_stored(
@@ -122,7 +123,7 @@ pub struct NativeView {
 impl NativeView {
     pub fn new(mut env: Env, owner: Owned) -> Result<Self> {
         if owner.1.is_none() {
-            env.adjust_external_memory(backing_bytes(owner.0) as i64)?;
+            env.adjust_external_memory(unsafe { plsm_internal_view_external_bytes(owner.0) } as i64)?;
         }
         Ok(Self {
             owner: Arc::new(owner),
@@ -522,7 +523,7 @@ impl napi::bindgen_prelude::ObjectFinalize for NativeView {
         if Arc::strong_count(&self.owner) == 1 {
             let allocation = self.owner.1.as_ref().unwrap_or(&self.owner);
             if self.owner.1.is_none() || Arc::strong_count(allocation) == 1 {
-                env.adjust_external_memory(-(backing_bytes(allocation.0) as i64))?;
+                env.adjust_external_memory(-(unsafe { plsm_internal_view_external_bytes(allocation.0) } as i64))?;
             }
         }
         Ok(())

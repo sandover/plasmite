@@ -370,6 +370,7 @@ mod tests {
                     "help",
                     "index-capacity",
                     "size",
+                    "text",
                 ],
             ),
             ("plasmite pool delete", vec!["format", "help"]),
