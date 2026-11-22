@@ -655,7 +655,8 @@
         "MCP",
         "latency",
         "retention",
-        "memory"
+        "memory",
+        "images"
       ],
       "report": "docs/performance/2.0-decision.md",
       "evidence": [],
@@ -689,6 +690,12 @@
           "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
           "prefix": "debian-native",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+        },
+        {
+          "id": "mac-images",
+          "archive": "docs/performance/results/python-image-handoff-2026-11-22.tar.gz",
+          "prefix": "mac-images",
+          "sha256": "a66b5df44bf409ee5e0f5dff0061ddcfd42651dad8e9b1343a4423bd9d922538"
         }
       ]
     }
