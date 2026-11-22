@@ -597,6 +597,30 @@
           "sha256": "da13f1005258769d49a9c1d94ed14bce1ebf7f9cec56f2796c3e7bad71f59b29"
         }
       ]
+    },
+    {
+      "id": "python-async-https-feed",
+      "description": "Warm Python asyncio publishing with authenticated HTTPS, connection counts and receipt latency.",
+      "labels": [
+        "Python",
+        "macOS",
+        "2.0",
+        "HTTPS",
+        "asyncio",
+        "network",
+        "feed",
+        "latency"
+      ],
+      "report": "docs/performance/async-https-feed.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/python-async-https-feed-2026-11-22.tar.gz",
+          "prefix": "python-https",
+          "sha256": "10d6c634cdda967e440c2d55a6aa24de7a3ec59c09b8470d698dd1529f6dc5f4"
+        }
+      ]
     }
   ]
 }
