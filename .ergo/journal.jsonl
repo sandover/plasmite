@@ -1363,3 +1363,11 @@
 {"version":1,"task_id":"7PBBEN","kind":"done","at":"2026-11-22T02:40:40.011949Z","text":"Added the opt-in plaintext file, shared retention and follow behavior, and regressions for wrap, interrupted retirement, and sequence reuse."}
 {"version":1,"task_id":"NT5GTA","kind":"done","at":"2026-11-22T02:40:40.057255Z","text":"Verified the shared operations and matched handoff in Rust, C, Python, Node and Go. Fixed Node native-memory accounting and moved Go retained plaintext to its managed heap."}
 {"version":1,"task_id":"VGEZLL","kind":"done","at":"2026-11-22T02:40:40.099758Z","text":"Passed the macOS release gate. Recovered checksummed wrapped history with stock Python, reproduced truncated recovery after control damage, and measured delivery, throughput, memory, and retention."}
+{"version":1,"task_id":"CRPHBQ","kind":"created","at":"2026-11-22T19:45:35.617757Z"}
+{"version":1,"task_id":"4U67NB","kind":"created","at":"2026-11-22T19:45:35.617773Z"}
+{"version":1,"task_id":"FNXRZC","kind":"created","at":"2026-11-22T19:45:35.617776Z"}
+{"version":1,"task_id":"MWG2L3","kind":"created","at":"2026-11-22T19:45:35.617778Z"}
+{"version":1,"task_id":"RYVMG6","kind":"created","at":"2026-11-22T19:45:35.61778Z"}
+{"version":1,"task_id":"VNLKGH","kind":"created","at":"2026-11-22T19:45:35.617782Z"}
+{"version":1,"task_id":"4U67NB","kind":"done","at":"2026-11-22T20:00:22.633861Z","text":"Ran the matched Python harness on release builds 04db8c0, 0038ae2, and 8e72329. All 396 Mac result files completed. The benchmark verifies every read and records unsupported native bytes on 1.3."}
+{"version":1,"task_id":"RYVMG6","kind":"result","at":"2026-11-22T20:00:47.551229Z","text":"480-byte frame accounted for. Isolated 48-byte-node trial cuts small-message space, breaks Lite3 compatibility."}
