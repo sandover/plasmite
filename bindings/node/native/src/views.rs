@@ -59,6 +59,7 @@ unsafe extern "C" {
     ) -> i32;
     fn plsm_cursor_free(cursor: *mut Cursor);
     fn plsm_view_release(owner: *const Owner);
+    fn plsm_view_data(owner: *const Owner) -> ValueRef;
     fn plsm_view_root(owner: *const Owner) -> ValueRef;
     fn plsm_view_seq(owner: *const Owner) -> u64;
     fn plsm_view_time(owner: *const Owner) -> u64;
@@ -285,6 +286,10 @@ impl NativeView {
             return Err(take_error(env, err)?);
         }
         Ok(Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec()))
+    }
+    #[napi]
+    pub fn data_node(&self) -> u32 {
+        unsafe { plsm_view_data(self.owner.0).offset as u32 }
     }
     #[napi]
     pub fn root(&self, env: Env) -> Result<JsUnknown> {

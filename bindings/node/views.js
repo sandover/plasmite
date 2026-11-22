@@ -77,7 +77,7 @@ function createMessageView(backend, seq, timestampNs) {
     root ??= backend.root();
     return backend.lookup(root.node, key);
   };
-  const data = () => dataNode ??= lookupRoot("data");
+  const data = () => dataNode ??= backend.dataNode ? { node: backend.dataNode() } : lookupRoot("data");
   let decoded;
   const message = Object.freeze({
     __proto__: Message.prototype,
@@ -138,6 +138,7 @@ const parseJson = JSON.parse;
 function createNativeMessage(owner) {
   const backend = {
     owner,
+    dataNode: () => owner.dataNode(),
     root: () => owner.root(),
     lookup: (node, key) => owner.lookup(node, key),
     at: (node, index) => owner.at(node, index),
