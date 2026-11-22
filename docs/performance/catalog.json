@@ -702,6 +702,12 @@
           "archive": "docs/performance/results/debian-cli-catchup-2026-11-22.tar.gz",
           "prefix": "debian-cli-catchup",
           "sha256": "cc47210d7744121b9ed336ad92ef430533110a848cdf1f97c77c5501e16b9f18"
+        },
+        {
+          "id": "mac-node-local-reads",
+          "archive": "docs/performance/results/node-local-reads-2026-11-22.tar.gz",
+          "prefix": "mac-node-local-reads",
+          "sha256": "d22cc3ab3ebc4eb40ad338a437c70b729bdad851476b9ec91e9e4daf3f4f5798"
         }
       ]
     }
