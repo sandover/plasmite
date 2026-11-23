@@ -70,7 +70,13 @@ class Build:
         suffix = ".exe" if sys.platform == "win32" else ""
         rust = directory / f"examples/performance_driver{suffix}"
         drivers = {"rust": Driver((rust,), (rust,), {}, "rust")} if rust.is_file() else {}
-        return cls(name, revision, directory / f"plasmite{suffix}", drivers, pool_format)
+        cli = directory / f"plasmite{suffix}"
+        version = subprocess.check_output([cli, "--version"], text=True).strip()
+        release = "legacy" if version.split()[-1].startswith("1.") else "current"
+        worker = DEFAULT_WORKLOAD.with_name("cli_driver.py")
+        drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
+                                (worker, worker.with_name("load_schedule.py"), cli), {}, "cli")
+        return cls(name, revision, cli, drivers, pool_format)
 
     def evidence(self):
         version = subprocess.check_output([self.cli, "--version"], text=True).strip()
@@ -100,7 +106,8 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
         package = Path(bindings).resolve() / "plasmite"
         library = Path(library).resolve()
         worker = DEFAULT_WORKLOAD.with_name("python_driver.py")
-        files = (Path(sys.executable), worker, *sorted(package.glob("*.py")),
+        files = (Path(sys.executable), worker, worker.with_name("load_schedule.py"),
+                 *sorted(package.glob("*.py")),
                  *sorted(package.glob("_views_native.*")), *shared_libraries(library))
         if not (package / "__init__.py").is_file():
             parser.error(f"Python binding directory has no plasmite package: {bindings}")
@@ -137,8 +144,8 @@ def validate(workload):
         raise ValueError("the local workload supports version 1 and small-json")
     for role in ("writers", "readers"):
         spec = workload[role]
-        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go", "c", "node"}:
-            raise ValueError("choose local Rust, C, Node, Python, or Go writers and readers")
+        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
+            raise ValueError("choose a local Rust, C, Node, Python, Go or CLI participant")
         if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
@@ -175,8 +182,12 @@ class Worker:
 
 def reap(process):
     if process.poll() is None:
-        process.kill()
-        process.wait()
+        process.terminate()
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def start_worker(stack, driver, role, pool, label, *args):
@@ -214,7 +225,7 @@ def quantile(values, percentile):
     return sorted(values)[math.ceil(len(values) * percentile) - 1]
 
 
-def summarize(writers, readers, expected, epoch_ns, seconds):
+def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0):
     due_by_id = {}
     queued_late = []
     queue_drop = 0
@@ -232,7 +243,7 @@ def summarize(writers, readers, expected, epoch_ns, seconds):
             committed[identifier] = (sequence, started, returned)
     if len(due_by_id) != expected or len(committed) + queue_drop != expected:
         raise RuntimeError("write accounting does not match the offered load")
-    if sorted(row[0] for row in committed.values()) != list(range(1, len(committed) + 1)):
+    if sorted(row[0] for row in committed.values()) != list(range(warmups + 1, warmups + len(committed) + 1)):
         raise RuntimeError("committed sequences are not contiguous")
 
     reach_count = defaultdict(int)
@@ -243,6 +254,8 @@ def summarize(writers, readers, expected, epoch_ns, seconds):
         previous = 0
         received = set()
         for identifier, sequence, seen in reader["verified"]:
+            if sequence <= warmups:
+                continue
             if identifier not in committed or committed[identifier][0] != sequence:
                 raise RuntimeError("reader verified an unexpected message")
             if identifier in received:
@@ -300,16 +313,27 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             pools["quiet"] = (1, 1, workload["quiet_rate"])
         writers = []
         readers = []
+        warmups = {}
         for name, (writer_total, reader_total, pool_rate) in pools.items():
             path = Path(scratch) / f"{name}.plasmite"
             create(build, path, workload["pools"]["bytes"])
+            warmups[name] = 0
+            if reader_driver.language == "cli" and writer_driver.language != "cli":
+                subprocess.run([*reader_driver.command, "warmup", path], check=True, timeout=10)
+                warmups[name] = 1
+            pool_writers = [
+                start_worker(children, writer_driver, "write", path, f"{name}-w{index}",
+                             index, writer_total, pool_rate, seconds, workload["durability"])
+                for index in range(writer_total)
+            ]
+            writers.extend(pool_writers)
+            if writer_driver.language == "cli":
+                # Each feed pipe proves it can receive a receipt before timed work starts.
+                await_ready(pool_writers)
+                warmups[name] = writer_total
             for index in range(reader_total):
                 readers.append(start_worker(children, reader_driver, "read", path,
                                             f"{name}-r{index}", pool_rate * seconds))
-            for index in range(writer_total):
-                writers.append(start_worker(children, writer_driver, "write", path, f"{name}-w{index}",
-                                            index, writer_total, pool_rate, seconds,
-                                            workload["durability"]))
         await_ready([*writers, *readers])
         epoch_ns = time.time_ns() + 40_000_000
         deadline = time.monotonic() + seconds + 30
@@ -325,7 +349,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
         for name, (_, _, pool_rate) in pools.items():
             writes = [rows for pool, rows in writer_results if pool == name]
             reads = [rows for pool, rows in reader_results if pool == name]
-            stats[name] = summarize(writes, reads, pool_rate * seconds, epoch_ns, seconds)
+            stats[name] = summarize(writes, reads, pool_rate * seconds, epoch_ns, seconds, warmups[name])
         return {"pools": stats, "write_events": writer_results, "read_events": reader_results}
 
 

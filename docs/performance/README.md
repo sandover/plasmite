@@ -145,6 +145,28 @@ the trial record when comparing these layouts. Use `--layout quiet` for the
 quiet pool on its own. Run only comparable access paths on the same host,
 with a quiet system and the same fixtures and pool settings.
 
+### Measure a running CLI pipe
+
+Use the [CLI workload](../../scripts/performance/local-cli.json) to exercise
+`plasmite feed` and `plasmite follow` as long-running local processes.
+Set either participant's language to `cli` to mix a shell pipe with a
+binding. The runner uses the CLI from each build and its release-specific
+lookback flag. It verifies every JSON payload and matches the sequence seen
+by each reader to the writer's receipt.
+
+Each pipe receives a warm-up record before timed traffic starts. Its worker
+result records `cli_start_to_first_warmup_receipt_ns` from launch through the
+first checked receipt. This interval includes the warm-up write or read.
+The load statistics count only the scheduled messages. They include the
+cost of writing and reading JSON through the running pipes.
+
+```sh
+python3 scripts/bench_local_load.py --workload scripts/performance/local-cli.json \
+  --build old 04db8c0 /tmp/old/target/release binary \
+  --build candidate REV /tmp/current/target/release plaintext \
+  --host 'Physical Mac ARM64, APFS' --output /tmp/local-cli-load.jsonl.gz
+```
+
 ### Mix language bindings
 
 The local small-JSON workload can use a different public binding on each side.
