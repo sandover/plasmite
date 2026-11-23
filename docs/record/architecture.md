@@ -182,7 +182,10 @@ keeps its sequence high-water mark. It then writes the new record and
 publishes its sequence. A reader checks the frame length against the ring
 before reading the payload. A damaged control can prevent a normal open.
 The offline extractor can export verified records under the surviving
-control and reports uncertainty about the latest history.
+control and reports uncertainty about the latest history. A reader reports
+corruption if an unchanged publication claims a message whose frame is
+missing or outside the published range. Recovery tests mix old control and
+record bytes from before and after an append to check this behavior.
 
 Use a local filesystem for an active pool. A network filesystem or a file
 sync tool can bypass the locking and write ordering that local processes

@@ -263,12 +263,20 @@ impl Cursor {
         }
         let is_full = head == tail && header.oldest_seq != 0;
         if !is_full && self.next_off == head {
+            if header.is_plaintext() && expected.is_some_and(|seq| seq <= header.newest_seq) {
+                return Err(pool.malformed_frame_error(self.next_off));
+            }
             return Ok(CursorViewResult::WouldBlock);
         }
 
         if self.next_off >= ring_size
             || !offset_in_range(self.next_off, tail, head, ring_size, header.oldest_seq)
         {
+            // With the same plaintext publication, rewinding to the same
+            // tail cannot repair a record that crossed the published range.
+            if header.is_plaintext() && !position_may_be_stale {
+                return Err(pool.malformed_frame_error(self.next_off));
+            }
             self.next_off = tail;
             self.last_seq = 0;
             return Ok(CursorViewResult::FellBehind);
@@ -304,7 +312,10 @@ impl Cursor {
                         || frame.seq > header.newest_seq
                         || (self.last_seq != 0 && frame.seq <= self.last_seq)
                     {
-                        if frame.seq < header.oldest_seq && self.next_off != tail {
+                        if frame.seq < header.oldest_seq
+                            && self.next_off != tail
+                            && (!header.is_plaintext() || position_may_be_stale)
+                        {
                             self.next_off = tail;
                             self.last_seq = 0;
                             return Ok(CursorViewResult::FellBehind);

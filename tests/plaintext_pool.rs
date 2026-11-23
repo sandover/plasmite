@@ -1,4 +1,4 @@
-use plasmite::api::{ErrorKind, Feed, FeedInput, Pool, PoolOptions, Read, Since};
+use plasmite::api::{Durability, ErrorKind, Feed, FeedInput, Pool, PoolOptions, Read, Since};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -130,6 +130,63 @@ fn a_lost_publication_record_cannot_roll_back_sequence_identity() {
             .seq,
         1
     );
+}
+
+#[test]
+fn mixed_persisted_controls_and_records_cannot_return_unverified_data() {
+    let temporary = tempfile::tempdir().unwrap();
+    for durability in [Durability::Fast, Durability::Flush] {
+        let case = temporary.path().join(format!("{durability:?}"));
+        let path = case.join("intact.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+        for seq in 1..=180 {
+            pool.feed(&json!({"n": seq}), Feed::default()).unwrap();
+        }
+        let before_bounds = pool.bounds().unwrap();
+        let (before, guide) = guide(&path);
+        let control = offset(&guide, "control_at");
+        let end_controls = control + 2 * offset(&guide, "control_bytes");
+        let receipt = pool
+            .feed(
+                &json!({"n": 181, "text": "q".repeat(14_000)}),
+                Feed::default().durability(durability),
+            )
+            .unwrap();
+        assert_eq!(receipt.seq, 181);
+        assert!(pool.bounds().unwrap().oldest_seq > before_bounds.oldest_seq);
+        drop(pool);
+        let after = std::fs::read(&path).unwrap();
+
+        for (name, controls, frames) in [
+            ("controls-first", &after, &before),
+            ("frames-first", &before, &after),
+        ] {
+            let mut mixed = frames.clone();
+            mixed[control..end_controls].copy_from_slice(&controls[control..end_controls]);
+            let sample = case.join(format!("{name}.plasmite"));
+            std::fs::write(&sample, mixed).unwrap();
+            let read = (|| {
+                let pool = plasmite::open_pool(sample.as_path())?;
+                let mut reader = pool.fetch()?;
+                while let Some(message) =
+                    reader.recv_timeout(std::time::Duration::from_millis(50))?
+                {
+                    assert!(message.seq() <= 180, "{durability:?} {name}");
+                    assert_eq!(
+                        message.data::<Value>().unwrap(),
+                        json!({"n": message.seq()})
+                    );
+                }
+                Ok::<_, plasmite::api::Error>(())
+            })();
+            assert_eq!(
+                read.expect_err(&format!("{durability:?} {name} returned without an error"))
+                    .kind(),
+                ErrorKind::Corrupt,
+                "{durability:?} {name}"
+            );
+        }
+    }
 }
 
 #[test]
