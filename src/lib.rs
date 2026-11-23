@@ -1,8 +1,18 @@
 //! Purpose: Shared library crate used by the `plasmite` CLI and bindings.
-//! Exports: `api` (stable public surface), `notice` (structured stderr notices).
-//! Role: Public API boundary with private internal storage modules.
-//! Invariants: Additive-only changes to `api`; internal modules remain private.
-//! Invariants: Core modules prefer explicit inputs/outputs over hidden state.
+//! Open a named pool, follow it, and feed a value using the same handle.
+//!
+//! ```no_run
+//! use plasmite::OpenOptions;
+//! use serde_json::json;
+//!
+//! fn main() -> Result<(), Box<dyn std::error::Error>> {
+//!     let pool = OpenOptions::new().create(true).open("events")?;
+//!     let mut reader = pool.follow()?;
+//!     pool.feed(&json!({"hello": "world"}))?;
+//!     println!("{}", reader.recv()?);
+//!     Ok(())
+//! }
+//! ```
 mod abi;
 mod abi_borrowed;
 mod abi_builder;
@@ -10,12 +20,23 @@ mod abi_fields;
 #[cfg(not(target_arch = "wasm32"))]
 mod abi_remote;
 mod abi_views;
+#[doc(hidden)]
 pub mod api;
 mod core;
+#[doc(hidden)]
 pub mod view;
-use core::error::{Error, ErrorKind};
+pub use api::public::{
+    Client, Message, OpenOptions, Pool, ReadOptions, Reader, UdpEvent, Writer, open_pool,
+};
+pub use api::{
+    Bounds, Durability, PoolAgeMetrics, PoolDescription, PoolInfo, PoolMetrics, PoolOptions,
+    PoolRef, PoolUtilization, UdpSkipReason,
+};
+pub use core::error::{Error, ErrorKind};
 mod interface_wire;
+#[doc(hidden)]
 pub mod mcp;
+#[doc(hidden)]
 pub mod notice;
 mod pool_paths;
 mod since;

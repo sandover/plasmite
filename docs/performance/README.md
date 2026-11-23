@@ -113,7 +113,9 @@ For both 2.0 formats, copy `examples/performance_driver.rs` and its adjacent
 `performance_driver/` directory to a scratch checkout of the build under
 test. For 1.3.0, copy the same files, then replace the scratch checkout's
 `performance_driver/local.rs` with `performance_driver/v1_3.rs`. The adapter
-uses that release's public append and tail methods.
+uses that release's public append and tail methods. To repeat a historical 2.0
+sweep from before the current Rust surface, use the exact measured driver
+source in its catalog archive.
 
 ```sh
 python3 scripts/bench_local_load.py \

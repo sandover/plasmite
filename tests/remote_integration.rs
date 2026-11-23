@@ -59,6 +59,28 @@ fn remote_append_and_get() -> TestResult<()> {
 }
 
 #[test]
+fn public_rust_reader_resumes_after_remote_wait_expires() -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    let server = TestServer::try_start(directory.path())?;
+    let pool = plasmite::OpenOptions::new()
+        .create(true)
+        .open(format!("{}/public-reader", server.local_url))?;
+    let mut reader = pool.follow()?;
+    assert!(reader.recv_timeout(Duration::from_millis(20))?.is_none());
+
+    let receipt = pool
+        .feed(&json!({"hello":"world"}))?
+        .expect("remote receipt");
+    let received = reader
+        .recv_timeout(Duration::from_secs(2))?
+        .expect("first remote message");
+    assert_eq!(received.seq(), receipt.seq());
+    assert_eq!(received.time(), receipt.time());
+    assert_eq!(received.data::<Value>()?, json!({"hello":"world"}));
+    Ok(())
+}
+
+#[test]
 fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> TestResult<()> {
     use plasmite::api::FeedInput;
 

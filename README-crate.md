@@ -13,142 +13,94 @@ This crate is the Rust library and the `plasmite` CLI. Python, Node, Go and C li
 ## Quick start
 
 ```rust
-use plasmite::api::{Feed, LocalClient, PoolRef, Read};
+use plasmite::OpenOptions;
 use serde_json::json;
 
-fn main() -> Result<(), plasmite::api::Error> {
-    let client = LocalClient::new();
-    let mut pool = client.open_pool(&PoolRef::name("builds"), true)?;
-    pool.feed(&json!({"step": "test", "status": "ok"}), Feed::new().tags(["ci"]))?;
+fn main() -> Result<(), plasmite::Error> {
+    let pool = OpenOptions::new().create(true).open("events")?;
+    let mut reader = pool.follow()?;
+    pool.feed(&json!({"hello": "world"}))?;
+    println!("{}", reader.recv()?);
+    Ok(())
+}
+```
 
-    let mut history = pool.fetch(Read::last(10).tags(["ci"]))?;
-    while let Some(message) = history.next_message()? {
-        println!("{} {}", message.seq, message.data()?);
+Opening the reader fixes its position before your first pull. Feed and
+follow can share one pool handle. Each reader keeps the same pool and
+can outlive the handle that opened it.
+
+`plasmite::open_pool("events")` opens an existing pool in the default
+directory. Use `Client::new().with_pool_dir(path)` for another directory,
+or pass a path such as `./events.plasmite` to choose a specific file.
+`OpenOptions::new().create(true)` creates a missing pool with the default
+size. `client.create_pool(name, PoolOptions::new(size_bytes))` sets a
+different size. `pool.info()` shows the bounds and optional description.
+
+## Read and resume
+
+`follow` starts at the next new message. `fetch` reads retained history
+and finishes at the boundary it saw when it opened. To select a position
+or tags, use the pool's reader options.
+
+```rust
+use plasmite::{Error, OpenOptions};
+
+fn recent() -> Result<(), Error> {
+    let pool = OpenOptions::new().create(true).open("events")?;
+    for message in pool.reader().last(10).tags(["deploy"]).fetch()? {
+        println!("{}", message?);
     }
     Ok(())
 }
 ```
 
-`LocalClient::new()` keeps pools in `~/.plasmite/pools`; `with_pool_dir` picks another directory. Passing `true` to `open_pool` creates a missing pool at the default size of 1 MiB.
+Call `recv()` to wait for one message or
+`recv_timeout(Duration::from_secs(2))` to bound the wait. A timeout leaves
+the reader open. After handling sequence N, save N+1 and reopen using
+`pool.reader().since(next).follow()`. If the pool overwrote the checkpoint,
+`ErrorKind::RetentionGap` carries the first missing and next available
+sequence. Drop or close the reader when you finish.
 
-Each `Message` has a sequence number in `seq` and a Unix nanosecond timestamp in `time`. Call `tags()` for its labels and `data()` for the JSON object. `sender()` returns the access key name for a write made through a server with that key.
+## Feed and forward
 
-## Choose where a read starts
-
-`follow` and `fetch` take the same `Read` options:
-
-- `Read::new()`: `follow` waits for the next new message; `fetch` reads everything the pool holds.
-- `Read::since(Since::Oldest)`, `Since::Seq(n)`, `Since::Ago(duration)`, or `Since::At(unix_nanos)`: start at that position, inclusive.
-- `Read::last(n)`: start `n` messages back. It counts messages before the tag filter.
-- `.tags(["ci"])`: keep only messages that carry every listed tag.
-- `.cancel(flag)`: stop a blocking `follow` when the caller sets an `Arc<AtomicBool>` to true. Drop the reader when you finish using it.
-
-`fetch` stops at the newest message present when it opens. A feed with default options returns after committing the message to the pool. Use `Feed::new().durability(Durability::Flush)` to flush the write before returning.
-
-## Resume after a restart
-
-Save the `seq` of each message after you handle it, and start the next run from the one after it. If the pool has overwritten messages you never read, you get a `RetentionGap` error that names the first missing sequence and the `next_seq` where you can continue:
+The common case takes any value that implements `serde::Serialize`.
+Use a writer to keep options across repeated writes.
 
 ```rust
-use plasmite::api::{Error, ErrorKind, LocalClient, PoolRef, Read, Since};
-
-fn main() -> Result<(), Error> {
-    let pool = LocalClient::new().open_pool(&PoolRef::name("builds"), true)?;
-    let mut next = 1; // the seq after the last one you handled, from your own storage
-    loop {
-        let result = pool.follow(Read::since(Since::Seq(next))).and_then(|mut reader| {
-            while let Some(message) = reader.next_message()? {
-                println!("{} {}", message.seq, message.data()?);
-                next = message.seq + 1; // save this after handling the message
-            }
-            Ok(())
-        });
-        match result {
-            Err(err) if err.kind() == ErrorKind::RetentionGap => {
-                eprintln!("missed messages from {:?}", err.missing());
-                next = err.next_seq().unwrap();
-            }
-            other => return other,
-        }
-    }
-}
-```
-
-## Manage pools
-
-```rust
-use plasmite::api::{LocalClient, PoolDescription, PoolOptions, PoolRef};
-
-fn main() -> Result<(), plasmite::api::Error> {
-    let client = LocalClient::new();
-    let sensors = PoolRef::name("sensors");
-    let description = PoolDescription {
-        about: Some("Kitchen temperature readings".into()),
-        example: Some(serde_json::json!({"temp_c": 21.4})),
-    };
-    let options = PoolOptions::new(64 * 1024 * 1024).with_description(description);
-    let mut pool = client.create_pool(&sensors, options)?;
-    println!("bounds: {:?}", pool.info()?.bounds);
-    println!("description: {:?}", pool.info()?.description);
-    println!("{} pools", client.list_pools()?.len());
-    pool.set_description(PoolDescription::default())?;
-    drop(pool);
-    client.delete_pool(&sensors)?;
-    Ok(())
-}
-```
-
-`set_description()` replaces both fields. An empty `PoolDescription` clears them.
-`PoolRef::path` names a pool file directly. `client.validate_pool(&reference)` checks a pool for corruption.
-
-## Remote pools
-
-`RemoteClient` reads and writes pools that `plasmite serve` shares, with the same `Feed` and `Read` options:
-
-```rust
-use plasmite::api::{Feed, PoolRef, Read, RemoteClient};
+use plasmite::{Durability, Error, OpenOptions};
 use serde_json::json;
 
-fn main() -> Result<(), plasmite::api::Error> {
-    let client = RemoteClient::new("https://pools.example.net:9743")?;
-    let pool = client.open_pool(&PoolRef::name("sensors"), true)?;
-    pool.feed(&json!({"temp_c": 21.4}), Feed::new())?;
-    let mut history = pool.fetch(Read::last(10))?;
-    while let Some(message) = history.next_message()? {
-        println!("{}", message.data()?);
-    }
+fn publish() -> Result<(), Error> {
+    let pool = OpenOptions::new().create(true).open("events")?;
+    let writer = pool.writer().tags(["deploy"]).durability(Durability::Flush);
+    writer.feed(&json!({"step": "test", "status": "ok"}))?;
     Ok(())
 }
 ```
 
-`RemoteClient::new` uses the access key that `plasmite access connect` saved for that server; `RemoteClient::with_access_key(url, key)` takes one directly. The [serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md) covers server setup. `UdpClient` sends and follows over UDP on a trusted network.
+Use `feed_json` for a JSON object you already encoded. `feed_binary` takes
+one Lite3 payload. `forward(&message)` keeps the data, tags and declared
+source. The destination assigns a new sequence and time. A keyed server
+write records the destination access key as the sender.
 
-## Keep, decode, or forward a message
+`message.seq()` returns the sequence and `message.time()` returns a
+nanosecond-precision `SystemTime`. `message.data::<T>()` decodes into a
+Rust type. Use `message.json()` for the JSON envelope or
+`message.to_binary()` for the Lite3 payload. A message keeps its own storage
+after the pool closes or overwrites it.
 
-`feed`, `follow`, and `fetch` use one owned `Message`. You can read its `seq`, `time`, `tags()`, or `sender()` without decoding the application object. `data()` decodes that object on first access and caches it. Use `decode()` when you only need fields named in a Rust type.
+## HTTPS and UDP
 
-```rust
-use plasmite::api::{Feed, LocalClient, PoolRef, Read};
+Open a shared HTTPS pool by URL with the same functions. Run
+`plasmite access connect` first if the server needs a key. A local or
+HTTPS feed returns the committed message.
 
-#[derive(serde::Deserialize)]
-struct Reading {
-    temp_c: f64,
-}
-
-fn main() -> Result<(), plasmite::api::Error> {
-    let client = LocalClient::new();
-    let pool = client.open_pool(&PoolRef::name("sensors"), true)?;
-    let mut archive = client.open_pool(&PoolRef::name("archive"), true)?;
-    for message in pool.fetch(Read::last(10))? {
-        let message = message?;
-        println!("{}", message.decode::<Reading>()?.temp_c);
-        archive.feed(&message, Feed::new())?;
-    }
-    Ok(())
-}
-```
-
-A message stays valid after you close its pool or reader. `raw()` borrows the stored Lite3 bytes. `FeedInput::Json` and `FeedInput::Lite3` let you pass explicitly encoded bytes to `feed`. Forwarding a `Message` retains its data and tags and gives it a new sequence and time. A shared server uses the destination key to set the sender. See the [2.0 contract](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md).
+For an existing UDP pool, open a reference such as
+`udp://127.0.0.1:9701/events`. UDP offers no creation or pool inspection.
+A successful send returns `None` because it cannot confirm a commit.
+Use `recv_event()` to see skip and progress notices alongside messages.
+See the [UDP contract](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md)
+for delivery behavior and limits.
 
 ## CLI
 

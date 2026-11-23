@@ -181,8 +181,16 @@ impl UdpPool {
         options: super::Feed,
     ) -> Result<(), Error> {
         let (view, durability) = options.prepare(input.into(), None)?;
+        self.feed_prepared(view.bytes(), durability)
+    }
+
+    pub(super) fn feed_prepared(
+        &self,
+        document: &[u8],
+        durability: super::Durability,
+    ) -> Result<(), Error> {
         check_udp_durability(durability)?;
-        self.send_payload(view.bytes())
+        self.send_payload(document)
     }
 
     /// Validate and send one complete Lite3 message without changing its bytes.

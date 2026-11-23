@@ -131,7 +131,7 @@ fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize) {
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
-    let mut pool = Pool::open(&args[2]).unwrap();
+    let mut pool = local::open(&args[2]).unwrap();
     if args[1] == "finish" {
         local::feed(&mut pool, &json!({"end":true}), false).unwrap();
         return;

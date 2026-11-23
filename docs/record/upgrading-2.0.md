@@ -111,7 +111,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the stored bytes from the message |
 | Python `next_batch` | Iterate the reader or call `reader.next(wait=...)`. Collect messages in your own batch when the next operation takes several at once. |
 | Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.raw` for stored bytes. |
-| Rust `MessageView` reads | `Message::field` reads a field, `Message::decode` reads into a Rust type, and `Message::data` reads the full JSON value. |
+| Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for JSON and `message.to_binary()` for Lite3. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
 
@@ -215,7 +215,7 @@ The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Window
 
 Pools already in the home directory need no migration. Some 1.x clients chose other places when home resolution failed: Rust clients with no `HOME` created `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Inspect those places before you upgrade. Select an old location explicitly, or stop its writers and move the pool files to your chosen directory; Plasmite never moves files or searches other locations.
 
-Rust's `LocalClient::pool_dir()` returns `Result<&Path, Error>`, and Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
+Rust's `open_pool` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
 
 ## Node error fields use bigint
 

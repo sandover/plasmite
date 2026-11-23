@@ -9,6 +9,7 @@ pub mod browser_trust;
 mod client;
 mod message;
 pub mod notify;
+pub(crate) mod public;
 mod remote;
 mod udp;
 mod validation;

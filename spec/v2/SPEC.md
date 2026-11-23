@@ -49,7 +49,7 @@ A checkpoint belongs to one pool. After completing sequence N, resume by opening
 | Operation | Python | JavaScript | Rust | Go | C |
 | --- | --- | --- | --- | --- | --- |
 | Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `pls_pool_create` |
-| Open | `open_pool` | `openPool` | `open_pool` | `OpenPool` | `pls_pool_open` |
+| Open | `open_pool` | `openPool` | `open_pool` | `Open` | `pls_pool_open` |
 | Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `pls_pool_info` |
 | List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `pls_pool_list` |
 | Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `pls_pool_delete` |
@@ -57,21 +57,21 @@ A checkpoint belongs to one pool. After completing sequence N, resume by opening
 | Live read | `follow` | `follow` | `follow` | `Follow` | `pls_pool_follow` |
 | Finite read | `fetch` | `fetch` | `fetch` | `Fetch` | `pls_pool_fetch` |
 
-Python and JavaScript provide default-directory module functions and explicit clients. Python opens reads synchronously. JavaScript resolves a Promise after the read opens. Python exposes `RetentionGapError.missing` and `next_seq` and cancels through an event or by closing the reader. JavaScript uses `missing` and `nextSeq` and cancels through an `AbortSignal` or the async iterator's `return`. Both use `plasmite.at(t)` to mark a numeric nanosecond instant, because a bare number means a sequence. Rust uses `Read` and `Feed` option builders, a typed instant selection, and an explicit cancellation flag or dropping the reader. Go uses option functions including `Since`, `Last` and `Tags`, with `At` to mark a nanosecond instant and context cancellation. Rust and Go expose the gap fields with their native casing. C uses size-tagged option structs, an explicit discriminator for the kind of `since`, separate gap fields on the error, reader cancel and explicit free.
+Python and JavaScript provide default-directory module functions and explicit clients. Python opens reads synchronously. JavaScript resolves a Promise after the read opens. Python exposes `RetentionGapError.missing` and `next_seq` and cancels through an event or by closing the reader. JavaScript uses `missing` and `nextSeq` and cancels through an `AbortSignal` or the async iterator's `return`. Both use `plasmite.at(t)` to mark a numeric nanosecond instant, because a bare number means a sequence. Rust uses `pool.reader()` and `pool.writer()` option builders, `SystemTime` for an exact instant, and `recv_timeout(Duration)` for bounded reads. Dropping a Rust reader closes it. Go uses option functions including `Since`, `SinceTime`, `Last` and `Tags`, and contexts for deadlines and cancellation. Rust and Go expose the gap fields with their native casing. C uses size-tagged option structs for open, read and feed, a named reader status, separate gap fields on the error, reader cancel and explicit free.
 
 Python applications can also use `plasmite.aio` for local, HTTPS, and UDP pools. An async reader opens when code enters its context or requests its first item. A timeout or task cancellation leaves the reader open. A second concurrent read raises `UsageError` and leaves the first pending. Exit the reader's context or call `aclose()` to close it.
 
-A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored Lite3 envelope and survives both reader and pool closure. Access to sequence, time, tags, and sender uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
+A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored Lite3 envelope and survives both reader and pool closure. Access to sequence, time, tags, sender, and source uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
 
 | Interface | Explicit encoded input | Raw output |
 | --- | --- | --- |
 | Python | `format="json"` or `format="lite3"` | `message.raw`, a read-only `memoryview` |
 | JavaScript | `format: "json"` or `format: "lite3"` | `message.raw`, an independent byte buffer |
-| Rust | `FeedInput::Json(bytes)` or `FeedInput::Lite3(bytes)` | `message.raw()`, a borrowed byte slice |
-| Go | `api.JSON(bytes)` or `api.Lite3(bytes)` | `message.Raw()`, an independent byte slice |
+| Rust | `pool.feed_json(bytes)` or `pool.feed_binary(bytes)` | `message.to_binary()`, a borrowed byte slice |
+| Go | `pool.FeedJSON(ctx, bytes)` or `pool.FeedBinary(ctx, bytes)` | `message.ToBinary()`, an independent byte slice |
 | C | `PLS_FEED_JSON`, `PLS_FEED_LITE3`, or `PLS_FEED_MESSAGE` | A byte span borrowed from the owned message |
 
-Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go offers `Select` for individual paths. Use the message itself to forward it as a new feed. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
+Use `field` in Python or JavaScript to read a single field without decoding the rest. Go offers `Select` for individual paths. Rust decodes a message into the requested type with `message.data::<T>()`. Rust uses `pool.forward(&message)` to forward a message. Pass the message itself to `feed` in Python or JavaScript, or `Feed` in Go. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
 ## Native library
 

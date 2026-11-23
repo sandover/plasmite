@@ -1,6 +1,11 @@
-pub use plasmite::api::Pool;
-use plasmite::api::{Durability, Feed, Follow, Read};
+pub use plasmite::Pool;
+use plasmite::{Durability, Reader, open_pool};
 use serde_json::Value;
+use std::path::Path;
+
+pub fn open(path: &str) -> Result<Pool, String> {
+    open_pool(Path::new(path)).map_err(|error| error.to_string())
+}
 
 pub fn feed(pool: &mut Pool, data: &Value, flush: bool) -> Result<u64, String> {
     let durability = if flush {
@@ -8,21 +13,27 @@ pub fn feed(pool: &mut Pool, data: &Value, flush: bool) -> Result<u64, String> {
     } else {
         Durability::Fast
     };
-    pool.feed(data, Feed::default().durability(durability))
-        .map(|message| message.seq)
+    pool.writer()
+        .durability(durability)
+        .feed(data)
+        .map(|message| message.expect("local feed returns a receipt").seq())
         .map_err(|error| error.to_string())
 }
 
-pub fn follow(pool: &Pool) -> Follow<'_> {
-    pool.follow(Read::default()).unwrap()
+pub fn follow(pool: &Pool) -> Reader {
+    pool.follow().unwrap()
 }
 
-pub fn next(reader: &mut Follow<'_>) -> Result<Option<(u64, Option<u64>)>, String> {
+pub fn next(reader: &mut Reader) -> Result<Option<(u64, Option<u64>)>, String> {
     reader
-        .next_message()
+        .next()
+        .transpose()
         .and_then(|message| {
             message
-                .map(|message| Ok((message.seq, crate::check_payload(message.data()?))))
+                .map(|message| {
+                    let data = message.data::<Value>()?;
+                    Ok((message.seq(), crate::check_payload(&data)))
+                })
                 .transpose()
         })
         .map_err(|error| error.to_string())

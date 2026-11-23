@@ -802,6 +802,26 @@ impl TailState {
         )
     }
 
+    pub(super) fn next_wait_current<T>(
+        &mut self,
+        pool: &Pool,
+        wait: Option<Duration>,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<TailOutcome<T>, Error> {
+        self.next_wait_using(
+            wait,
+            None,
+            |cursor, expected| {
+                let item = cursor.next_checked(pool, expected)?;
+                if matches!(item, CursorResult::WouldBlock) {
+                    pool.check_current_path()?;
+                }
+                Ok(item)
+            },
+            select,
+        )
+    }
+
     fn next_wait_using<T>(
         &mut self,
         wait: Option<Duration>,
