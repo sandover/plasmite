@@ -59,7 +59,7 @@ reserializing the stored data. The Rust and Go measurements add no C-only path.
 Seven paired runs compared plaintext revisions `05a6bf74` and
 `4305ac28` on the Debian ARM64 VM. The figures show median messages per
 second. Each run checked the sequence and the complete data of 2,400
-messages. Rust used its public typed decoder, Python used its installed
+messages. Rust used its public typed decoder, Python used its
 native extension, and C exported checked JSON and compared the data bytes.
 The 16 KiB fixture used a large string with line breaks and a signed
 64-bit integer.

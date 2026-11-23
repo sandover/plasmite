@@ -58,9 +58,9 @@ of JSON parser and output paths.
 Seven matched pairs compared plaintext revisions `05a6bf74` and
 `4305ac28` on the same Debian ARM64 VM. The CLI read the same stored pool
 through both builds. Each run checked the exact output bytes, and the
-initial check verified the selected sequences and their complete data.
-The sparse trials scanned 65,536 records. The unfiltered trial read all
-2,400 records in its history.
+initial check verified the selected sequences and tag matches. The sparse
+trials scanned 65,536 records. The unfiltered trial checked the complete
+data of all 2,400 records.
 
 | CLI workflow | Before | After |
 | --- | ---: | ---: |
