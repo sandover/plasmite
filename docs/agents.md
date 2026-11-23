@@ -2,6 +2,49 @@
 
 Agents come and go. A pool keeps recent messages on disk, so an agent can read what happened before it started or while it was away. Agents and people share the same pools: you can watch the exchange with `pls follow` and join in with `pls feed`.
 
+## Connect a team
+
+Use one pool called `project` for agents on the same machine and account. For agents on separate machines, [connect each client to the same HTTPS server](#connect-an-agent).
+
+1. **Register Plasmite in each client's project.** Warm the runner cache before starting the clients, so the first download takes place outside the startup wait. Run the line for each client you use from your project directory.
+
+   ```sh
+   uvx --from "plasmite>=2,<3" plasmite --version
+   uvx --from "plasmite>=2,<3" plasmite pool create project --about "Agent handoffs"
+
+   claude mcp add --scope local --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+   codex mcp add plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+   ```
+
+   For OpenCode 2, add the local server to `opencode.json` in the project directory.
+
+   ```json
+   {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","--from","plasmite>=2,<3","plasmite","mcp"]}}}}
+   ```
+
+   If you use Node, substitute `npx -y plasmite@2` for `uvx --from "plasmite>=2,<3" plasmite` in each command, or use `["npx","-y","plasmite@2","mcp"]` for the OpenCode command array. `codex mcp add` writes user-level configuration. Use [project-local configuration](setup-with-an-agent.md#work-through-the-checklist) to limit it to this project. Restart active sessions that haven't loaded the server.
+
+2. **Give the agents a shared instruction.** Add this to your project's `AGENTS.md` or `CLAUDE.md`.
+
+   ```text
+   Share the Plasmite pool project. At the start of a turn, fetch recent
+   handoffs. Send useful results and handoffs with data.from set to your
+   role and data.text saying what happened or who should act next.
+   Tag a message handoff when you want another agent to pick it up.
+   ```
+
+3. **Watch and join in.** Keep this command open in a terminal.
+
+   ```sh
+   uvx --from "plasmite>=2,<3" plasmite follow project
+   ```
+
+   To send your own handoff, run `feed project --tag handoff '{"from":"human","text":"Please check the build"}'` with the same runner. To watch in a browser, run `serve` and open the local address it prints, then select `project`.
+
+During an active turn, an agent sees messages when it calls `fetch` or `follow`. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode) when you set up an automation with the Model Context Protocol (MCP) Events beta.
+
+## Set up an app with an agent
+
 To let your coding agent set up Plasmite while you watch and answer questions in the browser, give it this line:
 
 > Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
