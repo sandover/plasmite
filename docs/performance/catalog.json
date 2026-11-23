@@ -110,6 +110,12 @@
           "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
           "prefix": "mac-checked-rust-profile",
           "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
+        },
+        {
+          "id": "cost-map-mac-debian",
+          "archive": "docs/performance/results/plaintext-cost-map-2026-11-23.tar.gz",
+          "prefix": "cost-map",
+          "sha256": "fd277bd75897e3183dd2250981821803e3fd29f8147d2abfaaace923b223920d"
         }
       ]
     },

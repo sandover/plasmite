@@ -327,16 +327,55 @@ to add a content filter to the CLI.
 Restore the trial harness, source patch, and raw samples with
 `python3 scripts/benchmark_catalog.py restore pool-formats tag-filter-mac /tmp/plasmite-tag-study`.
 
-## What the Rust profiles showed
+## Where local workflows spend time
 
-Six ARM64 Mac stack samples compared checked Rust publish and handoff
-operations on the earlier 2.0 binary and plaintext candidates. File
-identity checks and locking dominated small publishes in both. JSON
-parsing and escaping took the most time during the plaintext prompt
-handoff. JSON parsing and Base64 conversion topped the native byte
-handoff. The binary handoff mostly spent time on file checks, locking,
-and copies. The [benchmark catalog](../catalog.json) records the source
-revisions and raw samples under `mac-checked-rust-profile`.
+We profiled both storage formats in the same 2.0 candidate, `bc3d78ac`,
+on an ARM64 Mac and the Debian ARM64 virtual machine. Rust and native
+Python checked each sequence and read the complete value on each handoff.
+The CLI fetched and checked 8,192 retained 16 KiB records per run, eight
+times per format. The table gives shares of samples across those hosts
+and languages, rounded to whole percentages.
+
+| Workflow | Binary 2.0 | Plaintext 2.0 |
+| --- | --- | --- |
+| Publish a small reading | File identity and locks or wakeups accounted for 37–81% of samples. | File identity and locks or wakeups accounted for 25–60%. Parsing and writing record controls added 10–20%. |
+| Publish and read 16 KiB text | File checks, locks, copies and comparisons appeared most often. | JSON parsing took 26–30%. Checksums took 7–17%. |
+| Publish and read a 16 KiB binary field, using Lite3 or native Python bytes | Copies, comparisons and synchronization led. Python itself took 12–24% on the Lite3 and native-field paths. | JSON parsing took 21–27%. Base64 took 14–18%, checksums 6–18%. |
+| Publish and read a 192 KiB PNG using Lite3 | Copies and comparisons accounted for 71–83% on Mac. Debian could name 18–24% as copies or comparisons. | JSON parsing took 25–35%, Base64 19–24%, and checksums 12–19%. |
+| CLI catch-up with 16 KiB records | The Mac spent most of its sampled time writing to the pipe. Debian attributed 15% of samples to JSON output encoding. | JSON parsing took 24–28% and checksums 13–14%. |
+
+Here, copies and comparisons include the consumer checking each returned
+payload. The Mac sampler counts elapsed time, including waits on the CLI's
+output pipe. Debian samples the active instruction during CPU time and
+leaves many addresses in stripped system libraries unnamed. That includes
+63–65% of binary image samples. Treat each share as a hotspot within its
+own run. Use the matched throughput and latency results above and in
+[the retained-read report](../retained-reads.md) to compare builds.
+
+The existing small-reading fixture fits in 256 plaintext bytes. It spends
+180 bytes on the checked prefix, 72 on the JSON body, two on the closing
+brace and newline, and two on alignment. The same binary reading takes
+536 framed bytes. An empty binary record takes 480. Global indexes and
+guide space affect how many records fit in the pool.
+
+1. **Avoid repeat JSON work when reading history.** Checked JSON output
+   has the broadest opportunity across languages and the CLI. Validate the
+   structure and byte markers before returning the stored JSON. Timestamp
+   starts and tag misses still need coverage.
+2. **Remove redundant encoding and decoding of binary fields.** Base64
+   and the JSON surrounding it both appear in the large-payload profiles.
+   Keep the exact input and output bytes in these comparisons and measure
+   allocation and copying with full messages.
+3. **Keep small-message improvements focused on the publication path.**
+   File identity, locking and wakeups lead the small samples. The compact
+   record study is the place to test lower framing overhead. Keep the
+   existing replacement detection and reliable delivery in any test.
+
+The [catalog](../catalog.json) records the full stacks, parsed samples,
+exact artifact hashes, fixture generator and source under
+`pool-formats/cost-map-mac-debian`. The earlier `mac-checked-rust-profile`
+dataset compares a standalone binary build with an earlier text branch
+and shows the same main hotspots.
 
 ## Reproduce
 
