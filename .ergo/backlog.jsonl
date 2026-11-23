@@ -2032,3 +2032,6 @@
 {"type":"transaction","version":1,"events":[{"type":"link","ts":"2026-11-23T21:04:53.2807Z","data":{"from_id":"OX3TZP","to_id":"BNTDVJ","type":"depends"}}]}
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-11-23T21:04:53.325076Z","data":{"id":"OX3TZP","state":"blocked","ts":"2026-11-23T21:04:53.325076Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-11-23T21:08:08.610484Z","data":{"id":"GZODW3","state":"done","ts":"2026-11-23T21:08:08.610484Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-11-23T21:31:00.950575Z","data":{"id":"OX3TZP","state":"todo","ts":"2026-11-23T21:31:00.950575Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-11-23T21:31:00.994215Z","data":{"id":"OX3TZP","agent_id":"codex@mac","ts":"2026-11-23T21:31:00.994215Z"}},{"type":"state","ts":"2026-11-23T21:31:00.994215Z","data":{"id":"OX3TZP","state":"doing","ts":"2026-11-23T21:31:00.994215Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-11-23T21:33:17.489459Z","data":{"id":"OX3TZP","ts":"2026-11-23T21:33:17.489459Z"}},{"type":"state","ts":"2026-11-23T21:33:17.489459Z","data":{"id":"OX3TZP","state":"done","ts":"2026-11-23T21:33:17.489459Z"}}]}

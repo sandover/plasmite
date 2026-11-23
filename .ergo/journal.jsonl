@@ -1438,3 +1438,14 @@
 {"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:08:08.525804Z","text":"Windows Python wheel SHA-256 7406A07581E866B33027E15B16A0E64E49DA741B4ED65DED4F916D19B80A3A8A."}
 {"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:08:08.565648Z","text":"Windows portable npm tarball SHA-256 27FA95AF5818794A4D8D46BB2EDF8A45A47B4A73A3D7EFCE8479BA95D2ADC618."}
 {"version":1,"task_id":"GZODW3","kind":"done","at":"2026-11-23T21:08:08.610484Z","text":"Verified exact candidate on recovered Debian ARM64 and Windows x64, plus Windows portable Node on ARM64."}
+{"version":1,"task_id":"OX3TZP","kind":"open","at":"2026-11-23T21:31:00.950575Z","text":"Owner approved restoring the original Fusion entry and keeping the old disk."}
+{"version":1,"task_id":"OX3TZP","kind":"claim","at":"2026-11-23T21:31:00.994215Z","agent":"codex@mac"}
+{"version":1,"task_id":"OX3TZP","kind":"done","at":"2026-11-23T21:33:17.489459Z","agent":"codex@mac","text":"Restored original entry with old disk backed up. Verified clean shutdown, a different boot ID, and standard SSH on restart."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T21:33:17.53608Z","text":"Original Debian ARM64 Fusion guest restored. Local dry-run package checks underway."}
+{"version":1,"task_id":"OS37HG","kind":"result","at":"2026-11-23T21:33:17.575872Z","text":"Debian native lane is available again through the standard SSH helper after a verified restart."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T21:35:22.0744Z","text":"Restored Debian: native ARM64 npm and ABI3 Python wheel built and passed npx, uvx, and native binding checks."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T21:35:22.11761Z","text":"Debian wheel SHA-256 be7be27a402fd5ad3379d47baf54a20e9eff6ea997fec3dcbed95184e7f03037."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T21:35:22.159221Z","text":"Debian npm tarball SHA-256 b5ddb216e10af6646a8c1ff7a481c9f02416b3f14a0b14b470e465e3345e7963."}
+{"version":1,"task_id":"GIDGAV","kind":"result","at":"2026-11-23T21:35:22.200376Z","text":"Restored Debian native ARM64 passed npx and uvx using fresh caches, then repeated with network off."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-23T21:37:56.939769Z","text":"Native Windows ARM64 candidate workflow 6a0cd71 passed static checks. Hosted run remains open."}
+{"version":1,"task_id":"D5DELO","kind":"result","at":"2026-11-23T21:40:01.453524Z","text":"Landed review and five reader tests at 7784204b. Layout and public numeric decisions remain open."}

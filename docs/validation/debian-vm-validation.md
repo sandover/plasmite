@@ -4,6 +4,23 @@ The November 16, 2026 checks passed for source revision `69cafd7` in an ARM64 De
 
 Use the [cookbook](../cookbook.md#run-a-collector-at-boot) for operating guidance. The [readings and failure observations](debian-vm-validation/) retain the raw results and a runnable [collector example](debian-vm-validation/collector.py). Full machine logs and setup scripts stay outside Git.
 
+## Plasmite 2.0 packages on Debian ARM64
+
+On November 23, 2026, the original Debian 13.8 Fusion entry booted from
+the recovered disk. It kept its virtual network identity and worked with
+the existing SSH helper after a clean shutdown and a fresh boot.
+
+Source revision `bc3d78acda2462ce440a1dbc9231c225236d4663` passed the
+plaintext migration, retained read, and history-to-live checks. We built
+a Linux ARM64 Python wheel and a native npm package in guest scratch space.
+On CPython 3.11 the installed wheel loaded its native extension and preserved
+binary data in a live handoff. On Node 24.22.2 the npm package loaded its
+native add-on and restarted the bundled server. Both `uvx` and `npx` ran the
+bundled CLI from empty caches and repeated the checks from their caches.
+
+This test used glibc 2.41. The package candidate workflow on Ubuntu 22.04
+still needs to establish the glibc 2.35 compatibility claim.
+
 ## Build and environment
 
 - Source archive: `git archive 69cafd7`; no Git metadata in the guest checkout.
