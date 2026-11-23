@@ -23,14 +23,11 @@ version is 2.x. If that major version is unavailable for this machine, explain
 the matching package or SDK you need in chat and stop. Leave the person's PATH
 and global installs alone.
 
-Check whether the existing server at `http://127.0.0.1:9700/ui` serves the same
-pool directory your runner uses. Reuse it if it does. Otherwise run
-`<plasmite> serve --remote-bind 127.0.0.1:0` in a supervised background
-terminal for this session.
-Use the local address printed by that command. If another program owns the
-default port, choose an unused loopback port with
-`<plasmite> serve --bind 127.0.0.1:<port> --remote-bind 127.0.0.1:0`. Keep the terminal and its stop
-command available to the person.
+Start `<plasmite> serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0`
+in a supervised background terminal for this session. Use the local
+address it prints. Letting the OS choose the port keeps an existing server
+or another project on the default port free to continue. Keep the terminal
+and its stop command available to the person.
 
 Create a dedicated progress pool:
 
@@ -41,18 +38,19 @@ Create a dedicated progress pool:
 ```
 
 If `onboarding` already holds a setup run, add a short project or session
-suffix and use that name in every command and in the page address. Open the
-page in the person's browser after writing the plan and first update. For
-`onboarding` on the default port, the address is
-`http://127.0.0.1:9700/ui/pools/onboarding`. Use `open` on macOS, `xdg-open`
-on Linux, or `Start-Process` in PowerShell. Print the address if you cannot
-open the browser.
+suffix and use that name in every command and in the page address. After
+writing the plan and first update, append `/pools/onboarding` to the
+printed address ending in `/ui`. Open that page with `open` on macOS,
+`xdg-open` on Linux, or `Start-Process` in PowerShell. Print the address
+if you cannot open the browser.
 
 If you arrived through the MCP `setup` prompt, your connection already works.
-Keep its pool directory aligned with the local browser server, report using
-`plasmite_feed`, and mark `run` and `connect` skipped. Use the same runner for
-any CLI step. If MCP connects to another machine, verify that the browser
-server and MCP see the same pools before you post progress.
+Mark `connect` skipped and leave the existing registration in place.
+Use `plasmite_pool_info` on the new progress pool and compare its path with
+`<plasmite> pool info` if the MCP server runs on this machine. Use
+`plasmite_feed` and `plasmite_follow` for progress and answers only if MCP
+has write access to that same local pool. Otherwise use the runner throughout
+so the browser and the agent see the same updates.
 
 ## Work through the checklist
 

@@ -1,6 +1,7 @@
 """Exercise the bundled CLI through an isolated uvx or npx cache."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -49,9 +50,18 @@ def run_runner(kind, package, version):
         tag = "answer:" + str(question["seq"])
         read = cli + ["follow", "progress", "--since", str(question["seq"]), "--tag", tag, "--one", "--timeout", "60ms"]
         assert not check(read).strip(), "a quiet follow should end without a message"
-        check(cli + ["feed", "progress", "--tag", tag], input='{"answer":"West"}\n')
+        with running_server(cli, options, root) as address:
+            request = urllib.request.Request(
+                address + "/pools/progress/feed",
+                data=json.dumps({"data": {"answer": "West"}, "tags": [tag]}).encode(),
+                headers={"Content-Type": "application/json", "Origin": address},
+            )
+            with urllib.request.urlopen(request, timeout=2) as response:
+                answer = json.load(response)["message"]
         read[-1] = "2s"
-        assert json.loads(check(read))["data"] == {"answer": "West"}
+        received = json.loads(check(read))
+        assert received["seq"] == answer["seq"]
+        assert received["data"] == {"answer": "West"}
         assert json.loads(check(cli + ["fetch", "progress", "--last", "1"]))["meta"]["tags"] == [tag]
 
         requests = [
@@ -67,11 +77,11 @@ def run_runner(kind, package, version):
         assert replies[1]["result"]["serverInfo"]["name"] == "plasmite"
         assert "setup" in {prompt["name"] for prompt in replies[2]["result"]["prompts"]}
 
-        smoke_server(cli, options, root)
-        print(f"{kind} pool, feed, follow, fetch, MCP and server checks passed", flush=True)
+        print(f"{kind} pool, feed, follow, fetch, MCP and browser answer checks passed", flush=True)
 
 
-def smoke_server(cli, options, root):
+@contextmanager
+def running_server(cli, options, root):
     log = root / "server.log"
     windows = os.name == "nt"
     group = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if windows else dict(start_new_session=True)
@@ -95,11 +105,11 @@ def smoke_server(cli, options, root):
     try:
         deadline = time.monotonic() + 30
         while time.monotonic() < deadline and process.poll() is None:
-            match = re.search(r"Local: (http://127\.0\.0\.1:\d+/ui)", log.read_text(errors="replace"))
+            match = re.search(r"Local: (http://127\.0\.0\.1:\d+)/ui", log.read_text(errors="replace"))
             if match:
                 address = match[1]
                 try:
-                    with urllib.request.urlopen(address + "/pools/progress", timeout=1) as response:
+                    with urllib.request.urlopen(address + "/ui/pools/progress", timeout=1) as response:
                         assert b'id="progress"' in response.read()
                     break
                 except (urllib.error.URLError, TimeoutError):
@@ -107,10 +117,11 @@ def smoke_server(cli, options, root):
             time.sleep(0.1)
         else:
             raise RuntimeError("server did not serve the progress page")
+        yield address
         signal_group(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
         process.wait(timeout=15)
         try:
-            with urllib.request.urlopen(address, timeout=2):
+            with urllib.request.urlopen(address + "/ui", timeout=2):
                 raise RuntimeError("server still accepts requests after its runner stopped")
         except urllib.error.URLError:
             pass

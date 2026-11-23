@@ -1528,13 +1528,13 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
         "setup" => (
             "Set up Plasmite for this project",
             "Read the Plasmite setup guide at https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md. \
-             Skip running Plasmite for the first time and adding the MCP server. \
+             Keep the existing MCP registration and mark the connect step skipped. \
              Use the guide's major-pinned runner for any CLI step, including starting a local server if needed. \
              Use the project's package manager to add Plasmite to the app. Open the onboarding pool page so the person can watch.\n\
-             Report through plasmite_feed, following the guide's plan, step and question message shapes. \
-             On this MCP route, mark the run and connect steps skipped. \
-             To wait for an answer, call plasmite_follow with since set to the question's seq, tags [\"answer:<seq>\"], count 1 and a bounded timeout_ms. \
+             Follow the guide's plan, step and question message shapes. If this MCP server can write to the same local pool the browser uses, report through plasmite_feed. \
+             On that route, wait for an answer with plasmite_follow using since set to the question's seq, tags [\"answer:<seq>\"], count 1 and a bounded timeout_ms. \
              Continue from next_seq if you still need an answer.\n\
+             If the MCP server uses a different directory, runs remotely, or cannot write, use the local runner to report and wait.\n\
              Run the app's message path, ask the person to confirm the result on the page, and finish with the changes, pool locations and commands. \
              Ask before installing globally or starting a boot service."
                 .to_string(),
@@ -3230,6 +3230,8 @@ mod tests {
             "answer:<seq>",
             "plasmite_follow",
             "major-pinned runner",
+            "same local pool the browser uses",
+            "use the local runner to report and wait",
         ] {
             assert!(text.contains(expected), "setup prompt lost {expected}");
         }
