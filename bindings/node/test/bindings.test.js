@@ -13,6 +13,7 @@ const dgram = require("node:dgram");
 const fs = require("node:fs");
 const path = require("node:path");
 const os = require("node:os");
+const { setTimeout: delay } = require("node:timers/promises");
 
 const {
   Client,
@@ -375,15 +376,15 @@ test("follow timeout keeps the reader open", async () => {
 
 test("a quiet native tail leaves timers free to append and abort", async () => {
   await withPoolAsync("responsive-tail", async ({ pool }) => {
-    let timer;
+    const reader = await pool.follow({ since: "oldest" });
     try {
-      timer = setTimeout(() => feedForTest(pool, { from: "timer" }), 10);
-      const reader = await pool.follow({ since: "oldest" });
-      const message = await reader.read({ timeoutMs: 1000 });
-      reader.close();
+      const [message] = await Promise.all([
+        reader.read({ timeoutMs: 1000 }),
+        delay(10).then(() => feedForTest(pool, { from: "timer" })),
+      ]);
       assert.equal(message.data.from, "timer");
     } finally {
-      clearTimeout(timer);
+      reader.close();
     }
     const controller = new AbortController();
     const tail = await pool.follow({ since: 2n, signal: controller.signal });
