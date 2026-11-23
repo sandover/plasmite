@@ -340,3 +340,29 @@ python3 docs/performance/pool-formats/compression.py \
 ```
 
 [Recorded compression result](backup-compression-mac-2026-11-23.raw.json)
+
+## Local pipes and HTTPS fetch
+
+On the Mac, scanning JSON strings in buffered chunks made a plaintext
+pool-to-pool CLI copy of 512 escaped 16 KiB prompts about 1.8× as fast.
+Small JSON copies held steady or improved. Both commands ran in the pipe,
+and the test verified every copied message. Explicit binary copies of the
+prompts still finished sooner than JSON copies.
+
+For 5,000 small messages on the same plaintext pool, a client fetched the
+JSON stream in about half the time and received about a quarter of the bytes
+of the binary stream. The two HTTPS formats took about the same time for 512
+prompts. The run used loopback and fresh TLS connections, so it covers a
+client downloading checked history on a local host.
+
+| Complete job | JSON before | JSON with buffered scan | Lite3 control |
+| --- | ---: | ---: | ---: |
+| Copy 5,000 small messages through a CLI pipe | 31 ms | 29 ms | 29 ms |
+| Copy 512 escaped 16 KiB prompts through a CLI pipe | 55 ms | 31 ms | 17 ms |
+| Download 5,000 small messages over HTTPS | 16 ms | 15 ms | 34 ms |
+| Download 512 escaped 16 KiB prompts over HTTPS | 29 ms | 29 ms | 28 ms |
+
+Figures are medians of eight matched samples per build and encoding. The
+[benchmark archive](../results/plaintext-cli-wire-mac-2026-11-23.tar.gz)
+contains the driver, patch, build hashes, and individual trials. HTTPS writes,
+UDP, and slower links need separate runs before changing protocol defaults.

@@ -84,6 +84,12 @@
           "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",
           "sha256": "0543fe78cfc85a76f4b6d1204fa214632b5cd12f53b37329ffb6195c5ad3185a"
+        },
+        {
+          "id": "cli-wire-mac",
+          "archive": "docs/performance/results/plaintext-cli-wire-mac-2026-11-23.tar.gz",
+          "prefix": "wire-study",
+          "sha256": "da2734477c42fc4b6a39e3562810a7013cec025cadfcb38171850ce681f12c97"
         }
       ]
     },
