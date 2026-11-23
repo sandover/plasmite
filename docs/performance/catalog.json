@@ -94,6 +94,12 @@
           "sha256": "0543fe78cfc85a76f4b6d1204fa214632b5cd12f53b37329ffb6195c5ad3185a"
         },
         {
+          "id": "compact-two-line-mac",
+          "archive": "docs/performance/results/plaintext-compact-two-line-mac-2026-11-23.tar.gz",
+          "prefix": "compact-layout",
+          "sha256": "e545d3e04a1e0c2c05c7e8086060c731dc4bd6be8a4a6f966ed136975cf43b74"
+        },
+        {
           "id": "cli-wire-mac",
           "archive": "docs/performance/results/plaintext-cli-wire-mac-2026-11-23.tar.gz",
           "prefix": "wire-study",

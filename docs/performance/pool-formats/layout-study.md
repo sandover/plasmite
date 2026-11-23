@@ -91,6 +91,66 @@ bounded gather of verified spans rather than a single contiguous range.
 TLS still encrypts the response. Lite3 export and native byte-field reads
 still require decoding.
 
+## Compact pool experiment
+
+The compact pool kept 44% more small readings and served full small-record
+reads faster on the Mac. Small tag-filtered scans and 16 KiB Rust writes
+slowed down. Keep the layout experimental. A short header whose checksum
+covers only the bytes needed for navigation is the next useful comparison.
+
+The experiment uses separate file magic, `plasmite-text-compact-probe`.
+Each record has an integrity line and the exact JSON message line. The
+integrity line starts with a 47-byte prefix that holds an eight-digit hex
+length and an eight-digit CRC32C. The length counts the bytes after the
+prefix, excluding the final line ending. The checksum covers both lines
+including their line endings, with its own digits set to zero. Optional
+byte markers live on the integrity line. The message line holds the
+unsigned sequence, canonical UTC time, metadata and data. The pool
+reuses the two publication controls and writes no alignment padding in
+the ring. The 2.0 format specification continues to describe
+`plasmite-text-1`.
+
+| Wrapped fixture | Baseline 1 MiB | Compact 1 MiB | Baseline 8 MiB | Compact 8 MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Small JSON reading | 3,967 | 5,716 | 32,197 | 46,397 |
+| 1 KiB text | 793 | 858 | 6,439 | 6,969 |
+
+Seven paired ARM64 Mac release trials measured complete CLI and
+certificate-verified loopback HTTPS reads, and Rust feed. The small read
+pool held 22,000 records. The large read pool held 1,600 records with
+16 KiB text fields. Each trial checked every returned sequence and value.
+The table gives the median change in throughput across the pairs.
+
+| Workload | Small readings | 16 KiB text |
+| --- | ---: | ---: |
+| Full CLI fetch | +37% | +2% |
+| Full HTTPS fetch | +19% | −2% |
+| CLI fetch with a 1% tag match | −22% | +4% |
+| HTTPS fetch with a 1% tag match | −9% | −2% |
+| Rust feed | −4% | −31% |
+
+The differences for 16 KiB reads varied across the paired runs. Both
+builds returned identical HTTPS bytes. The compact CLI emits the stored
+line in the order HTTPS uses, so the CLI check compares JSON values.
+One checksum means that finding or retiring a record checks its full
+payload, including on the write path. The experiment also changes record
+alignment and builds the wire envelope during a write. The trials give
+their combined cost.
+
+The Rust tests interrupted writers before and after publication and
+checked copies with mismatched controls and records. The CLI emitted the
+exact stored line at sequence 9,007,199,254,740,993 and at
+18,446,744,073,709,551,615. The offline extractor also recovered those
+identities, and a further append at the upper limit left the pool intact.
+`grep` and `jq` read the payload directly from the stopped file. The
+tests preserve the exact decimal sequence without using a JavaScript
+number. Physical power loss, the separate effect of alignment padding,
+and typed-byte retention still need measurements.
+
+The archive contains the source patch, exact record guide, raw samples
+and check logs. Restore it with
+`python3 scripts/benchmark_catalog.py restore pool-formats compact-two-line-mac /tmp/plasmite-compact-layout`.
+
 ## Large pools
 
 A sparse 50 GB file on the Mac allocated 4 KiB and created in under 1 ms.
