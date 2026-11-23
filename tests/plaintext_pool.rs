@@ -401,3 +401,92 @@ fn plaintext_source_survives_json_feed_forward_and_lite3_export() {
             .unwrap();
     assert_eq!(restored.source(), first.source());
 }
+
+#[test]
+fn public_plaintext_reads_preserve_typed_data_and_reject_damaged_records() {
+    use serde::{Deserialize, Serialize, Serializer};
+    use std::io::{Seek, SeekFrom, Write};
+    use std::time::Duration;
+
+    #[derive(Serialize)]
+    struct Sample<'a> {
+        exact: i64,
+        text: &'a str,
+        zero: f64,
+        #[serde(serialize_with = "serialize_bytes")]
+        bytes: &'a [u8],
+    }
+
+    fn serialize_bytes<S: Serializer>(value: &&[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(value)
+    }
+
+    #[derive(Deserialize)]
+    struct Reading<'a> {
+        exact: i64,
+        text: &'a str,
+        zero: f64,
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("reading.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(32 * 1024).with_plaintext()).unwrap());
+    let pool = plasmite::open_pool(path.as_path()).unwrap();
+    let mut follow = pool.follow().unwrap();
+    let payload = plasmite::view::MessageView::encode(
+        &Sample {
+            exact: i64::MAX,
+            text: "line one\nline two 雪",
+            zero: -0.0,
+            bytes: &[0, 1, 128, 255],
+        },
+        &["fixture"],
+    )
+    .unwrap();
+    let receipt = pool
+        .feed_binary(payload.to_lite3().unwrap())
+        .unwrap()
+        .unwrap();
+    let live = follow
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap()
+        .unwrap();
+    let mut fetch = pool.reader().since(receipt.seq()).fetch().unwrap();
+    let retained = fetch.recv().unwrap();
+
+    for message in [live, retained] {
+        assert_eq!(message.seq(), receipt.seq());
+        assert_eq!(message.time(), receipt.time());
+        assert_eq!(message.tags(), ["fixture"]);
+        assert_eq!(message.json().unwrap(), receipt.json().unwrap());
+        let reading: Reading = message.data().unwrap();
+        assert_eq!(reading.exact, i64::MAX);
+        assert_eq!(reading.text, "line one\nline two 雪");
+        assert!(reading.zero.is_sign_negative());
+        let exported =
+            plasmite::view::MessageView::from_bytes(message.to_binary().unwrap(), 1, 0).unwrap();
+        assert_eq!(
+            exported.data().get("bytes").unwrap().unwrap().span(),
+            Some(&[0, 1, 128, 255][..])
+        );
+    }
+    assert!(fetch.next().is_none());
+
+    pool.feed(&json!({"fault": "unique corruption"})).unwrap();
+    let file = std::fs::read(&path).unwrap();
+    let marker = b"unique corruption";
+    let at = file
+        .windows(marker.len())
+        .position(|bytes| bytes == marker)
+        .unwrap();
+    let mut damaged = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+    damaged.seek(SeekFrom::Start(at as u64)).unwrap();
+    damaged.write_all(b"X").unwrap();
+    assert_eq!(
+        follow
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Corrupt
+    );
+}

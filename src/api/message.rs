@@ -874,7 +874,9 @@ impl TailState {
             wait,
             None,
             |cursor, expected| {
-                let item = cursor.next_checked(pool, expected)?;
+                // Let the selector use the stored encoding. A message view
+                // needs Lite3 only when a caller requests that export.
+                let item = cursor.next_snapshot(pool, expected)?;
                 if matches!(item, CursorResult::WouldBlock) {
                     pool.check_current_path()?;
                 }

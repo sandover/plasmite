@@ -104,15 +104,7 @@ impl Cursor {
     }
 
     pub fn next(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
-        self.next_checked(pool, None)
-    }
-
-    pub(crate) fn next_checked(
-        &mut self,
-        pool: &Pool,
-        expected: Option<u64>,
-    ) -> Result<CursorResult, Error> {
-        match self.next_snapshot(pool, expected)? {
+        match self.next_snapshot(pool, None)? {
             CursorResult::Message(frame) => frame.into_message_frame().map(CursorResult::Message),
             other => Ok(other),
         }
