@@ -124,8 +124,8 @@ from plasmite import aio
 
 async def main():
     async with aio.open_pool("project") as pool:
-        async with pool.follow(tags=["handoff"]) as handoffs:
-            message = await handoffs.next()
+        async with await pool.follow(tags=["handoff"]) as handoffs:
+            message = await anext(handoffs)
             print(message.data)
 
 

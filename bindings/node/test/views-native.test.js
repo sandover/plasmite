@@ -3,7 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { Client, ErrorKind, toNative, toJson } = require('..');
+const { Client, ErrorKind } = require('..');
+const { field, toNative, toJson } = require('../advanced');
 
 test('native views retain exact values and independent snapshot lifetime', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-view-'));
@@ -66,11 +67,11 @@ test('native cursor supports early return and mixed values across chunks', async
   const values = Array.from({ length: 70 }, (_, i) => i % 3 === 0 ? null : i);
   await pool.feed({ values });
   const view = await pool._getView(1n);
-  const first = view.field('values')[Symbol.iterator]();
+  const first = field(view, 'values')[Symbol.iterator]();
   assert.deepEqual(first.next(), { value: null, done: false });
   first.return();
-  assert.deepEqual([...view.field('values')], values);
-  const retained = view.field('values')[Symbol.iterator]();
+  assert.deepEqual([...field(view, 'values')], values);
+  const retained = field(view, 'values')[Symbol.iterator]();
   assert.equal(retained.next().value, null);
   pool.close();
   assert.deepEqual([...retained], values.slice(1));
@@ -102,7 +103,7 @@ test('native byte views preserve bytes and export independent mutable buffers', 
   assert.deepEqual(native.blob, expected);
   native.blob[0] = 0;
   assert.equal(view.data.blob[0], token[0]);
-  assert.throws(() => { view.field('blob')[0] = 0; }, TypeError);
+  assert.throws(() => { field(view, 'blob')[0] = 0; }, TypeError);
   assert.equal(toJson(view.data.blob), JSON.stringify(expected.toString('base64')));
 });
 

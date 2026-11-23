@@ -1,4 +1,4 @@
-# Local Rust load sweep
+# Local live load
 
 On this Mac, all three builds delivered every small JSON message to all four
 readers at 50,000 offered writes per second with four writers. The 2.0 builds
@@ -55,7 +55,43 @@ the load generator. Every quiet reader verified its 25 messages in
 every trial. These are short runs on one host. The Debian repeat and
 focused CPU and lock profiles remain open.
 
-## Reproduce and inspect the evidence
+## Rust, Python and Go in the same live workload
+
+All five pairs kept up with 5,000 small JSON writes per second in these
+one-second trials. At that rate the last receipt had a p99 delay of 54–59 ms
+on Binary 1.3.0 and 0.03–2.15 ms on the Binary 2.0 snapshot.
+
+| Writer → reader | Binary 1.3.0 p99 | Binary 2.0 p99 |
+| --- | ---: | ---: |
+| Go → Rust | 56.0–57.5 ms | 0.03–0.04 ms |
+| Python → Go | 54.3–57.1 ms | 0.67–2.14 ms |
+| Python → Rust | 56.3–58.2 ms | 0.08–0.70 ms |
+| Rust → Go | 58.4–58.7 ms | 0.19–1.68 ms |
+| Rust → Python | 55.8–58.0 ms | 0.08–0.35 ms |
+
+Each pairing used one separate writer process and one separate reader process
+on a 64 MiB local APFS pool, with two trials per build at both 1,000 and
+5,000 writes per second. Across 40 trials, the readers verified all 120,000
+messages with no queue rejections, duplicates, reorderings or reader errors.
+
+The timer accounts for much of the higher 2.0 delay in several trials. The
+Python to Go trials at 5,000 writes per second, for example, measured
+0.23–1.38 ms at p99 before the generator queued a message. Use the trials to
+compare delivery behavior across releases. They are too short and too
+sensitive to timer jitter to rank the languages or establish capacity.
+
+Each worker calls its public binding and verifies every field. Python 1.3.0
+uses its ctypes binding, and Python 2.0 uses the native extension with the
+same CPython 3.12.14 interpreter. This comparison uses Binary 1.3.0
+(`04db8c0`) and the Binary 2.0 snapshot at `5223b6c`. It covers short local
+small-JSON streams on this Mac. See individual summaries, workload files,
+runtime and build hashes, and a raw checked sample in the archive:
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-mixed-languages /tmp/local-load-mixed
+```
+
+## Reproduce and inspect the Rust sweep
 
 See the [runner instructions](README.md#local-live-load-workload). The evidence
 archive contains 96 individual trial summaries, exact Rust and Python driver

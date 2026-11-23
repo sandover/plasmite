@@ -26,13 +26,13 @@ console.log((await live.next()).value.data.temp_c);   // 21.4
 await live.return();
 
 for await (const message of await pool.fetch({ last: 10 })) {
-  console.log(message.seq, [...message.tags], message.data.temp_c);
+  console.log(message.seq, [...message.meta.tags], message.data.temp_c);
 }
 pool.close();
 client.close();
 ```
 
-`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` and `time` are `bigint`s; `time` counts Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
+`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` and `time` are `bigint`s; `time` counts Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. `pool.info().fileSize` gives the pool size in bytes. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
 
 Open a pool with `{ source: "sensor-a" }` to label new messages on that handle. Readers see the label in `message.meta.source`. Forwarded messages keep their original source. Source defaults work with local and HTTP pools.
 
@@ -88,20 +88,18 @@ To use a pool on a shared server, connect once with `plasmite access connect htt
 ```js
 import { openPool } from "plasmite";
 
-const pool = await openPool("https://pools.example.net:9743/sensors", { create: true });
+await using pool = await openPool("https://pools.example.net:9743/sensors", { create: true });
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
-pool.close();
 ```
 
-`RemoteClient` is a separate HTTP client written in JavaScript. Construct it with a base URL and optional `{ token }` bearer credentials. Its asynchronous `openPool` returns pools with the same `feed`, `follow`, `fetch`, `info` and `setDescription` calls. It uses Node's normal certificate checks. For the credentials and certificate pins saved by `plasmite access connect`, use the native `openPool` shown here. The HTTP client sends bearer tokens only over HTTPS or to loopback addresses.
+To supply a bearer token directly, call `openPool(url, { token })`. That path uses Node's certificate checks and sends a token only over HTTPS or to a loopback address. Use `plasmite/advanced` for server-wide administration through the portable HTTP client.
 
 UDP trades delivery guarantees for low overhead. A send resolves once the operating system accepts the datagram. Reads deliver frames in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
 ```js
-import { UdpClient } from "plasmite";
+import { openPool } from "plasmite";
 
-const client = new UdpClient("udp://127.0.0.1:9701");
-const pool = await client.openPool("sensors");
+await using pool = await openPool("udp://127.0.0.1:9701/sensors");
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 for await (const message of await pool.follow({ since: "oldest" })) {
   console.log(message.seq, message.data.temp_c);
@@ -112,34 +110,30 @@ Use `reader.events()` to see `skip` ranges and `progress` alongside received mes
 
 ## Errors and concurrency
 
-Native calls throw `PlasmiteNativeError`; `RemoteClient` throws `RemoteError`, which also carries the HTTP `status` and an optional `hint`. Both carry `kind`, one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` and `Internal`. They also carry `path`, `seq` and `offset` when known, and `missing` and `nextSeq` for a retention gap; numeric fields are `bigint`s. Bad read options throw with kind `Usage`. Network and TLS failures from `RemoteClient` can surface as ordinary `fetch` errors.
+Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequences and offsets use `bigint`.
 
-Feeds and reads return promises. The native add-on runs pool writes and reader waits on worker threads. Open one reader per consumer. A second concurrent `next()` on the same native pool reader throws `Busy`. The HTTP-only reader reports `Io` in that case.
+Feeds and reads return promises. Open one reader per consumer. A second concurrent read on the same reader throws `Busy`.
 
 ## Messages
 
 The local, HTTP and UDP readers yield the same immutable `Message`. Local and HTTP `feed` return the stored message. UDP `feed` returns once it sends the datagram.
 
-Read `seq`, `time`, `tags` and the optional `sender` without decoding `data`. Use `message.field(name)` to read one payload field directly. It returns `undefined` if the key is missing. The message and every field you keep stay usable after the pool overwrites the record or the reader closes. Keyed server writes expose the access key name in `sender`.
+Read `message.seq`, `message.time` and `message.meta` without decoding the payload. The metadata holds `tags`, the verified `sender` and the declared `source` when present. Use `message.field(name)` to decode one payload field. A missing field returns `undefined`. The message outlives the pool and reader.
 
 ```js
-import { toJson, toNative } from "plasmite";
-
-const reader = await pool.fetch({ last: 1 });
-const { value: message } = await reader.next();
-await reader.return();
-
-console.log(message.seq, message.field("temp_c"));
-const editable = toNative(message.data);
-console.log(toJson(message));
-await pool.feed(message);
-await pool.feed(message.raw, { format: "lite3" });
-await pool.feed(Buffer.from('{"temp_c":21.4}'), { format: "json", tags: ["kitchen"] });
+await using reader = await pool.fetch({ last: 1 });
+const message = await reader.read();
+if (message !== null) {
+  console.log(message.seq, message.field("temp_c"));
+  console.log(String(message));
+  await pool.feed(message);
+  await pool.feed(message.toBinary(), { format: "binary" });
+}
 ```
 
-Forwarding a `Message` or its Lite3 bytes keeps the data and tags and assigns a fresh sequence and time. To change the tags, feed `message.data` with the new tags. Each access to `message.raw` returns an independent Lite3 buffer you can edit.
+`message.json` returns the same JSON as `String(message)`, with exact integer digits. `message.toBinary()` copies the message in Plasmite's [Lite3 binary encoding](https://lite3.io/). A forward keeps data, tags and source. The next pool assigns a new sequence and time. To change tags, feed `message.data` with the new tags.
 
-`message.data` decodes the payload once and caches an ordinary JavaScript object. Edits to that object leave the stored message, forwarded bytes and fields from `message.field` intact. Objects and arrays from `message.field` are read-only. `toNative` copies a message or field into ordinary mutable containers. Use `toJson` to format a message with exact integer digits. Plasmite reads larger stored integers as `bigint` and accepts `Buffer` or `Uint8Array` byte values inside input objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape.
+`message.data` decodes once and caches an ordinary JavaScript object. Edits to that object leave the original message intact. Plasmite reads large stored integers as `bigint` and accepts `Buffer` or `Uint8Array` values inside objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape. For encoded-field access, import `field`, `toNative` or `toJson` from `plasmite/advanced`.
 
 ## Pool descriptions
 

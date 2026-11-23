@@ -24,7 +24,7 @@ can cost more for another.
 | Question | Read |
 | --- | --- |
 | What workloads, platforms and load levels should we measure? | [Performance strategy](strategy.md) |
-| How does local delivery change as writers and readers share a pool? | [Local Rust load sweep](local-load.md) |
+| How does local delivery change with more writers, readers, or different bindings? | [Local live load](local-load.md) |
 | How does current 2.0 compare with 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
 | How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
@@ -143,3 +143,27 @@ Split readers attach to each active pool. Keep the reader count per pool in
 the trial record when comparing these layouts. Use `--layout quiet` for the
 quiet pool on its own. Run only comparable access paths on the same host,
 with a quiet system and the same fixtures and pool settings.
+
+### Mix language bindings
+
+The local small-JSON workload can use a different public binding on each side.
+Set `writers.language` and `readers.language` to `rust`, `python`, or `go`.
+Give each build a Python source tree and native library directory with
+`--python BUILD BINDINGS_DIR SDK_LIB`. Run the harness with the Python
+interpreter you want to measure. The evidence records which Python backend
+loaded. To measure the native backend, build the extension alongside the
+Python package as described in [Building](../building.md).
+
+Build the Go worker in `bindings/go` with
+`go build -o /path/to/go-performance-driver ./cmd/performance-driver` against
+the matching SDK. For 1.3.0, copy the worker directory to a scratch checkout,
+then replace its `backend.go` with
+[`go_backend_v1_3.go.txt`](../../scripts/performance/go_backend_v1_3.go.txt).
+Give each build its worker and shared library directory with
+`--go BUILD DRIVER SDK_LIB`. A trial records `missing_driver` if a build
+has no driver for one of the requested participants.
+
+The runner keeps startup outside the timed interval. Whole-message checks use
+the binding's native application types where available. The Go worker decodes
+the returned JSON using the standard library. The 1.3.0 Python worker parses
+the stream's envelope before checking the data.

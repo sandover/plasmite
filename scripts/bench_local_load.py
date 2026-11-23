@@ -10,6 +10,7 @@ import hashlib
 import itertools
 import json
 import math
+import os
 from pathlib import Path
 import platform
 import random
@@ -21,12 +22,45 @@ import time
 DEFAULT_WORKLOAD = Path(__file__).parent / "performance/local-rust.json"
 
 
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@dataclass(frozen=True)
+class Driver:
+    command: tuple
+    files: tuple
+    environment: dict
+    language: str
+
+    def evidence(self):
+        version = None
+        if self.language != "rust":
+            version = subprocess.check_output(
+                [*self.command, "--version"], env=self.env(), text=True
+            ).strip()
+        return {
+            "language": self.language,
+            "transport": "local",
+            "roles": ["writer", "reader"],
+            "operation": "live",
+            "consumption": "full",
+            "fixtures": ["small-json"],
+            "artifact_sha256": {str(path): digest(path) for path in self.files},
+            "runtime": version,
+        }
+
+    def env(self):
+        return {**os.environ, **self.environment} if self.environment else None
+
+
 @dataclass(frozen=True)
 class Build:
     name: str
     revision: str
     cli: Path
-    driver: Path
+    drivers: dict
     pool_format: str
 
     @classmethod
@@ -34,35 +68,65 @@ class Build:
         name, revision, directory, pool_format = values
         directory = Path(directory).resolve()
         suffix = ".exe" if sys.platform == "win32" else ""
-        return cls(name, revision, directory / f"plasmite{suffix}",
-                   directory / f"examples/performance_driver{suffix}", pool_format)
+        rust = directory / f"examples/performance_driver{suffix}"
+        drivers = {"rust": Driver((rust,), (rust,), {}, "rust")} if rust.is_file() else {}
+        return cls(name, revision, directory / f"plasmite{suffix}", drivers, pool_format)
 
     def evidence(self):
-        def digest(path):
-            with path.open("rb") as stream:
-                return hashlib.file_digest(stream, "sha256").hexdigest()
-
         version = subprocess.check_output([self.cli, "--version"], text=True).strip()
         return {
             "name": self.name,
             "revision": self.revision,
             "cli_version": version,
             "cli_sha256": digest(self.cli),
-            "driver_sha256": digest(self.driver),
             "pool_format": self.pool_format,
-            "driver_capabilities": {"transport": "local", "roles": ["writer", "reader"],
-                                    "operation": "live", "consumption": "full",
-                                    "fixtures": ["small-json"]},
+            "drivers": {language: driver.evidence() for language, driver in self.drivers.items()},
         }
+
+
+def attach_drivers(parser, builds, python_specs, go_specs):
+    by_name = {build.name: build for build in builds}
+
+    def add(name, driver):
+        if name not in by_name or driver.language in by_name[name].drivers:
+            parser.error(f"unknown build or duplicate driver: {name}/{driver.language}")
+        by_name[name].drivers[driver.language] = driver
+
+    def shared_libraries(directory):
+        return tuple(sorted(path for pattern in ("libplasmite*.dylib", "libplasmite.so*", "plasmite*.dll")
+                            for path in directory.glob(pattern)))
+
+    for name, bindings, library in python_specs:
+        package = Path(bindings).resolve() / "plasmite"
+        library = Path(library).resolve()
+        worker = DEFAULT_WORKLOAD.with_name("python_driver.py")
+        files = (Path(sys.executable), worker, *sorted(package.glob("*.py")),
+                 *sorted(package.glob("_views_native.*")), *shared_libraries(library))
+        if not (package / "__init__.py").is_file():
+            parser.error(f"Python binding directory has no plasmite package: {bindings}")
+        add(name, Driver((sys.executable, "-B", worker), files, {
+            "PYTHONPATH": str(package.parent),
+            "PLASMITE_LIB_DIR": str(library),
+        }, "python"))
+
+    for name, executable, library in go_specs:
+        executable = Path(executable).resolve()
+        library = Path(library).resolve()
+        files = (executable, *shared_libraries(library))
+        add(name, Driver((executable,), files, {
+            "DYLD_LIBRARY_PATH": str(library),
+            "LD_LIBRARY_PATH": str(library),
+            "PATH": str(library) + os.pathsep + os.environ.get("PATH", ""),
+        }, "go"))
 
 
 def validate(workload):
     if workload.get("version") != 1 or workload.get("fixture") != "small-json":
-        raise ValueError("the local Rust pilot supports version 1 and small-json")
+        raise ValueError("the local workload supports version 1 and small-json")
     for role in ("writers", "readers"):
         spec = workload[role]
-        if (spec["language"], spec["transport"]) != ("rust", "local"):
-            raise ValueError("the pilot driver requires local Rust writers and readers")
+        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go"}:
+            raise ValueError("choose local Rust, Python, or Go writers and readers")
         if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
@@ -103,11 +167,12 @@ def reap(process):
         process.wait()
 
 
-def start_worker(stack, build, role, pool, label, *args):
+def start_worker(stack, driver, role, pool, label, *args):
     ready = pool.with_name(f"{label}.ready")
     output = pool.with_name(f"{label}.json")
     process = subprocess.Popen(
-        [build.driver, role, pool, ready, output, *map(str, args)],
+        [*driver.command, role, pool, ready, output, *map(str, args)],
+        env=driver.env(),
         stdin=subprocess.PIPE if role == "write" else subprocess.DEVNULL,
         text=True,
     )
@@ -209,6 +274,8 @@ def summarize(writers, readers, expected, epoch_ns, seconds):
 
 def measure(build, workload, writer_count, reader_count, rate, layout):
     seconds = workload["seconds"]
+    writer_driver = build.drivers[workload["writers"]["language"]]
+    reader_driver = build.drivers[workload["readers"]["language"]]
     with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
         assignment = [writer_count] if layout != "split" else [1] * writer_count
         pools = {}
@@ -225,10 +292,10 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             path = Path(scratch) / f"{name}.plasmite"
             create(build, path, workload["pools"]["bytes"])
             for index in range(reader_total):
-                readers.append(start_worker(children, build, "read", path,
+                readers.append(start_worker(children, reader_driver, "read", path,
                                             f"{name}-r{index}", pool_rate * seconds))
             for index in range(writer_total):
-                writers.append(start_worker(children, build, "write", path, f"{name}-w{index}",
+                writers.append(start_worker(children, writer_driver, "write", path, f"{name}-w{index}",
                                             index, writer_total, pool_rate, seconds,
                                             workload["durability"]))
         await_ready([*writers, *readers])
@@ -238,8 +305,8 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             writer.start(epoch_ns)
         writer_results = [(writer.pool, writer.finish(deadline)) for writer in writers]
         for name in pools:
-            subprocess.run([build.driver, "finish", Path(scratch) / f"{name}.plasmite"],
-                           check=True, timeout=10)
+            subprocess.run([*writer_driver.command, "finish", Path(scratch) / f"{name}.plasmite"],
+                           env=writer_driver.env(), check=True, timeout=10)
         reader_results = [(reader.pool, reader.finish(deadline)) for reader in readers]
 
         stats = {}
@@ -255,6 +322,10 @@ def main():
     parser.add_argument("--workload", type=Path, default=DEFAULT_WORKLOAD)
     parser.add_argument("--build", nargs=4, metavar=("NAME", "REVISION", "RELEASE_DIR", "FORMAT"),
                         action="append", required=True)
+    parser.add_argument("--python", nargs=3, metavar=("BUILD", "BINDINGS", "SDK_LIB"),
+                        action="append", default=[])
+    parser.add_argument("--go", nargs=3, metavar=("BUILD", "DRIVER", "SDK_LIB"),
+                        action="append", default=[])
     parser.add_argument("--host", required=True, help="physical or VM host and filesystem description")
     parser.add_argument("--output", type=Path, required=True, help="new gzip JSONL sample file")
     parser.add_argument("--repeat", type=int, default=3)
@@ -266,11 +337,13 @@ def main():
     workload = json.loads(args.workload.read_text())
     validate(workload)
     builds = [Build.from_args(values) for values in args.build]
-    metadata = {build.name: build.evidence() for build in builds}
-    if len(metadata) != len(builds) or any(
+    if len({build.name for build in builds}) != len(builds) or any(
         build.pool_format not in {"binary", "plaintext"} for build in builds
     ):
         parser.error("give each build a unique name and a binary or plaintext format")
+    attach_drivers(parser, builds, args.python, args.go)
+    metadata = {build.name: build.evidence() for build in builds}
+    required = {workload[role]["language"] for role in ("writers", "readers")}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.layout == "quiet":
         scenarios = [(1, 1, workload["quiet_rate"])]
@@ -287,14 +360,19 @@ def main():
                 order = list(builds)
                 random.Random(repeat * 31 + writers * 7 + readers * 3 + rate).shuffle(order)
                 for build in order:
-                    result = measure(build, workload, writers, readers, rate, args.layout)
+                    missing = required - build.drivers.keys()
+                    if missing:
+                        result = {"status": "missing_driver", "languages": sorted(missing)}
+                    else:
+                        result = {"status": "measured",
+                                  **measure(build, workload, writers, readers, rate, args.layout)}
                     sample = {"build": build.name, "repeat": repeat, "writers": writers,
                               "readers_per_pool": readers, "offered_per_second": rate,
                               "layout": args.layout, **result}
                     output.write(json.dumps(sample, separators=(",", ":")) + "\n")
                     output.flush()
                     print(build.name, writers, readers, rate, repeat,
-                          json.dumps(result["pools"], separators=(",", ":")), flush=True)
+                          json.dumps(result.get("pools", result), separators=(",", ":")), flush=True)
 
 
 if __name__ == "__main__":

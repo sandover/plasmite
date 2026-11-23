@@ -9,21 +9,32 @@ import json
 import os
 import weakref
 from concurrent.futures import Future, ThreadPoolExecutor
+from datetime import timedelta
 from functools import partial
 from threading import Lock
 from time import monotonic_ns
+from typing import Callable, Generator, Iterable, ParamSpec, TypeVar
 
 from . import (
+    BusyError,
     Client as _SyncClient,
     DEFAULT_POOL_SIZE_BYTES,
     Durability,
     ErrorKind,
+    FeedDurability,
+    FeedFormat,
+    FeedValue,
     Message,
     NotFoundError,
+    Pool as _SyncPool,
+    PoolInfo,
+    ReadStart,
     Reader as _SyncReader,
     UdpClient as _SyncUdpClient,
+    UdpPool as _SyncUdpPool,
     UsageError,
     _LIB,
+    _durability_code,
     _feed_input,
     _read_start,
     _require_open,
@@ -47,7 +58,11 @@ _workers = ThreadPoolExecutor(max_workers=_worker_count, thread_name_prefix="pla
 _open_workers = ThreadPoolExecutor(max_workers=_worker_count, thread_name_prefix="plasmite-open")
 
 
-async def _work(call, *args, **kwargs):
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+async def _work(call: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs) -> _T:
     return await asyncio.get_running_loop().run_in_executor(
         _workers, partial(call, *args, **kwargs)
     )
@@ -56,112 +71,135 @@ async def _work(call, *args, **kwargs):
 class Client:
     """Open pools in a directory or by HTTPS URL."""
 
-    def __init__(self, pool_dir=None):
+    def __init__(self, pool_dir: str | None = None) -> None:
         self._client = _SyncClient(pool_dir)
 
-    def open_pool(self, pool_ref, *, create=False, source=None):
+    def open_pool(self, pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
         return Pool(partial(self._client.open_pool, pool_ref, create=create, source=source))
 
-    def create_pool(self, pool_ref, size_bytes=DEFAULT_POOL_SIZE_BYTES, **description):
-        return Pool(partial(self._client.create_pool, pool_ref, size_bytes, **description))
+    def create_pool(
+        self, pool_ref: str, size_bytes: int = DEFAULT_POOL_SIZE_BYTES, *,
+        about: str | None = None, example: dict[str, object] | None = None,
+    ) -> Pool:
+        return Pool(partial(self._client.create_pool, pool_ref, size_bytes, about=about, example=example))
 
-    async def list_pools(self):
+    async def list_pools(self) -> list[PoolInfo]:
         return await _work(self._client.list_pools)
 
-    async def delete_pool(self, pool_ref):
+    async def delete_pool(self, pool_ref: str) -> None:
         await _work(self._client.delete_pool, pool_ref)
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await _work(self._client.close)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Client:
         self._client.__enter__()
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
 
 class UdpClient:
     """Open pools on a UDP listener."""
 
-    def __init__(self, endpoint):
+    def __init__(self, endpoint: str) -> None:
         self._client = _SyncUdpClient(endpoint)
 
-    def open_pool(self, pool_name):
-        return Pool(partial(self._client.open_pool, pool_name), udp=True)
+    def open_pool(self, pool_name: str) -> Pool:
+        return Pool(partial(self._client.open_pool, pool_name))
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         await _work(self._client.close)
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> UdpClient:
         self._client.__enter__()
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
 
 class Pool:
-    def __init__(self, open_pool, *, udp=False):
+    def __init__(self, open_pool: Callable[[], _SyncPool | _SyncUdpPool]) -> None:
         self._open = open_pool
-        self._native = None
-        self._opening = None
+        self._native: _SyncPool | _SyncUdpPool | None = None
+        self._opening: asyncio.Future[_SyncPool | _SyncUdpPool] | None = None
         self._closed = False
         self._remote = False
-        self._udp = udp
 
-    async def _get_pool(self, deadline=None):
+    async def _get_pool(self) -> _SyncPool | _SyncUdpPool:
         if self._closed:
             raise UsageError(ErrorKind.USAGE, "pool is closed")
         if self._native is None:
             if self._opening is None:
                 self._opening = asyncio.wrap_future(_open_workers.submit(self._open))
-            native = await _wait(self._opening, deadline)
+            native = await asyncio.shield(self._opening)
             if self._closed:
                 raise UsageError(ErrorKind.USAGE, "pool is closed")
             self._native = native
-            self._remote = self._udp or _LIB.pls_internal_pool_is_remote(native._ptr)
+            self._remote = isinstance(native, _SyncUdpPool) or _LIB.pls_internal_pool_is_remote(native._ptr)
         return self._native
 
-    async def feed(self, value, tags=None, durability=Durability.FAST, *, format=None):
-        if durability == "flush":
-            durability = Durability.FLUSH
-        elif durability == "fast":
-            durability = Durability.FAST
+    async def feed(
+        self, value: FeedValue, tags: Iterable[str] | None = None,
+        durability: FeedDurability = Durability.FAST, *, format: FeedFormat | None = None,
+    ) -> Message | None:
         pool = await self._get_pool()
-        feed = partial(pool.feed, value, tags, durability, format=format)
-        if self._udp:
-            return feed()
+        if isinstance(pool, _SyncUdpPool):
+            return pool.feed(value, tags, durability, format=format)
         if self._remote:
-            return await _feed_http(pool, value, tags, durability, format)
-        if int(durability) == Durability.FLUSH:
+            return await _feed_http(pool, value, tags, _durability_code(durability), format)
+        feed = partial(pool.feed, value, tags, durability, format=format)
+        if _durability_code(durability) == Durability.FLUSH:
             return await _work(feed)
         return feed()
 
-    async def info(self):
+    async def info(self) -> PoolInfo:
         pool = await self._get_pool()
-        if self._udp:
+        if isinstance(pool, _SyncUdpPool):
             raise UsageError(ErrorKind.USAGE, "UDP pools do not provide info")
         return await _work(pool.info)
 
-    def follow(self, *, since=None, last=None, tags=None):
-        return Reader(self, True, since, last, tags)
+    async def follow(self, *, since: ReadStart | None = None, last: int | None = None,
+                     tags: Iterable[str] | None = None) -> Reader:
+        """Open a live reader now. With no selection, read new messages."""
+        return await self._open_reader(True, since, last, tags)
 
-    def fetch(self, *, since=None, last=None, tags=None):
-        return Reader(self, False, since, last, tags)
+    async def fetch(self, *, since: ReadStart | None = None, last: int | None = None,
+                     tags: Iterable[str] | None = None) -> Reader:
+        """Open a finite reader at the pool's current history boundary."""
+        return await self._open_reader(False, since, last, tags)
 
-    async def aclose(self):
+    async def _open_reader(
+        self, live: bool, since: ReadStart | None, last: int | None, tags: Iterable[str] | None,
+    ) -> Reader:
+        native = await self._get_pool()
+        reader = Reader(self._remote)
+        try:
+            await reader._open(native, isinstance(native, _SyncUdpPool), live, since, last, tags)
+        except BaseException:
+            reader._state.close()
+            raise
+        return reader
+
+    async def aclose(self) -> None:
         self._closed = True
         if self._opening is not None:
             native = await asyncio.shield(self._opening)
             await _work(native.close)
 
-    async def __aenter__(self):
+    async def _ready(self) -> Pool:
         await self._get_pool()
         return self
 
-    async def __aexit__(self, *_):
+    def __await__(self) -> Generator[object, None, Pool]:
+        return self._ready().__await__()
+
+    async def __aenter__(self) -> Pool:
+        return await self
+
+    async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
 
@@ -368,8 +406,8 @@ def _open_network(pool, udp, live, since, last, tags):
 async def _feed_http(pool, value, tags, durability, format):
     value = _feed_input(value, format, tags)
     if isinstance(value, Message):
-        payload, kind = bytes(value.raw), 2
-    elif format == "lite3":
+        payload, kind = bytes(value.to_binary()), 2
+    elif format == "binary":
         payload, kind = value, 2
     elif format == "json":
         payload, kind = value, 1
@@ -378,7 +416,7 @@ async def _feed_http(pool, value, tags, durability, format):
         durability = int(durability)
         try:
             payload = bytes(backend.append(None, value, tags, durability))
-            kind, tags = 2, None
+            kind, tags = 3, None
         except TypeError:
             # Match the synchronous feed for JSON-compatible subclasses.
             payload, kind = json.dumps(value).encode("utf-8"), 1
@@ -476,45 +514,36 @@ async def _wait(future, deadline):
 
 
 class Reader:
-    """Open on first use and allow one outstanding read."""
+    """A reader with its starting position fixed before the caller receives it."""
 
-    def __init__(self, pool, live, since, last, tags):
-        self._pool = pool
-        self._live = live
-        self._options = since, last, tags
+    def __init__(self, remote: bool) -> None:
+        self._remote = remote
         self._state = _ReaderState()
-        self._opening = None
+        self._reader = None
         self._pending = None
         self._reading = False
         self._finalize = weakref.finalize(self, self._state.close)
 
-    async def _open(self, deadline):
+    async def _open(self, pool, udp, live, since, last, tags) -> None:
         state = self._state
-        if self._opening is None:
-            pool = await self._pool._get_pool(deadline)
-            if state.closed:
-                return None
-        if self._opening is None:
-            if self._pool._remote:
-                state.network_open = _open_network(
-                    pool, self._pool._udp, self._live, *self._options
-                )
-                self._opening = state.network_open.future
-            else:
-                if self._live:
-                    state.signal = _LocalSignal()
-                token = 0 if state.signal is None else state.signal.token
-                state.opening = _open_workers.submit(_open_reader, pool, self._live, *self._options, token)
-                self._opening = asyncio.wrap_future(state.opening)
-        reader = await _wait(self._opening, deadline)
-        if self._pool._remote and not state.closed:
-            state.network_reader = reader
-        return reader
+        if self._remote:
+            state.network_open = _open_network(pool, udp, live, since, last, tags)
+            state.network_reader = await asyncio.shield(state.network_open.future)
+            self._reader = state.network_reader
+        else:
+            if live:
+                state.signal = _LocalSignal()
+            token = 0 if state.signal is None else state.signal.token
+            state.opening = _open_workers.submit(_open_reader, pool, live, since, last, tags, token)
+            self._reader = await asyncio.shield(asyncio.wrap_future(state.opening))
 
-    async def next(self, wait=None):
-        """Return a message, or None if opening or reading exceeds the wait."""
+    async def get(self, *, timeout: float | timedelta | None = None) -> Message | None:
+        """Return a message or None if the wait expires."""
+        return await self.next(timeout)
+
+    async def next(self, wait: float | timedelta | None = None) -> Message | None:
         if self._reading:
-            raise UsageError(ErrorKind.USAGE, "a read is already in progress")
+            raise BusyError(ErrorKind.BUSY, "a read is already in progress")
         self._reading = True
         try:
             return await self._next(_wait_deadline(wait))
@@ -527,8 +556,8 @@ class Reader:
         state = self._state
         if state.closed:
             raise StopAsyncIteration
-        reader = await self._open(deadline)
-        if self._pool._remote:
+        reader = self._reader
+        if self._remote:
             return await self._next_network(reader, deadline)
         while not state.closed:
             if state.signal is not None and state.signal.removed:
@@ -585,22 +614,23 @@ class Reader:
             raise StopAsyncIteration
         return result
 
-    def __aiter__(self):
+    def __aiter__(self) -> Reader:
         return self
 
-    async def __anext__(self):
-        return await self.next()
+    async def __anext__(self) -> Message:
+        message = await self.next()
+        assert message is not None
+        return message
 
-    async def __aenter__(self):
+    async def __aenter__(self) -> Reader:
         if self._state.closed:
             raise UsageError(ErrorKind.USAGE, "reader is closed")
-        await self._open(None)
         return self
 
-    async def __aexit__(self, *_):
+    async def __aexit__(self, *_: object) -> None:
         await self.aclose()
 
-    async def aclose(self):
+    async def aclose(self) -> None:
         state = self._state
         closing = state.close()
         if state.signal is not None:
@@ -612,20 +642,23 @@ class Reader:
                 await asyncio.shield(job.future)
 
 
-def open_pool(pool_ref, *, create=False, source=None):
+def open_pool(pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
     return Client().open_pool(pool_ref, create=create, source=source)
 
 
-def create_pool(pool_ref, size_bytes=DEFAULT_POOL_SIZE_BYTES, **description):
-    return Client().create_pool(pool_ref, size_bytes, **description)
+def create_pool(
+    pool_ref: str, size_bytes: int = DEFAULT_POOL_SIZE_BYTES, *,
+    about: str | None = None, example: dict[str, object] | None = None,
+) -> Pool:
+    return Client().create_pool(pool_ref, size_bytes, about=about, example=example)
 
 
-async def list_pools():
+async def list_pools() -> list[PoolInfo]:
     async with Client() as client:
         return await client.list_pools()
 
 
-async def delete_pool(pool_ref):
+async def delete_pool(pool_ref: str) -> None:
     async with Client() as client:
         await client.delete_pool(pool_ref)
 

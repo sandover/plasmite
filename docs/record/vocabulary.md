@@ -37,7 +37,7 @@ Async Python:
 ```python
 from plasmite import aio
 
-async with aio.open_pool("events", create=True) as pool, pool.follow() as reader:
+async with aio.open_pool("events", create=True) as pool, await pool.follow() as reader:
     await pool.feed({"hello": "world"})
     print((await anext(reader)).data)
 ```
@@ -81,7 +81,7 @@ pls_buf_t output = {0};
 pls_open_options_t open_with_create = { sizeof open_with_create, 1, NULL };
 if (pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
     pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
-    pls_pool_feed_json(pool, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
+    pls_pool_feed(pool, PLS_FEED_JSON, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
     pls_reader_next(reader, 1000, &message, &error) == PLS_READ_MESSAGE &&
     pls_message_to_json(message, &output, &error) == 0) {
     fwrite(output.data, 1, output.len, stdout);

@@ -5,7 +5,8 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const root = path.resolve(process.env.PLASMITE_BENCH_BINDING || path.join(__dirname,'..'));
 const start = process.hrtime.bigint();
-const { Client, toNative } = require(root);
+const { Client } = require(root);
+const { toNative } = require(path.join(root, "advanced"));
 const requireUs = Number(process.hrtime.bigint()-start)/1000;
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(),'plasmite-cold-input-'));

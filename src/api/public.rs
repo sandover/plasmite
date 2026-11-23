@@ -209,7 +209,7 @@ impl Local {
             return Ok(Arc::clone(reader));
         }
         // The writer's original file identity must match the separate mapping.
-        let reader = Arc::new(writer.reopen_same()?);
+        let reader = Arc::new(writer.reopen()?);
         let _ = self.reader.set(Arc::clone(&reader));
         Ok(reader)
     }

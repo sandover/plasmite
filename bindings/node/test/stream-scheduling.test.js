@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 const { Client } = require('../index');
+const { field } = require('../advanced');
 
 async function fixture(run) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-scheduling-'));
@@ -80,7 +81,10 @@ test('owned local tails filter before limiting and retain values after close and
     assert.equal(message.seq, kept.seq);
     assert.equal(message.data.nested.value, 2);
     assert.equal(message.data.values[1], 4);
-    const child = message.field('nested');
+    const child = field(message, 'nested');
+    const copy = message.field('nested');
+    copy.value = 99;
+    assert.equal(child.value, 2);
     assert.deepEqual(await tail.next(), { done: true, value: undefined });
     for (let i = 0; i < 300; i++) await pool.feed({ fill: 'x'.repeat(4096) });
     pool.close();

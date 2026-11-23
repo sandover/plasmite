@@ -210,7 +210,7 @@ const poolDir = process.argv[2];
     const { value: seed } = await history.next();
     await history.return();
     assert.deepEqual(seed.data, { task: "resize", id: 1 });
-    assert.deepEqual(seed.tags, ["cookbook"]);
+    assert.deepEqual(seed.meta.tags, ["cookbook"]);
     const stream = await pool.follow();
     try {
       execFileSync(process.env.PLASMITE_BIN, [
@@ -219,7 +219,7 @@ const poolDir = process.argv[2];
       const message = await stream.read({ timeoutMs: 5000 });
       assert.equal(message.seq, 2n);
       assert.deepEqual(message.data, { writer: "cli" });
-      assert.deepEqual(message.tags, ["external"]);
+      assert.deepEqual(message.meta.tags, ["external"]);
     } finally {
       await stream.return();
     }

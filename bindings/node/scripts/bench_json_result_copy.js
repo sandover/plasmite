@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
-const { Client, toNative } = require(root);
+const { Client } = require(root);
+const { toNative } = require(path.join(root, "advanced"));
 const { createNativeMessage, valueReference } = require(path.join(root, 'views'));
 const fixtures = {
   small: { metrics: { power: 42 }, samples: [{ value: 1 }] },

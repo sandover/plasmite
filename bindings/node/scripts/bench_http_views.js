@@ -8,7 +8,7 @@ const assert = require('node:assert/strict');
 const { execFileSync } = require('node:child_process');
 const { performance } = require('node:perf_hooks');
 const root = path.resolve(process.env.PLASMITE_BENCH_BINDING || path.join(__dirname, '..'));
-const { RemoteClient } = require(path.join(root, 'remote'));
+const { RemoteClient, field } = require(path.join(root, 'advanced'));
 const [baseUrl, output] = process.argv.slice(2);
 const operations = Number(process.argv[4] || 300), repeats = Number(process.argv[5] || 7);
 assert.ok(baseUrl && output && Number.isSafeInteger(operations) && operations > 0);
@@ -50,7 +50,7 @@ async function main() {
   try {
     for (const [fixture, data] of Object.entries(fixtures)) {
       const prepared = await source.feed(data), frame = await first(source.fetch({ since: prepared.seq }));
-      const payload = frame.raw;
+      const payload = frame.toBinary();
       const url = new URL(`/pools/${poolName}/feed`, baseUrl);
       async function appendReceipt(identity) {
         const response = await fetch(url, { method: 'POST', body: payload, headers: {
@@ -75,11 +75,11 @@ async function main() {
         const sourceMessage = await first(source.fetch({ since: prepared.seq }));
         const json = Buffer.from(JSON.stringify(data));
         lanes.push(
-          ['forward-selected/message', async () => (await pool.feed(sourceMessage)).field('metrics').power],
-          ['forward-selected/encoded-bytes', async () => (await pool.feed(payload, { format: 'lite3' })).field('metrics').power],
-          ['append-selected/object', async () => (await pool.feed(data)).field('metrics').power],
-          ['append-selected/json-bytes', async () => (await pool.feed(json, { format: 'json' })).field('metrics').power],
-          ['get-selected/message', async () => (await first(source.fetch({ since: prepared.seq }))).field('metrics').power],
+          ['forward-selected/message', async () => field(await pool.feed(sourceMessage), 'metrics').power],
+          ['forward-selected/encoded-bytes', async () => field(await pool.feed(payload, { format: 'binary' }), 'metrics').power],
+          ['append-selected/object', async () => field(await pool.feed(data), 'metrics').power],
+          ['append-selected/json-bytes', async () => field(await pool.feed(json, { format: 'json' }), 'metrics').power],
+          ['get-selected/message', async () => field(await first(source.fetch({ since: prepared.seq })), 'metrics').power],
           ['get-native/message', async () => (await first(source.fetch({ since: prepared.seq }))).data.metrics.power],
         );
       }

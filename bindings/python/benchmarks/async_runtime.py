@@ -38,7 +38,7 @@ async def measure(readers, pools, seconds, samples, contention):
             for index in range(pools):
                 opened.append(await stack.enter_async_context(client.create_pool(f"pool-{index}", capacity)))
             followers = [
-                await stack.enter_async_context(opened[index % pools].follow(tags=["probe"]))
+                await stack.enter_async_context(await opened[index % pools].follow(tags=["probe"]))
                 for index in range(readers)
             ]
 

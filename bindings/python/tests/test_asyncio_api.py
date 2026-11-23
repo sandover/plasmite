@@ -12,22 +12,17 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from plasmite import Message, NotFoundError, PermissionDeniedError, RetentionGapError, UsageError, aio
+from plasmite import BusyError, Message, NotFoundError, PermissionDeniedError, RetentionGapError, aio
 
 
 class AsyncReadDeadlineTests(unittest.IsolatedAsyncioTestCase):
-    async def test_udp_read_deadline_includes_opening(self):
+    async def test_cancelled_udp_open_does_not_block_the_event_loop(self):
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as silent:
             silent.bind(("127.0.0.1", 0))
             async with aio.UdpClient(f"udp://127.0.0.1:{silent.getsockname()[1]}") as client:
                 async with client.open_pool("events") as pool:
-                    for wait in (0, 1e-9, 0.01):
-                        with self.subTest(wait=wait):
-                            reader = pool.follow()
-                            try:
-                                self.assertIsNone(await asyncio.wait_for(reader.next(wait), 0.5))
-                            finally:
-                                await reader.aclose()
+                    with self.assertRaises(asyncio.TimeoutError):
+                        await asyncio.wait_for(pool.follow(), 0.01)
 
 
 class NetworkResultTests(unittest.TestCase):
@@ -63,21 +58,22 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.pool = await scope.enter_async_context(self.client.create_pool("events", 65536))
 
     async def test_follow_tags_and_fetch_freeze_their_positions_on_open(self):
-        follow = self.pool.follow(tags=["keep"])
+        follow = await self.pool.follow(tags=["keep"])
         await self.pool.feed({"index": 0}, tags=["keep"])
         async with follow:
-            fetch = self.pool.fetch(last=2)
+            fetch = await self.pool.fetch(last=2)
             await self.pool.feed({"index": 1})
             async with fetch:
                 sent = await self.pool.feed({"index": 2}, tags=["keep"], durability="flush")
-                received = await asyncio.wait_for(follow.next(), 2)
+                received = await asyncio.wait_for(anext(follow), 2)
                 self.assertIsInstance(received, Message)
-                self.assertEqual(received.raw, sent.raw)
-                self.assertEqual([message.seq async for message in fetch], [1, 2])
-        self.assertEqual([m.field("index") async for m in self.pool.fetch(tags=["keep"])], [0, 2])
+                self.assertEqual(received.seq, 1)
+                self.assertEqual((await asyncio.wait_for(anext(follow), 2)).to_binary(), sent.to_binary())
+                self.assertEqual([message.seq async for message in fetch], [1])
+        self.assertEqual([m.field("index") async for m in await self.pool.fetch(tags=["keep"])], [0, 2])
 
     async def test_blocked_opens_leave_workers_for_an_open_follower(self):
-        async with self.client.create_pool("locked", 65536) as locked, self.pool.follow() as follower:
+        async with self.client.create_pool("locked", 65536) as locked, await self.pool.follow() as follower:
             locked_native = await locked._get_pool()
             loop = asyncio.get_running_loop()
             started = asyncio.Queue()
@@ -93,7 +89,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
 
             readers = [locked.follow() for _ in range(aio._workers._max_workers)]
             with patch.object(aio, "_open_reader", blocked_open):
-                opening = [asyncio.create_task(reader.__aenter__()) for reader in readers]
+                opening = [asyncio.create_task(reader) for reader in readers]
                 try:
                     for _ in readers:
                         await asyncio.wait_for(started.get(), 2)
@@ -102,16 +98,16 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(received.seq, sent.seq)
                 finally:
                     release.set()
-                    await asyncio.gather(*opening, return_exceptions=True)
-                    await asyncio.gather(*(reader.aclose() for reader in readers))
+                    opened = await asyncio.gather(*opening, return_exceptions=True)
+                    await asyncio.gather(*(reader.aclose() for reader in opened if isinstance(reader, aio.Reader)))
 
     async def test_wait_expiry_concurrent_reads_and_close(self):
-        async with self.pool.follow() as reader:
-            self.assertIsNone(await reader.next(0))
-            self.assertIsNone(await reader.next(0.01))
+        async with await self.pool.follow() as reader:
+            self.assertIsNone(await reader.get(timeout=0))
+            self.assertIsNone(await reader.get(timeout=0.01))
             pending = asyncio.create_task(reader.next())
             await asyncio.sleep(0)
-            with self.assertRaises(UsageError):
+            with self.assertRaises(BusyError):
                 await anext(reader)
             first = await self.pool.feed({"index": 1})
             self.assertEqual((await asyncio.wait_for(pending, 2)).seq, first.seq)
@@ -135,7 +131,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError("test never released the worker")
             return message
 
-        async with self.pool.follow(since=1) as reader:
+        async with await self.pool.follow(since=1) as reader:
             with patch.object(aio, "_poll", hold_result):
                 task = asyncio.create_task(reader.next())
                 try:
@@ -148,7 +144,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual((await asyncio.wait_for(reader.next(), 2)).seq, 1)
 
     async def test_retention_gap_survives_cancelled_wait(self):
-        async with self.pool.follow() as reader:
+        async with await self.pool.follow() as reader:
             task = asyncio.create_task(reader.next())
             await asyncio.sleep(0)
             task.cancel()
@@ -176,19 +172,19 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
             native.close = tracked_close
             return native
 
-        def follow():
-            reader = self.pool.follow(since=1)
+        async def follow():
+            reader = await self.pool.follow(since=1)
             opened.append(weakref.ref(reader))
             return reader
 
         with patch.object(aio, "_open_reader", tracked_open):
-            async for _ in follow():
+            async for _ in await follow():
                 break
         self.assertIsNone(opened[0]())
         self.assertTrue(await asyncio.to_thread(closed.wait, 2))
 
     async def test_many_quiet_followers_receive_the_same_write(self):
-        readers = await asyncio.gather(*(self.pool.follow().__aenter__() for _ in range(100)))
+        readers = await asyncio.gather(*(self.pool.follow() for _ in range(100)))
         try:
             waits = [asyncio.create_task(reader.next()) for reader in readers]
             await asyncio.sleep(0.02)
@@ -199,7 +195,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.gather(*(reader.aclose() for reader in readers))
 
     async def test_waiting_reader_reports_pool_deletion(self):
-        async with self.pool.follow() as reader:
+        async with await self.pool.follow() as reader:
             pending = asyncio.create_task(reader.next())
             await asyncio.sleep(0)
             await self.client.delete_pool("events")
@@ -273,17 +269,21 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
         _, error = await connect.communicate((key + "\n").encode())
         self.assertEqual(connect.returncode, 0, error.decode())
 
-        async with self.client.open_pool(self.origin + "/events") as pool:
+        async with self.client.open_pool(self.origin + "/events", source="async:writer") as pool:
             with self.assertRaises(OverflowError):
                 await pool.feed({"n": 2**63 + 1})
-            async with pool.follow(tags=["keep"]) as reader:
+            async with await pool.follow(tags=["keep"]) as reader:
                 self.assertIsNone(await reader.next(0.02))
                 sent = await pool.feed({"value": b"binary"}, ["keep"], durability="flush")
                 message = await reader.next(3)
-                self.assertEqual(message.raw, sent.raw)
+                self.assertEqual(message.to_binary(), sent.to_binary())
                 self.assertEqual(message.sender, "async-test")
-            self.assertEqual([m.seq async for m in pool.fetch(last=1)], [sent.seq])
+                self.assertEqual(message.meta["source"], "async:writer")
+            self.assertEqual([m.seq async for m in await pool.fetch(last=1)], [sent.seq])
+            unlabeled = await self.local.feed({"value": "forwarded"})
+            self.assertNotIn("source", (await pool.feed(unlabeled.to_binary(), format="binary")).meta)
             forwarded = await pool.feed(sent)
+            self.assertEqual(forwarded.meta["source"], "async:writer")
 
             # The TLS connection stays open while the server revokes this credential.
             keys = await asyncio.create_subprocess_exec(
@@ -301,13 +301,13 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(revoke.returncode, 0, error.decode())
             with self.assertRaises(PermissionDeniedError):
                 await pool.feed({"denied": True})
-            self.assertEqual([m.seq async for m in self.local.fetch(last=1)], [forwarded.seq])
+            self.assertEqual([m.seq async for m in await self.local.fetch(last=1)], [forwarded.seq])
 
     async def test_udp_feed_follow_and_finite_fetch(self):
-        async with aio.UdpClient(f"udp://127.0.0.1:{self.udp}") as client:
-            async with client.open_pool("events") as pool, pool.follow() as reader:
-                self.assertIsNone(await reader.next(0.02))
+        async with await aio.open_pool(f"udp://127.0.0.1:{self.udp}/events") as pool:
+            async with await pool.follow() as reader:
+                self.assertIsNone(await reader.get(timeout=0.02))
                 self.assertIsNone(await pool.feed({"n": 1}))
-                message = await reader.next(3)
+                message = await reader.get(timeout=3)
                 self.assertEqual(message.data, {"n": 1})
-                self.assertEqual([m.seq async for m in pool.fetch(last=1)], [message.seq])
+                self.assertEqual([m.seq async for m in await pool.fetch(last=1)], [message.seq])

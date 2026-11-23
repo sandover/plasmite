@@ -99,7 +99,8 @@ mkdir -p "$WORKDIR/app"
   npm install "$TARBALL" >/dev/null
   node <<'JS'
 const assert = require("node:assert/strict");
-const { Client, Message, RemoteClient, toNative } = require("plasmite");
+const { Client, Message } = require("plasmite");
+const { RemoteClient } = require("plasmite/advanced");
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
@@ -117,14 +118,14 @@ const dir = mkdtempSync(join(tmpdir(), "plasmite-node-pack-"));
           const next = await reader.read({ timeoutMs: 2000 });
           assert.equal(next.seq, stored.seq);
           assert.equal(next.time, stored.time);
-          assert.deepEqual(next.tags, tags);
+          assert.deepEqual(next.meta.tags, tags);
           assert.equal(typeof stored.time, "bigint");
           assert.equal(pool.info().bounds.oldest, stored.seq);
           const fetch = await pool.fetch({ since: stored.seq });
           const fetched = (await fetch.next()).value;
           assert.ok(fetched instanceof Message);
-          assert.deepEqual(toNative(fetched.data), { event: "smoke" });
-          assert.deepEqual(fetched.raw, stored.raw);
+          assert.deepEqual(fetched.data, { event: "smoke" });
+          assert.deepEqual(fetched.toBinary(), stored.toBinary());
           assert.equal((await fetch.next()).done, true);
         } finally {
           await reader.return();

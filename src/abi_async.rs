@@ -183,10 +183,17 @@ pub extern "C" fn pls_internal_async_http_feed(
         let bytes = unsafe { feed_input_bytes(input, len, "message") }?;
         let input = match kind {
             1 => FeedInput::Json(bytes),
-            2 => FeedInput::Lite3(bytes),
+            2 | 3 => FeedInput::Lite3(bytes),
             _ => return Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
         };
-        parse_feed(options)?.prepare(input, pool.source.as_deref())
+        let source = pool.source.as_deref();
+        let (mut view, durability) = parse_feed(options)?.prepare(input, source)?;
+        // Kind 3 is application data encoded in Python before crossing the ABI.
+        // Kind 2 carries an existing message and keeps its source as-is.
+        if let Some(source) = source.filter(|_| kind == 3) {
+            view = view.with_source(source)?;
+        }
+        Ok((view, durability))
     })();
     let (view, durability) = match prepared {
         Ok(prepared) => prepared,

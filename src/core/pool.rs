@@ -1045,13 +1045,6 @@ impl Pool {
         })
     }
 
-    /// Open a separate mapping for readers while this handle keeps writing.
-    pub(crate) fn reopen_same(&self) -> Result<Self, Error> {
-        let reader = Self::open(&self.path)?;
-        require_same_file(&self.file, &reader.file, &self.path)?;
-        Ok(reader)
-    }
-
     /// Release the mapping and keep only the file and path for identity checks.
     pub fn into_path_guard(self) -> PoolPathGuard {
         PoolPathGuard {

@@ -7,7 +7,8 @@ const crypto = require('node:crypto');
 const assert = require('node:assert/strict');
 const { performance, PerformanceObserver, monitorEventLoopDelay } = require('node:perf_hooks');
 const root = path.resolve(process.env.PLASMITE_BENCH_BINDING || path.join(__dirname, '..'));
-const { Client, Durability, toNative, toJson } = require(root);
+const { Client, Durability } = require(root);
+const { field, toNative, toJson } = require(path.join(root, "advanced"));
 const { parseMessage } = require(path.join(root, 'message'));
 const { createNativeMessage, createMessageView, messageReference, valueReference } = require(path.join(root, 'views'));
 const iterations = Number(process.argv[2] || 200), repeats = Number(process.argv[3] || 5);
@@ -79,17 +80,17 @@ async function main() {
       const sourceJson = toJson(source.data);
       const n = fixture === 'array' ? Math.max(10, Math.floor(iterations / 4)) : iterations;
       const lanes = [
-        ['append-field/native', async () => (await pool.feed(data)).field('metrics').power],
-        ['append-field/stringify-json', async () => (await jsonAppend(pool, JSON.stringify(data))).field('metrics').power],
+        ['append-field/native', async () => field(await pool.feed(data), 'metrics').power],
+        ['append-field/stringify-json', async () => field(await jsonAppend(pool, JSON.stringify(data)), 'metrics').power],
         ['append-field/legacy-message', async () => parseMessage(await pool._feedJson(Buffer.from(JSON.stringify(data)))).data.metrics.power],
         ['append-native-copy/native', async () => toNative((await pool.feed(data)).data).metrics.power],
         ['append-native-copy/stringify-json', async () => toNative((await jsonAppend(pool, JSON.stringify(data))).data).metrics.power],
-        ['append-consumer-field/native', async () => (await consumer._getView((await pool.feed(data)).seq)).field('metrics').power],
-        ['append-consumer-field/stringify-json', async () => (await consumer._getView((await jsonAppend(pool, JSON.stringify(data))).seq)).field('metrics').power],
-        ['forward-field/native', async () => (await destination.feed(source)).field('metrics').power],
-        ['forward-field/explicit-json', async () => (await jsonAppend(destination, toJson(source.data), ['source'])).field('metrics').power],
-        ['retag-field/native', async () => (await destination.feed(source.data, { tags: ['changed'] })).field('metrics').power],
-        ['retag-field/explicit-json', async () => (await jsonAppend(destination, toJson(source.data), ['changed'])).field('metrics').power],
+        ['append-consumer-field/native', async () => field(await consumer._getView((await pool.feed(data)).seq), 'metrics').power],
+        ['append-consumer-field/stringify-json', async () => field(await consumer._getView((await jsonAppend(pool, JSON.stringify(data))).seq), 'metrics').power],
+        ['forward-field/native', async () => field(await destination.feed(source), 'metrics').power],
+        ['forward-field/explicit-json', async () => field(await jsonAppend(destination, toJson(source.data), ['source']), 'metrics').power],
+        ['retag-field/native', async () => field(await destination.feed(source.data, { tags: ['changed'] }), 'metrics').power],
+        ['retag-field/explicit-json', async () => field(await jsonAppend(destination, toJson(source.data), ['changed']), 'metrics').power],
         ['subtree-length/native', async () => (await destination.feed({ subset: source.data.samples })).data.subset.length],
         ['subtree-length/explicit-json', async () => (await jsonAppend(destination, '{"subset":' + toJson(source.data.samples) + '}')).data.subset.length],
       ];
@@ -104,11 +105,11 @@ async function main() {
         };
         const retained = foreign();
         lanes.push(
-          ['foreign-forward/cold-import', async () => (await destination.feed(foreign())).field('metrics').power],
-          ['foreign-forward/warm-import', async () => (await destination.feed(retained)).field('metrics').power],
+          ['foreign-forward/cold-import', async () => field(await destination.feed(foreign()), 'metrics').power],
+          ['foreign-forward/warm-import', async () => field(await destination.feed(retained), 'metrics').power],
         );
       }
-      lanes.push(['encoded-export/copy', async () => source.raw.length]);
+      lanes.push(['encoded-export/copy', async () => source.toBinary().length]);
       const measured = selectedLanes ? lanes.filter(([name]) => selectedLanes.has(name)) : lanes;
       if (!measured.length) throw new Error('selected lanes match no operations');
       for (const [, fn] of measured) for (let i = 0; i < warmup; i++) sink += await fn();

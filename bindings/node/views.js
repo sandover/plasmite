@@ -10,10 +10,13 @@ const validKey = key => typeof key === "string" && !key.includes("\0") && key.is
 
 class Message {
   constructor() { throw new TypeError("Messages come from a Plasmite pool"); }
-  get tags() { return this.meta.tags; }
-  get sender() { return this.meta.sender; }
-  get raw() { return toLite3(this); }
-  toJson() { return toJson(this); }
+  get json() { return toJson(this); }
+  toString() { return this.json; }
+  toBinary() { return toLite3(this); }
+  field(key) {
+    const value = field(this, key);
+    return value === undefined ? undefined : toNative(value);
+  }
 }
 
 function createMessageView(backend, seq, timestampNs) {
@@ -85,20 +88,22 @@ function createMessageView(backend, seq, timestampNs) {
     time: timestampNs,
     get data() { return decoded ??= backend.materialize(data().node); },
     get meta() { return wrap(metaNode ??= lookupRoot("meta")); },
-    field(key) {
-      if (!validKey(key)) return undefined;
-      return wrap(backend.lookup(data().node, key));
-    },
   });
-  messages.set(message, { backend, data });
+  messages.set(message, { backend, data, wrap });
   return message;
+}
+
+function field(message, key) {
+  const ref = messages.get(message);
+  if (!ref) throw new TypeError("expected a Plasmite message");
+  return validKey(key) ? ref.wrap(ref.backend.lookup(ref.data().node, key)) : undefined;
 }
 
 function toNative(value) {
   const message = messages.get(value);
   if (message) {
-    const meta = { tags: toNative(value.tags) };
-    if (value.sender !== undefined) meta.sender = value.sender;
+    const meta = { tags: toNative(value.meta.tags) };
+    if (value.meta.sender !== undefined) meta.sender = value.meta.sender;
     if (value.meta.source !== undefined) meta.source = value.meta.source;
     return { seq: value.seq, time: value.time, meta, data: message.backend.materialize(message.data().node) };
   }
@@ -116,8 +121,8 @@ function toNative(value) {
 function toJson(value) {
   const message = messages.get(value);
   if (message) {
-    const tags = refs.get(value.tags);
-    const sender = value.sender;
+    const tags = refs.get(value.meta.tags);
+    const sender = value.meta.sender;
     const source = value.meta.source;
     const fields = (sender === undefined ? "" : `,"sender":${JSON.stringify(sender)}`)
       + (source === undefined ? "" : `,"source":${JSON.stringify(source)}`);
@@ -165,4 +170,4 @@ function toLite3(message) {
   const backend = reference.backend;
   return backend.encodedBytes ? backend.encodedBytes() : backend.owner.encodedBytes();
 }
-module.exports = { Message, createMessageView, createNativeMessage, toNative, toJson, toLite3, valueReference, messageReference };
+module.exports = { Message, createMessageView, createNativeMessage, field, toNative, toJson, toLite3, valueReference, messageReference };

@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createMessageView, toNative, toJson } = require('../views');
+const { createMessageView, field, toNative, toJson } = require('../views');
 
 // A checked backend substitute exercises the language protocols independently
 // of the native ABI. Integration tests supply the real immutable owner.
@@ -38,22 +38,22 @@ function owner(data, meta = { tags: ['sensor'] }) {
 test('a message reads the server sender without reading its data', () => {
   const backend = owner({ temperature: 21 }, { tags: ['sensor'], sender: 'weather station' });
   const message = createMessageView(backend, 4n, 0n);
-  assert.equal(message.sender, 'weather station');
-  assert.deepEqual(message.tags, ['sensor']);
+  assert.equal(message.meta.sender, 'weather station');
+  assert.deepEqual(message.meta.tags, ['sensor']);
   assert.equal(backend.nativeCalls(), 0);
-  assert.equal(toNative(message).meta.sender, message.sender);
-  assert.equal(JSON.parse(toJson(message)).meta.sender, message.sender);
+  assert.equal(toNative(message).meta.sender, message.meta.sender);
+  assert.equal(JSON.parse(toJson(message)).meta.sender, message.meta.sender);
 });
 
 test('field looks up one value, shares retained children, and returns undefined for missing keys', () => {
   const backend = owner({ metrics: { power: 42 }, inactive: false, empty: null });
   const message = createMessageView(backend, 7n, 0n);
-  const metrics = message.field('metrics');
+  const metrics = field(message, 'metrics');
   assert.equal(metrics.power, 42);
-  assert.equal(metrics, message.field('metrics'));
-  assert.equal(message.field('inactive'), false);
-  assert.equal(message.field('empty'), null);
-  assert.equal(message.field('missing'), undefined);
+  assert.equal(metrics, field(message, 'metrics'));
+  assert.equal(field(message, 'inactive'), false);
+  assert.equal(field(message, 'empty'), null);
+  assert.equal(field(message, 'missing'), undefined);
   assert.equal(backend.nativeCalls(), 0);
 });
 
@@ -65,7 +65,7 @@ test('data decodes once to an ordinary detached object', () => {
   assert.equal(Object.getPrototypeOf(data), Object.prototype);
   assert.equal(data, message.data);
   data.metrics.power = 1;
-  assert.equal(message.field('metrics').power, 42);
+  assert.equal(field(message, 'metrics').power, 42);
   assert.equal(JSON.parse(toJson(message)).data.metrics.power, 42);
   assert.equal(backend.nativeCalls(), 1);
 });
@@ -73,7 +73,7 @@ test('data decodes once to an ordinary detached object', () => {
 test('explicit native conversion builds only the requested subtree', () => {
   const backend = owner({ metrics: { power: 42 } });
   const m = createMessageView(backend, 17n, 1234567890n);
-  const metrics = m.field('metrics');
+  const metrics = field(m, 'metrics');
   const native = toNative(metrics);
   native.power = 1;
   assert.equal(metrics.power, 42);
@@ -84,7 +84,7 @@ test('explicit native conversion builds only the requested subtree', () => {
 
 test('reflection and dangerous names remain ordinary data', () => {
   const data = JSON.parse('{"__proto__":{"x":1},"constructor":2,"toJSON":3,"then":4,"value":null,"�":5}');
-  const value = createMessageView(owner({ nested: data }), 1n, 0n).field('nested');
+  const value = field(createMessageView(owner({ nested: data }), 1n, 0n), 'nested');
   assert.equal(Object.getPrototypeOf(value), null);
   assert.equal(Object.hasOwn(value, '__proto__'), true);
   assert.equal(value.__proto__.x, 1);
@@ -103,7 +103,7 @@ test('reflection and dangerous names remain ordinary data', () => {
 });
 
 test('mutation, freeze, seal and cloning fail explicitly on sparse fields', () => {
-  const view = createMessageView(owner({ child: { items: [1] } }), 1n, 0n).field('child');
+  const view = field(createMessageView(owner({ child: { items: [1] } }), 1n, 0n), 'child');
   for (const action of [() => { view.x = 1; }, () => delete view.items,
     () => view.items.push(2), () => Object.defineProperty(view, 'x', { value: 1 }),
     () => Object.setPrototypeOf(view, {}), () => Object.freeze(view),
@@ -127,7 +127,7 @@ test('presence and dense-array map avoid decoding values twice', () => {
   backend.lookup = (...args) => { lookups++; return lookup(...args); };
   backend.at = (...args) => { indices++; return at(...args); };
   const m = createMessageView(backend, 1n, 0n);
-  const data = m.field('selected'), items = data.items;
+  const data = field(m, 'selected'), items = data.items;
   lookups = 0;
   assert.equal('value' in data, true);
   assert.equal('missing' in data, false);

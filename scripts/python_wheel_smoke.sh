@@ -143,15 +143,15 @@ with TemporaryDirectory() as directory, Client(directory) as client:
         assert type(sent) is type(received) is Message
         assert received.data["wheel"] and received.tags == ["package"]
         assert received.data is received.data
-        child, buffer = received.data["values"], received.raw
+        child, buffer = received.data["values"], received.to_binary()
         assert buffer.readonly
-        assert pool.feed(buffer, format="lite3").data == received.data
+        assert pool.feed(buffer, format="binary").data == received.data
         produced = pool.feed({"integer": (1 << 63) - 1, "bytes": b"copy"}, ["nul\0tag"])
         assert produced.data == {"integer": (1 << 63) - 1, "bytes": b"copy"}
         assert produced.tags == ["nul\0tag"]
         with pool.fetch(since=produced.seq) as stream:
             forwarded = pool.feed(produced)
-            assert forwarded.raw == produced.raw and forwarded.data == produced.data
+            assert forwarded.to_binary() == produced.to_binary() and forwarded.data == produced.data
             assert forwarded.tags == produced.tags
             assert [item.seq for item in stream] == [produced.seq]
         del received

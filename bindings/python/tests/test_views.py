@@ -123,7 +123,7 @@ class Views(unittest.TestCase):
             data[0] = 2
 
     def test_conversion_and_buffer_lifetime(self):
-        buffer = plasmite.Message(self.message).raw
+        buffer = plasmite.Message(self.message).to_binary()
         self.assertTrue(buffer.readonly)
         child = self.message.data["nested"]
         editable = _views.to_native(self.message.data)
@@ -155,7 +155,7 @@ class Views(unittest.TestCase):
             buffer[0] = 0
 
     def test_derived_buffer_is_the_last_owner(self):
-        base = plasmite.Message(self.message).raw
+        base = plasmite.Message(self.message).to_binary()
         expected = bytes(base)[1:]
         derived = base[1:]
         del base
@@ -199,12 +199,12 @@ class Views(unittest.TestCase):
         ffi._configure()
         message = self.pool.feed({"blob": "abc"})
         seq = message.seq
-        owner = ffi.from_bytes(bytes(message.raw), seq, message.time)
+        owner = ffi.from_bytes(bytes(message.to_binary()), seq, message.time)
         ref = ffi.Ref()
         ffi._call(
             ffi.lib.pls_value_get, owner.data._ref, b"blob", 4, ctypes.byref(ref)
         )
-        encoded = bytearray(plasmite.Message(owner).raw)
+        encoded = bytearray(plasmite.Message(owner).to_binary())
         self.assertEqual(encoded[ref.offset], 5)
         encoded[ref.offset] = 4  # STRING to BYTES: retain terminator as ordinary data.
         message = _views.from_lite3(encoded, seq, 1)
@@ -236,7 +236,7 @@ class Views(unittest.TestCase):
         self.assertEqual(json.loads(_views.to_json(message)), expected)
 
     def test_canonical_timestamp_keeps_exact_nanoseconds(self):
-        payload = bytes(plasmite.Message(self.message).raw)
+        payload = bytes(plasmite.Message(self.message).to_binary())
         for timestamp in [0, 1, 100, 123400000, 123456789]:
             message = _views.from_lite3(payload, 1, timestamp)
             self.assertEqual(message.time, timestamp)
@@ -256,7 +256,7 @@ class Views(unittest.TestCase):
             def __len__(self):
                 return bytes.__len__(self) + 1000
 
-        original = bytes(plasmite.Message(self.message).raw)
+        original = bytes(plasmite.Message(self.message).to_binary())
         payload = Subclass(original)
         with patch.object(_views.backend, "from_bytes") as construct:
             _views.from_lite3(payload)
@@ -266,7 +266,7 @@ class Views(unittest.TestCase):
         self.assertEqual(_views.from_lite3(payload).data, self.data)
 
     def test_validates_and_isolates_bytes(self):
-        payload = bytearray(plasmite.Message(self.message).raw)
+        payload = bytearray(plasmite.Message(self.message).to_binary())
         view = _views.from_lite3(payload, 1, 2)
         payload[:] = b"\0" * len(payload)
         self.assertEqual(view.data, self.data)

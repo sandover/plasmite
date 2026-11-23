@@ -61,10 +61,20 @@ int main(int argc, char **argv) {
         return fail("pls_client_new", err);
     }
 
-    if (pls_pool_create(client, "smoke", 4 * 1024 * 1024, &pool, &err) != 0) {
+    const pls_open_options_t open = { sizeof open, 1, "smoke-writer" };
+    if (pls_pool_open(client, "smoke", &open, &pool, &err) != 0) {
         pls_client_free(client);
-        return fail("pls_pool_create", err);
+        return fail("pls_pool_open", err);
     }
+    pls_pool_info_t info = {0};
+    if (pls_pool_info(pool, &info, &err) != 0) {
+        return fail("inspect empty pool", err);
+    }
+    if (info.path.len == 0 || info.file_size == 0 || info.oldest_seq != 0 ||
+        info.newest_seq != 0 || info.about.data != NULL || info.example_json.data != NULL) {
+        return fail("inspect empty bounds and description", NULL);
+    }
+    pls_pool_info_free(&info);
 
     const pls_text_t tags[] = {{(const uint8_t *)"smoke", 5}};
     const char *json = "{\"kind\":\"smoke\"}";
@@ -89,17 +99,34 @@ int main(int argc, char **argv) {
     if (pls_message_seq(message) != 1 || pls_message_sender(message, &(size_t){0}) != NULL) {
         return 1;
     }
+    pls_pool_list_t pools = {0};
+    if (pls_pool_list(client, &pools, &err) != 0) {
+        return fail("list populated pool", err);
+    }
+    if (pools.len != 1 || pools.entries[0].oldest_seq != 1 || pools.entries[0].newest_seq != 1) {
+        return fail("list populated bounds", NULL);
+    }
+    pls_pool_list_free(&pools);
     pls_reader_t *reader = NULL;
     const pls_message_t *fetched = NULL;
     if (pls_pool_fetch(pool, NULL, &reader, &err) != 0 ||
-        pls_reader_next(reader, 1000, &fetched, &err) != 1) {
+        pls_reader_next(reader, 1000, &fetched, &err) != PLS_READ_MESSAGE) {
         return fail("fetch one message", err);
     }
     pls_reader_free(reader);
     pls_pool_free(pool);
+    size_t source_len = 0;
+    const uint8_t *source = pls_message_source(fetched, &source_len);
+    if (source == NULL || source_len != strlen(open.source) ||
+        memcmp(source, open.source, source_len) != 0) {
+        return fail("retained source differs from the open option", NULL);
+    }
     size_t sent_len = 0, fetched_len = 0;
-    const uint8_t *sent = pls_message_raw(message, &sent_len);
-    const uint8_t *stored = pls_message_raw(fetched, &fetched_len);
+    const uint8_t *sent = NULL, *stored = NULL;
+    if (pls_message_to_binary(message, &sent, &sent_len, &err) != 0)
+        return fail("export feed Lite3", err);
+    if (pls_message_to_binary(fetched, &stored, &fetched_len, &err) != 0)
+        return fail("export fetched Lite3", err);
     if (pls_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);

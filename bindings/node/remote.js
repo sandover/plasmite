@@ -1,12 +1,13 @@
 /*
 Purpose: Provide an HTTP RemoteClient for the Node binding.
-Key Exports: RemoteClient, RemotePool, RemoteError.
+Key Exports: RemoteClient, RemotePool.
 Role: JavaScript client for Plasmite HTTP API 2.0.
 Invariants: Uses the JSON and binary streams defined in spec/v2.
 Invariants: Base URL must be http(s) without a path.
 Invariants: Readers expose async iteration and propagate terminal records.
 */
 
+const { PlasmiteError } = require("./errors");
 const { parseMessageJson, normalizeMessageSeq, timeText, parsePoolInfo } = require("./message");
 const { feedBytes, snapshotTags, InputShapeError, validateSource } = require("./input");
 const { messageReference } = require("./views");
@@ -16,27 +17,18 @@ const MAX_FRAME_BYTES = 256 * 1024 * 1024;
 const LITE3_TYPE = "application/x-plasmite-lite3";
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
-class RemoteError extends Error {
-  /**
-   * Build a structured remote error from an error envelope.
-   * @param {unknown} payload
-   * @param {number} status
-   * @returns {RemoteError}
-   */
-  constructor(payload, status) {
-    const error = payload && payload.error ? payload.error : payload;
-    const message = error && error.message ? error.message : `Remote error ${status}`;
-    super(message);
-    this.name = "RemoteError";
-    this.status = status;
-    this.kind = mapErrorKind(error && error.kind, ERROR_KIND_VALUES.Io);
-    this.hint = error && error.hint ? error.hint : undefined;
-    this.path = error && error.path ? error.path : undefined;
-    this.seq = error && error.seq !== undefined ? normalizeMessageSeq(error.seq) : undefined;
-    this.offset = error && error.offset !== undefined ? normalizeMessageSeq(error.offset) : undefined;
-    this.missing = error?.missing === undefined ? undefined : normalizeMessageSeq(error.missing);
-    this.nextSeq = error?.next_seq === undefined ? undefined : normalizeMessageSeq(error.next_seq);
-  }
+function remoteError(payload, status) {
+  const error = payload?.error ?? payload;
+  return new PlasmiteError(error?.message || `Remote error ${status}`, {
+    status,
+    kind: mapErrorKind(error?.kind, ERROR_KIND_VALUES.Io),
+    hint: error?.hint,
+    path: error?.path,
+    seq: error?.seq === undefined ? undefined : normalizeMessageSeq(error.seq),
+    offset: error?.offset === undefined ? undefined : normalizeMessageSeq(error.offset),
+    missing: error?.missing === undefined ? undefined : normalizeMessageSeq(error.missing),
+    nextSeq: error?.next_seq === undefined ? undefined : normalizeMessageSeq(error.next_seq),
+  });
 }
 
 class RemoteClient {
@@ -83,7 +75,7 @@ class RemoteClient {
    */
   async openPool(pool, { create = false, source } = {}) {
     try { validateSource(source); } catch (err) {
-      throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+      throw remoteError({ kind: "Usage", message: err.message }, 400);
     }
     const payload = { create };
     const url = buildUrl(this.baseUrl, ["pools", pool, "open"]);
@@ -160,7 +152,7 @@ class RemoteClient {
       });
     } catch (cause) {
       if (signal?.aborted) throw cause;
-      const error = new RemoteError({ kind: "Io", message: cause?.message }, 0);
+      const error = remoteError({ kind: "Io", message: cause?.message }, 0);
       error.cause = cause;
       throw error;
     }
@@ -171,7 +163,7 @@ class RemoteClient {
           (url.pathname === "/pools" || url.pathname.startsWith("/pools/")) &&
           response.headers.get("plasmite-version") !== "2") {
         await response.body?.cancel().catch(() => {});
-        throw new RemoteError({ kind: "Usage", message: "Server requires upgrade to Plasmite 2" }, 404);
+        throw remoteError({ kind: "Usage", message: "Server requires upgrade to Plasmite 2" }, 404);
       }
       throw await parseRemoteError(response);
     }
@@ -216,15 +208,17 @@ class RemotePool {
   async feed(data, { tags, durability = "fast", format } = {}) {
     let bytes;
     try { bytes = feedBytes(data, format); } catch (err) {
-      throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+      throw remoteError({ kind: "Usage", message: err.message }, 400);
     }
     if (bytes && bytes.length > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");
     const forwarded = messageReference(data);
-    if ((forwarded || format === "lite3") && tags !== undefined) {
-      throw new RemoteError({ kind: "Usage", message: "cannot supply tags when forwarding a message" }, 400);
+    if ((forwarded || format === "binary") && tags !== undefined) {
+      throw remoteError({ kind: "Usage", message: "cannot supply tags when forwarding a message" }, 400);
     }
     const backend = require("./portable");
-    const policy = mapDurability(durability);
+    let policy;
+    try { policy = mapDurability(durability); }
+    catch (err) { throw remoteError({ kind: "Usage", message: err.message }, 400); }
     const url = buildUrl(this.client.baseUrl, ["pools", this.pool, "feed"]);
     let body;
     let contentType;
@@ -235,10 +229,10 @@ class RemotePool {
         text = decoder.decode(bytes);
         parsed = JSON.parse(text);
       } catch (err) {
-        throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+        throw remoteError({ kind: "Usage", message: err.message }, 400);
       }
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw new RemoteError({ kind: "Usage", message: "feed requires an object" }, 400);
+        throw remoteError({ kind: "Usage", message: "feed requires an object" }, 400);
       }
       body = JSON.stringify({ tags: snapshotTags(tags), durability: policy, source: this.#source }).slice(0, -1)
         + ',"data":' + text + '}';
@@ -252,7 +246,7 @@ class RemotePool {
         }
       } catch (err) {
         if (!(err instanceof InputShapeError)) throw err;
-        throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+        throw remoteError({ kind: "Usage", message: err.message }, 400);
       }
       contentType = LITE3_TYPE;
       if (policy !== "fast") url.searchParams.set("durability", policy);
@@ -287,11 +281,11 @@ class RemotePool {
 async function openV2Reader(pool, live, options = {}) {
   const { since, last, tags, signal, ...extra } = options;
   if (Object.keys(extra).length) {
-    throw new RemoteError({ kind: "Usage", message: "read options are since, last, tags and signal" }, 400);
+    throw remoteError({ kind: "Usage", message: "read options are since, last, tags and signal" }, 400);
   }
   let kind, value;
   try { [kind, value] = readStart(since, last); } catch (err) {
-    throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+    throw remoteError({ kind: "Usage", message: err.message }, 400);
   }
   const route = live ? "follow" : "fetch";
   const base = buildUrl(pool.client.baseUrl, ["pools", pool.pool, route]);
@@ -316,7 +310,7 @@ async function openV2Reader(pool, live, options = {}) {
     throw err;
   }
 
-  const invalid = message => new RemoteError({ kind: "Io", message }, 0);
+  const invalid = message => remoteError({ kind: "Io", message }, 0);
   const incarnation = response.headers.get("plasmite-incarnation");
   const read = async function* () {
     let lastMessage;
@@ -329,7 +323,7 @@ async function openV2Reader(pool, live, options = {}) {
           if (live) throw invalid("unexpected completion of live read");
           return;
         }
-        if (record.type === "error") throw new RemoteError(record, response.status);
+        if (record.type === "error") throw remoteError(record, response.status);
         if (record.type === "cutoff") {
           if (live || record.until === undefined) throw invalid("invalid stream cutoff");
           cutoff = record;
@@ -357,7 +351,7 @@ async function openV2Reader(pool, live, options = {}) {
       const current = response.headers.get("plasmite-incarnation");
       if (current === null) throw invalid("missing pool identity on stream continuation");
       if (current !== incarnation) {
-        throw new RemoteError({ kind: "NotFound", message: "pool was replaced during the read" }, 404);
+        throw remoteError({ kind: "NotFound", message: "pool was replaced during the read" }, 404);
       }
     }
   };
@@ -381,10 +375,10 @@ async function openV2Reader(pool, live, options = {}) {
     }
     if (wait !== undefined) {
       try { wait = timeoutMillis(wait); } catch (err) {
-        throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+        throw remoteError({ kind: "Usage", message: err.message }, 400);
       }
     }
-    if (reading) throw new RemoteError({ kind: "Busy", message: "stream already has an active reader" }, 0);
+    if (reading) throw remoteError({ kind: "Busy", message: "stream already has an active reader" }, 0);
     reading = true;
     const item = pending ??= iterator.next();
     // A timed-out call leaves one pull pending for the next caller.
@@ -401,7 +395,7 @@ async function openV2Reader(pool, live, options = {}) {
       const aborted = request.controller.signal.aborted;
       await close();
       if (aborted) return finish;
-      if (err instanceof RemoteError) throw err;
+      if (err instanceof PlasmiteError) throw err;
       throw invalid(err.message);
     } finally {
       reading = false;
@@ -582,11 +576,11 @@ async function parseRemoteError(response) {
   } catch (err) {
     if (!(err instanceof SyntaxError)) throw err;
   }
-  return new RemoteError(payload, response.status);
+  return remoteError(payload, response.status);
 }
 
 module.exports = {
   RemoteClient,
   RemotePool,
-  RemoteError,
+  remoteError,
 };

@@ -8,7 +8,7 @@ Notes: Designed for scripts/cookbook_smoke.sh integration.
 */
 
 const fs = require("node:fs/promises");
-const { Client, ErrorKind, PlasmiteNativeError } = require("./index");
+const { Client, ErrorKind, PlasmiteError } = require("./index");
 
 async function main() {
   if (process.argv.length !== 3) {
@@ -25,8 +25,8 @@ async function main() {
     if (msg.seq < 1) {
       throw new Error("expected positive seq");
     }
-    if (!Array.isArray(msg.tags) || msg.tags.length !== 1 || msg.tags[0] !== "cookbook") {
-      throw new Error(`unexpected tags: ${JSON.stringify(msg.tags)}`);
+    if (!Array.isArray(msg.meta.tags) || msg.meta.tags.length !== 1 || msg.meta.tags[0] !== "cookbook") {
+      throw new Error(`unexpected tags: ${JSON.stringify(msg.meta.tags)}`);
     }
     if (!msg.data || msg.data.task !== "resize") {
       throw new Error(`unexpected data: ${JSON.stringify(msg.data)}`);
@@ -36,13 +36,13 @@ async function main() {
       await client.openPool("missing-cookbook-smoke-pool");
       throw new Error("expected not-found error");
     } catch (err) {
-      if (!(err instanceof PlasmiteNativeError) || err.kind !== ErrorKind.NotFound) {
+      if (!(err instanceof PlasmiteError) || err.kind !== ErrorKind.NotFound) {
         throw err;
       }
     }
 
     process.stdout.write(
-      `${JSON.stringify({ seq: Number(msg.seq), tags: msg.tags, data: msg.data })}\n`,
+      `${JSON.stringify({ seq: Number(msg.seq), tags: msg.meta.tags, data: msg.data })}\n`,
     );
   } finally {
     if (pool) {

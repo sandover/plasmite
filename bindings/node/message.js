@@ -128,11 +128,14 @@ function parsePoolInfo(input) {
   });
   const pools = Array.isArray(result) ? result : result?.pools ?? [result?.pool ?? result];
   for (const pool of pools) {
-    for (const [target, keys] of [[pool, ["file_size"]], [pool?.bounds, ["oldest", "newest"]]]) {
-      const fields = numbers.get(target);
-      for (const key of keys) {
-        if (fields?.[key] !== undefined) target[key] = BigInt(fields[key]);
-      }
+    const fields = numbers.get(pool);
+    if (fields?.file_size !== undefined) {
+      pool.fileSize = BigInt(fields.file_size);
+      delete pool.file_size;
+    }
+    const bounds = numbers.get(pool?.bounds);
+    for (const key of ["oldest", "newest"]) {
+      if (bounds?.[key] !== undefined) pool.bounds[key] = BigInt(bounds[key]);
     }
   }
   return result;

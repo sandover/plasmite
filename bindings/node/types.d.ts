@@ -40,18 +40,18 @@ export class Message<T = unknown> {
   readonly time: bigint
   readonly data: T
   readonly meta: MessageMeta
-  readonly tags: readonly string[]
-  readonly sender?: string
-  /** Export a complete Lite3 payload. */
-  readonly raw: Buffer
-  /** Export the complete message envelope as JSON text. */
-  toJson(): string
-  field<K extends keyof T & string>(name: K): View<T[K]> | undefined
+  readonly json: string
+  toString(): string
+  /** Copy of the message in the Lite3 binary encoding. */
+  toBinary(): Buffer
+  field<K extends keyof T & string>(name: K): T[K] | undefined
   field(name: string): unknown
 }
 
-export class PlasmiteNativeError extends Error {
+export class PlasmiteError extends Error {
   kind?: ErrorKind
+  status?: number
+  hint?: string
   path?: string
   seq?: bigint
   offset?: bigint
@@ -76,7 +76,7 @@ export interface CreatePoolOptions extends PoolDescription {
 export interface PoolInfo extends PoolDescription {
   name: string
   path: string
-  file_size: bigint
+  fileSize: bigint
   bounds: { oldest?: bigint; newest?: bigint }
 }
 export interface ReadOptions {
@@ -85,10 +85,9 @@ export interface ReadOptions {
   tags?: readonly string[]
   signal?: AbortSignal
 }
-export interface FeedOptions { tags?: readonly string[]; durability?: Durability }
-type RemoteFeedOptions = Omit<FeedOptions, "durability"> & { durability?: Durability | "fast" | "flush" }
+export interface FeedOptions { tags?: readonly string[]; durability?: Durability | "fast" | "flush" }
 type ForwardOptions<Options> = Omit<Options, "tags">
-type BytesOptions<Options> = (Options & { format: "json" }) | (ForwardOptions<Options> & { format: "lite3" })
+type BytesOptions<Options> = (Options & { format: "json" }) | (ForwardOptions<Options> & { format: "binary" })
 declare const instantType: unique symbol
 export interface Instant { readonly [instantType]: true }
 export function at(time: number | bigint): Instant
@@ -118,25 +117,6 @@ export class Client {
   close(): void
   [Symbol.dispose](): void
 }
-
-declare const byteViewType: unique symbol
-
-export interface BytesView extends Iterable<number> {
-  readonly [byteViewType]: true
-  readonly length: number
-  readonly [index: number]: number
-}
-export type View<T> = T extends Uint8Array ? BytesView
-  : T extends object ? { readonly [K in keyof T]: View<T[K]> } : T
-export type Native<T> = T extends Message<infer D>
-  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string; source?: string }; data: Native<View<D>> }
-  : T extends BytesView ? Uint8Array
-  : T extends Uint8Array ? T
-  : T extends object ? { -readonly [K in keyof T]: Native<T[K]> } : T
-/** Build independent mutable containers from a message, a field, or a supported scalar. */
-export function toNative<T>(value: T): Native<T>
-/** Format a message, a field, or a scalar, preserving exact stored integer digits. */
-export function toJson(value: unknown): string
 
 export class Pool {
   info(): PoolInfo
@@ -202,46 +182,12 @@ export class UdpFollow<T = unknown> implements Reader<Message<T>> {
   [Symbol.asyncIterator](): UdpFollow<T>
 }
 
-export interface RemoteClientOptions {
-  token?: string
-}
-
-export type RemotePoolInfo = PoolInfo
-
-export class RemoteError extends Error {
-  status: number
-  cause?: unknown
-  kind: ErrorKind
-  hint?: string
-  path?: string
-  seq?: bigint
-  offset?: bigint
-  missing?: bigint
-  nextSeq?: bigint
-}
-
-export class RemoteClient {
-  constructor(baseUrl: string, options?: RemoteClientOptions)
-  baseUrl: URL
-  token: string | null
-  withToken(token: string): RemoteClient
-  createPool(pool: string, options?: number | bigint | CreatePoolOptions): Promise<RemotePool>
-  openPool(pool: string, options?: OpenPoolOptions): Promise<RemotePool>
-  poolInfo(pool: string): Promise<RemotePoolInfo>
-  listPools(): Promise<PoolInfo[]>
-  deletePool(pool: string): Promise<void>
-}
-
-export class RemotePool {
-  constructor(client: RemoteClient, pool: string)
-  client: RemoteClient
-  pool: string
-  poolRef(): string
+export interface RemotePool {
   info(): Promise<PoolInfo>
   setDescription(description: PoolDescription): Promise<void>
-  feed<T>(message: Message<T>, options?: ForwardOptions<RemoteFeedOptions>): Promise<Message<T>>
-  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<RemoteFeedOptions>): Promise<Message<T>>
-  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: RemoteFeedOptions): Promise<Message<T>>
+  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Message<T>>
+  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<Message<T>>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Message<T>>
   [Symbol.asyncDispose](): Promise<void>
   fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>

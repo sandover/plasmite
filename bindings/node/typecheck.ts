@@ -11,10 +11,10 @@ import {
   Durability,
   ErrorKind,
   Message,
-  RemoteClient,
-  RemoteError,
+  PlasmiteError,
   openPool,
 } from ".";
+import { RemoteClient } from "./advanced";
 
 const client = new Client("./data");
 const pool = client.createPool("docs", {
@@ -55,7 +55,7 @@ void openAndRead;
 async function smokeLocalStreams() {
   const parsed: Message = await appended;
   // @ts-expect-error Message tags are immutable.
-  parsed.tags.push("tag");
+  parsed.meta.tags.push("tag");
   // @ts-expect-error Message metadata is immutable.
   parsed.meta.tags = [];
   void pool.feed(parsed);
@@ -75,15 +75,15 @@ async function smokeLocalStreams() {
   const binary = await pool.fetch({ since: 1n });
   const frame = await binary.next();
   if (frame.value) {
-    const payload: Buffer = frame.value.raw;
+    const payload: Buffer = frame.value.toBinary();
     void payload;
   }
   await binary.return();
 }
 
 function handleRemoteError(err: unknown) {
-  if (err instanceof RemoteError) {
-    const kind: ErrorKind = err.kind;
+  if (err instanceof PlasmiteError) {
+    const kind: ErrorKind | undefined = err.kind;
     const seq: bigint | undefined = err.seq;
     const offset: bigint | undefined = err.offset;
     void kind; void seq; void offset;
