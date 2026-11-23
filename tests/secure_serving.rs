@@ -299,6 +299,60 @@ fn mcp_stdio_negotiates_legacy_and_still_validates_modern_requests() {
 }
 
 #[test]
+fn two_mcp_stdio_connections_label_messages_in_the_same_pool() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    for (index, source) in ["claude:api", "codex:docs"].into_iter().enumerate() {
+        let mut child = cli()
+            .arg("--dir")
+            .arg(directory.path())
+            .args(["mcp", "--source", source])
+            .env_remove("PLASMITE_SOURCE")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("start MCP server");
+        send_mcp(
+            &mut child.stdin.take().expect("MCP stdin"),
+            &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
+                "_meta":{
+                    "io.modelcontextprotocol/protocolVersion":"2026-07-28",
+                    "io.modelcontextprotocol/clientCapabilities":{}
+                },
+                "name":"plasmite_feed", "arguments":{
+                    "pool":"project","create":true,"data":{"index":index}
+                }
+            }}),
+        );
+        let reply = child.wait_with_output().expect("wait for MCP response");
+        assert!(reply.status.success(), "{reply:?}");
+        let payload: Value = serde_json::from_slice(&reply.stdout).expect("MCP response");
+        assert_eq!(payload["result"]["structuredContent"]["seq"], index + 1);
+    }
+    for (index, source) in ["claude:api", "codex:docs"].into_iter().enumerate() {
+        let output = cli()
+            .arg("--dir")
+            .arg(directory.path())
+            .args([
+                "follow",
+                "project",
+                "--format",
+                "json",
+                "--one",
+                "--timeout",
+                "1s",
+                "--since",
+                &(index + 1).to_string(),
+            ])
+            .output()
+            .expect("follow from the saved sequence");
+        assert!(output.status.success(), "{output:?}");
+        let message: Value = serde_json::from_slice(&output.stdout).expect("followed message");
+        assert_eq!(message["meta"]["source"], source);
+        assert!(message["meta"].get("sender").is_none());
+    }
+}
+
+#[test]
 fn mcp_stdio_uses_modern_requests_without_handshake() {
     let temp = tempfile::tempdir().expect("tempdir");
     let mut child = cli()

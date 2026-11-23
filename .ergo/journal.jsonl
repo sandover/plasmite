@@ -1399,3 +1399,8 @@
 {"version":1,"task_id":"RYRAMN","kind":"result","at":"2026-11-23T20:41:47.40212Z","text":"Zstandard reduced stopped plaintext pools about 13x for small readings and 8x for prompts. HTTPS CPU tests remain."}
 {"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T20:41:47.443389Z","text":"Native Linux ARM64 package candidate workflow ae471bc passed static checks. Needs CI and Debian verification."}
 {"version":1,"task_id":"ZPFOPR","kind":"result","at":"2026-11-23T20:41:47.48396Z","text":"Recorded resume and tagged wait examples. C hello world compiles from the card; the full matrix remains open."}
+{"version":1,"task_id":"DXZ2Q4","kind":"done","at":"2026-11-23T20:51:30.429378Z","text":"Two independent stdio MCP connections wrote labeled messages that CLI follow displayed. Local, forwarding, HTTPS tests pass."}
+{"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-23T20:51:30.474386Z","text":"Mac plaintext: small HTTPS history downloads favor JSON. Large local copies still favor Lite3. See cli-wire-mac."}
+{"version":1,"task_id":"SWGZA7","kind":"result","at":"2026-11-23T20:51:30.514032Z","text":"Mac free-span burst evidence is archived. Scratch wrap and live reader tests pass; sustained timing remains."}
+{"version":1,"task_id":"5FV7ZG","kind":"result","at":"2026-11-23T20:51:30.559936Z","text":"Structured 1 KiB handoffs improve in Python and Node with exact envelope bytes. Rust/Go decoder comparison remains."}
+{"version":1,"task_id":"V4KPLC","kind":"result","at":"2026-11-23T20:51:34.31381Z","text":"Sparse tag reads on small messages improve 40–45% with validation intact. Combined checks underway."}
