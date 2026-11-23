@@ -37,7 +37,7 @@ Async Python:
 ```python
 from plasmite import aio
 
-async with aio.open_pool("events", create=True) as pool, pool.follow() as reader:
+async with aio.open_pool("events", create=True) as pool, await pool.follow() as reader:
     await pool.feed({"hello": "world"})
     print((await anext(reader)).data)
 ```

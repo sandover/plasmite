@@ -45,4 +45,4 @@ where = ["."]
 include = ["plasmite"]
 
 [tool.setuptools.package-data]
-plasmite = ["_native/*", "_include/*.h"]
+plasmite = ["py.typed", "_native/*", "_include/*.h"]

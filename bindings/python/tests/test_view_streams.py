@@ -41,7 +41,7 @@ class ViewStreams(unittest.TestCase):
 
     def test_byte_limit_retry_and_poll(self):
         message = self.pool.feed({"index": 0})
-        extent = len(message.raw)
+        extent = len(message.to_binary())
         with self.pool.follow(since=1)._reader as stream:
             with self.assertRaises(plasmite.PlasmiteError):
                 stream.next_batch(16, extent - 1, 0)
@@ -54,7 +54,7 @@ class ViewStreams(unittest.TestCase):
         self.pool.feed({"padding": "x" * 65536})
         wanted = self.pool.feed({"index": 2})
         with self.pool.fetch(since=wanted.seq)._reader as stream:
-            result = stream.next_batch(16, len(wanted.raw), 0)
+            result = stream.next_batch(16, len(wanted.to_binary()), 0)
             self.assertEqual([message.seq for message in result], [wanted.seq])
 
     def test_batch_budget_applies_after_filtering(self):
@@ -64,12 +64,12 @@ class ViewStreams(unittest.TestCase):
         for count in (1, 16):
             with self.subTest(count=count):
                 with self.pool.fetch(tags=["small"])._reader as stream:
-                    batch = stream.next_batch(count, len(small.raw), 0)
+                    batch = stream.next_batch(count, len(small.to_binary()), 0)
                     self.assertEqual([item.seq for item in batch], [small.seq])
                 with self.pool.fetch(tags=["keep"])._reader as stream:
                     with self.assertRaisesRegex(plasmite.PlasmiteError, "batch budget"):
                         stream.next_batch(count, 4096, 0)
-                    batch = stream.next_batch(count, len(large.raw), 0)
+                    batch = stream.next_batch(count, len(large.to_binary()), 0)
                     self.assertEqual([item.seq for item in batch], [large.seq])
 
     def test_cancel_after_native_pull_delivers_acquired_batch(self):

@@ -108,6 +108,7 @@ def worker(args):
         started = time.monotonic_ns()
         if profile:
             profile.enable()
+        from_current_vocabulary = pool is not None and hasattr(plasmite.Message, "to_binary")
         if probe:
             probe.pls_bench_probe_begin()
         checksum = 0
@@ -136,7 +137,8 @@ def worker(args):
                     if args.forward_view:
                         seq = views.forward(pool, source_view).seq
                     elif single_message:
-                        seq = pool.feed(fixture, format="lite3").seq
+                        input_format = "binary" if from_current_vocabulary else "lite3"
+                        seq = pool.feed(fixture, format=input_format).seq
                     elif current:
                         seq = pool.feed_lite3_receipt(fixture).seq
                     else:
@@ -186,7 +188,7 @@ def worker(args):
                     latencies.append(received - item.pop("sent_ns"))
                 if args.binary:
                     timestamp = item.time if current else item.timestamp_ns
-                    payload = item.raw if single_message else item.payload
+                    payload = (item.to_binary() if from_current_vocabulary else item.raw) if single_message else item.payload
                     if item.seq != count + 1 or payload != fixture or timestamp <= 0:
                         raise RuntimeError(f"binary frame mismatch at {count}")
                     checksum += count * 3
@@ -260,7 +262,9 @@ def trial(args, lane, directory, profile=False):
                             value = {record()!r}
                             if hasattr(seed, 'feed'):
                                 message = seed.feed(value, ['sensor'])
-                                if hasattr(message, 'field'):
+                                if hasattr(message, 'to_binary'):
+                                    payload = message.to_binary()
+                                elif hasattr(message, 'field'):
                                     payload = message.raw
                                 else:
                                     with seed.fetch_lite3(since=message.seq) as reader:

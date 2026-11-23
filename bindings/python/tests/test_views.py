@@ -199,7 +199,7 @@ class Views(unittest.TestCase):
         ffi._configure()
         message = self.pool.feed({"blob": "abc"})
         seq = message.seq
-        owner = ffi.from_bytes(bytes(message.raw), seq, message.time)
+        owner = ffi.from_bytes(bytes(message.to_binary()), seq, message.time)
         ref = ffi.Ref()
         ffi._call(
             ffi.lib.pls_value_get, owner.data._ref, b"blob", 4, ctypes.byref(ref)

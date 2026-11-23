@@ -342,6 +342,9 @@ jobs:
         with:
           tool: just
       - run: cd bindings/node && npm ci
+      - name: Check Python API types
+        working-directory: bindings/python
+        run: uv run --no-project --with mypy==1.19.1 mypy --strict --follow-imports=silent --python-version 3.11 tests/typing_smoke.py
       - name: Run ABI, binding, and cross-artifact checks
         run: just abi-smoke bindings-test cross-artifact-smoke
 

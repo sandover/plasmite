@@ -50,7 +50,7 @@ with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "py
         first = created.feed({"from": "python"}, tags=["test"])
         received = live.next(3)
         assert type(received) is type(first) is plasmite.Message
-        assert received.seq == first.seq and received.raw == first.raw
+        assert received.seq == first.seq and received.to_binary() == first.to_binary()
         assert received.sender == first.sender == "binding-test"
         assert received.field("from") == "python"
     with pool.fetch(last=1) as reader:

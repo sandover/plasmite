@@ -24,6 +24,8 @@ def json_command(cli, *args):
 
 
 def export_lite3(message):
+    if hasattr(message, "to_binary"):
+        return bytes(message.to_binary())
     return bytes(message.to_lite3()) if hasattr(message, "to_lite3") else bytes(message.raw)
 
 
@@ -45,7 +47,8 @@ class Lane:
             if lite3:
                 return pool.append_lite3(payload, self.durability)
             return pool.append(payload, durability=self.durability).seq
-        return pool.feed(payload, durability=self.durability, format="lite3" if lite3 else None).seq
+        binary = "binary" if hasattr(plasmite.Message, "to_binary") else "lite3"
+        return pool.feed(payload, durability=self.durability, format=binary if lite3 else None).seq
 
     def follow(self, pool, lite3):
         if not self.legacy:

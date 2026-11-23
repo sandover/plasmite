@@ -28,7 +28,8 @@ import os
 import re
 import sys
 from pathlib import Path
-from typing import Generator, Iterable
+from typing import Callable, Generator, Iterable, Literal, ParamSpec, TypeVar, TypedDict, cast as type_cast
+from urllib.parse import unquote, urlsplit
 
 
 class ErrorKind(IntEnum):
@@ -64,7 +65,7 @@ class PlasmiteError(RuntimeError):
         self.offset = offset
 
 
-class NotFoundError(PlasmiteError):
+class NotFoundError(PlasmiteError, LookupError):
     pass
 
 
@@ -88,7 +89,7 @@ class IoError(PlasmiteError):
     pass
 
 
-class UsageError(PlasmiteError):
+class UsageError(PlasmiteError, ValueError):
     pass
 
 
@@ -101,6 +102,38 @@ class RetentionGapError(PlasmiteError):
         super().__init__(*args)
         self.missing = missing
         self.next_seq = next_seq
+
+
+class _OptionalMessageMeta(TypedDict, total=False):
+    sender: str
+    source: str
+
+
+class MessageMeta(_OptionalMessageMeta):
+    tags: list[str]
+
+
+class PoolBounds(TypedDict, total=False):
+    oldest: int
+    newest: int
+
+
+class _OptionalPoolInfo(TypedDict, total=False):
+    name: str
+    metrics: dict[str, object]
+    about: str
+    example: dict[str, object]
+
+
+class PoolInfo(_OptionalPoolInfo):
+    path: str
+    file_size: int
+    index_offset: int
+    index_capacity: int
+    index_size_bytes: int
+    ring_offset: int
+    ring_size: int
+    bounds: PoolBounds
 
 
 class Message:
@@ -134,12 +167,32 @@ class Message:
         return self._view.meta.get("source")
 
     @property
-    def raw(self) -> memoryview:
-        """Read-only access to the stored Lite3 payload."""
+    def meta(self) -> MessageMeta:
+        result: MessageMeta = {"tags": self.tags}
+        if (sender := self.sender) is not None:
+            result["sender"] = sender
+        if (source := self.source) is not None:
+            result["source"] = source
+        return result
+
+    @property
+    def datetime(self) -> datetime:
+        """UTC time rounded down to the nearest microsecond."""
+        return datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(microseconds=self.time // 1000)
+
+    @property
+    def json(self) -> str:
+        return type_cast(str, self._view._json())
+
+    def __str__(self) -> str:
+        return self.json
+
+    def to_binary(self) -> memoryview:
+        """Read-only access to this message's Lite3 bytes."""
         return memoryview(self._view)
 
     @property
-    def data(self) -> dict:
+    def data(self) -> dict[str, object]:
         """Decode the application's object on first access."""
         if self._data is None:
             self._data = self._view.data._native()
@@ -527,14 +580,18 @@ def _require_open(ptr: object, target: str) -> None:
         raise _closed_error(target)
 
 
-def _serialized_handle(method):
+_P = ParamSpec("_P")
+_T = TypeVar("_T")
+
+
+def _serialized_handle(method: Callable[_P, _T]) -> Callable[_P, _T]:
     """Keep handle checks, native calls, and owned-result cleanup together."""
     @wraps(method)
     def locked(self, *args, **kwargs):
         with self._lock:
             return method(self, *args, **kwargs)
 
-    return locked
+    return type_cast(Callable[_P, _T], locked)
 
 
 def _ensure_bytes(payload: bytes | bytearray | memoryview, name: str) -> bytes:
@@ -547,12 +604,12 @@ def _ensure_bytes(payload: bytes | bytearray | memoryview, name: str) -> bytes:
 
 
 def _feed_input(value, format, tags):
-    if format not in (None, "json", "lite3"):
-        raise UsageError(ErrorKind.USAGE, "format must be 'json' or 'lite3'")
+    if format not in (None, "json", "binary"):
+        raise UsageError(ErrorKind.USAGE, "format must be 'json' or 'binary'")
     if isinstance(value, (bytes, bytearray, memoryview)):
         if format is None:
-            raise TypeError("bytes require format='json' or format='lite3'")
-        if format == "lite3" and tags is not None:
+            raise TypeError("bytes require format='json' or format='binary'")
+        if format == "binary" and tags is not None:
             raise UsageError(ErrorKind.USAGE, "cannot supply tags when forwarding a message")
         return _ensure_bytes(value, "payload")
     if format is not None:
@@ -577,7 +634,7 @@ def _description_json(about, example) -> bytes:
 def _encode_c_string(value: str, name: str) -> bytes:
     encoded = _ensure_bytes(value.encode("utf-8"), name)
     if b"\0" in encoded:
-        raise ValueError(f"{name} must not contain NUL")
+        raise UsageError(ErrorKind.USAGE, f"{name} must not contain NUL")
     return encoded
 
 
@@ -585,9 +642,9 @@ def _ensure_non_negative_int(value: int, name: str) -> int:
     if not isinstance(value, int):
         raise TypeError(f"{name} must be an int")
     if value < 0:
-        raise ValueError(f"{name} must be >= 0")
+        raise UsageError(ErrorKind.USAGE, f"{name} must be >= 0")
     if value > _UINT64_MAX:
-        raise ValueError(f"{name} must fit an unsigned 64-bit integer")
+        raise UsageError(ErrorKind.USAGE, f"{name} must fit an unsigned 64-bit integer")
     return value
 
 
@@ -648,7 +705,24 @@ def _parse_time_ns(text: str) -> int:
     return _timedelta_ns(whole - epoch) + int((fraction or "")[:9].ljust(9, "0"))
 
 
-def _read_start(since, last) -> tuple[int, int]:
+ReadStart = int | str | datetime | timedelta | _Instant
+FeedValue = dict[str, object] | Message | bytes | bytearray | memoryview
+FeedDurability = Durability | Literal["fast", "flush"]
+FeedFormat = Literal["json", "binary"]
+
+
+def _durability_code(durability: FeedDurability) -> int:
+    if durability == "fast":
+        return Durability.FAST
+    if durability == "flush":
+        return Durability.FLUSH
+    try:
+        return int(durability)
+    except (TypeError, ValueError) as exc:
+        raise UsageError(ErrorKind.USAGE, "durability must be 'fast' or 'flush'") from exc
+
+
+def _read_start(since: ReadStart | None, last: int | None) -> tuple[int, int]:
     try:
         if last is not None:
             if since is not None:
@@ -658,6 +732,11 @@ def _read_start(since, last) -> tuple[int, int]:
             return 0, 0
         if isinstance(since, _Instant):
             return 3, since.nanoseconds
+        if isinstance(since, datetime):
+            if since.utcoffset() is None:
+                raise ValueError("since datetime requires a timezone")
+            nanos = _timedelta_ns(since - datetime(1970, 1, 1, tzinfo=timezone.utc))
+            return 3, max(0, min(_UINT64_MAX, nanos))
         if isinstance(since, timedelta):
             return 4, _ensure_non_negative_int(_timedelta_ns(since), "since")
         if isinstance(since, int):
@@ -681,7 +760,7 @@ class Client:
         if pool_dir is None:
             pool_dir = default_pool_dir()
         if not pool_dir:
-            raise ValueError("pool_dir is required")
+            raise UsageError(ErrorKind.USAGE, "pool_dir is required")
         out_client = POINTER(pls_client_t)()
         out_err = POINTER(pls_error_t)()
         rc = _LIB.pls_client_new(_encode_c_string(pool_dir, "pool_dir"), byref(out_client), byref(out_err))
@@ -700,7 +779,7 @@ class Client:
     ) -> Pool:
         _require_open(self._ptr, "client")
         if not pool_ref:
-            raise ValueError("pool_ref is required")
+            raise UsageError(ErrorKind.USAGE, "pool_ref is required")
         size_bytes = _ensure_non_negative_int(size_bytes, "size_bytes")
         out_pool = POINTER(pls_pool_t)()
         out_err = POINTER(pls_error_t)()
@@ -723,10 +802,12 @@ class Client:
         return Pool(out_pool)
 
     @_serialized_handle
-    def open_pool(self, pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
+    def open_pool(self, pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool | UdpPool:
         _require_open(self._ptr, "client")
         if not pool_ref:
-            raise ValueError("pool_ref is required")
+            raise UsageError(ErrorKind.USAGE, "pool_ref is required")
+        if pool_ref.lower().startswith("udp://"):
+            return _open_udp_pool(pool_ref, create, source)
         out_pool = POINTER(pls_pool_t)()
         out_err = POINTER(pls_error_t)()
         encoded_ref = _encode_c_string(pool_ref, "pool_ref")
@@ -741,9 +822,9 @@ class Client:
         return Pool(out_pool)
 
     @_serialized_handle
-    def list_pools(self) -> list[dict]:
+    def list_pools(self) -> list[PoolInfo]:
         _require_open(self._ptr, "client")
-        return _pool_info(_LIB.pls_pool_list, self._ptr)
+        return type_cast(list[PoolInfo], _pool_info(_LIB.pls_pool_list, self._ptr))
 
     @_serialized_handle
     def delete_pool(self, pool_ref: str) -> None:
@@ -782,9 +863,9 @@ class Pool:
         self._backend = backend
 
     @_serialized_handle
-    def info(self) -> dict:
+    def info(self) -> PoolInfo:
         _require_open(self._ptr, "pool")
-        return _pool_info(_LIB.pls_pool_info, self._ptr)
+        return type_cast(PoolInfo, _pool_info(_LIB.pls_pool_info, self._ptr))
 
     @_serialized_handle
     def set_description(self, *, about: str | None = None, example: dict | None = None) -> None:
@@ -798,9 +879,9 @@ class Pool:
 
     @_serialized_handle
     def feed(
-        self, value: dict | Message | bytes | bytearray | memoryview, tags: Iterable[str] | None = None,
-        durability: Durability = Durability.FAST,
-        *, format: str | None = None,
+        self, value: FeedValue, tags: Iterable[str] | None = None,
+        durability: FeedDurability = Durability.FAST,
+        *, format: FeedFormat | None = None,
     ) -> Message:
         """Store an object or forward a message with a new sequence and time."""
         _require_open(self._ptr, "pool")
@@ -808,19 +889,19 @@ class Pool:
             value = _feed_input(value, format, tags)
         # Normalize callbacks before using the handle they can close.
         tags = None if tags is None else list(tags)
-        durability = int(durability)
+        durability_code = _durability_code(durability)
         if format is None:
             _require_open(self._ptr, "pool")
             if isinstance(value, Message):
-                return Message(self._backend.append(self._address, value._view, None, durability))
+                return Message(self._backend.append(self._address, value._view, None, durability_code))
             try:
-                return Message(self._backend.append(self._address, value, tags, durability))
+                return Message(self._backend.append(self._address, value, tags, durability_code))
             except TypeError:
                 # The native builder uses exact builtins. Python's JSON encoder
                 # also accepts subclasses that feed has always supported.
                 value, format = json.dumps(value).encode("utf-8"), "json"
         encoded_tags, keepalive = _tag_array([] if tags is None else tags)
-        options = pls_feed_options_t(sizeof(pls_feed_options_t), durability,
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), durability_code,
                                       encoded_tags, len(keepalive))
         owner, error = c_void_p(), POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
@@ -846,11 +927,13 @@ class Pool:
             raise _take_error(error)
         return Reader(ViewStream(_Stream(native), cancel))
 
-    def fetch(self, *, since=None, last=None, tags=None, cancel=None) -> Reader:
+    def fetch(self, *, since: ReadStart | None = None, last: int | None = None,
+               tags: Iterable[str] | None = None, cancel: Event | None = None) -> Reader:
         """Read through the last sequence present when this call opens the reader."""
         return self._open_reader(_LIB.pls_pool_fetch, since, last, tags, cancel)
 
-    def follow(self, *, since=None, last=None, tags=None, cancel=None) -> Reader:
+    def follow(self, *, since: ReadStart | None = None, last: int | None = None,
+               tags: Iterable[str] | None = None, cancel: Event | None = None) -> Reader:
         """Open a live reader now. With no selection, read new messages."""
         return self._open_reader(_LIB.pls_pool_follow, since, last, tags, cancel)
 
@@ -911,21 +994,31 @@ class Reader:
 
     def __init__(self, reader) -> None:
         self._reader = reader
+        self._read_lock = Lock()
 
     def __iter__(self) -> Reader:
         return self
 
     def __next__(self) -> Message:
-        return self.next()
+        message = self.get()
+        assert message is not None
+        return message
 
-    def next(self, wait: timedelta | float | None = None) -> Message | None:
+    def get(self, *, timeout: timedelta | float | None = None) -> Message | None:
         """Return a message, or None if the wait expires."""
+        if not self._read_lock.acquire(blocking=False):
+            raise BusyError(ErrorKind.BUSY, "a read is already in progress")
         try:
-            view = self._reader.next(wait)
+            view = self._reader.next(timeout)
         except StopIteration:
             self.close()
             raise
+        finally:
+            self._read_lock.release()
         return None if view is None else Message(view)
+
+    def next(self, wait: timedelta | float | None = None) -> Message | None:
+        return self.get(timeout=wait)
 
     def cancel(self) -> None:
         self._reader.cancel()
@@ -968,7 +1061,7 @@ class UdpClient:
         self._lock = RLock()
         self._ptr = None
         if not endpoint:
-            raise ValueError("endpoint is required")
+            raise UsageError(ErrorKind.USAGE, "endpoint is required")
         out_client = POINTER(pls_udp_client_t)()
         out_err = POINTER(pls_error_t)()
         rc = _LIB.pls_udp_client_new(_encode_c_string(endpoint, "endpoint"), byref(out_client), byref(out_err))
@@ -980,7 +1073,7 @@ class UdpClient:
     def open_pool(self, pool_name: str) -> UdpPool:
         _require_open(self._ptr, "UDP client")
         if not pool_name:
-            raise ValueError("pool_name is required")
+            raise UsageError(ErrorKind.USAGE, "pool_name is required")
         out_pool = POINTER(pls_udp_pool_t)()
         out_err = POINTER(pls_error_t)()
         encoded_name = _encode_c_string(pool_name, "pool_name")
@@ -1025,9 +1118,9 @@ class UdpPool:
         _require_open(self._ptr, "UDP pool")
         payload = _ensure_bytes(payload, "payload")
         if not payload:
-            raise ValueError("payload is required")
+            raise UsageError(ErrorKind.USAGE, "payload is required")
         out_err = POINTER(pls_error_t)()
-        options = pls_feed_options_t(sizeof(pls_feed_options_t), int(durability))
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), _durability_code(durability))
         _require_open(self._ptr, "UDP pool")
         rc = _LIB.pls_internal_udp_pool_feed_lite3(
             self._ptr,
@@ -1040,25 +1133,30 @@ class UdpPool:
             raise _take_error(out_err)
 
     @_serialized_handle
-    def feed(self, value, tags=None, durability=Durability.FAST, *, format=None) -> None:
+    def feed(
+        self, value: FeedValue, tags: Iterable[str] | None = None,
+        durability: FeedDurability = Durability.FAST, *, format: FeedFormat | None = None,
+    ) -> None:
         _require_open(self._ptr, "UDP pool")
         value = _feed_input(value, format, tags)
-        if format == "lite3":
+        if format == "binary":
             return self._feed_lite3(value, durability)
         if isinstance(value, Message):
-            return self._feed_lite3(value.raw, durability)
+            return self._feed_lite3(value.to_binary(), durability)
         payload = value if format == "json" else json.dumps(value).encode("utf-8")
         encoded, values = _tag_array([] if tags is None else tags)
-        options = pls_feed_options_t(sizeof(pls_feed_options_t), int(durability), encoded, len(values))
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), _durability_code(durability), encoded, len(values))
         error = POINTER(pls_error_t)()
         _require_open(self._ptr, "UDP pool")
         if _LIB.pls_internal_udp_pool_feed_json(self._ptr, payload, len(payload), byref(options), byref(error)) != 0:
             raise _take_error(error)
 
-    def follow(self, *, since=None, last=None, tags=None, cancel=None) -> UdpFollow:
+    def follow(self, *, since: ReadStart | None = None, last: int | None = None,
+               tags: Iterable[str] | None = None, cancel: Event | None = None) -> UdpFollow:
         return self._read(True, since, last, tags, cancel)
 
-    def fetch(self, *, since=None, last=None, tags=None, cancel=None) -> UdpFollow:
+    def fetch(self, *, since: ReadStart | None = None, last: int | None = None,
+               tags: Iterable[str] | None = None, cancel: Event | None = None) -> UdpFollow:
         return self._read(False, since, last, tags, cancel)
 
     @_serialized_handle
@@ -1114,7 +1212,9 @@ class UdpFollow:
     def _next_event(self, deadline) -> UdpEvent | None:
         from time import monotonic_ns
 
-        with self._read_lock:
+        if not self._read_lock.acquire(blocking=False):
+            raise BusyError(ErrorKind.BUSY, "a read is already in progress")
+        try:
             with self._state_lock:
                 if not self._ptr or self._closing or self._cancelled or self._finished:
                     return None
@@ -1145,10 +1245,12 @@ class UdpFollow:
                     raise _take_error(out_err)
                 if deadline is not None and monotonic_ns() >= deadline:
                     return None
+        finally:
+            self._read_lock.release()
 
-    def next(self, wait: timedelta | float | None = None) -> Message | None:
+    def get(self, *, timeout: timedelta | float | None = None) -> Message | None:
         """Read the next message. Use next_event to include UDP controls."""
-        deadline = _wait_deadline(wait)
+        deadline = _wait_deadline(timeout)
         while True:
             event = self._next_event(deadline)
             if isinstance(event, Message):
@@ -1157,6 +1259,9 @@ class UdpFollow:
                 if self._finished or self._closing or self._cancelled or not self._ptr:
                     raise StopIteration
                 return None
+
+    def next(self, wait: timedelta | float | None = None) -> Message | None:
+        return self.get(timeout=wait)
 
     def events(self) -> Generator[UdpEvent, None, None]:
         while True:
@@ -1169,7 +1274,9 @@ class UdpFollow:
         return self
 
     def __next__(self) -> Message:
-        return self.next()
+        message = self.get()
+        assert message is not None
+        return message
 
     def cancel(self) -> None:
         with self._state_lock:
@@ -1228,12 +1335,30 @@ def create_pool(
         return client.create_pool(pool_ref, size_bytes, about=about, example=example)
 
 
-def open_pool(pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
+def _open_udp_pool(pool_ref: str, create: bool, source: str | None) -> UdpPool:
+    if create or source is not None:
+        raise UsageError(ErrorKind.USAGE, "pool creation and source defaults require local or HTTP access")
+    try:
+        url = urlsplit(pool_ref)
+        _, separator, path = url.path.partition("/")
+        name = unquote(path, errors="strict")
+        if (not url.hostname or not url.port or url.username is not None or "?" in pool_ref
+                or "#" in pool_ref or not separator or not name or any(c in name for c in "/\\\0")):
+            raise ValueError("expected udp://HOST:PORT/POOL")
+    except ValueError as exc:
+        raise UsageError(ErrorKind.USAGE, f"invalid UDP pool reference: {exc}") from exc
+    with UdpClient(f"udp://{url.netloc}") as client:
+        return client.open_pool(name)
+
+
+def open_pool(pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool | UdpPool:
+    if pool_ref.lower().startswith("udp://"):
+        return _open_udp_pool(pool_ref, create, source)
     with Client() as client:
         return client.open_pool(pool_ref, create=create, source=source)
 
 
-def list_pools() -> list[dict]:
+def list_pools() -> list[PoolInfo]:
     with Client() as client:
         return client.list_pools()
 
@@ -1247,6 +1372,9 @@ __all__ = [
     "Client",
     "Pool",
     "Message",
+    "MessageMeta",
+    "PoolInfo",
+    "PoolBounds",
     "Reader",
     "at",
     "create_pool",

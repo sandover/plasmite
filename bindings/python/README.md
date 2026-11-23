@@ -80,7 +80,7 @@ while True:
 
 `gap.missing` is the first sequence you missed and `gap.next_seq` the oldest one still retained. Saving `next_seq` accepts the loss and moves on.
 
-To wait for a bounded time, call `reader.next(wait)` with seconds or a `timedelta`. It returns `None` when the wait expires and leaves the reader open; `reader.next(0)` polls. A finished reader raises `StopIteration`.
+Use `next(reader)` to wait for a message. Call `reader.get(timeout=2.0)` to wait up to two seconds. A timeout returns `None` and leaves the reader open. Pass `timeout=0` to poll. A finished reader raises `StopIteration`.
 
 ## HTTPS pools and UDP
 
@@ -96,9 +96,9 @@ with plasmite.open_pool("https://pools.example.net:9743/sensors", create=True) a
 UDP trades delivery guarantees for low overhead. A send returns `None` once the operating system accepts the datagram. Reads deliver messages in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
 ```python
-from plasmite import UdpClient
+from plasmite import open_pool
 
-with UdpClient("udp://127.0.0.1:9701") as client, client.open_pool("sensors") as pool:
+with open_pool("udp://127.0.0.1:9701/sensors") as pool:
     pool.feed({"temp_c": 21.4}, tags=["kitchen"])
     with pool.follow(since="oldest") as reader:
         for message in reader:
@@ -109,9 +109,9 @@ Read with `reader.events()` or `reader.next_event(wait=...)` to include `UdpSkip
 
 ## Errors and threads
 
-Native failures raise a subclass of `PlasmiteError` for each of the nine error kinds: `UsageError`, `NotFoundError`, `AlreadyExistsError`, `BusyError`, `PermissionDeniedError`, `CorruptError`, `IoError`, `RetentionGapError` and `InternalError`. Each carries `kind` and, when known, `path`, `seq` and `offset`. Bad read positions and tags on a forwarded message raise `UsageError`; checks done in Python, such as an empty pool name or a negative number, raise `ValueError` or `TypeError`.
+Native failures raise a subclass of `PlasmiteError` for each of the nine error kinds: `UsageError`, `NotFoundError`, `AlreadyExistsError`, `BusyError`, `PermissionDeniedError`, `CorruptError`, `IoError`, `RetentionGapError` and `InternalError`. Each carries `kind` and, when known, `path`, `seq` and `offset`. Bad values such as an empty pool name or an invalid read position raise `UsageError`, a subclass of `ValueError`. `NotFoundError` is a subclass of `LookupError`. A value of the wrong Python type can raise `TypeError`.
 
-Each `Client`, pool and reader serializes its own native calls. Separate handles can run concurrently. To stop a reader from another thread, call its `close()` or pass a `threading.Event` as `cancel` when you open it and set the event when you want to stop. Messages are independent Python values and outlive the pool.
+Each `Client` and pool serializes its own native calls. Separate handles can run concurrently. A second concurrent read on the same reader raises `BusyError`. To stop a reader from another thread, call its `close()` or pass a `threading.Event` as `cancel` when you open it and set the event when you want to stop. Messages are independent Python values and outlive the pool.
 
 ## Message data and forwarding
 
@@ -126,14 +126,18 @@ print(message.seq, message.field("temp_c"))
 archive.feed(message)                       # forward data and tags
 archive.feed(message.data, tags=["review"]) # write the object with new tags
 archive.feed(b'{"temp_c":21.4}', format="json")
-archive.feed(message.raw, format="lite3")
+archive.feed(message.to_binary(), format="binary")
 ```
 
-`raw` is a read-only `memoryview` of the stored Lite3 payload. Pass `format="json"` or `format="lite3"` when feeding bytes. Forwarding a `Message` or Lite3 gives it a new sequence and time and uses the tags it already carries. Changes to the cached dict leave the stored bytes intact. Use `feed(message.data, tags=...)` to write the current contents of the dict.
+`message.to_binary()` returns a read-only `memoryview` of the message in Plasmite’s [Lite3 binary encoding](https://lite3.io/). Pass `format="json"` or `format="binary"` when feeding bytes. Forwarding a `Message` or Lite3 gives it a new sequence and time and uses the tags it already carries. Changes to the cached dict leave the stored bytes intact. Use `feed(message.data, tags=...)` to write the current contents of the dict.
+
+Use `message.meta` for tags, the verified sender and the writer's declared source. `message.time` holds exact Unix nanoseconds, while `message.datetime` gives you a UTC datetime at Python's microsecond precision. Pass a timezone-aware datetime as `since`. Use `str(message)` or `message.json` for the JSON line.
+
+`pool.info()` returns a typed dictionary. `list_pools()` returns a list with the same fields on each entry.
 
 ## Async Python
 
-Use `plasmite.aio` when your application already runs on asyncio. Local paths, HTTPS URLs, and pools opened through `aio.UdpClient` use the same `Message` and read options as the synchronous API.
+Use `plasmite.aio` in an asyncio application. Pass a local reference, HTTPS URL or UDP URL to `aio.open_pool`. The async API uses the same messages and read options as the synchronous API.
 
 ```python
 import asyncio
@@ -142,8 +146,8 @@ from plasmite import aio
 
 async def main():
     async with aio.open_pool("handoffs", create=True) as pool:
-        async with pool.follow(tags=["handoff"]) as reader:
-            message = await reader.next(wait=5)
+        async with await pool.follow(tags=["handoff"]) as reader:
+            message = await reader.get(timeout=5)
             if message is not None:
                 print(message.data)
 
@@ -151,7 +155,7 @@ async def main():
 asyncio.run(main())
 ```
 
-Use `async for message in pool.follow(...)` to wait for new messages, or use `pool.fetch(...)` to read through the sequence available when the reader opens. The starting position takes effect when you enter the reader's context, iterate it for the first time, or call its first `next()`. `await reader.next(wait=...)` returns `None` if its wait expires, including while the reader opens. A zero wait returns only a result that is already available. Cancelling a read, including through `asyncio.timeout()`, leaves the reader open. If a read completes as cancellation arrives, the next call can still receive the result. A second concurrent read on that reader raises `UsageError`. The reader closes at context exit or when you call `await reader.aclose()`. When a plain loop drops the last reference to a reader, its finalizer starts native cleanup.
+Await `pool.follow()` or `pool.fetch()` to fix the read position before your next operation. Use `await anext(reader)` for one message, `async for message in reader` for a loop, or `await reader.get(timeout=2.0)` for a bounded wait. A zero timeout returns only a result that is already available. Cancelling a wait leaves the reader open and keeps any message it has already pulled for your next call. A second concurrent read raises `BusyError`. Exit the reader's context or call `await reader.aclose()` to close it.
 
 Use `await pool.feed(data, tags=["handoff"])` to write. A local feed runs inline unless you request `durability="flush"`, which runs on a worker. HTTPS feeds run through the async HTTP transport. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
 

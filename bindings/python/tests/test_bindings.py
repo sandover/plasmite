@@ -122,7 +122,7 @@ class BindingTests(unittest.TestCase):
             with self.assertRaises(PlasmiteError):
                 pool.feed(b"bad", format="json")
             with self.assertRaises(PlasmiteError):
-                pool.feed(b"bad", format="lite3")
+                pool.feed(b"bad", format="binary")
             self.assertEqual(pool.feed({}).seq, first.seq + 1)
 
 
@@ -137,7 +137,7 @@ class BindingTests(unittest.TestCase):
             self.assertIsInstance(message.time, int)
             fetched = get_message(pool, message.seq)
             self.assertEqual(fetched.data, payload)
-            self.assertEqual(fetched.raw, message.raw)
+            self.assertEqual(fetched.to_binary(), message.to_binary())
 
     def test_one_message_owns_its_bytes_and_decodes_data_once(self) -> None:
         with self._client_pool("message") as (_, pool):
@@ -145,21 +145,21 @@ class BindingTests(unittest.TestCase):
             source = pool.feed(payload, tags=["tag"], format="json")
             payload.clear()
             self.assertIsInstance(source, Message)
-            self.assertTrue(source.raw.readonly)
+            self.assertTrue(source.to_binary().readonly)
             self.assertIsNone(source.sender)
             with self.assertRaises(TypeError):
-                pool.feed(source.raw)
+                pool.feed(source.to_binary())
             with self.assertRaises(plasmite.UsageError):
-                pool.feed(source.raw, tags=[], format="lite3")
+                pool.feed(source.to_binary(), tags=[], format="binary")
             forwarded = pool.feed(source)
-            encoded = pool.feed(source.raw, format="lite3")
+            encoded = pool.feed(source.to_binary(), format="binary")
             with pool.fetch(tags=["tag"]) as reader:
                 messages = list(reader)
         self.assertEqual([message.seq for message in messages], [source.seq, forwarded.seq, encoded.seq])
         self.assertTrue(all(type(message) is Message for message in messages))
         self.assertEqual(messages[0].time, source.time)
-        self.assertEqual(forwarded.raw, source.raw)
-        self.assertEqual(encoded.raw, source.raw)
+        self.assertEqual(forwarded.to_binary(), source.to_binary())
+        self.assertEqual(encoded.to_binary(), source.to_binary())
         self.assertEqual(messages[0].field("nested"), {"n": 1})
         self.assertIsNone(messages[0].field("absent"))
         self.assertIs(messages[0].field("absent", source), source)
@@ -199,8 +199,8 @@ class BindingTests(unittest.TestCase):
             payload[:] = b"x" * len(payload)
             expected = {"text": "café", "values": [0, 1, 2]}
             self.assertEqual(message.data, expected)
-            self.assertIn(0, message.raw)
-            self.assertEqual(pool.feed(message.raw, format="lite3").data, expected)
+            self.assertIn(0, message.to_binary())
+            self.assertEqual(pool.feed(message.to_binary(), format="binary").data, expected)
             with self.assertRaises(PlasmiteError):
                 pool.feed(b'{"x":1}\0{"x":2}', format="json")
         self.assertEqual(message.data, expected)
@@ -217,6 +217,31 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(second_msg.data["kind"], "one")
             first.close()
             second.close()
+
+    def test_reader_and_message_use_python_conventions(self) -> None:
+        from datetime import datetime, timezone
+
+        with tempfile.TemporaryDirectory() as directory, Client(directory) as client, client.create_pool("vocabulary") as pool:
+            sent = pool.feed({"temperature": 21}, durability="flush")
+            self.assertEqual(sent.meta, {"tags": []})
+            self.assertIs(sent.datetime.tzinfo, timezone.utc)
+            self.assertEqual(sent.datetime.microsecond, sent.time % 10**9 // 1000)
+            self.assertEqual(json.loads(str(sent))["data"], {"temperature": 21})
+            self.assertEqual(str(sent), sent.json)
+            self.assertEqual(pool.feed(sent.to_binary(), format="binary").data, sent.data)
+            with pool.fetch(since=sent.datetime) as reader:
+                self.assertEqual(next(reader).seq, sent.seq)
+                self.assertEqual(next(reader).seq, sent.seq + 1)
+                with self.assertRaises(StopIteration):
+                    reader.get(timeout=0)
+            with pool.follow() as reader:
+                self.assertIsNone(reader.get(timeout=0))
+            with self.assertRaises(plasmite.UsageError):
+                pool.fetch(since=datetime(2026, 1, 1))
+            with self.assertRaises(ValueError):
+                client.open_pool("bad\0reference")
+            with self.assertRaises(LookupError):
+                client.open_pool("missing")
 
     def test_source_belongs_to_the_new_message_and_survives_forwarding(self) -> None:
         with self._new_client() as client:
@@ -296,10 +321,10 @@ class BindingTests(unittest.TestCase):
             with pool.fetch(since=first.seq) as reader:
                 self.assertEqual([item.data["kind"] for item in reader], ["one", "two", "three"])
             with pool.follow() as reader:
-                forwarded = pool.feed(first.raw, format="lite3")
+                forwarded = pool.feed(first.to_binary(), format="binary")
                 received = next(reader)
                 self.assertIs(type(received), Message)
-                self.assertEqual((received.seq, received.raw), (forwarded.seq, forwarded.raw))
+                self.assertEqual((received.seq, received.to_binary()), (forwarded.seq, forwarded.to_binary()))
 
     def test_tail_filters_by_tags(self) -> None:
         with self._client_pool("tail-tags") as (_, pool):
@@ -365,7 +390,7 @@ class BindingTests(unittest.TestCase):
     def test_lite3_invalid_payload(self) -> None:
         with self._client_pool("lite3-bad") as (_, pool):
             with self.assertRaises(PlasmiteError):
-                pool.feed(b"\x01", format="lite3")
+                pool.feed(b"\x01", format="binary")
 
 
     def test_context_manager_lifecycle(self) -> None:
@@ -533,7 +558,7 @@ class BindingTests(unittest.TestCase):
             message = pool.feed(source)
             self.assertEqual(message.data, {"n": 1})
             self.assertEqual(message.tags, ["tag"])
-            self.assertGreater(pool.feed(source.raw, format="lite3").seq, message.seq)
+            self.assertGreater(pool.feed(source.to_binary(), format="binary").seq, message.seq)
             with self.assertRaises(plasmite.UsageError):
                 pool.feed(source, tags=[])
             pool.close()
@@ -573,7 +598,7 @@ class BindingTests(unittest.TestCase):
         with self._new_client() as client:
             with self._new_pool(client, "udp-order") as pool:
                 message = pool.feed({"value": 17}, ["tag"])
-                payload = bytes(message.raw)
+                payload = bytes(message.to_binary())
         base = 1 << 53
         timestamp = 1_700_000_000_000_000_001
         with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
@@ -621,8 +646,8 @@ class BindingTests(unittest.TestCase):
                 self.assertEqual([frame.seq for frame in frames], [base + 10, base + 12, base + 11, base + 12])
                 for frame in frames:
                     self.assertEqual(frame.time, timestamp)
-                    self.assertEqual(frame.raw, payload)
-                    self.assertTrue(frame.raw.readonly)
+                    self.assertEqual(frame.to_binary(), payload)
+                    self.assertTrue(frame.to_binary().readonly)
                     self.assertEqual(frame.data, {"value": 17})
                     self.assertEqual(frame.tags, ["tag"])
                 skips = [event for event in events if isinstance(event, UdpSkip)]
@@ -642,7 +667,7 @@ class BindingTests(unittest.TestCase):
         with self._new_client() as local_client:
             with local_client.create_pool("udp-sdk", TEST_POOL_SIZE_BYTES) as local_pool:
                 original = local_pool.feed({"origin": "lite3", "value": 7}, ["source"])
-                original_lite3 = original.raw
+                original_lite3 = original.to_binary()
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as held:
                     held.bind(("127.0.0.1", 0))
                     port = held.getsockname()[1]
@@ -694,10 +719,10 @@ class BindingTests(unittest.TestCase):
                                 self.assertEqual(stored_json.data, json_message.data)
 
                                 mutable_lite3 = bytearray(original_lite3)
-                                self.assertIsNone(udp_pool.feed(mutable_lite3, format="lite3"))
+                                self.assertIsNone(udp_pool.feed(mutable_lite3, format="binary"))
                                 mutable_lite3[:] = b"\x00" * len(mutable_lite3)
                                 lite3_frame = follow.next(wait=5)
-                                self.assertEqual(lite3_frame.raw, original_lite3)
+                                self.assertEqual(lite3_frame.to_binary(), original_lite3)
                                 self.assertEqual(lite3_frame.data, original.data)
                                 self.assertEqual(lite3_frame.tags, ["source"])
                                 stored_lite3 = get_message(local_pool, lite3_frame.seq)

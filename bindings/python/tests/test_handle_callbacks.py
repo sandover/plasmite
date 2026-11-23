@@ -78,11 +78,11 @@ class HandleCallbacks(unittest.TestCase):
             with client.open_pool("callbacks") as pool:
                 self.assert_closed_before_native(
                     "pls_internal_udp_pool_feed_lite3",
-                    lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="lite3"),
+                    lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="binary"),
                 )
 
     def test_append_durability(self):
-        for format, payload in [("json", b"{}"), ("lite3", b"unused")]:
+        for format, payload in [("json", b"{}"), ("binary", b"unused")]:
             with self.subTest(format=format):
                 pool = self.fresh_pool()
                 self.assert_closed_before_native(
@@ -209,7 +209,7 @@ class HandleCallbacks(unittest.TestCase):
         self.assertEqual(value, b"{}")
         sent = self.pool.feed(Payload(b"{}"), format="json")
         with self.pool.fetch(since=sent.seq) as reader:
-            self.assertEqual(next(reader).raw, sent.raw)
+            self.assertEqual(next(reader).to_binary(), sent.to_binary())
 
 
 if __name__ == "__main__":
