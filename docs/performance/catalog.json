@@ -832,6 +832,8 @@
         "plaintext",
         "Python",
         "Node",
+        "Rust",
+        "Go",
         "macOS",
         "ARM64",
         "JSON",
@@ -847,6 +849,12 @@
           "archive": "docs/performance/results/plaintext-stored-json-mac-2026-11-23.tar.gz",
           "prefix": "stored-json",
           "sha256": "0251c81e8656ea364fef095be82ef9c45dc97becd93e3061527d86fac7f92494"
+        },
+        {
+          "id": "rust-go-mac",
+          "archive": "docs/performance/results/plaintext-stored-json-rust-go-mac-2026-11-23.tar.gz",
+          "prefix": "stored-json-rust-go",
+          "sha256": "1c1aa03fd07c6e6072f11e170ab1a14f6a71b4f291f2470ef5244ba8fc09bfde"
         }
       ]
     },
