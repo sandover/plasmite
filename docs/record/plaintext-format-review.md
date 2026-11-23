@@ -76,3 +76,20 @@ with original examples, retained counts and measured read and write costs.
 The [file specification](../../spec/plaintext/v1/SPEC.md) gives the exact
 current layout. Run the standalone reader fixtures with
 `just plaintext-reader-test`.
+
+## Writer process crashes
+
+On macOS and Debian ARM64, the `bc3d78ac` release build passed 24 rounds
+of forced writer termination per host. Three writers appended to a 64 KiB
+pool in each round. The test killed one writer after its first receipt,
+allowed the other two to finish, and opened the pool again. Every retained
+receipt matched its original message, the retained range had no holes,
+and each round advanced beyond the previous high-water sequence.
+
+The test uses disposable pools and fast writes. It covers process
+termination on a running system. Power loss, concurrent readers, and
+Windows remain separate checks.
+
+```sh
+python3 scripts/check_plaintext_process_recovery.py target/release/plasmite
+```

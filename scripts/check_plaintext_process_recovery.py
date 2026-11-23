@@ -1,0 +1,88 @@
+"""Check retained plaintext records after writer process crashes on Unix.
+
+Usage: python3 scripts/check_plaintext_process_recovery.py /path/to/plasmite
+"""
+
+import json
+import random
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+if len(sys.argv) != 2:
+    sys.exit(__doc__)
+
+binary = sys.argv[1]
+jitter = random.Random(42)
+rounds = 24
+
+
+def rows(output):
+    return [json.loads(line) for line in output.splitlines()]
+
+
+with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
+    base = [binary, "--dir", directory, "--format", "json"]
+    subprocess.run(base + ["pool", "create", "--text", "--size", "64K", "stress"],
+                   check=True, capture_output=True, timeout=5)
+    highest = 0
+    for round_no in range(rounds):
+        receipts = {}
+        with tempfile.TemporaryDirectory(dir=directory) as lane:
+            processes = []
+            logs = []
+            try:
+                for writer in range(3):
+                    inputs = Path(lane, f"{writer}.input")
+                    inputs.write_text("".join(json.dumps({
+                        "writer": writer, "iteration": round_no, "ordinal": i, "text": "λ" * 128
+                    }) + "\n" for i in range(512)), encoding="utf-8")
+                    with inputs.open("rb") as source, Path(lane, f"{writer}.out").open("wb") as out:
+                        processes.append(subprocess.Popen(
+                            base + ["feed", "-i", "json", "stress"], stdin=source,
+                            stdout=out, stderr=subprocess.PIPE
+                        ))
+                    logs.append(Path(lane, f"{writer}.out"))
+                victim_index = round_no % len(processes)
+                victim = processes[victim_index]
+                deadline = time.monotonic() + 5
+                while not logs[victim_index].stat().st_size:
+                    if victim.poll() is not None or time.monotonic() >= deadline:
+                        raise RuntimeError("target writer stopped producing")
+                    time.sleep(0.0001)
+                time.sleep(jitter.uniform(0, 0.0007))
+                if victim.poll() is None:
+                    victim.send_signal(signal.SIGKILL)
+                for writer, proc in enumerate(processes):
+                    _, error = proc.communicate(timeout=10)
+                    expected = -signal.SIGKILL if proc is victim else 0
+                    assert proc.returncode == expected, (round_no, proc.returncode, error.decode())
+                    output = logs[writer].read_bytes()
+                    # A killed writer can leave an incomplete receipt on stdout.
+                    messages = rows(output[:output.rfind(b"\n") + 1])
+                    assert proc is victim or len(messages) == 512
+                    for m in messages:
+                        assert m["seq"] > highest and m["seq"] not in receipts
+                        assert m["data"]["writer"] == writer and m["data"]["iteration"] == round_no
+                        receipts[m["seq"]] = m
+            finally:
+                for proc in processes:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.communicate(timeout=5)
+        fetched = rows(subprocess.check_output(
+            base + ["fetch", "--since", "oldest", "stress"], timeout=5
+        ))
+        seqs = [m["seq"] for m in fetched]
+        assert seqs == list(range(seqs[0], seqs[-1] + 1))
+        assert seqs[-1] >= max(receipts)
+        by_seq = {m["seq"]: m for m in fetched}
+        assert all(by_seq.get(seq) == m for seq, m in receipts.items() if seq >= seqs[0])
+        highest = seqs[-1]
+    print(
+        f"{rounds} killed writers, {rounds * 2} completed writers, "
+        f"{highest} published sequences. Retained receipts matched after each reopen."
+    )
