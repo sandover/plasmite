@@ -68,6 +68,7 @@ docs/
 ├── record/testing.md                           — Test strategy + commands; read when adding/fixing tests
 ├── record/releasing.md                         — Release policy + versioning; read for what/why (mechanics live in release skill)
 ├── record/upgrading-2.0.md                    — Read when moving any 1.x application, script, HTTP or MCP client to 2.0
+├── record/plaintext-format-review.md          — Read when deciding long-lived plaintext limits, JSON semantics, or independent recovery
 ├── record/distribution.md                      — Supported platforms, install channels, and SDK layout; read when adding a channel or platform
 ├── ../include/plasmite.h                       — C ABI header; read for stability contract, ownership rules, linking
 ├── record/serving.md                           — Read when sharing pools, setting browser trust, or operating a secure server

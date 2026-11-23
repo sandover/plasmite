@@ -4,9 +4,26 @@
 import base64
 import json
 import math
-import mmap
+import os
 from pathlib import Path
 import sys
+
+
+class PoolFile:
+    """Seek to recorded byte offsets without mapping the whole pool."""
+
+    def __init__(self, file):
+        self.file = file
+        self.size = os.fstat(file.fileno()).st_size
+
+    def read(self, start, end):
+        if not 0 <= start <= end <= self.size:
+            raise ValueError("read outside the pool")
+        self.file.seek(start)
+        data = self.file.read(end - start)
+        if len(data) != end - start:
+            raise ValueError("pool size changed during extraction")
+        return data
 
 
 def make_crc_table():
@@ -29,6 +46,10 @@ def checksum(data):
     return f"{word ^ 0xffffffff:08x}"
 
 
+def reject_non_json_constant(token):
+    raise ValueError(f"{token} is not a JSON value")
+
+
 def decimal(value):
     if not (isinstance(value, str) and len(value) == 20 and value.isascii()
             and value.isdecimal() and int(value) <= 2**64 - 1):
@@ -45,9 +66,9 @@ def verify(raw, field, expected):
 
 
 def metadata(raw, offset, width, kind):
-    if not (0 <= offset < offset + width <= len(raw)):
+    if not (0 <= offset < offset + width <= raw.size):
         raise ValueError(f"invalid {kind} bounds")
-    record = raw[offset:offset + width]
+    record = raw.read(offset, offset + width)
     fields = json.loads(record.decode("utf-8"))
     if fields["kind"] != kind or record[-1:] != b"\n":
         raise ValueError(f"invalid {kind} record")
@@ -118,29 +139,30 @@ def verify_body(body):
 
 
 def read_guide(raw):
-    guide_end = raw.find(b"\n", 0, min(8192, len(raw)))
-    if guide_end < 0:
-        raise ValueError("missing plaintext guide")
-    guide = json.loads(raw[:guide_end].decode("utf-8"))
-    if guide_end != 8191:
+    if raw.size < 32768:
+        raise ValueError("plaintext pool is smaller than 32 KiB")
+    block = raw.read(0, 8192)
+    if block.find(b"\n") != 8191:
         raise ValueError("invalid guide width")
-    verify(raw[:8192], "crc32c", guide["crc32c"])
-    if guide["format"] != "plasmite-text-1" or guide.get("requires", []):
+    guide = json.loads(block.decode("utf-8"))
+    verify(block, "crc32c", guide["crc32c"])
+    requires = guide.get("requires", [])
+    if guide["format"] != "plasmite-text-1" or not isinstance(requires, list) or requires:
         raise ValueError("unsupported format or required feature")
-    if decimal(guide["file_bytes"]) != len(raw):
+    if decimal(guide["file_bytes"]) != raw.size:
         raise ValueError("file size disagrees with guide")
     identity = guide["pool_id"]
     if not (isinstance(identity, str) and len(identity) == 32
             and all(char in "0123456789abcdef" for char in identity)):
         raise ValueError("invalid pool identity")
-    entries = (len(raw) - 16960 + 8319) // 8320 + 1
+    entries = (raw.size - 16960 + 8319) // 8320 + 1
     base = 16960 + 128 * entries
-    size = (len(raw) - base) // 64 * 64
+    size = (raw.size - base) // 64 * 64
     geometry = {"description_at": 8192, "description_bytes": 8192, "control_at": 16384,
                 "control_bytes": 256, "wake_at": 16896, "wake_word": 16920, "index_start": 16960,
                 "index_entries": entries, "entry_bytes": 128, "checkpoint_stride": 32,
                 "ring_start": base, "ring_bytes": size}
-    if len(raw) < 32768 or entries >= 2**32 or any(decimal(guide[key]) != expected
+    if entries >= 2**32 or any(decimal(guide[key]) != expected
                                                   for key, expected in geometry.items()):
         raise ValueError("inconsistent pool geometry")
     return guide, base, base + size
@@ -160,7 +182,7 @@ def read_controls(raw, guide, base, end):
                 raise ValueError("invalid control fields")
             canonical = json.dumps(obj, separators=(",", ":")).encode("ascii")
             at = start + slot * width
-            if raw[at:at + width] != canonical.ljust(width - 1, b" ") + b"\n":
+            if raw.read(at, at + width) != canonical.ljust(width - 1, b" ") + b"\n":
                 raise ValueError("noncanonical control")
             row = {key: decimal(obj[key]) for key in fields}
             addresses = [row["head"]]
@@ -190,7 +212,7 @@ def read_controls(raw, guide, base, end):
 
 
 def all_spaces(raw, start, end):
-    return all(not raw[block:min(end, block + 65536)].strip(b" ")
+    return all(not raw.read(block, min(end, block + 65536)).strip(b" ")
                for block in range(start, end, 65536))
 
 
@@ -203,7 +225,7 @@ def records(raw, guide, control, base, end):
     if not control["oldest"]:
         return
     for expected in range(control["oldest"], control["newest"] + 1):
-        if address == end or (address > base and raw[address:address + 1] == b" "):
+        if address == end or (address > base and raw.read(address, address + 1) == b" "):
             if wrapped or not all_spaces(raw, address, end):
                 raise ValueError(f"invalid wrap before sequence {expected}")
             address = base
@@ -211,7 +233,7 @@ def records(raw, guide, control, base, end):
         try:
             if not base <= address <= end - prefix:
                 raise ValueError("prefix outside ring")
-            header_bytes = raw[address:address + prefix]
+            header_bytes = raw.read(address, address + prefix)
             header = json.loads(header_bytes + b"{}}")
             if header["kind"] != "message" or decimal(header["seq"]) != expected:
                 raise ValueError("unexpected retained sequence")
@@ -226,16 +248,18 @@ def records(raw, guide, control, base, end):
             after = address + width
             if nbytes == 0 or nbytes > 256 * 1024 * 1024 or after > end:
                 raise ValueError("record exceeds ring")
-            body_bytes = raw[address + prefix:address + prefix + nbytes]
+            body_bytes = raw.read(address + prefix, address + prefix + nbytes)
             if checksum(body_bytes) != header["body_crc32c"]:
                 raise ValueError("body checksum mismatch")
-            if raw[address + prefix + nbytes:after - 2].strip(b" ") or raw[after - 2:after] != b"}\n":
+            if raw.read(address + prefix + nbytes, after - 2).strip(b" ") or raw.read(after - 2, after) != b"}\n":
                 raise ValueError("invalid record suffix")
-            verify_body(json.loads(body_bytes.decode("utf-8")))
+            verify_body(json.loads(
+                body_bytes.decode("utf-8"), parse_constant=reject_non_json_constant
+            ))
             if expected == control["newest"] and (address != control["last"]
                     or (after if after < end else base) != control["head"]):
                 raise ValueError("last record disagrees with control")
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError) as error:
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError, OSError, RecursionError) as error:
             raise ValueError(f"sequence {expected} at byte {address}: {error}") from error
         # Keep the original body bytes, including native type markers, exact
         # integer spellings and negative zero. Export only checked records.
@@ -247,7 +271,8 @@ def records(raw, guide, control, base, end):
 
 
 def main(name):
-    with Path(name).open("rb") as file, mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_READ) as raw:
+    with Path(name).open("rb") as file:
+        raw = PoolFile(file)
         guide, base, end = read_guide(raw)
         control, degraded = read_controls(raw, guide, base, end)
         print(f"pool {guide['pool_id']}", file=sys.stderr)
@@ -270,5 +295,5 @@ if __name__ == "__main__":
         sys.exit("usage: python3 read_plaintext_pool.py STOPPED-POOL")
     try:
         sys.exit(main(sys.argv[1]))
-    except (ValueError, OSError, KeyError, TypeError) as error:
+    except (ValueError, OSError, KeyError, TypeError, RecursionError) as error:
         sys.exit(f"{error}; export did not complete")

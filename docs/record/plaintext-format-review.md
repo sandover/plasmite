@@ -1,0 +1,78 @@
+# Plaintext format review before freeze
+
+The current format preserves sequence and time as exact decimal strings.
+An independent reader can recover a stopped pool, including records beyond
+4 GiB, without Plasmite or Lite3. The JSON input path has one decision to
+settle before promising exact integer behavior. It currently rounds some
+out-of-range integer tokens and rejects others.
+
+| Question | Current behavior | Recommendation |
+| --- | --- | --- |
+| Pool size | Plaintext geometry holds up to 35,734,127,903,040 bytes (32.5 TiB) before its 32-bit checkpoint count runs out. Plasmite maps the whole file and rejects files above the process's signed address limit. On ARMv7 that limit is 2,147,483,647 bytes. Available contiguous address space can lower it. | Keep 64-bit file addresses. Document the process limit separately. Give independent readers a seek-based path to larger stopped files. |
+| ARMv7 wake-up | The Rust target advertises 64-bit atomics, and the wake hint starts at byte 16,920, a multiple of eight. The hint owns no history. | Keep the hint outside the recovery contract. Exercise contention and wake-up on physical ARMv7 before making a performance claim. |
+| Maximum record | The writer and reader cap the JSON body at 256 MiB. The ring must also fit its prefix, padding, closing brace and LF. Base64 takes part of that budget. | State the body limit explicitly and distinguish it from the network and command limits. |
+| Sequence, generation and time | Each holds an unsigned 64-bit value. The last possible sequence is `18446744073709551615`. Appends refuse to wrap it. A publication generation can run out earlier because overwriting messages takes more than one control update. The latest representable time is `2554-07-21T23:34:33.709551615Z`. | Keep exact fields and fail before reusing an identity. Carry both pool ID and sequence when archiving messages from more than one pool. |
+| JSON numbers | The file preserves signed 64-bit integers and finite binary64 values, including negative zero. JavaScript’s ordinary `JSON.parse` can round integers beyond `9007199254740991`. Plasmite's Node binding can return those integers as BigInt. | Reject all out-of-range bare integer tokens consistently before storage. Continue to accept finite values written with a fraction or exponent. Preserve the original record text in independent exports. |
+| JSON strings, duplicate keys and order | The current writer rejects invalid UTF-8 and lone surrogates. It accepts valid surrogate pairs. Duplicate data keys use the last value. Key order carries no meaning. | Keep last-value semantics for valid duplicate keys and retain the spellings in an export where the file supplies them. Make clear that an exporter must check JSON even for filtered records. |
+| Extensions | Existing readers understand `bytes/base64`. They stop on unknown type markers. A nonempty guide `requires` stops a reader before it sees records. Advisory guide fields are optional. | Register any future type under a versioned required feature and refuse unknown names. Place advisory fields before the guide checksum field. A producer label can help diagnose a file later and should carry no reading rules. |
+| Ordinary text tools | A stored record contains a 180-byte prefix, followed by data and padding. The physical record order wraps. Unused sparse regions contain NULs on the measured Mac, and ordinary grep can treat the file as binary. | Provide checked chronological extraction as the supported path. Decide the record shape with the measured examples from the layout study. |
+
+## Integer tokens at input
+
+On the Mac, the current CLI produced these results with `feed --format json`.
+The positive and negative rounding examples read back as 2⁶⁴ and −2⁶³ in binary64, respectively.
+
+| Exact token supplied for a data field | Binary pool | Plaintext pool |
+| --- | --- | --- |
+| `9223372036854775807` | Exact integer | Exact integer |
+| `9223372036854775808` | `9.223372036854776e+18` | `Usage` |
+| `18446744073709551617` | `1.8446744073709552e+19` | `1.8446744073709552e+19` |
+| `-9223372036854775808` | Exact integer | Exact integer |
+| `-9223372036854775809` | `-9.223372036854776e+18` | `-9.223372036854776e+18` |
+
+The C view header says an exact integer token must fit signed 64-bit
+storage and that an invalid token fails before publication. The Rust
+encoded-view tests enforce that rule at both boundaries and for a token
+past the unsigned limit. A Python call with `format="json"` also rejected
+all three out-of-range inputs through the native ABI. The public CLI and HTTP specification describes
+JSON object input without stating that range rule. The plaintext file
+specification describes stored values. [C interface](../../include/plasmite.h),
+[Rust encoded-view tests](../../src/core/lite3/mod.rs),
+[2.0 interface specification](../../spec/v2/SPEC.md)
+
+`MessageView::from_json` already uses the strict encoded parser. The CLI
+and the ordinary HTTPS JSON reply currently deserialize input to
+`serde_json::Value` before writing. That conversion can discard the
+original integer spelling. The HTTPS binary-reply path already borrows
+the raw `data` field and uses the strict parser. [CLI JSON reader](../../src/cli/message_stream.rs),
+[HTTPS feed entry point](../../src/http_v2.rs),
+[Strict parser entry point](../../src/view/ser.rs)
+
+If the same rule should cover public JSON inputs, keep the application
+object's original bytes through dispatch and reuse the existing strict
+parser. Recognize a forwarded envelope before checking its data, because
+the separate sequence field may legitimately exceed the signed integer
+range. For HTTPS, share the existing raw-data request boundary across
+reply formats. Exercise inline input, piped records, forwarded envelopes,
+ordinary HTTPS JSON replies and binary replies against both storage
+formats. Check exact signed endpoints, the two rounded values above,
+finite exponent and fraction forms, negative zero and sequence continuity
+after rejection. Measure ordinary JSON writes after the change so checking
+tokens does not require a second complete decode on the common path.
+
+## Independent recovery checks
+
+The standalone test creates a sparse 5 GiB file on the Mac with two retained
+messages across the wrap boundary. The first record is past 4 GiB. The
+extractor checks both controls and prints the exact body, including typed-byte
+pointers, the maximum 64-bit sequence and time, and negative zero. Separate
+fixtures cover unknown or malformed required features, a surviving older
+control, conflicting generations, and invalid body data after a verified record. The test checks large
+file offsets on the Mac. ARMv7 runtime and wake-up tests remain open.
+
+The [layout study](../performance/pool-formats/layout-study.md) shows the
+current line, the two-line descriptor and message, and the trailer variant
+with original examples, retained counts and measured read and write costs.
+The [file specification](../../spec/plaintext/v1/SPEC.md) gives the exact
+current layout. Run the standalone reader fixtures with
+`just plaintext-reader-test`.

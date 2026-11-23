@@ -19,7 +19,7 @@ All offsets count bytes from the start of the file. The file uses LF line ending
 
 Given file size `F`, the checkpoint count is `ceil((F - 16960) / (32 * 256 + 128)) + 1`. The ring starts at `16960 + 128 * count`. Its size is the remaining length rounded down to a multiple of 64. The minimum file size is 32 KiB. The random 128-bit `pool_id` appears as 32 lowercase hex digits. Counters, times, lengths, and addresses in the guide and control records are 20-digit decimal strings. The file uses one ID throughout its lifetime. Treat a stopped copy as a read-only copy of that same identity.
 
-The guide in [the writer's source](../../../src/core/text_pool_guide.txt) travels with every file. The standard-library [reference extractor](../../../scripts/read_plaintext_pool.py) reads from the guide and follows the ring without Plasmite or Lite3.
+The guide in [the writer's source](../../../src/core/text_pool_guide.txt) travels with every file. The standard-library [reference extractor](../../../scripts/read_plaintext_pool.py) reads from the guide and follows the ring without Plasmite or Lite3. It seeks to each record in a stopped file using byte offsets, so recovery does not need to map the entire file.
 
 ## Read retained messages
 
