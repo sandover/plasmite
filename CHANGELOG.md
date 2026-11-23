@@ -6,32 +6,39 @@ All notable changes to this project will be documented in this file.
 
 ### Plasmite 2.0
 
-**Plasmite 2.0 gives the CLI and every library one small model: `feed` writes, `follow` waits for new messages, and `fetch` reads what the pool holds and stops.** Scripts, HTTP clients, MCP clients and library code written for 1.x need changes; read the [upgrade guide](docs/record/upgrading-2.0.md) first. Pool files keep their format, so existing pools open without migration.
+**Plasmite 2.0 brings the same three operations to the CLI, every language library, HTTP and agent tools.** Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. Existing pool files open in place. If you use 1.x scripts, libraries or a shared server, start with the [upgrade guide](docs/record/upgrading-2.0.md).
 
-#### Breaking changes
+#### Read and write the same way everywhere
 
-- **Reads start at a position.** `follow` starts with the next new message and `fetch` with the oldest retained one. Both accept `--since` (a sequence, `oldest`, a duration or a time) or `--last N`, plus repeatable `--tag`. `fetch` stops at the newest message present when it opened.
-- **Local and HTTP readers report overwritten history.** `RetentionGap` gives the first missing sequence (`missing`) and the first one still retained (`next_seq`). A tag filter can't hide a gap.
-- **Feed stores an object or forwards a message.** Input shaped exactly like a Plasmite message keeps its data and tags and gets a new sequence and time at the destination.
-- **The CLI drops `tap` and the flags `--no-follow`, `--tail`, `--timeout` (including on `duplex`), `--replay`, `--where`, `--file`, `--create-size`, `--retry`, `--retry-delay`, `--quiet-drops`, `--no-notify`, `--me` and `--echo-self`.** Use `fetch` or `--last` for history, `feed --input-format lines` to capture command output, and the shell for timeouts and retries. `follow --one` stays.
-- **HTTP pool operations move to `/pools`.** The server advertises the protocol version in the `Plasmite-Version` header and uses `complete`, `error` and `cutoff` records to signal the end of a read stream. Clients continue from a `cutoff` automatically. Upgrade servers and clients together.
-- **MCP renames `plasmite_read` and `plasmite_wait` to `plasmite_fetch` and `plasmite_follow`.** Results carry `next_seq` and `ended`, and loss arrives as a structured `RetentionGap` error. MCP keeps tag strings exactly, including whitespace.
-- **MCP results are leaner.** Fetch and follow results leave out each message's `time` unless `include_time` is set, and `plasmite_feed` returns only the new message's `seq` and `time`. The server also offers `coordinate` and `catch_up` prompts that clients can show as commands.
-- **`plasmite` with no command lists your pools.**
-- **New HTTPS MCP sign-ins require Client ID Metadata Documents.** Plasmite supports MCP revisions `2025-11-25` and `2026-07-28` over stdio and HTTPS. See the [MCP migration guide](docs/record/upgrading-2.0.md#migrate-mcp-clients) for how to sign in again.
-- **Libraries share one owned `Message`.** `feed`, `follow` and `fetch` return the same type. Read metadata without decoding data, or forward the message directly. Every message carries `time` as integer Unix nanoseconds. Python and JavaScript mark a time with `plasmite.at(t)` because a bare number always means a sequence; Go uses `At`.
-- **Native libraries carry their major version in the file name:** `libplasmite.so.2`, `libplasmite.2.dylib` and `plasmite2.dll`. Bindings check `plsm_abi_major()` when they load.
-- **Framed Lite3 files start with `PLS2`.** 2.0 doesn't read `PLS1` files.
-- **Readers check pool identity** when they open from a local handle or resume an HTTP stream. A different pool with the same name produces `NotFound`.
-- **UDP follows deliver late and duplicate datagrams in arrival order.** A server-confirmed gap names the missing and retained sequences, and positional UDP `fetch` returns only the requested sequence.
+- **Choose where a read starts.** `follow` waits for the next new message by default. `fetch` starts at the oldest retained message and stops at the latest one present when it opened. Both accept a sequence, time, duration or recent count, and both filter by tags. Save the last handled sequence to resume after a restart. If a local or HTTP reader falls behind, it reports the first missing sequence and the oldest one the pool still holds.
+- **Connect commands with ordinary pipes.** Feed accepts JSON and marked YAML objects or forwards a complete message, keeping its data and tags and assigning a new sequence and time. Capture command output with `feed --input-format lines`, read history with `fetch`, or wait for one matching message with `follow --one`. The [CLI migration table](docs/record/upgrading-2.0.md#commands) maps the retired commands and flags.
+- **See messages at a glance.** Run `plasmite` to list your pools. In a terminal, `follow`, `fetch` and `duplex` show one message per line. Pipes carry complete JSON messages. You can also pipe a request into `duplex` and keep reading replies after the input ends.
 
-#### MCP Events beta
+#### Share pools with people and agents
 
-OpenCode 2.3.2 can [start a turn from a new pool message](docs/agents.md#start-a-turn-from-a-pool-event-in-opencode). Plasmite streams events over HTTP, matches tags, and resumes from a saved cursor while the pool retains the messages.
+- **Tell readers what a pool carries and who wrote a message.** Add a description and sample message with `pool create --about` and `--example`, and update them with `pool describe`. Give someone a read-only key to let them list and read served pools. On writes made with a key, the server records the key's name in `meta.sender`.
+- **Keep an HTTP follow open while the pool is quiet.** An HTTP follow can wait indefinitely for the next message. The server closes a stalled stream if the client leaves its output queue full. Plasmite clients also resume a finite fetch that hits the server's time limit, using its original end position and pool identity.
+- **Connect current and existing Model Context Protocol (MCP) clients.** Plasmite supports revisions `2025-11-25` and `2026-07-28` locally and over HTTPS. The MCP tools now use `plasmite_feed`, `plasmite_follow` and `plasmite_fetch`, and reads return a position for the next call. Reads omit timestamps by default and writes return only the sequence and time, so agents spend fewer tokens on each exchange. Clients can offer the `coordinate` and `catch_up` prompts as commands. [Plasmite for agents](docs/agents.md)
+- **Wake an OpenCode agent when a message arrives.** The MCP Events beta can [start a turn in OpenCode 2.3.2](docs/agents.md#start-a-turn-from-a-pool-event-in-opencode) when a message matches the requested tags. The agent can fetch the message by sequence. Event streams can resume from a saved position while the pool retains the messages. The [client checks](docs/validation/mcp-wake-up.md#mcp-events-beta) record which hosts can use this feature.
+- **Keep UDP useful for fire-and-forget senders.** A send returns once the operating system accepts the datagram. Followers deliver received datagrams in arrival order, including late arrivals and duplicates. A server-confirmed retention gap names the first missing sequence and the first one still held.
+
+#### Use one message type in every library
+
+- **Keep, inspect or forward a message.** Rust, C, Go, Python and JavaScript use one owned message type for ordinary reads and writes. You can keep a message after the reader closes, inspect its sequence, time or tags before decoding its data, or feed it directly to another pool. Libraries represent time as integer Unix nanoseconds.
+- **Use Plasmite in an asyncio application.** Python's `plasmite.aio` gives local, HTTPS and UDP pools the same message and read options through async calls and iteration. A local pool can serve multiple waiting readers through one native wait. [Python guide](bindings/python/README.md#async-python)
+- **Get faster Python field access from the wheel.** The CPython wheels include a native extension for reading message fields. PyPy and free-threaded CPython use the same API through the fallback wheel. [Python distribution](docs/record/distribution.md#language-notes)
+- **Use standard Go versioning and context deadlines.** Import the `/v2` module to pin the new API. Pass a context to each read and decode directly into a struct with the fields you need. Go programs can import the API package without cgo, and local and UDP clients use the native SDK. [Go guide](bindings/go/README.md)
+- **Connect from Node.js over HTTP without a native add-on.** The npm package includes a WebAssembly backend for the HTTP client and pairs the native add-on with its matching library for local pools and UDP. Node readers leave room for other callbacks during replay, and sequence numbers stay exact as `bigint`, including in errors. [Install and platform guide](docs/record/distribution.md)
+
+#### Live delivery with less idle work
+
+Local writers wake waiting readers on Linux, Windows and macOS 14.4 or newer. In a local benchmark on an Apple M5 Pro Mac at 250 messages/s with 1 KiB payloads, the median p95 time to reach every reader was **0.13 ms with one reader** and **0.19 ms with four**. Every reader received every message, and each idle reader used **under 0.1% of one CPU core**. A separate Windows VM test cut four-reader paced p95 from about 50 ms to 2.5 ms, with 11–15% lower drain throughput at saturation. [Local wake-up measurements](docs/performance/language-boundary-results/wakeups/README.md)
+
+The server shares waits across HTTP follows, MCP event streams and UDP followers. In the mixed HTTPS benchmark at 20 writes per second, **1,000 event streams and 32 other live readers** across ten pools received every matching message, even with another HTTP follower stalled. Short-request latency exceeded the target in some runs. [Server capacity results](docs/performance/watcher-capacity/README.md)
 
 #### Faster publishing and catch-up
 
-In these workloads, all five language interfaces published more small events per second, handled more structured records and caught up faster on retained history. Median messages per second, 1.3.0 → 2.0 development build:
+In the matched five-language comparison, all five interfaces published more small events per second, handled more structured records and caught up faster on retained history. The tables show median messages per second and peak memory from **1.3.0 and an earlier 2.0 development build**, before the libraries adopted the final single-message API.
 
 | Language | Publish heartbeats | Write and read telemetry | Replay large log messages |
 | --- | ---: | ---: | ---: |
@@ -41,7 +48,7 @@ In these workloads, all five language interfaces published more small events per
 | JavaScript / Node.js | 64,100 → 84,800 | 13,900 → 23,200 | 27,100 → 33,400 |
 | Go | 79,500 → 213,800 | 22,600 → 38,200 | 28,300 → 54,600 |
 
-Each workload ran seven times per version on one Apple M5 Pro Mac through the ordinary local APIs. The publisher wrote 25,000 heartbeats and received a complete message for each write. The telemetry workload wrote and read back 12,000 messages with 16 sensor readings each. The replay read 4,000 preloaded messages of 16 KiB each. Node.js can now run other callbacks during a replay.
+Each workload ran seven times per version on one Apple M5 Pro Mac through local APIs. The publisher wrote 25,000 heartbeats and received a complete message for each write. The telemetry workload wrote and read back 12,000 messages with 16 sensor readings each. The replay read 4,000 preloaded messages of 16 KiB each.
 
 Peak memory stayed within about 1 MiB for Rust, C and Go and rose 1–4 MiB for Python. Node.js used less in every workload, 44% less when replaying large messages. Median peak resident memory in MiB, 1.3.0 → 2.0 development build:
 
@@ -53,30 +60,16 @@ Peak memory stayed within about 1 MiB for Rust, C and Go and rose 1–4 MiB for 
 | JavaScript / Node.js | 77.2 → 67.2 | 175.8 → 136.0 | 199.9 → 112.4 |
 | Go | 26.7 → 27.5 | 98.5 → 99.2 | 77.2 → 77.1 |
 
-The [language interface guide](docs/performance/language-interfaces.md) covers more workloads and how to choose a read path.
+Later tests of the single-message API found that Rust's selected-field reads, typed decoding and whole-message forwarding held steady or improved on the tested workloads. Reading only raw bytes or decoding the entire object took longer than in the earlier 2.0 API. The [language performance report](docs/performance/language-interfaces.md#single-message-api) records those trade-offs and the focused Python, Go and Node results.
 
-#### Other improvements
+The CLI also reads YAML input faster. In seven paired tests on Apple Silicon, it fed about **1.7× as many small YAML messages per second** and **2.7× as many nested YAML messages per second** as the previous parser. Small JSON throughput stayed within 1%.
 
-- **Local writes wake waiting followers** on Linux, Windows and macOS 14.4 or newer. In the Windows VM measurements, four-reader paced delivery fell from about 50 ms to 2.5 ms at p95. At saturation those readers drained 11–15% fewer messages per second.
-- **Pool descriptions** tell readers what a pool carries and can include an example. Set them with `pool create --about` and `--example`, then update them with `pool describe`.
-- **Read-only keys** let someone list and read the pools you serve. The server records the key name in `meta.sender` on keyed writes.
-- **`follow`, `fetch` and `duplex` fit one message per terminal line.** Use `--format pretty` for indented JSON. Pipes keep the complete JSON envelope.
-- **JSON reads keep stored floating-point values exactly.** C JSON reads format messages directly from storage, and Rust parses JSON floats with correct rounding. Applications that compare exact float text should check the [upgrade guide](docs/record/upgrading-2.0.md).
-- **Binary `follow --tag`** checks tags and validates the payload without building a decoded data tree. Rust adds `Meta::from_lite3`.
-- **Local appends are cheaper.** Native streams use notifications in place of 50 ms polling; median paced Python delivery latency fell from 26.9 ms to 4.2 ms. Each pool derives its notification name once, which raised one Mac's Python producer/reader throughput 54%. See the [pipe comparison](docs/performance/pipe-comparison.md).
-- **Every client finds the same pools.** The default directory is `~/.plasmite/pools` on every platform, with no silent fallback to the working or temporary directory. Pools created under an earlier fallback stay where they are; the upgrade guide explains how to find them.
-- **Windows paths work everywhere.** Drive, UNC and backslash paths resolve the same way through the native interface.
-- **Node errors keep exact sequence numbers** as `bigint`.
-- **The browser notices a replaced pool file** and resets to the new file's history.
-- **`doctor` reports agree with themselves,** using counts captured during validation.
-- **Data that fits the encoder limit is accepted** at the exact allocation cap.
+#### Reliability and upgrade checks
 
-#### Development and security
-
-- Development commands start after the server reports its listeners, and clean up the processes they own.
-- Offline tests cover release-build selection and provenance rejection, including moved tags.
-- Lite3 checks reader node bounds and alignment, with corrected iterator prefetch indexes for wide objects, as a checksummed patch over the pinned upstream snapshot. Linux sanitizer runs cover both bugs at `-O0` and `-O2`.
-- The test-only `rustix` dependency moves to 1.1.6 for RUSTSEC-2026-0486.
+- **Readers stay tied to their original pool.** A local or resumed HTTP read reports when the name points to a replacement file. The browser resets to the new pool's history. Clients also agree on the default pool directory and handle native Windows paths consistently. If 1.x put your pool under a fallback directory, use the [upgrade guide to find it](docs/record/upgrading-2.0.md#default-pools-stay-in-the-users-home-directory).
+- **Read stored numbers accurately.** JSON output preserves stored floating-point values, and Lite3 readers catch malformed records with improved bounds and alignment checks. Framed Lite3 exports use `PLS2`. Convert saved `PLS1` exports with a 1.x executable before feeding them to 2.0. [Upgrade guide](docs/record/upgrading-2.0.md#commands)
+- **Upgrade HTTP clients and servers together.** Pool routes now live under `/pools` and responses carry `Plasmite-Version: 2`. Remove both `--max-tail-*` flags from foreground startup commands. For an installed service, rerun `serve install` with the new executable to rewrite the startup command using its saved settings. Windows service updates restore the previous installation if the replacement fails. [Server upgrade instructions](docs/record/upgrading-2.0.md#update-server-startup-commands)
+- **Sign in again and update native clients.** After upgrading, browser users sign in again. New HTTPS MCP sign-ins require a client that supports Client ID Metadata Documents. If you used Dynamic Client Registration, sign in again with your existing access key. Go imports move to `/v2`, and C programs need to rebuild against the 2.0 header and native library. Python, Go and the Node add-on check the library's major version when they load it. [MCP migration](docs/record/upgrading-2.0.md#migrate-mcp-clients) · [Native library versions](docs/record/distribution.md#native-library-versions)
 
 ## [1.3.0] - 2026-11-10
 
