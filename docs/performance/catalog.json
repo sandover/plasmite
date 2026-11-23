@@ -78,6 +78,12 @@
           "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "windows",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
+        },
+        {
+          "id": "layout-study-mac",
+          "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
+          "prefix": "plaintext-layout",
+          "sha256": "0543fe78cfc85a76f4b6d1204fa214632b5cd12f53b37329ffb6195c5ad3185a"
         }
       ]
     },

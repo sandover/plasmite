@@ -7,6 +7,9 @@ the 1.3.0 rate. Plaintext reached about 85% of 1.3.0. For small JSON readings, b
 plaintext held over twice as many small readings and about 21% fewer 16 KiB
 Lite3 messages.
 
+See the [record layout study](layout-study.md) when comparing small-message
+retention, direct JSON output, or large-file constraints.
+
 ## Workloads
 
 - `reading` sends a Python dictionary with a device name, temperature, and
