@@ -13,14 +13,13 @@ plasmite follow events --create --one
 plasmite feed events '{"hello":"world"}'
 ```
 
-Rust:
+Rust, where `feed` takes `&self` so one handle can read and write:
 
 ```rust
 let client = plasmite::Client::default();
 let pool = client.open_pool("events", OpenOptions::new().create(true))?;
-let mut writer = client.open_pool("events", OpenOptions::new())?;
 let mut reader = pool.follow(Read::default())?;
-writer.feed(&serde_json::json!({"hello":"world"}), Feed::default())?;
+pool.feed(&serde_json::json!({"hello":"world"}), Feed::default())?;
 let message = reader.next_message()?.expect("live read");
 println!("{}", String::from_utf8(message.to_json()?)?);
 ```
