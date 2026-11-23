@@ -157,6 +157,45 @@ these trials and the writer-cache and Linux wake experiments. The writer cache
 and alternate wake protocol stayed in the experiments.
 [Checked benchmark archive](plaintext-checked-fast-paths-2026-11-22.tar.gz)
 
+## Copy and checksum in one pass
+
+The existing writer checks and encodes input in private memory. It
+computes CRC32C before taking the append lock and copies the finished bytes
+into the ring. The trial uses each loaded word for both CRC32C and the
+mapped write after retiring overwritten records. It uses the same file
+format and publishes the control only after writing the complete record.
+
+Nine alternating pairs per host measured the public Rust and native
+Python APIs with small JSON readings and messages carrying 16.5 KiB text.
+The feed path checked each receipt's sequence and the last stored value.
+The handoff path checked each message in full on a live reader. Each row
+below gives median messages per second. Percentages use paired runs.
+
+| Interface and workload | Mac before → trial | Debian ARM64 before → trial |
+| --- | ---: | ---: |
+| Rust feed, small | 229,959 → 229,918 (+0.0%) | 489,001 → 486,407 (−0.2%) |
+| Rust feed, text | 72,905 → 73,191 (+0.4%) | 94,078 → 95,331 (+0.8%) |
+| Rust handoff, small | 175,572 → 174,444 (+0.0%) | 330,084 → 330,873 (+0.5%) |
+| Rust handoff, text | 46,537 → 46,337 (−0.4%) | 57,473 → 58,159 (+1.1%) |
+| Python feed, small | 202,125 → 200,481 (−0.9%) | 371,125 → 376,637 (+0.8%) |
+| Python feed, text | 67,767 → 68,905 (+1.5%) | 84,400 → 84,142 (−0.3%) |
+| Python handoff, small | 144,454 → 144,778 (+0.3%) | 227,612 → 226,139 (−0.2%) |
+| Python handoff, text | 41,680 → 41,701 (+0.3%) | 48,700 → 48,573 (+0.0%) |
+
+Keep the bulk copy inside the append lock and the checksum outside it. The
+largest paired improvement was 1.5%, and the combined loop would move checksum work
+inside every writer's critical section. Input that fails near the end must
+leave existing history intact. The wrapped-pool test checks this for invalid
+JSON, an out-of-range integer, and a nonfinite native value. The independent
+reader verified every retained record from four stopped, wrapped trial pools
+on each host. The Mac trial passed all eight plaintext integration tests.
+The archive holds the patch, harness, raw samples and build
+hashes.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plaintext-optimization one-pass-write OUTPUT
+```
+
 ## Original prototype
 
 The combined prototype beats the released binary 1.3 adoption baseline on

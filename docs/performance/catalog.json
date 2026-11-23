@@ -142,6 +142,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "one-pass-write",
+          "archive": "docs/performance/results/plaintext-one-pass-write-2026-11-23.tar.gz",
+          "prefix": "one-pass-write",
+          "sha256": "5ec2e1be3c8e46801c73cf91e8b02ea840984ead649d74c01be1af0ba64a6eb6"
+        },
+        {
           "id": "mac",
           "archive": "docs/performance/results/plaintext-optimization-2026-11-22.tar.gz",
           "prefix": "",
