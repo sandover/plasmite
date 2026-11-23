@@ -1465,3 +1465,8 @@
 {"version":1,"task_id":"BGRXMS","kind":"result","at":"2026-11-23T22:21:17.138936Z","text":"PowerShell 7.7 on Windows ARM64 emulating x64 preserved Unicode data and tags and copied identical Lite3 bytes."}
 {"version":1,"task_id":"NLP3ZI","kind":"result","at":"2026-11-23T22:21:17.188136Z","text":"Archived 44 checked local, HTTPS and UDP trials. Approved agent-team and log-stream scenarios remain."}
 {"version":1,"task_id":"5FV7ZG","kind":"result","at":"2026-11-23T22:21:17.234267Z","text":"Go small plaintext catch-up improved 4.6% with one cgo call for snapshot fields. Full Go suite passed."}
+{"version":1,"task_id":"5FV7ZG","kind":"result","at":"2026-11-23T22:26:50.565686Z","text":"Rust keeps checked plaintext snapshots. Mac typed catch-up improved 1.6–2.6x. Rust and Go results are in the catalog."}
+{"version":1,"task_id":"NLP3ZI","kind":"result","at":"2026-11-23T22:26:50.606718Z","text":"The runner verified all 2,550 deliveries for 16 KiB diffs over Mac HTTPS with one and sixteen readers."}
+{"version":1,"task_id":"W7YOJ6","kind":"claim","at":"2026-11-23T22:28:51.769628Z","agent":"codex@mac"}
+{"version":1,"task_id":"W7YOJ6","kind":"done","at":"2026-11-23T22:28:51.821435Z","agent":"codex@mac","text":"Landed checked 4–8% gains for large byte payloads. The archive identifies the cases still below 1.3."}
+{"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-11-23T22:28:51.865933Z","text":"Python PNG on both hosts and explicit 16 KiB Lite3 on Debian still trail 1.3. Check the combined build before cutover."}
