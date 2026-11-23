@@ -342,6 +342,44 @@ impl MessageView {
     }
 }
 
+// Scan writer-formatted tags without allocating strings. Escape sequences and
+// other metadata shapes go through the full parser.
+#[cfg(not(target_arch = "wasm32"))]
+fn literal_tag_miss<'a>(body: &'a [u8], required: &str) -> Option<&'a [u8]> {
+    let mut rest = body.strip_prefix(br#"{"meta":{"tags":["#)?;
+    if !rest.starts_with(b"]") {
+        loop {
+            let (tag, after) = literal_string(rest)?;
+            if tag == required {
+                return None;
+            }
+            rest = after;
+            match rest.strip_prefix(b",") {
+                Some(next) => rest = next,
+                None => break,
+            }
+        }
+    }
+    rest = rest.strip_prefix(b"]")?;
+    for prefix in [br#","sender":"#.as_slice(), br#","source":"#] {
+        if let Some(value) = rest.strip_prefix(prefix) {
+            (_, rest) = literal_string(value)?;
+        }
+    }
+    rest.strip_prefix(br#"},"data":"#)?.strip_suffix(b"}")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn literal_string(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let bytes = bytes.strip_prefix(b"\"")?;
+    let end = memchr::memchr2(b'"', b'\\', bytes)?;
+    if bytes[end] != b'"' || bytes[..end].iter().any(|&byte| byte < 32) {
+        return None;
+    }
+    let value = std::str::from_utf8(&bytes[..end]).ok()?;
+    Some((value, &bytes[end + 1..]))
+}
+
 /// Render a stored text record through the same envelope formatter used for
 /// binary pools. Check byte markers and their encodings before filtering.
 /// JSON output needs the encoded strings, so it can discard the decoded bytes.
@@ -351,6 +389,15 @@ pub(crate) fn text_frame_json(
     required: &[String],
     cli_order: bool,
 ) -> Result<Option<Vec<u8>>, Error> {
+    if let [tag] = required
+        && let Some(data) = literal_tag_miss(&frame.payload, tag)
+    {
+        // Tag misses still validate the full record. In particular, a bad
+        // payload must report corruption even on a reader filtering it out.
+        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        parsed.value().check_text_data()?;
+        return Ok(None);
+    }
     let (meta, data) = text_parts(&frame.payload)?;
     let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
     let (parsed, data_node) = if meta.types.is_empty() {
@@ -535,6 +582,8 @@ mod tests {
             }
         }
         for bad in [
+            &br#"{"meta":{"tags":["different"],"source":"camera"},"data":{"bad":}}"#[..],
+            &br#"{"meta":{"tags":["different"],"source":"camera"},"data":[]}"#[..],
             br#"{"meta":{"tags":[],"types":{"/data/a":"bytes/base64"}},"data":{"a":"AB=="}}"#
                 .as_slice(),
             br#"{"meta":{"tags":[],"types":{"/data/missing":"bytes/base64"}},"data":{"a":"AP8="}}"#,
@@ -566,6 +615,57 @@ mod tests {
                 MessageView::from_text_body(input.as_bytes().to_vec(), 1, 1, 0).is_err(),
                 "{input}"
             );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn literal_miss_never_drops_matches_or_unchecked_metadata() {
+        let candidates = [
+            "keep",
+            "keeper",
+            "🐍",
+            "a\\b",
+            "quote\"",
+            "],\"data\":",
+            "newline\n",
+            "\0",
+            "empty",
+            "",
+        ];
+        for first in candidates {
+            for second in candidates {
+                let tags = [first, second];
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "meta": {"tags": tags},
+                    "data": {"known": 3},
+                }))
+                .unwrap();
+                // serde_json Value uses sorted keys, which intentionally falls back.
+                let canonical = format!(
+                    r#"{{"meta":{{"tags":{}}},"data":{{"known":3}}}}"#,
+                    serde_json::to_string(&tags).unwrap()
+                );
+                for tag in candidates {
+                    for bytes in [&body[..], canonical.as_bytes()] {
+                        if let Some(data) = literal_tag_miss(bytes, tag) {
+                            assert!(!tags.contains(&tag));
+                            assert_eq!(data, br#"{"known":3}"#);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(literal_tag_miss(
+            br#"{"meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#,
+            "keep",
+        ).is_some());
+        for complex in [
+            &br#"{"meta":{"tags":["other"],"source":"camera \"west\""},"data":{"a":3}}"#[..],
+            &br#"{"meta":{"tags":["other"],"types":{"/data/bytes":"bytes/base64"}},"data":{"a":"?"}}"#[..],
+            &br#"{"meta":{"tags":["\u006beep"]},"data":{"a":3}}"#[..],
+            b"{\"meta\":{\"tags\":[\"bad\xff\"]},\"data\":{}}",
+        ] {
+            assert!(literal_tag_miss(complex, "keep").is_none());
         }
     }
 }

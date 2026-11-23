@@ -90,6 +90,18 @@
           "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
           "prefix": "plaintext-line-e2e",
           "sha256": "6fbf6a0d48534aefcfced2b2bebd11d8104973430eb10232ea14dc7c6b189390"
+        },
+        {
+          "id": "tag-filter-mac",
+          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "prefix": "tag-filter-mac",
+          "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
+        },
+        {
+          "id": "mac-checked-rust-profile",
+          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "prefix": "mac-checked-rust-profile",
+          "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
         }
       ]
     },
