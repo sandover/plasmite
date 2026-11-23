@@ -1,4 +1,4 @@
-use plasmite::api::{ErrorKind, Feed, Pool, PoolOptions, Read, Since};
+use plasmite::api::{ErrorKind, Feed, FeedInput, Pool, PoolOptions, Read, Since};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::process::{Command, Output};
@@ -129,6 +129,27 @@ fn a_lost_publication_record_cannot_roll_back_sequence_identity() {
             .unwrap()
             .seq,
         1
+    );
+}
+
+#[test]
+fn invalid_large_input_cannot_evict_retained_plaintext_records() {
+    let temporary = tempfile::tempdir().unwrap();
+    let path = temporary.path().join("events.plasmite");
+    let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+    for number in 1..=180 {
+        writer.feed(&json!({"n":number}), Feed::default()).unwrap();
+    }
+    let before = std::fs::read(&path).unwrap();
+    let invalid = format!(r#"{{"large":"{}","broken":]}}"#, "x".repeat(10_000));
+    let error = writer
+        .feed(FeedInput::Json(invalid.as_bytes()), Feed::default())
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Usage);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(
+        writer.feed(&json!({"n":181}), Feed::default()).unwrap().seq,
+        181
     );
 }
 

@@ -423,9 +423,7 @@ impl Layout {
             active = 1 - active;
             write_control(raw, active, &second);
             #[cfg(test)]
-            if std::env::var_os("PLASMITE_TEST_EXIT_AFTER_TEXT_RETIRE").is_some() {
-                std::process::exit(93);
-            }
+            interrupt_append("retired");
         }
         for drop in &plan.drops {
             let from = ring + drop.offset;
@@ -448,9 +446,20 @@ impl Layout {
             let address = checkpoint_address(header, plan.seq);
             raw[address..address + ENTRY].copy_from_slice(&checkpoint);
         }
+        #[cfg(test)]
+        interrupt_append("written");
         write_control(raw, 1 - active, &published);
+        #[cfg(test)]
+        interrupt_append("published");
         publish_hint(raw, plan.seq);
         Ok(plan.next_header)
+    }
+}
+
+#[cfg(test)]
+fn interrupt_append(stage: &str) {
+    if std::env::var("PLASMITE_TEST_INTERRUPT_TEXT_APPEND").as_deref() == Ok(stage) {
+        std::process::exit(93);
     }
 }
 
@@ -995,41 +1004,63 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn interruption_after_retirement_preserves_last_sequence() {
-        const CHILD_PATH: &str = "PLASMITE_TEXT_RETIRE_TEST_POOL";
+    fn process_interruption_exposes_only_published_plaintext_records() {
+        const CHILD_PATH: &str = "PLASMITE_TEXT_INTERRUPT_TEST_POOL";
+        let large = json!({"data":"z".repeat(14000)});
         if let Some(path) = std::env::var_os(CHILD_PATH) {
             let mut pool = Pool::open(path).unwrap();
-            pool.feed(&json!({"data":"z".repeat(14000)}), Feed::default())
-                .unwrap();
-            panic!("the write should have exited after retirement");
+            pool.feed(&large, Feed::default()).unwrap();
+            panic!("append should have exited at the selected stage");
         }
 
         let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("events.plasmite");
-        let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
-        for n in 1..=180 {
-            writer.feed(&json!({"n":n}), Feed::default()).unwrap();
+        for (stage, expect_large) in [("retired", false), ("written", false), ("published", true)] {
+            let path = directory.path().join(stage);
+            let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+            for n in 1..=180 {
+                writer.feed(&json!({"n":n}), Feed::default()).unwrap();
+            }
+            let last = writer.bounds().unwrap().newest_seq.unwrap();
+            drop(writer);
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "core::text_pool::tests::process_interruption_exposes_only_published_plaintext_records",
+                ])
+                .env(CHILD_PATH, &path)
+                .env("PLASMITE_TEST_INTERRUPT_TEXT_APPEND", stage)
+                .output()
+                .unwrap();
+            assert_eq!(child.status.code(), Some(93), "{stage}: {child:?}");
+
+            let mut writer = Pool::open(path).unwrap();
+            let expected_last = last + u64::from(expect_large);
+            let bounds = writer.bounds().unwrap();
+            if let Some(first) = bounds.oldest_seq {
+                assert_eq!(bounds.newest_seq, Some(expected_last), "{stage}");
+                let mut reader = writer.fetch(Read::default()).unwrap();
+                for expected in first..=expected_last {
+                    let message = reader.next_message().unwrap().unwrap();
+                    assert_eq!(message.seq, expected, "{stage}");
+                    let data = if expected > last {
+                        large.clone()
+                    } else {
+                        json!({"n":expected})
+                    };
+                    assert_eq!(message.data().unwrap(), &data, "{stage}");
+                }
+                assert!(reader.next_message().unwrap().is_none(), "{stage}");
+            } else {
+                assert!(
+                    !expect_large,
+                    "{stage}: the committed record must be readable"
+                );
+            }
+            let next = writer
+                .feed(&json!({"n":expected_last + 1}), Feed::default())
+                .unwrap();
+            assert_eq!(next.seq, expected_last + 1, "{stage}");
         }
-        // Fill the rest of the current physical segment so the next write
-        // wraps and must retire published records before it reuses any space.
-        let before = writer.bounds().unwrap();
-        drop(writer);
-        let child = std::process::Command::new(std::env::current_exe().unwrap())
-            .args([
-                "--exact",
-                "core::text_pool::tests::interruption_after_retirement_preserves_last_sequence",
-            ])
-            .env(CHILD_PATH, &path)
-            .env("PLASMITE_TEST_EXIT_AFTER_TEXT_RETIRE", "1")
-            .output()
-            .unwrap();
-        assert_eq!(child.status.code(), Some(93), "{child:?}");
-        let mut writer = Pool::open(path).unwrap();
-        let last = before.newest_seq.unwrap();
-        let result = writer
-            .feed(&json!({"n":last + 1}), Feed::default())
-            .unwrap();
-        assert_eq!(result.seq, last + 1);
     }
 
     #[test]
