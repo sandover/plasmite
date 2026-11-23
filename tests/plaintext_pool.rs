@@ -321,36 +321,61 @@ fn migration_reads_a_wrapped_v1_3_0_pool_file() {
         .output()
         .unwrap();
     assert!(copied.status.success(), "{copied:?}");
-    assert_eq!(std::fs::read(source).unwrap(), FIXTURE);
-    let pool = Pool::open(destination).unwrap();
-    assert_eq!(pool.bounds().unwrap().oldest_seq, Some(55));
-    let mut reader = pool.fetch(Read::since(Since::Seq(55))).unwrap();
-    let first = reader.next_message().unwrap().unwrap();
-    assert_eq!(first.seq, 55);
-    assert_eq!(first.time, 1_795_465_260_451_979_000);
-    assert_eq!(first.tags().unwrap(), ["roof", "sensor"]);
+    assert_eq!(std::fs::read(&source).unwrap(), FIXTURE);
+    let old = Pool::open(source).unwrap();
+    let mut new = Pool::open(destination).unwrap();
+    assert!(new.stores_plaintext());
+    assert_eq!(new.bounds().unwrap().oldest_seq, Some(55));
+    assert_eq!(new.bounds().unwrap().newest_seq, Some(60));
+
+    {
+        let read = || Read::since(Since::Seq(55));
+        let mut before = old.fetch(read()).unwrap();
+        let mut after = new.fetch(read()).unwrap();
+        for seq in 55..=60 {
+            let original = before.next_message().unwrap().unwrap();
+            let actual = after.next_message().unwrap().unwrap();
+            assert_eq!(actual.seq, seq);
+            assert_eq!(actual.time, original.time);
+            if seq == 55 {
+                assert_eq!(actual.time, 1_795_465_260_451_979_000);
+            }
+            assert_eq!(actual.tags().unwrap(), ["roof", "sensor"]);
+            assert_eq!(actual.data().unwrap(), original.data().unwrap());
+
+            let exported = plasmite::view::MessageView::from_bytes(
+                actual.to_lite3().unwrap(),
+                actual.seq,
+                actual.time,
+            )
+            .unwrap();
+            assert_eq!(
+                exported.data().get("bytes").unwrap().unwrap().span(),
+                Some(&[0, 1, 128, 255][..])
+            );
+            assert_eq!(
+                exported.data().get("integer").unwrap().unwrap().integer(),
+                Some(i64::MAX)
+            );
+            assert!(
+                exported
+                    .data()
+                    .get("signed_zero")
+                    .unwrap()
+                    .unwrap()
+                    .real()
+                    .unwrap()
+                    .is_sign_negative()
+            );
+        }
+        assert!(before.next_message().unwrap().is_none());
+        assert!(after.next_message().unwrap().is_none());
+    }
     assert_eq!(
-        first.field("bytes").unwrap().unwrap().span(),
-        Some(&[0, 1, 128, 255][..])
-    );
-    assert_eq!(
-        first.field("integer").unwrap().unwrap().integer(),
-        Some(i64::MAX)
-    );
-    assert!(
-        first
-            .field("signed_zero")
+        new.feed(&json!({"next": true}), Feed::default())
             .unwrap()
-            .unwrap()
-            .real()
-            .unwrap()
-            .is_sign_negative()
-    );
-    assert_eq!(
-        reader
-            .map(|message| message.unwrap().seq)
-            .collect::<Vec<_>>(),
-        [56, 57, 58, 59, 60]
+            .seq,
+        61
     );
 }
 
