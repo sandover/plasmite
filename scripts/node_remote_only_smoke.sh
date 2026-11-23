@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Purpose: Validate remote-only behavior when npm tarball has no native payload.
 # Exports: N/A (script entry point).
-# Role: Ensures RemoteClient remains usable without native/{platform} assets.
+# Role: Checks the HTTP client without native/{platform} assets.
 # Invariants: Packages from a staging directory without native assets.
 # Invariants: Client constructor and CLI must fail with a helpful native message.
 # Notes: Uses workspace-local temp dirs under .scratch/.
@@ -76,7 +76,7 @@ mkdir -p "$WORKDIR/app"
     echo "[smoke] npm entry points reject unsupported Node with the version message"
     exit 0
   fi
-  node -e 'const { RemoteClient } = require("plasmite"); const r = new RemoteClient("http://127.0.0.1:9700"); if (!r) { throw new Error("missing remote client"); }'
+  node -e 'const { RemoteClient } = require("plasmite/advanced"); const r = new RemoteClient("http://127.0.0.1:9700"); if (!r) { throw new Error("missing remote client"); }'
   node -e 'const p = require("plasmite"); let ok = false; try { new p.Client("./x"); } catch (e) { ok = /native addon is unavailable|unsupported platform/i.test(String(e.message)); } if (!ok) { process.exit(1); }'
   set +e
   out="$(npx plasmite --version 2>&1)"

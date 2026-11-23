@@ -140,7 +140,7 @@ const poolPath = path.join(home, ".plasmite", "pools", "cookbook-home.plasmite")
     const reader = await pool.fetch({ since: sent.seq });
     const { value: msg } = await reader.next();
     await reader.return();
-    process.stdout.write(`${JSON.stringify({ seq: Number(msg.seq), tags: msg.tags, data: msg.data })}\n`);
+    process.stdout.write(`${JSON.stringify({ seq: Number(msg.seq), tags: msg.meta.tags, data: msg.data })}\n`);
   } finally {
     pool?.close();
     client.close();

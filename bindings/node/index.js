@@ -10,11 +10,12 @@ Invariants: Exports align with native symbols and 2.0 API semantics.
 Notes: Requires libplasmite to be discoverable at runtime.
 */
 
-const { RemoteClient, RemoteError, RemotePool } = require("./remote");
+const { RemoteClient } = require("./remote");
+const { PlasmiteError } = require("./errors");
 const { parsePoolInfo } = require("./message");
-const { ERROR_KIND_VALUES, mapErrorKind } = require("./mappings");
+const { ERROR_KIND_VALUES, mapErrorKind, mapDurability } = require("./mappings");
 
-const { Message, createNativeMessage: ownedMessage, toNative, toJson, messageReference, valueReference } = require("./views");
+const { Message, createNativeMessage: ownedMessage, messageReference, valueReference } = require("./views");
 const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError, validateSource } = require("./input");
 
 const path = require("node:path");
@@ -95,25 +96,11 @@ function makeNativeUnavailableError() {
   );
 }
 
-class PlasmiteNativeError extends Error {
-  constructor(message, details = {}, cause = undefined) {
-    super(message);
-    this.name = "PlasmiteNativeError";
-    this.kind = details.kind;
-    this.path = details.path;
-    this.seq = details.seq;
-    this.offset = details.offset;
-    this.missing = details.missing;
-    this.nextSeq = details.nextSeq;
-    this.cause = cause;
-  }
-}
-
 function parseNativeError(err) {
   if (!(err instanceof Error) || !Object.hasOwn(err, "kind")) {
     return null;
   }
-  return new PlasmiteNativeError(err.message, {
+  return new PlasmiteError(err.message, {
     kind: mapErrorKind(err.kind, ErrorKind.Io),
     path: err.path,
     seq: err.seq,
@@ -256,17 +243,17 @@ class Pool {
   async feed(data, { tags, durability = Durability.Fast, format } = {}) {
     const bytes = checkedFeedBytes(data, format);
     const message = messageReference(data);
-    if ((message || format === "lite3") && tags !== undefined) {
+    if ((message || format === "binary") && tags !== undefined) {
       throw usageError("cannot supply tags when forwarding a message");
     }
     let target;
-    try { target = this._inner.prepareAppend(durability); }
+    try { target = this._inner.prepareAppend(nativeDurability(durability)); }
     catch (error) { throw wrapNativeError(error); }
     // Keep the target alive when input hooks close the Pool.
     let pending;
     try {
       if (message) pending = target.forward(nativeOwner(message.backend));
-      else if (format === "lite3") pending = target.lite3(bytes);
+      else if (format === "binary") pending = target.lite3(bytes);
       else if (format === "json") pending = target.json(bytes, snapshotTags(tags));
       else {
         const labels = snapshotTags(tags);
@@ -365,7 +352,7 @@ class Pool {
 }
 
 function missingMessage(seq) {
-  throw new PlasmiteNativeError("message not found", { kind: ErrorKind.NotFound, seq: BigInt(seq) });
+  throw new PlasmiteError("message not found", { kind: ErrorKind.NotFound, seq: BigInt(seq) });
 }
 
 function checkedFeedBytes(value, format) {
@@ -373,8 +360,13 @@ function checkedFeedBytes(value, format) {
   catch (error) { throw usageError(error.message); }
 }
 
+function nativeDurability(durability) {
+  try { return mapDurability(durability) === "fast" ? Durability.Fast : Durability.Flush; }
+  catch (error) { throw usageError(error.message); }
+}
+
 function usageError(message) {
-  return new PlasmiteNativeError(message, { kind: ErrorKind.Usage });
+  return new PlasmiteError(message, { kind: ErrorKind.Usage });
 }
 
 class Reader {
@@ -403,7 +395,7 @@ class Reader {
       try { waitMs = timeoutMillis(timeoutMs); } catch (err) { throw usageError(err.message); }
     }
     if (this._reading) {
-      throw new PlasmiteNativeError("stream already has an active reader", { kind: ErrorKind.Busy });
+      throw new PlasmiteError("stream already has an active reader", { kind: ErrorKind.Busy });
     }
     this._reading = true;
     try {
@@ -497,14 +489,14 @@ class UdpPool {
   async feed(value, { tags, durability = Durability.Fast, format } = {}) {
     const bytes = checkedFeedBytes(value, format);
     const forwarded = messageReference(value);
-    if ((forwarded || format === "lite3") && tags !== undefined) {
+    if ((forwarded || format === "binary") && tags !== undefined) {
       throw usageError("cannot supply tags when forwarding a message");
     }
-    if (durability !== Durability.Fast) throw usageError("UDP feed only supports fast durability");
+    if (nativeDurability(durability) !== Durability.Fast) throw usageError("UDP feed only supports fast durability");
     try {
-      if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), durability);
-      else if (format === "lite3") this._inner.feedLite3(bytes);
-      else if (forwarded) this._inner.feedLite3(value.raw);
+      if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), Durability.Fast);
+      else if (format === "binary") this._inner.feedLite3(bytes);
+      else if (forwarded) this._inner.feedLite3(value.toBinary());
       else this._inner.feedLite3(require("./portable").encodeMessage(value, tags));
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
@@ -574,7 +566,7 @@ class UdpFollow {
       if (result.view) {
         const message = ownedMessage(result.view);
         return Object.freeze({ kind: "frame", seq: message.seq, time: message.time,
-          message, get payload() { return message.raw; } });
+          message, get payload() { return message.toBinary(); } });
       }
       return decorateUdpEvent(result.event);
     } catch (err) {
@@ -608,7 +600,7 @@ class UdpFollow {
       const event = await this._nextEvent(timeout);
       if (event?.kind === "frame") return { done: false, value: event.message };
       if (event?.kind === "skip" && event.reason === "retention") {
-        throw new PlasmiteNativeError("requested messages are no longer retained",
+        throw new PlasmiteError("requested messages are no longer retained",
           { kind: ErrorKind.RetentionGap, missing: event.first, nextSeq: event.last + 1n });
       }
       if (this.finished || event === null) return { done: this.finished, value: undefined };
@@ -767,7 +759,6 @@ const deletePool = ref => withClient(c => c.deletePool(ref));
 
 module.exports = {
   at, createPool, openPool, listPools, deletePool,
-  toNative, toJson,
   Client,
   Pool,
   UdpClient,
@@ -778,8 +769,5 @@ module.exports = {
   DEFAULT_POOL_SIZE_BYTES,
   Durability,
   ErrorKind,
-  PlasmiteNativeError,
-  RemoteClient,
-  RemoteError,
-  RemotePool,
+  PlasmiteError,
 };

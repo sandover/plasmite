@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { RemoteClient, RemotePool, RemoteError } = require("../remote");
+const { RemoteClient, RemotePool } = require("../remote");
+const { PlasmiteError } = require("../errors");
 
 const { packet, frame, control } = require("./http_records");
 const { encodeMessage } = require("../portable");
@@ -35,11 +36,11 @@ test("binary HTTP tail preserves complete frames across arbitrary transport boun
     assert.ok(received[0] instanceof Message);
     assert.equal(received[0].time, ns);
     assert.equal(received[1].seq, seq + 1n);
-    assert.deepEqual(received[0].raw, payload);
-    assert.deepEqual(received[1].raw, payload);
+    assert.deepEqual(received[0].toBinary(), payload);
+    assert.deepEqual(received[1].toBinary(), payload);
     bytes.fill(0);
-    assert.deepEqual(received[0].raw, payload);
-    assert.deepEqual(received[1].raw, payload);
+    assert.deepEqual(received[0].toBinary(), payload);
+    assert.deepEqual(received[1].toBinary(), payload);
     const call = getCall();
     assert.match(call.url, /a%2Fb\/fetch/);
     assert.equal(new URL(call.url).searchParams.get("since"), String(seq));
@@ -100,13 +101,13 @@ test("binary appends preserve transport policy, durability and exact identity", 
   } });
   await stub(response, async (getCall) => {
     const pool = new RemotePool(new RemoteClient("https://example.com", { token: "secret" }), "p");
-    await assert.rejects(pool.feed(payload, { format: "lite3", tags: ["override"] }), /cannot supply tags/);
+    await assert.rejects(pool.feed(payload, { format: "binary", tags: ["override"] }), /cannot supply tags/);
     assert.equal(getCall(), undefined);
-    assert.equal((await pool.feed(payload, { format: "lite3", durability: "flush" })).seq, 18446744073709551615n);
+    assert.equal((await pool.feed(payload, { format: "binary", durability: "flush" })).seq, 18446744073709551615n);
     assert.deepEqual(getCall().options.body, payload);
     assert.equal(getCall().options.headers["Content-Type"], "application/x-plasmite-lite3");
     assert.equal(new URL(getCall().url).searchParams.get("durability"), "flush");
-    await assert.rejects(pool.feed(payload, { format: "lite3", durability: "constructor" }), /durability/);
+    await assert.rejects(pool.feed(payload, { format: "binary", durability: "constructor" }), /durability/);
   });
 });
 
@@ -116,7 +117,7 @@ test("binary reads carry terminal retention errors and require a final record", 
   await stub(responseChunks([packet(0x43, failure)]), async () => {
     const pool = new RemotePool(new RemoteClient("http://localhost"), "p");
     await assert.rejects((await pool.follow({ since: seq })).next(), (error) => {
-      assert.ok(error instanceof RemoteError);
+      assert.ok(error instanceof PlasmiteError);
       assert.equal(error.missing, seq);
       assert.equal(error.nextSeq, 9007199254741001n);
       assert.equal(error.kind, 9);

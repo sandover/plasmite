@@ -1,6 +1,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { RemoteClient, RemoteError } = require("../remote");
+const { RemoteClient, remoteError } = require("../remote");
+const { PlasmiteError } = require("../errors");
 const { mapDurability } = require("../mappings");
 const { frame, control } = require("./http_records");
 const { encodeMessage } = require("../portable");
@@ -21,9 +22,9 @@ async function withFetchStub(fetchImpl, callback) {
 
 test("error and durability mappings reject unknown or inherited values", () => {
   for (const kind of ["toString", "constructor", 999]) {
-    assert.equal(new RemoteError({ error: { kind } }, 500).kind, 8);
+    assert.equal(remoteError({ error: { kind } }, 500).kind, 8);
   }
-  assert.equal(new RemoteError({ error: { kind: "RetentionGap" } }, 500).kind, 9);
+  assert.equal(remoteError({ error: { kind: "RetentionGap" } }, 500).kind, 9);
   assert.throws(() => mapDurability("constructor"), /durability must be/);
   assert.equal(mapDurability(1), "flush");
 });
@@ -124,7 +125,7 @@ test("HTTP errors retain exact uint64 seq and offset tokens", async () => {
     await withFetchStub(() => new Response(`{"error":{"kind":"Corrupt","message":"bad","seq":${value},"offset":${value},"hint":"repair","path":"pool"}}`, { status: 500 }), async () => {
       const client = new RemoteClient("http://localhost:9700");
       await assert.rejects(client.listPools(), (err) => {
-        assert.ok(err instanceof RemoteError);
+        assert.ok(err instanceof PlasmiteError);
         assert.equal(err.seq, BigInt(value));
         assert.equal(err.offset, BigInt(value));
         assert.equal(err.path, "pool");
@@ -133,7 +134,7 @@ test("HTTP errors retain exact uint64 seq and offset tokens", async () => {
       });
     });
   }
-  assert.equal(new RemoteError({ error: { kind: "Io" } }, 500).seq, undefined);
+  assert.equal(remoteError({ error: { kind: "Io" } }, 500).seq, undefined);
 });
 
 test("2.0 fetch opens eagerly and keeps its bound through cutoff", async () => {
@@ -186,7 +187,7 @@ test("HTTP continuation rejects another pool or a missing identity before readin
     }, async () => {
       const pool = new RemotePool(new RemoteClient("http://localhost"), "events");
       const reader = await pool.fetch();
-      await assert.rejects(reader.next(), { kind: new RemoteError({ kind }, 0).kind });
+      await assert.rejects(reader.next(), { kind: remoteError({ kind }, 0).kind });
       assert.equal(calls, 2);
     });
   }
@@ -216,7 +217,7 @@ test("transport failure before response produces a structured Io error", async (
     const pool = new RemotePool(client, "events");
     for (const operation of [() => client.listPools(), () => pool.fetch(), () => pool.feed({ x: 1 })]) {
       await assert.rejects(operation(), error => {
-        assert.ok(error instanceof RemoteError);
+        assert.ok(error instanceof PlasmiteError);
         assert.equal(error.kind, 8);
         assert.equal(error.cause, cause);
         return true;

@@ -92,8 +92,8 @@ function feedBytes(value, format) {
     if (format !== undefined) throw new TypeError('format applies only to encoded feed input');
     return;
   }
-  if (format !== 'json' && format !== 'lite3') {
-    throw new TypeError("encoded feed input requires format 'json' or 'lite3'");
+  if (format !== 'json' && format !== 'binary') {
+    throw new TypeError("encoded feed input requires format 'json' or 'binary'");
   }
   const bytes = bytesOf(value);
   const buffer = getBuffer.call(bytes);

@@ -12,7 +12,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 test('HTTP views preserve exact values, forwarding, transport limits and retained children', {
   skip: !available || !fs.existsSync(binary), timeout: 20000,
 }, async t => {
-  const { RemoteClient, ErrorKind, Message, toNative } = require(root);
+  const { ErrorKind, Message } = require(root);
+  const { RemoteClient, toNative } = require(path.join(root, "advanced"));
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-http-views-'));
   const server = spawn(binary, ['--dir', directory, 'serve', '--bind', '127.0.0.1:0', '--remote-bind', '127.0.0.1:0'], {
     env: { ...process.env, PLASMITE_ACCESS_HOME: path.join(directory, 'access') }, stdio: ['ignore', 'ignore', 'pipe'],
@@ -53,7 +54,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.equal(first.data.exact, 9223372036854775807n);
   assert.ok(Object.is(first.data.zero, -0));
   assert.ok(first.time > 0n);
-  const encoded = first.raw;
+  const encoded = first.toBinary();
   encoded.fill(0);
   assert.equal(first.data.exact, 9223372036854775807n);
   const copied = toNative(first.data);
@@ -75,7 +76,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   for await (const message of await pool.fetch({ since: first.seq })) observed.push(message);
   assert.deepEqual(observed.map(value => value.seq), [first.seq, forwarded.seq, retagged.seq]);
   const forwardedMessage = await pool.feed(first);
-  assert.deepEqual(forwardedMessage.tags, ['source', '\0']);
+  assert.deepEqual(forwardedMessage.meta.tags, ['source', '\0']);
   assert.ok(forwardedMessage.seq > retagged.seq);
   await assert.rejects(pool.feed(first, { tags: [] }), err => err.kind === ErrorKind.Usage);
   const fetch = global.fetch;
@@ -95,14 +96,14 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   });
   assert.ok(json instanceof Message);
   assert.equal(json.data.maximum, 9223372036854775807n);
-  assert.deepEqual(json.tags, ['exact']);
+  assert.deepEqual(json.meta.tags, ['exact']);
   await using labeled = await client.openPool('views', { source: 'sensor + 東京' });
   const labeledValue = await labeled.feed({ value: 1 });
   assert.equal(labeledValue.meta.source, 'sensor + 東京');
   assert.equal((await labeled.feed(Buffer.from('{"value":2}'), { format: 'json' })).meta.source, 'sensor + 東京');
   assert.equal((await pool.feed(labeledValue)).meta.source, 'sensor + 東京');
   assert.equal((await labeled.feed(first)).meta.source, undefined);
-  assert.equal((await labeled.feed(first.raw, { format: 'lite3' })).meta.source, undefined);
+  assert.equal((await labeled.feed(first.toBinary(), { format: 'binary' })).meta.source, undefined);
   await assert.rejects(client.openPool('views', { source: 'bad\nsource' }), { kind: ErrorKind.Usage });
   const child = fetched.data.samples;
   await client.deletePool('views');

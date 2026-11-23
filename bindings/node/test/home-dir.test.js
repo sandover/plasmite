@@ -25,7 +25,8 @@ test("failed home lookup permits imports and reports an actionable default error
     delete process.env.HOME;
     delete process.env.USERPROFILE;
     os.homedir = os.userInfo = () => { throw new Error("account lookup failed"); };
-    const { Client, RemoteClient, DEFAULT_POOL_DIR } = require("./index");
+    const { Client, DEFAULT_POOL_DIR } = require("./index");
+    const { RemoteClient } = require("./advanced");
     assert.equal(DEFAULT_POOL_DIR, undefined);
     new RemoteClient("http://localhost:9700");
     assert.throws(() => new Client(), /supply an explicit pool directory/);

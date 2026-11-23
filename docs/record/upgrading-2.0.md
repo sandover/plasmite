@@ -60,13 +60,13 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 
 | 1.x | 2.0 |
 | --- | --- |
-| `append`, `appendJson`, `appendLite3` | `feed`, with `format: "json"` or `format: "lite3"` for bytes |
+| `append`, `appendJson`, `appendLite3` | `feed`, with `format: "json"` or `format: "binary"` for bytes |
 | `get(seq)`, `getJson` | The first message of `await pool.fetch({ since: seq })` |
 | `tail(options)`, `replay(options)`, `openStream` | `follow(options)` or `fetch(options)` |
 | `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.read({ timeoutMs })`. Retention gaps always raise an error. |
 | `client.pool(ref, size)` | `client.openPool(ref, { create: true })` |
 | `message.time` (`Date`), `timeRfc3339`, `Lite3Frame.timestampNs` | `time` (`bigint` nanoseconds) |
-| `RemotePool.append`, `get`, `tail` | `RemotePool.feed`, `fetch`, `follow` |
+| `RemotePool.append`, `get`, `tail` | Open the pool URL with `openPool`, then use `feed`, `fetch` or `follow`. |
 | `UdpPool.sendJson`, `follow({ start: UdpStart... })` | `UdpPool.feed`, `follow({ since, last })` or `fetch(...)` |
 
 **Go**
@@ -110,7 +110,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `follow_view` / `followView` and `fetch_view` / `fetchView` | `follow` and `fetch` return immutable messages |
 | `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the stored bytes from the message |
 | Python `next_batch` | Iterate the reader or call `reader.get(timeout=...)`. Collect messages in your own batch when the next operation takes several at once. |
-| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.to_binary()` in Python and `message.raw` in JavaScript for Lite3. |
+| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.to_binary()` in Python and `message.toBinary()` in JavaScript for Lite3. |
 | Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for JSON and `message.to_binary()` for Lite3. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
@@ -219,7 +219,7 @@ Rust's `open_pool` can return an error when it can't resolve the home directory.
 
 ## Node error fields use bigint
 
-`PlasmiteNativeError` and `RemoteError` expose optional `seq` and `offset` fields as `bigint`, so IDs above JavaScript's safe-integer limit stay exact. Compare with bigint literals and convert to strings before you serialize them:
+`PlasmiteError` exposes optional `seq` and `offset` fields as `bigint`, so IDs above JavaScript's safe-integer limit stay exact. Compare with bigint literals and convert to strings before you serialize them:
 
 ```javascript
 if (error.seq !== undefined) {

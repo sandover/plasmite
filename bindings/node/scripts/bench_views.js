@@ -7,7 +7,8 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { performance } = require('node:perf_hooks');
 const bindingRoot = process.env.PLASMITE_BENCH_BINDING ? path.resolve(process.env.PLASMITE_BENCH_BINDING) : path.join(__dirname, '..');
-const { Client, toNative, toJson } = require(bindingRoot);
+const { Client } = require(bindingRoot);
+const { field, toNative, toJson } = require(path.join(bindingRoot, "advanced"));
 const { parseMessage } = require(require('node:path').join(bindingRoot, 'message'));
 const warmOnly = process.env.PLASMITE_BENCH_WARM_ONLY === '1';
 const assert = require('node:assert/strict');
@@ -63,7 +64,7 @@ async function main() {
         const cold = [
           ['cold-identity/view', async () => Number((await pool._getView(seq)).seq)],
           ['cold-identity/current-json', async () => Number(parseMessage(pool._getJson(seq)).seq)],
-          ['cold-field/message', async () => (await pool._getView(seq)).field('metrics').power],
+          ['cold-field/message', async () => field(await pool._getView(seq), 'metrics').power],
           ['cold-field/current-json', async () => parseMessage(pool._getJson(seq)).data.metrics.power],
           ['cold-native/view', async () => toNative((await pool._getView(seq)).data).metrics.power],
           ['cold-native/current-json', async () => parseMessage(pool._getJson(seq)).data.metrics.power],

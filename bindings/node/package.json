@@ -5,6 +5,10 @@
   "license": "MIT",
   "main": "index.js",
   "types": "types.d.ts",
+  "exports": {
+    ".": { "types": "./types.d.ts", "default": "./index.js" },
+    "./advanced": { "types": "./advanced.d.ts", "default": "./advanced.js" }
+  },
   "bin": {
     "plasmite": "bin/plasmite.js",
     "pls": "bin/plasmite.js"
@@ -18,6 +22,9 @@
     "views.js",
     "input.js",
     "mappings.js",
+    "errors.js",
+    "advanced.js",
+    "advanced.d.ts",
     "types.d.ts",
     "follow.js",
     "remote.js",

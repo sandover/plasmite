@@ -21,16 +21,14 @@ const {
   ErrorKind,
   Pool,
   Message,
-  toNative,
-  PlasmiteNativeError,
+  PlasmiteError,
   UdpClient,
   UdpFollow,
   UdpPool,
-  RemoteClient,
-  RemoteError,
-  RemotePool,
 } = require("../index.js");
 
+const { toNative } = require("../advanced");
+const { RemoteClient, RemotePool } = require("../remote");
 const { parseMessage } = require("../message");
 const { frame, control } = require("./http_records");
 const { encodeMessage } = require("../portable");
@@ -75,7 +73,7 @@ async function fillPast(pool, seq) {
     try {
       parseMessage(pool._getJson(seq));
     } catch (err) {
-      if (err instanceof PlasmiteNativeError && err.kind === ErrorKind.RetentionGap) {
+      if (err instanceof PlasmiteError && err.kind === ErrorKind.RetentionGap) {
         return;
       }
       throw err;
@@ -105,6 +103,8 @@ test("local descriptions round-trip, preserve example numbers, and can be cleare
     const pool = client.createPool("catalog", { about: "Catalog changes", example });
     try {
       assert.equal(pool.info().about, "Catalog changes");
+      assert.equal(typeof pool.info().fileSize, "bigint");
+      assert.equal(Object.hasOwn(pool.info(), "file_size"), false);
       assert.deepEqual(pool.info().example, example);
       assert.deepEqual(client.listPools()[0].example, example);
       pool.setDescription({ about: "Catalog events" });
@@ -212,7 +212,7 @@ test("parseMessage accepts plain envelope objects", async () => {
   assert.equal(message.seq, 7n);
   assert.equal(message.time, BigInt(Date.parse("2026-02-18T00:00:00Z")) * 1_000_000n);
   assert.equal(JSON.parse(message.raw).time, "2026-02-18T00:00:00.000000000Z");
-  assert.deepEqual(message.tags, ["alpha"]);
+  assert.deepEqual(message.meta.tags, ["alpha"]);
 });
 
 test("explicit JSON feed returns the shared message type", async () => {
@@ -222,7 +222,7 @@ test("explicit JSON feed returns the shared message type", async () => {
     assert.equal(parsed.data.kind, "alias");
     assert.equal(parsed.data.ok, true);
     assert.deepEqual(parsed.meta.tags, ["alpha"]);
-    assert.ok(Buffer.isBuffer(parsed.raw));
+    assert.ok(Buffer.isBuffer(parsed.toBinary()));
     assert.equal(typeof parsed.time, "bigint");
 
     const fetched = (await (await pool.fetch({ since: parsed.seq })).next()).value;
@@ -252,7 +252,10 @@ test("local sources label new writes and preserve the source of forwards", async
     const noSource = await unlabeled.feed({ value: 2 });
     assert.equal(original.meta.source, "sensor 東京");
     assert.equal(toNative(original).meta.source, "sensor 東京");
-    assert.equal(JSON.parse(require("../views").toJson(original)).meta.source, "sensor 東京");
+    assert.equal(JSON.parse(original.json).meta.source, "sensor 東京");
+    assert.equal(String(original), original.json);
+    assert.equal("tags" in original, false);
+    assert.equal("sender" in original, false);
     assert.equal((await unlabeled.feed(original)).meta.source, "sensor 東京");
     assert.equal((await labeled.feed(noSource)).meta.source, undefined);
     await assert.rejects(client.openPool("events", { source: "\uD800" }), { kind: ErrorKind.Usage });
@@ -334,8 +337,8 @@ test("text and Lite3 fetch readers share finite iteration", async () => {
     const seed = await pool.fetch({ since: first.seq });
     const { value: frameSeed } = await seed.next();
     await seed.return();
-    const liteSeq = (await pool.feed(frameSeed.raw, { format: "lite3" })).seq;
-    await pool.feed(frameSeed.raw, { format: "lite3" });
+    const liteSeq = (await pool.feed(frameSeed.toBinary(), { format: "binary" })).seq;
+    await pool.feed(frameSeed.toBinary(), { format: "binary" });
     const frameSeqs = [];
     for await (const frame of await pool.fetch({ since: liteSeq })) frameSeqs.push(frame.seq);
     assert.deepEqual(frameSeqs, [liteSeq, liteSeq + 1n]);
@@ -459,7 +462,7 @@ test("a retention gap gives the caller the first retained sequence", async () =>
     await fillPast(pool, first.seq);
     for (const open of [pool.follow, pool.fetch]) {
       await assert.rejects(open.call(pool, { since: first.seq, tags: ["never"] }), (err) => {
-        assert.ok(err instanceof PlasmiteNativeError);
+        assert.ok(err instanceof PlasmiteError);
         assert.equal(err.kind, ErrorKind.RetentionGap);
         assert.equal(err.seq, first.seq);
         assert.ok(err.nextSeq > first.seq);
@@ -504,7 +507,7 @@ test("native errors expose structured metadata", async () => {
       captured = err;
     }
 
-    assert.ok(captured instanceof PlasmiteNativeError);
+    assert.ok(captured instanceof PlasmiteError);
     assert.equal(captured.kind, ErrorKind.Usage);
     assert.match(captured.message, /kind=Usage/);
   });
@@ -516,7 +519,7 @@ test("native error paths do not become error metadata", async () => {
   const client = new Client(poolDir);
   try {
     await assert.rejects(client.openPool("missing"), (err) => {
-      assert.ok(err instanceof PlasmiteNativeError);
+      assert.ok(err instanceof PlasmiteError);
       assert.equal(err.kind, ErrorKind.NotFound);
       assert.equal(err.path, path.join(poolDir, "missing.plasmite"));
       assert.equal(err.seq, undefined);
@@ -556,7 +559,7 @@ test("native corrupt-frame errors retain a zero bigint offset", async () => {
     try { fs.writeSync(file, Buffer.from("X"), 0, 1, ring); }
     finally { fs.closeSync(file); }
     assert.throws(() => parseMessage(pool._getJson(1n)), (err) => {
-      assert.ok(err instanceof PlasmiteNativeError);
+      assert.ok(err instanceof PlasmiteError);
       assert.equal(err.kind, ErrorKind.Corrupt);
       assert.equal(err.offset, 0n);
       return true;
@@ -568,7 +571,7 @@ test("native missing-message errors retain exact uint64 sequences", async () => 
   await withPool("exact-errors", async ({ pool }) => {
     for (const seq of [0n, 9007199254740992n, 9007199254740993n, (1n << 64n) - 1n]) {
       assert.throws(() => parseMessage(pool._getJson(seq)), (err) => {
-        assert.ok(err instanceof PlasmiteNativeError);
+        assert.ok(err instanceof PlasmiteError);
         assert.equal(err.seq, seq);
         assert.equal(err.offset, undefined);
         return true;
@@ -587,7 +590,7 @@ test("native errors with unknown kind default to Io", async () => {
   await assert.rejects(
     () => pool.feed({}, { durability: Durability.Fast }),
     (err) => {
-      assert.ok(err instanceof PlasmiteNativeError);
+      assert.ok(err instanceof PlasmiteError);
       assert.equal(err.kind, ErrorKind.Io);
       return true;
     }
@@ -606,7 +609,7 @@ test("Lite3 feed and fetch round-trip bytes", async () => {
     assert.equal(typeof lite3Frame.time, "bigint");
     assert.ok(lite3Frame.payload.length > 0);
 
-    const seq2 = (await pool.feed(lite3Frame.payload, { format: "lite3" })).seq;
+    const seq2 = (await pool.feed(lite3Frame.payload, { format: "binary" })).seq;
     const lite3Frame2 = pool._getLite3(seq2);
     assert.deepEqual(lite3Frame2.payload, lite3Frame.payload);
 
@@ -614,7 +617,7 @@ test("Lite3 feed and fetch round-trip bytes", async () => {
     const { value: next } = await stream.next();
     assert.ok(next);
     assert.equal(next.seq, seq2);
-    assert.deepEqual(next.raw, lite3Frame.payload);
+    assert.deepEqual(next.toBinary(), lite3Frame.payload);
     assert.equal((await stream.next()).done, true);
     stream.close();
   });
@@ -622,7 +625,7 @@ test("Lite3 feed and fetch round-trip bytes", async () => {
 
 test("lite3 append rejects invalid payloads", async () => {
   await withPool("lite3-bad", async ({ pool }) => {
-    await assert.rejects(() => pool.feed(Buffer.from([0x01]), { format: "lite3", durability: Durability.Fast }));
+    await assert.rejects(() => pool.feed(Buffer.from([0x01]), { format: "binary", durability: Durability.Fast }));
   });
 });
 
@@ -646,7 +649,7 @@ test("remote tail encodes tags as repeated tag query params", async () => {
     })) {
       assert.equal(message.seq, 1n);
       assert.equal(typeof message.time, "bigint");
-      assert.deepEqual(message.tags, ["keep", "prod"]);
+      assert.deepEqual(message.meta.tags, ["keep", "prod"]);
       break;
     }
 
@@ -672,7 +675,7 @@ test("remote tail preserves terminal retention-gap errors", async () => {
       async () =>
         (await pool.follow({ since: 7 })).next(),
       (err) => {
-        assert.ok(err instanceof RemoteError);
+        assert.ok(err instanceof PlasmiteError);
         assert.equal(err.kind, ErrorKind.RetentionGap);
         assert.equal(err.missing, 7n);
         assert.equal(err.nextSeq, 18n);
@@ -914,17 +917,17 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
     const jsonEvent = await nextUdpFrame(follow);
     assert.equal(jsonEvent.message.data.origin, "json");
     assert.equal(jsonEvent.message.data.value, 8);
-    assert.deepEqual(jsonEvent.message.tags, ["sensor"]);
+    assert.deepEqual(jsonEvent.message.meta.tags, ["sensor"]);
     const jsonTime = localPool._getLite3(jsonEvent.seq).time;
     assert.equal(jsonEvent.time, jsonTime);
     assert.ok(jsonEvent.time > (1n << 53n));
     assert.equal(parseMessage(localPool._getJson(jsonEvent.seq)).data.value, 8);
 
-    assert.equal(await udpPool.feed(originalLite3, { format: "lite3" }), undefined);
+    assert.equal(await udpPool.feed(originalLite3, { format: "binary" }), undefined);
     const lite3Event = await nextUdpFrame(follow);
     assert.deepEqual(lite3Event.payload, originalLite3);
     assert.equal(lite3Event.message.data.origin, "lite3");
-    assert.deepEqual(lite3Event.message.tags, ["source"]);
+    assert.deepEqual(lite3Event.message.meta.tags, ["source"]);
     assert.equal(parseMessage(localPool._getJson(lite3Event.seq)).data.value, 7);
 
     const largeStart = (1n << 53n) + 1n;
@@ -947,7 +950,7 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
     ownedFollow.close();
     assert.equal(ownedFrame.data.origin, "lite3");
     assert.equal(ownedFrame.seq, original.seq);
-    assert.deepEqual(ownedFrame.raw, originalLite3);
+    assert.deepEqual(ownedFrame.toBinary(), originalLite3);
     ownedFrame.data.value = 123;
     assert.equal(ownedFrame.field("value"), 7);
 
@@ -1071,12 +1074,12 @@ test("feed returns the immutable stored message with exact identity", async () =
     assert.ok(first.time > 2n ** 53n);
     value.nested.length = 0;
     assert.deepEqual(toNative(first.data), { nested: [1, { text: "hello" }] });
-    const second = await pool.feed(first.raw, { format: "lite3" });
+    const second = await pool.feed(first.toBinary(), { format: "binary" });
     assert.equal(second.seq, 2n);
     assert.equal(second.time, pool._getLite3(2n).time);
     await assert.rejects(pool.feed(Buffer.from("bad")), { kind: ErrorKind.Usage });
     await assert.rejects(pool.feed(Buffer.from("bad"), { format: "json" }));
-    await assert.rejects(pool.feed(Buffer.from("bad"), { format: "lite3" }));
+    await assert.rejects(pool.feed(Buffer.from("bad"), { format: "binary" }));
     assert.equal((await pool.feed({})).seq, 3n);
   });
 });
@@ -1116,12 +1119,12 @@ test("2.0 listener opens before first pull, resumes, and inspects history", asyn
       assert.deepEqual(pool.info().bounds, { oldest: old.seq, newest: added.seq });
       const batch = await pool.fetch({ since: added.seq, tags: ["keep"] });
       const forwarded = await pool.feed(added);
-      assert.deepEqual(forwarded.tags, added.tags);
+      assert.deepEqual(forwarded.meta.tags, added.meta.tags);
       assert.equal((await batch.next()).value.seq, added.seq);
       assert.equal((await batch.next()).done, true);
       await assert.rejects(pool.feed(added, { tags: [] }), err => err.kind === ErrorKind.Usage);
       const view = await pool.feed(added);
-      assert.deepEqual([...view.meta.tags], added.tags);
+      assert.deepEqual([...view.meta.tags], added.meta.tags);
       await assert.rejects(pool.feed(view, { tags: [] }), err => err.kind === ErrorKind.Usage);
       await assert.rejects(pool.fetch({ since: "oldest", last: 1 }), err => err.kind === ErrorKind.Usage);
     } finally {
@@ -1200,7 +1203,7 @@ test("2.0 shared conformance covers retained history, snapshots, and gaps", asyn
     try {
       const records = [];
       for await (const message of await pool.fetch()) {
-        records.push({ data: toNative(message.data), tags: [...message.tags] });
+        records.push({ data: toNative(message.data), tags: [...message.meta.tags] });
       }
       assert.deepEqual(records, previous.messages);
     } finally {

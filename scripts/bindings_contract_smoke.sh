@@ -46,9 +46,9 @@ with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "py
     assert pool.info()["about"] == "Python smoke"
     assert pool.info()["example"] == {"from": "python"}
     with pool.follow(tags=["test"]) as live:
-        assert live.next(0.01) is None
+        assert live.get(timeout=0.01) is None
         first = created.feed({"from": "python"}, tags=["test"])
-        received = live.next(3)
+        received = live.get(timeout=3)
         assert type(received) is type(first) is plasmite.Message
         assert received.seq == first.seq and received.to_binary() == first.to_binary()
         assert received.sender == first.sender == "binding-test"
@@ -79,9 +79,9 @@ const { Message, openPool, createPool } = require(process.argv[2]);
       assert.ok(first instanceof Message);
       assert.ok(received instanceof Message);
       assert.equal(received.seq, first.seq);
-      assert.equal(received.sender, "binding-test");
+      assert.equal(received.meta.sender, "binding-test");
       assert.equal(received.field("from"), "node");
-      assert.deepEqual(received.raw, first.raw);
+      assert.deepEqual(received.toBinary(), first.toBinary());
     } finally { live.close(); }
     const reader = await pool.fetch({ last: 1 });
     const messages = [];
