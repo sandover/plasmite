@@ -156,6 +156,14 @@ fi
 cp "$build_dir/$old_name" "$work_dir/$new_name"
 env "$search_path=$work_dir" "$work_dir/abi_smoke" "$work_dir/pools"
 
+awk '/^```c$/ { example = 1; next } example && /^```$/ { exit } example { print }' \
+  "$root_dir/docs/record/vocabulary.md" > "$work_dir/hello.c"
+cc -I "$root_dir/include" "$work_dir/hello.c" -L "$build_dir" -lplasmite -o "$work_dir/hello"
+(
+  cd "$work_dir"
+  env "$search_path=." ./hello | jq -e '.data.hello == "world"' >/dev/null
+)
+
 if [[ $# -ge 2 ]]; then
   baseline_dir="$2"
   mkdir "$work_dir/baseline" "$work_dir/baseline-pools"
@@ -164,11 +172,11 @@ if [[ $# -ge 2 ]]; then
 #include "plasmite.h"
 
 int main(int argc, char **argv) {
-    pls_client_t *client;
-    if (argc != 2 || pls_client_new(argv[1], &client, NULL) != 0) {
+    plsm_client_t *client;
+    if (argc != 2 || plsm_client_new(argv[1], &client, NULL) != 0) {
         return 1;
     }
-    pls_client_free(client);
+    plsm_client_free(client);
     return 0;
 }
 C

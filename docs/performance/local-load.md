@@ -91,6 +91,29 @@ runtime and build hashes, and a raw checked sample in the archive:
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-mixed-languages /tmp/local-load-mixed
 ```
 
+## C and Node with independent writers and readers
+
+The same live workload also verified C and Node as both writer and reader,
+with Rust as the counterpart. Go to C and Python to Node exercised mixed
+language pairs. Every reader kept up at both 1,000 and 5,000 writes per
+second. The 48 trials verified all 144,000 messages.
+
+At 5,000 writes per second, p99 from scheduled write to verified receipt
+ranged from 54.5–59.2 ms on Binary 1.3.0 and from 0.03–2.31 ms on the same
+Binary 2.0 snapshot. In the Node to Rust trials, writes started 0.97–2.29 ms
+after their due time at p99. The generator queued them within 0.09–0.16 ms
+at p99. That makes producer-side queuing worth testing at higher rates.
+
+The current C reader checks typed fields through the public shared library.
+The 1.3.0 C reader parses the JSON envelope from its public streaming API.
+Both Node workers use the same Node release and their matched native addons.
+Find the six workload files, per-trial summaries, and raw checked samples in
+the archive:
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-c-node /tmp/local-load-c-node
+```
+
 ## Reproduce and inspect the Rust sweep
 
 See the [runner instructions](README.md#local-live-load-workload). The evidence

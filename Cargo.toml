@@ -32,7 +32,6 @@ name = "plasmite"
 path = "src/main.rs"
 
 [dependencies]
-memchr = "2"
 base64 = "0.23.1"
 tempfile = "3"
 sha2 = "0.10"
@@ -42,6 +41,7 @@ clap_complete = "4"
 socket2 = "0.6"
 memmap2 = "0.9"
 libc = "0.2"
+memchr = "2"
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 libyaml-rs = "0.3.0"
 serde-saphyr = { version = "=1.1.0", default-features = false, features = ["serialize"] }

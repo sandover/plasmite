@@ -32,6 +32,12 @@ jq -e '
     (.build_sdk | type == "boolean") and
     (.upload_sdist | type == "boolean") and
     (.upload_wheel | type == "boolean") and
+    ((.stage_packages | type) == "null" or (.stage_packages | type) == "boolean") and
+    (if .stage_packages then
+       .rust_target == "aarch64-unknown-linux-gnu" and
+       .channels.npm == null and .channels.pypi == null and
+       (.upload_wheel | not) and (.upload_sdist | not)
+     else true end) and
     (.channels | keys | sort) ==
       ["cargo_binstall", "github_sdk", "homebrew", "npm", "pypi"] and
     (.channels | all(tier)) and
@@ -43,16 +49,16 @@ jq -e '
         .sdk_platform == "linux_amd64")
      else true end) and
     (if .channels.cargo_binstall != null then .build_sdk else true end)
-    and (if .channels.npm != null then .node_platform != "linux-arm64" and .node_platform != "linux-armv7" else true end)
+    and (if .channels.npm != null then .node_platform != "linux-armv7" else true end)
     and (if .channels.pypi != null then .upload_wheel else true end)
-    and (if .channels.github_sdk == "preview" and (.rust_target == "aarch64-unknown-linux-gnu" or .rust_target == "armv7-unknown-linux-gnueabihf") then
+    and (if .rust_target == "armv7-unknown-linux-gnueabihf" then
       .channels.homebrew == null and .channels.npm == null and .channels.pypi == null and .channels.cargo_binstall == null and
       (.upload_sdist | not) and (.upload_wheel | not)
     else true end)
     and (if .rust_target == "x86_64-unknown-linux-gnu" then
       .runner == "ubuntu-22.04"
     elif .rust_target == "aarch64-unknown-linux-gnu" then
-      .runner == "ubuntu-22.04-arm" and .sdk_platform == "linux_arm64" and .channels.github_sdk == "preview"
+      .runner == "ubuntu-22.04-arm" and .sdk_platform == "linux_arm64"
     elif .rust_target == "armv7-unknown-linux-gnueabihf" then
       .runner == "ubuntu-22.04" and .sdk_platform == "linux_armv7" and .channels.github_sdk == "preview"
     else true end)

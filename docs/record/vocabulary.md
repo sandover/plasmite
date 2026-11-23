@@ -72,27 +72,40 @@ fmt.Println(message)
 C, showing status checks and borrowed data lifetime. Every C name starts with `pls_` (`PLS_` for constants), matching the `pls` command:
 
 ```c
-pls_pool_t *pool = NULL;
-pls_reader_t *reader = NULL;
-pls_error_t *error = NULL;
-const pls_message_t *receipt = NULL, *message = NULL;
-const char json[] = "{\"hello\":\"world\"}";
-pls_buf_t output = {0};
-pls_open_options_t open_with_create = { sizeof open_with_create, 1, NULL };
-if (pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
-    pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
-    pls_pool_feed(pool, PLS_FEED_JSON, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
-    pls_reader_next(reader, 1000, &message, &error) == PLS_READ_MESSAGE &&
-    pls_message_to_json(message, &output, &error) == 0) {
-    fwrite(output.data, 1, output.len, stdout);
-    putchar('\n');
+#include "plasmite.h"
+#include <stdio.h>
+
+int main(void) {
+    pls_client_t *client = NULL;
+    pls_pool_t *pool = NULL;
+    pls_reader_t *reader = NULL;
+    pls_error_t *error = NULL;
+    const pls_message_t *receipt = NULL, *message = NULL;
+    const char json[] = "{\"hello\":\"world\"}";
+    pls_buf_t output = {0};
+    pls_open_options_t open_with_create = { sizeof open_with_create, 1, NULL };
+
+    int ok = pls_client_new("./pools", &client, &error) == 0 &&
+        pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
+        pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
+        pls_pool_feed(pool, PLS_FEED_JSON, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
+        pls_reader_next(reader, 1000, &message, &error) == PLS_READ_MESSAGE &&
+        pls_message_to_json(message, &output, &error) == 0;
+    if (ok) {
+        fwrite(output.data, 1, output.len, stdout);
+        putchar('\n');
+    } else if (error) {
+        fprintf(stderr, "%s\n", error->message);
+    }
+    pls_buf_free(&output);
+    pls_message_release(message);
+    pls_message_release(receipt);
+    pls_reader_free(reader);
+    pls_pool_free(pool);
+    pls_client_free(client);
+    pls_error_free(error);
+    return ok ? 0 : 1;
 }
-pls_buf_free(&output);
-pls_message_release(message);
-pls_message_release(receipt);
-if (reader) pls_reader_free(reader);
-if (pool) pls_pool_free(pool);
-if (error) pls_error_free(error);
 ```
 
 ## Shared behavior
@@ -137,6 +150,28 @@ reader, err := pool.Follow(ctx, plasmite.Since(42), plasmite.Tags("deploy"))
 ```
 
 Python and JavaScript take keyword or object options: `pool.follow(since=42, tags=["deploy"])` and `pool.follow({ since: 42n, tags: ["deploy"] })`.
+
+## Resume or wait for a reply
+
+Save sequence `n` after your application finishes handling it. On restart, open
+a follow at `n + 1`. If the pool reports `RetentionGap`, use pool info to see
+what remains. Advance to the first retained message only if your application
+can accept the gap. The examples below use an existing `pool` for `events`.
+
+| Interface | Resume at the next sequence | Wait up to two seconds for one new message tagged `reply` |
+| --- | --- | --- |
+| CLI | `plasmite follow events --since "$((n + 1))"` | `plasmite follow events --tag reply --one --timeout 2s` |
+| Rust | `pool.reader().since(n + 1).follow()?` | `pool.reader().tags(["reply"]).follow()?.recv_timeout(Duration::from_secs(2))?` |
+| Python | `pool.follow(since=n + 1)` | `with pool.follow(tags=["reply"]) as reader: message = reader.get(timeout=2)` |
+| Async Python | `await pool.follow(since=n + 1)` | `async with await pool.follow(tags=["reply"]) as reader: message = await reader.get(timeout=2)` |
+| JavaScript | `await pool.follow({ since: n + 1n })` | `await using reader = await pool.follow({ tags: ["reply"] }); const message = await reader.read({ timeoutMs: 2000 });` |
+| Go | `pool.Follow(ctx, plasmite.Since(n + 1))` | Open with `pool.Follow(ctx, plasmite.Tags("reply"))`. Give `reader.Next` a two-second context and check for `context.DeadlineExceeded`. |
+| C | Set `start_kind = PLS_READ_SEQUENCE` and `start_value = n + 1` in `pls_read_options_t`, then call `pls_pool_follow`. | Open with one tag span for `reply`. Call `pls_reader_next(reader, 2000, &message, &error)` and check for `PLS_READ_MESSAGE` or `PLS_READ_TIMEOUT`. |
+
+Open the tagged reader before sending the request that can provoke a reply.
+The reader fixes its starting sequence during the open, so the reply can
+arrive before the first wait. The same start rule applies when resuming
+from a checkpoint.
 
 ## Writing
 

@@ -24,6 +24,7 @@ jobs:
       version: ${{ steps.ctx.outputs.version }}
       source_sha: ${{ steps.ctx.outputs.source_sha }}
       matrix: ${{ steps.targets.outputs.matrix }}
+      stage_linux_arm64: ${{ steps.targets.outputs.stage_linux_arm64 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,7 +68,11 @@ jobs:
         run: |
           set -euo pipefail
           ./scripts/validate_release_targets.sh
-          echo "matrix=$(./scripts/render_release_matrix.sh)" >> "$GITHUB_OUTPUT"
+          matrix="$(./scripts/render_release_matrix.sh)"
+          {
+            echo "matrix=$matrix"
+            echo "stage_linux_arm64=$(jq -r 'any(.[]; .target == "aarch64-unknown-linux-gnu" and .stage_packages)' <<<"$matrix")"
+          } >> "$GITHUB_OUTPUT"
       - name: Record release metadata
         shell: bash
         env:
@@ -191,16 +196,12 @@ jobs:
           else
             echo 'MACOSX_DEPLOYMENT_TARGET=11.0' >> "$GITHUB_ENV"
           fi
-      - name: Check ARM64 libc build baseline
-        if: matrix.sdk_platform == 'linux_arm64'
-        shell: bash
-        run: test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
-      - name: Pin Linux x86_64 package compatibility
-        if: matrix.sdk_platform == 'linux_amd64'
+      - name: Pin native Linux package compatibility
+        if: matrix.sdk_platform == 'linux_amd64' || matrix.sdk_platform == 'linux_arm64'
         shell: bash
         run: |
           test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
-          echo 'PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_x86_64' >> "$GITHUB_ENV"
+          echo "PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_$(uname -m)" >> "$GITHUB_ENV"
       - name: Configure ARMv7 C and Rust linkers
         if: matrix.armv7_cross
         shell: bash
@@ -315,6 +316,14 @@ jobs:
           path: bindings/node/native/${{ matrix.node_platform }}/*
           if-no-files-found: error
 
+  linux-arm64-package-candidates:
+    needs: [release-context, build-platform]
+    if: needs.release-context.outputs.stage_linux_arm64 == 'true'
+    uses: ./.github/workflows/linux-arm64-package-candidates.yml
+    with:
+      source_sha: ${{ needs.release-context.outputs.source_sha }}
+      sdk_artifact: dist-aarch64-unknown-linux-gnu
+
   build-node-dist:
     needs: [release-context, build-platform]
     runs-on: ubuntu-latest
@@ -330,20 +339,21 @@ jobs:
       - run: cd bindings/node && npm ci
       - uses: actions/download-artifact@v4
         with:
-          name: node-native-linux-x64
-          path: bindings/node/native/linux-x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: node-native-darwin-x64
-          path: bindings/node/native/darwin-x64
-      - uses: actions/download-artifact@v4
-        with:
-          name: node-native-darwin-arm64
-          path: bindings/node/native/darwin-arm64
-      - uses: actions/download-artifact@v4
-        with:
-          name: node-native-win32-x64
-          path: bindings/node/native/win32-x64
+          pattern: node-native-*
+          path: .scratch/node-native-artifacts
+      - name: Assemble native payloads declared for npm
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bindings/node/native
+          jq -r '.targets[] | select(.channels.npm != null) | .node_platform' release/targets.json |
+            LC_ALL=C sort > .scratch/expected-node-platforms
+          find .scratch/node-native-artifacts -mindepth 1 -maxdepth 1 -type d -printf '%f\n' |
+            sed 's/^node-native-//' | LC_ALL=C sort > .scratch/actual-node-platforms
+          diff -u .scratch/expected-node-platforms .scratch/actual-node-platforms
+          while IFS= read -r platform; do
+            mv ".scratch/node-native-artifacts/node-native-$platform" "bindings/node/native/$platform"
+          done < .scratch/expected-node-platforms
       - name: Restore native CLI execute bits
         run: find bindings/node/native -type f -name plasmite -exec chmod +x {} +
       - name: Report assembled platforms

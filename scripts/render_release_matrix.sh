@@ -17,6 +17,7 @@ jq -c '[
     sdk: .build_sdk,
     upload_sdist,
     upload_wheel,
+    stage_packages: (.stage_packages // false),
     build_node: (.channels.npm != null),
     build_python: (.upload_sdist or .upload_wheel),
     armv7_cross: (.rust_target == "armv7-unknown-linux-gnueabihf")

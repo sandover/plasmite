@@ -108,9 +108,9 @@ jobs:
           mkdir -p "$raw_dir"
           gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$raw_dir"
 
-          node_count="$(find "$raw_dir" -name "plasmite-${VERSION}.tgz" | wc -l | tr -d ' ')"
-          wheel_count="$(find "$raw_dir" -name "*${VERSION}*.whl" | wc -l | tr -d ' ')"
-          sdist_count="$(find "$raw_dir" -name "plasmite-${VERSION}.tar.gz" | wc -l | tr -d ' ')"
+          node_count="$(find "$raw_dir" -type f -path "$raw_dir/node-dist/plasmite-${VERSION}.tgz" | wc -l | tr -d ' ')"
+          wheel_count="$(find "$raw_dir" -type f -path "$raw_dir/py-dist-*/*${VERSION}*.whl" | wc -l | tr -d ' ')"
+          sdist_count="$(find "$raw_dir" -type f -path "$raw_dir/py-sdist/plasmite-${VERSION}.tar.gz" | wc -l | tr -d ' ')"
 
           expected_sdk_list="$RUNNER_TEMP/expected-sdk-archives.txt"
           actual_sdk_list="$RUNNER_TEMP/actual-sdk-archives.txt"
@@ -139,9 +139,9 @@ jobs:
 
           mkdir -p release-inputs/dist release-inputs/node-dist release-inputs/py-dist
           find "$raw_dir" -name "plasmite_${VERSION}_*.tar.gz" -exec cp {} release-inputs/dist/ \;
-          find "$raw_dir" -name "plasmite-${VERSION}.tgz" -exec cp {} release-inputs/node-dist/ \;
-          find "$raw_dir" -name "*${VERSION}*.whl" -exec cp {} release-inputs/py-dist/ \;
-          find "$raw_dir" -name "plasmite-${VERSION}.tar.gz" -exec cp {} release-inputs/py-dist/ \;
+          find "$raw_dir" -type f -path "$raw_dir/node-dist/plasmite-${VERSION}.tgz" -exec cp {} release-inputs/node-dist/ \;
+          find "$raw_dir" -type f -path "$raw_dir/py-dist-*/*${VERSION}*.whl" -exec cp {} release-inputs/py-dist/ \;
+          find "$raw_dir" -type f -path "$raw_dir/py-sdist/plasmite-${VERSION}.tar.gz" -exec cp {} release-inputs/py-dist/ \;
 
           cp release/targets.json release-inputs/targets.json
           cp CHANGELOG.md release-inputs/CHANGELOG.md

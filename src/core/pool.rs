@@ -243,7 +243,7 @@ fn validate_mapped_size(file_size: u64) -> Result<(), Error> {
     if file_size > maximum {
         return Err(Error::new(ErrorKind::Usage)
             .with_message(format!(
-                "pool size exceeds this process's {maximum}-byte mapping limit"
+                "pool size {file_size} bytes exceeds this process's {maximum}-byte mapping limit"
             ))
             .with_hint("Choose a smaller pool or use a 64-bit Plasmite build."));
     }
@@ -2250,12 +2250,19 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let parent = dir.path().join("not-created");
         let path = parent.join("pool.plasmite");
-        let err = Pool::create(&path, PoolOptions::new(isize::MAX as u64 + 1))
+        let maximum = isize::MAX as u64;
+        let requested = maximum + 1;
+        let err = Pool::create(&path, PoolOptions::new(requested))
             .err()
             .expect("oversized pool must fail");
         assert_eq!(err.kind(), ErrorKind::Usage);
         assert_eq!(err.path(), Some(path.as_path()));
-        assert!(err.message().expect("message").contains("mapping limit"));
+        assert_eq!(
+            err.message(),
+            Some(format!(
+                "pool size {requested} bytes exceeds this process's {maximum}-byte mapping limit"
+            ).as_str()),
+        );
         assert!(!parent.exists());
     }
 

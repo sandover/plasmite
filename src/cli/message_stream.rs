@@ -109,7 +109,7 @@ fn read_json_records<R, F>(
     on_record: &mut F,
 ) -> Result<u64, Error>
 where
-    R: Read,
+    R: BufRead,
     F: FnMut(InputRecord) -> Result<(), Error>,
 {
     let mut next = first;
@@ -128,26 +128,41 @@ where
         let mut in_string = false;
         let mut escaped = false;
         while depth != 0 {
-            let Some(byte) = read_byte(reader)? else {
+            let available = reader.fill_buf().map_err(read_error)?;
+            if available.is_empty() {
                 return Err(input_error("incomplete JSON message"));
-            };
-            push_bounded(&mut record, byte)?;
-            if in_string {
-                if escaped {
-                    escaped = false;
-                } else if byte == b'\\' {
-                    escaped = true;
-                } else if byte == b'"' {
-                    in_string = false;
+            }
+            let mut consumed = 0;
+            while consumed < available.len() && depth != 0 {
+                if in_string && !escaped {
+                    // Only quotes and escapes can change the state inside a string.
+                    let text = &available[consumed..];
+                    consumed += memchr::memchr2(b'\\', b'"', text).unwrap_or(text.len());
+                    if consumed == available.len() {
+                        break;
+                    }
                 }
-                continue;
+                let byte = available[consumed];
+                consumed += 1;
+                if in_string {
+                    if escaped {
+                        escaped = false;
+                    } else if byte == b'\\' {
+                        escaped = true;
+                    } else {
+                        in_string = false;
+                    }
+                } else {
+                    match byte {
+                        b'"' => in_string = true,
+                        b'{' | b'[' => depth += 1,
+                        b'}' | b']' => depth -= 1,
+                        _ => {}
+                    }
+                }
             }
-            match byte {
-                b'"' => in_string = true,
-                b'{' | b'[' => depth += 1,
-                b'}' | b']' => depth -= 1,
-                _ => {}
-            }
+            append_bounded(&mut record, &available[..consumed])?;
+            reader.consume(consumed);
         }
         let value = serde_json::from_slice(&record)
             .map_err(|err| input_error("invalid JSON message").with_source(err))?;
@@ -402,14 +417,6 @@ fn read_line_bounded(
     }
 }
 
-fn push_bounded(record: &mut Vec<u8>, byte: u8) -> Result<(), Error> {
-    if record.len() >= MAX_TEXT_RECORD_BYTES {
-        return Err(input_error("text message exceeds the record limit"));
-    }
-    record.push(byte);
-    Ok(())
-}
-
 fn append_bounded(record: &mut Vec<u8>, bytes: &[u8]) -> Result<(), Error> {
     if record.len() + bytes.len() > MAX_TEXT_RECORD_BYTES {
         return Err(input_error("text message exceeds the record limit"));
@@ -484,6 +491,30 @@ mod tests {
         assert_eq!(seen.len(), 2);
         assert_eq!(seen[1]["data"]["x"], 2);
         assert_eq!(err.message(), Some("incomplete JSON message"));
+    }
+
+    #[test]
+    fn json_stream_tracks_escapes_across_buffer_boundaries() {
+        let objects = [
+            json!({"prompt": concat!("quote \"", " slash \\", " brackets [{]}")}),
+            json!({"prompt": format!("{}\\\"follow", "界".repeat(4096))}),
+            json!({"done": true}),
+        ];
+        let text = objects.iter().map(Value::to_string).collect::<String>();
+        for capacity in [1, 2, 7, 64, 8192] {
+            let mut seen = Vec::new();
+            let mut reader = BufReader::with_capacity(capacity, Cursor::new(&text));
+            let total = read_json_records(&mut reader, None, &mut |record| {
+                let InputRecord::Json(value) = record else {
+                    panic!("JSON")
+                };
+                seen.push(value);
+                Ok(())
+            })
+            .unwrap();
+            assert_eq!(total, objects.len() as u64);
+            assert_eq!(seen, objects);
+        }
     }
 
     #[test]

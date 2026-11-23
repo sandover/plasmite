@@ -1,0 +1,69 @@
+{
+  "platform": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "python": "3.15.2",
+  "zstd": "*** Zstandard CLI (64-bit) v1.5.7, by Yann Collet ***",
+  "gzip": "Apple gzip 487.40.2",
+  "build_revision": "2d8eb34",
+  "fixture_revision": "5223b6c",
+  "cli_sha256": "42d31e0da7671f05b6f1014cd4349166d70a81b2ebf1f84319a0ac69f760a240",
+  "pool_bytes": 4194304,
+  "workloads": {
+    "small-json": {
+      "retained": 12852,
+      "backup": {
+        "input_bytes": 4194304,
+        "sha256": "445310cd7b8484ed9f356fa9e511ae22068641d770c0835ccfdf8f74e05835fa",
+        "compressed_bytes": {
+          "zstd-3": 330792,
+          "gzip-6": 350627
+        }
+      },
+      "json_lines": {
+        "input_bytes": 1690042,
+        "sha256": "6975a53f23ea22fb9f7ed166726f8a82a7fd5f7ffa3f556a94854ba54c8d36e3",
+        "compressed_bytes": {
+          "zstd-3": 113211,
+          "gzip-6": 138096
+        }
+      }
+    },
+    "code-prompts": {
+      "retained": 237,
+      "backup": {
+        "input_bytes": 4194304,
+        "sha256": "efb4869f3dbc084fe63c0bb57050b7d520840b1a9dab8a7a2f0429e472bfa6aa",
+        "compressed_bytes": {
+          "zstd-3": 527085,
+          "gzip-6": 904155
+        }
+      },
+      "json_lines": {
+        "input_bytes": 4053448,
+        "sha256": "bb710b0a8f37d259aaca2f977fe03974617df0adcdf220f143014ee9f2c9924a",
+        "compressed_bytes": {
+          "zstd-3": 519618,
+          "gzip-6": 889726
+        }
+      }
+    },
+    "opaque-bytes-as-base64": {
+      "retained": 15,
+      "backup": {
+        "input_bytes": 4194304,
+        "sha256": "d4e8fb6a3d39c9818dc2db9ba1a827b0a7d6b098d6310607ce165e0a708bf062",
+        "compressed_bytes": {
+          "zstd-3": 2959058,
+          "gzip-6": 2984225
+        }
+      },
+      "json_lines": {
+        "input_bytes": 3933645,
+        "sha256": "74886e5f7227245de2872af36003254c56db344afb41ac07c2ea5cecc4774d83",
+        "compressed_bytes": {
+          "zstd-3": 2952590,
+          "gzip-6": 2980029
+        }
+      }
+    }
+  }
+}

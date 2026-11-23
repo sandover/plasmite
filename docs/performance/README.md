@@ -148,7 +148,7 @@ with a quiet system and the same fixtures and pool settings.
 ### Mix language bindings
 
 The local small-JSON workload can use a different public binding on each side.
-Set `writers.language` and `readers.language` to `rust`, `python`, or `go`.
+Set `writers.language` and `readers.language` to `rust`, `python`, `go`, `c`, or `node`.
 Give each build a Python source tree and native library directory with
 `--python BUILD BINDINGS_DIR SDK_LIB`. Run the harness with the Python
 interpreter you want to measure. The evidence records which Python backend
@@ -163,6 +163,29 @@ then replace its `backend.go` with
 Give each build its worker and shared library directory with
 `--go BUILD DRIVER SDK_LIB`. A trial records `missing_driver` if a build
 has no driver for one of the requested participants.
+
+Build the C worker against the matching C SDK on macOS or Linux:
+
+```sh
+cc -std=c11 -O2 -pthread $(pkg-config --cflags plasmite) \
+  scripts/performance/c_driver.c scripts/performance/c_driver_api.c \
+  $(pkg-config --libs plasmite) -o /path/to/c-performance-driver
+```
+
+Pass it with `--c BUILD DRIVER SDK_LIB` for each build. The current worker
+feeds JSON and verifies the data through the public C value readers. For
+1.3.0, compile against its header and library with `-DPLASMITE_DRIVER_V1_3`,
+add `-I` for that checkout's `vendor/lite3/lib/yyjson` directory, and link its
+`yyjson.c`. The 1.3.0 worker receives JSON envelopes and verifies their
+fields with that parser.
+
+Give each build a Node executable and matching local package with
+`--node BUILD NODE BINDINGS_DIR`. Build the package's [native addon](../building.md)
+and stage the matching library beside it. Pass the package directory that
+contains `index.js` and `native/`. The driver uses public object feed and
+follow calls, and 1.3.0's public append and JSON stream calls. A Node worker
+thread runs the arrival timer independently of the JavaScript feed loop.
+The evidence records both the Node and V8 versions.
 
 The runner keeps startup outside the timed interval. Whole-message checks use
 the binding's native application types where available. The Go worker decodes

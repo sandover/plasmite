@@ -33,7 +33,7 @@ Not currently targeted:
 - Linux ARM64: `aarch64-unknown-linux-gnu` (`linux_arm64`), ARMv8-A, built natively on Ubuntu 22.04 for ARM64.
 - Linux ARMv7, 32-bit hard-float: `armv7-unknown-linux-gnueabihf` (`linux_armv7`), cross-built with GCC's `arm-linux-gnueabihf` compiler against an Ubuntu 22.04 sysroot. It requires Armv7-A with VFPv3-D16 and Thumb-2 (`-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard`); NEON is optional.
 
-Both need glibc 2.35 or newer. Each archive holds the CLI, server and C SDK, so you can run Plasmite without Rust; npm, PyPI and Homebrew do not cover ARM Linux. Release CI smoke-tests each packaged archive, runs the core and server test suites on each target, and hands a pool between 64-bit and ARMv7 CLIs; ARMv7 runs under QEMU. No check on physical Raspberry Pi hardware has passed yet, so both targets stay in preview. The [first ARM SDK CI run](https://github.com/sandover/plasmite/actions/runs/36803923793) records the original checks.
+Both need glibc 2.35 or newer. Each archive holds the CLI, server and C SDK, so you can run Plasmite without Rust. The Linux ARM64 runner also builds npm and PyPI candidates, using the `manylinux_2_35_aarch64` wheel tag. CI keeps them under `candidate-packages-linux-arm64` with the source commit and checksums. Public npm and PyPI install commands apply to Linux ARM64 after the packages pass native verification and Plasmite promotes those channels. Release CI smoke-tests each packaged archive, runs the core and server test suites on each target, and hands a pool between 64-bit and ARMv7 CLIs; ARMv7 runs under QEMU. No check on physical Raspberry Pi hardware has passed yet, so both targets stay in preview. The [first ARM SDK CI run](https://github.com/sandover/plasmite/actions/runs/36803923793) records the original checks.
 
 On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). Plasmite refuses to create or map a larger pool. A smaller pool can still fail to map when memory is short.
 
@@ -98,7 +98,7 @@ On a platform without a compatible wheel, Python's source package needs a C comp
 
 ## Linux ARM SDK preview install
 
-On a Raspberry Pi, use `getconf LONG_BIT` to check whether the installed OS runs 32-bit or 64-bit programs. For a 32-bit OS, confirm that the CPU and OS meet the ARMv7 hard-float requirements above. The intended 32-bit system is a Raspberry Pi 2 running 32-bit Raspberry Pi OS Lite. Find the archive and `sha256sums.txt` on the [release page](https://github.com/sandover/plasmite/releases).
+Raspberry Pi 4 and 5 can use the ARM64 archive on 64-bit Raspberry Pi OS Bookworm. Pi 3 and Zero 2 W need the 64-bit image for that archive. Run `getconf LONG_BIT` to check the installed OS. Once Linux ARM64 packages ship, the same OS can use `uvx --from "plasmite>=2,<3" plasmite --version` or `npx -y plasmite@2 --version`. For a 32-bit OS, confirm that the CPU and OS meet the ARMv7 hard-float requirements above. The intended 32-bit system is a Raspberry Pi 2 running 32-bit Raspberry Pi OS Lite. Find the archive and `sha256sums.txt` on the [release page](https://github.com/sandover/plasmite/releases).
 
 This script downloads the right archive, stops if the download or checksum fails, and extracts it:
 

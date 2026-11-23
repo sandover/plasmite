@@ -93,7 +93,7 @@ A forwarded message brings its own tags, so adding `--tag` fails.
 
 **Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `binary`, `binary-raw` or `lines`.
 
-**Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB.
+**Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB. See the [shared limits](../spec/v2/SPEC.md#limits) for exact values and server capacity.
 
 Use `--source NAME` or set `PLASMITE_SOURCE` to label new messages. The flag takes precedence. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
 
@@ -180,3 +180,11 @@ Errors go to stderr, as readable text in a terminal and JSON in a pipe.
 | 7 | `Corrupt` | a damaged pool file |
 | 8 | `Io` | a disk or network failure |
 | 9 | `RetentionGap` | the read needed messages the pool already overwrote |
+
+## Copy a stopped pool
+
+Stop writers and close readers before copying a pool file. Use an ordinary
+file copy or compress the copy with a standard tool such as `zstd`. To inspect
+the copy with Plasmite, decompress it to a separate path first. A plaintext
+pool with repeated readings or prompts can shrink several-fold. Images
+and other already-compressed data usually save less space. [Compression measurements](performance/pool-formats/README.md#compression-for-copies-and-catch-up)

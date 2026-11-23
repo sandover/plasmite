@@ -68,11 +68,30 @@ jobs:
           path: .scratch/post-release-smoke-*
           if-no-files-found: ignore
 
+  package-delivery-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      runners: ${{ steps.targets.outputs.runners }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ inputs.release_version }}
+      - id: targets
+        shell: bash
+        run: |
+          runners="$(jq -c '
+            ["macos-latest", "macos-15-intel", "windows-latest"] +
+            [.targets[] | select(.rust_target == "aarch64-unknown-linux-gnu"
+              and .channels.npm == "official" and .channels.pypi == "official") | .runner]
+          ' release/targets.json)"
+          echo "runners=$runners" >> "$GITHUB_OUTPUT"
+
   desktop-delivery-smoke:
+    needs: [package-delivery-targets]
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-latest, macos-15-intel, windows-latest]
+        runner: ${{ fromJSON(needs.package-delivery-targets.outputs.runners) }}
     runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4

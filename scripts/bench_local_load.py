@@ -84,7 +84,7 @@ class Build:
         }
 
 
-def attach_drivers(parser, builds, python_specs, go_specs):
+def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
     by_name = {build.name: build for build in builds}
 
     def add(name, driver):
@@ -109,15 +109,27 @@ def attach_drivers(parser, builds, python_specs, go_specs):
             "PLASMITE_LIB_DIR": str(library),
         }, "python"))
 
-    for name, executable, library in go_specs:
+    for name, executable, bindings in node_specs:
         executable = Path(executable).resolve()
-        library = Path(library).resolve()
-        files = (executable, *shared_libraries(library))
-        add(name, Driver((executable,), files, {
-            "DYLD_LIBRARY_PATH": str(library),
-            "LD_LIBRARY_PATH": str(library),
-            "PATH": str(library) + os.pathsep + os.environ.get("PATH", ""),
-        }, "go"))
+        package = Path(bindings).resolve()
+        worker = DEFAULT_WORKLOAD.with_name("node_driver.cjs")
+        addons = sorted(package.glob("native/*/index.node"))
+        if not addons:
+            parser.error(f"Node binding directory has no native addon: {bindings}")
+        files = (executable, worker, *sorted(package.glob("*.js")), *addons,
+                 *(lib for addon in addons for lib in shared_libraries(addon.parent)))
+        add(name, Driver((executable, worker), files, {"PLASMITE_NODE_BINDING": str(package)}, "node"))
+
+    for language, specifications in executable_specs.items():
+        for name, executable, library in specifications:
+            executable = Path(executable).resolve()
+            library = Path(library).resolve()
+            files = (executable, *shared_libraries(library))
+            add(name, Driver((executable,), files, {
+                "DYLD_LIBRARY_PATH": str(library),
+                "LD_LIBRARY_PATH": str(library),
+                "PATH": str(library) + os.pathsep + os.environ.get("PATH", ""),
+            }, language))
 
 
 def validate(workload):
@@ -125,8 +137,8 @@ def validate(workload):
         raise ValueError("the local workload supports version 1 and small-json")
     for role in ("writers", "readers"):
         spec = workload[role]
-        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go"}:
-            raise ValueError("choose local Rust, Python, or Go writers and readers")
+        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go", "c", "node"}:
+            raise ValueError("choose local Rust, C, Node, Python, or Go writers and readers")
         if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
@@ -326,6 +338,10 @@ def main():
                         action="append", default=[])
     parser.add_argument("--go", nargs=3, metavar=("BUILD", "DRIVER", "SDK_LIB"),
                         action="append", default=[])
+    parser.add_argument("--c", nargs=3, metavar=("BUILD", "DRIVER", "SDK_LIB"),
+                        action="append", default=[])
+    parser.add_argument("--node", nargs=3, metavar=("BUILD", "NODE", "BINDINGS"),
+                        action="append", default=[])
     parser.add_argument("--host", required=True, help="physical or VM host and filesystem description")
     parser.add_argument("--output", type=Path, required=True, help="new gzip JSONL sample file")
     parser.add_argument("--repeat", type=int, default=3)
@@ -341,7 +357,7 @@ def main():
         build.pool_format not in {"binary", "plaintext"} for build in builds
     ):
         parser.error("give each build a unique name and a binary or plaintext format")
-    attach_drivers(parser, builds, args.python, args.go)
+    attach_drivers(parser, builds, args.python, args.node, {"go": args.go, "c": args.c})
     metadata = {build.name: build.evidence() for build in builds}
     required = {workload[role]["language"] for role in ("writers", "readers")}
     args.output.parent.mkdir(parents=True, exist_ok=True)

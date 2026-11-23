@@ -366,3 +366,50 @@ To reproduce the sustained run, apply the resource limits before running
 The compact experiment is commit `255af13`. Build its CLI, library and native extension with
 `bash build-unix.sh BUILDS compact` after extracting it into `compact`. Run
 `measure.py` with `--lanes binary compact --jobs reading json-1k bytes-64 bytes-16k --modes feed handoff retention`.
+
+## Compression for copies and catch-up
+
+Zstandard shrank a stopped 4 MiB plaintext pool about 13× for repeated sensor
+readings and 8× for code prompts. A pool containing high-entropy bytes
+represented as Base64 shrank about 1.4×. The corresponding JSON-line
+exports shrank about 15×, 8×, and 1.3×. The harness checked every retained
+message against its input and compared the decompressed bytes with the
+original file or stream.
+
+These are byte savings measured on a Mac. How much time compression saves
+over HTTPS depends on link speed and the CPU at both ends. For backups, see
+[Copy a stopped pool](../../cli.md#copy-a-stopped-pool). The recorded run
+includes the build and fixture revisions, both codecs, and exact byte counts.
+
+```sh
+python3 docs/performance/pool-formats/compression.py \
+  /path/to/plaintext/plasmite 2d8eb34 5223b6c
+```
+
+[Recorded compression result](backup-compression-mac-2026-11-23.raw.json)
+
+## Local pipes and HTTPS fetch
+
+On the Mac, scanning JSON strings in buffered chunks made a plaintext
+pool-to-pool CLI copy of 512 escaped 16 KiB prompts about 1.8× as fast.
+Small JSON copies held steady or improved. Both commands ran in the pipe,
+and the test verified every copied message. Explicit binary copies of the
+prompts still finished sooner than JSON copies.
+
+For 5,000 small messages on the same plaintext pool, a client fetched the
+JSON stream in about half the time and received about a quarter of the bytes
+of the binary stream. The two HTTPS formats took about the same time for 512
+prompts. The run used loopback and fresh TLS connections, so it covers a
+client downloading checked history on a local host.
+
+| Complete job | JSON before | JSON with buffered scan | Lite3 control |
+| --- | ---: | ---: | ---: |
+| Copy 5,000 small messages through a CLI pipe | 31 ms | 29 ms | 29 ms |
+| Copy 512 escaped 16 KiB prompts through a CLI pipe | 55 ms | 31 ms | 17 ms |
+| Download 5,000 small messages over HTTPS | 16 ms | 15 ms | 34 ms |
+| Download 512 escaped 16 KiB prompts over HTTPS | 29 ms | 29 ms | 28 ms |
+
+Figures are medians of eight matched samples per build and encoding. The
+[benchmark archive](../results/plaintext-cli-wire-mac-2026-11-23.tar.gz)
+contains the driver, patch, build hashes, and individual trials. HTTPS writes,
+UDP, and slower links need separate runs before changing protocol defaults.
