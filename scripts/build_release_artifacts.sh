@@ -53,7 +53,7 @@ if [[ "$target" == *windows-msvc ]]; then
     cd "$root_dir/target/$target/release"
     # Cargo's import library names plasmite.dll. Generate one that names the
     # distributed DLL and includes exactly the exports present in that build.
-    exports="$(dumpbin.exe -nologo -exports plasmite2.dll | awk '/^[[:space:]]*[0-9]+[[:space:]]+[[:xdigit:]]+[[:space:]]+[[:xdigit:]]+[[:space:]]+plsm_/ { print $4 }')"
+    exports="$(dumpbin.exe -nologo -exports plasmite2.dll | awk '/^[[:space:]]*[0-9]+[[:space:]]+[[:xdigit:]]+[[:space:]]+[[:xdigit:]]+[[:space:]]+pls_/ { print $4 }')"
     [[ -n "$exports" ]] || { echo "no Plasmite exports found in plasmite2.dll" >&2; exit 1; }
     trap 'rm -f plasmite2.def plasmite2.exp' EXIT
     printf 'LIBRARY plasmite2.dll\nEXPORTS\n%s\n' "$exports" > plasmite2.def

@@ -59,7 +59,7 @@ Run `scripts/bump_version.sh <version>` to change them together, then `just chec
 
 ### Native library major version
 
-The C library's major version equals the product's major version. `PLSM_ABI_MAJOR` in `include/plasmite.h` and `plsm_abi_major()` in `src/abi.rs` report it, and the shared library carries it in its file name: `libplasmite.so.2`, `libplasmite.2.dylib` and `plasmite2.dll`. Different majors can therefore sit side by side, and Python, Go and the Node add-on refuse to load a library with the wrong major. A new major release changes the constant, the file names in `scripts/stage_versioned_library.sh` and the packaging scripts, the pkg-config link line, and each binding's check together. The alignment script does not check these.
+The C library's major version equals the product's major version. `PLS_ABI_MAJOR` in `include/plasmite.h` and `pls_abi_major()` in `src/abi.rs` report it, and the shared library carries it in its file name: `libplasmite.so.2`, `libplasmite.2.dylib` and `plasmite2.dll`. Different majors can therefore sit side by side, and Python, Go and the Node add-on refuse to load a library with the wrong major. A new major release changes the constant, the file names in `scripts/stage_versioned_library.sh` and the packaging scripts, the pkg-config link line, and each binding's check together. The alignment script does not check these.
 
 ### Go module
 

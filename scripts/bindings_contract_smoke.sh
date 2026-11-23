@@ -105,10 +105,10 @@ esac
 export PLASMITE_WRONG_ABI="$work/wrong"
 mkdir -p "$PLASMITE_WRONG_ABI"
 {
-  printf 'unsigned int plsm_abi_major(void) { return 1; }\n'
-  nm -g "$lib/$name" | awk '$2 == "T" && $3 ~ /^_?plsm_/ {
+  printf 'unsigned int pls_abi_major(void) { return 1; }\n'
+  nm -g "$lib/$name" | awk '$2 == "T" && $3 ~ /^_?pls_/ {
     sub(/^_/, "", $3)
-    if ($3 != "plsm_abi_major") print "void " $3 "(void) {}"
+    if ($3 != "pls_abi_major") print "void " $3 "(void) {}"
   }'
 } >"$work/wrong.c"
 "${CC:-cc}" "${flags[@]}" "$work/wrong.c" -o "$PLASMITE_WRONG_ABI/$name"

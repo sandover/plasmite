@@ -4,7 +4,7 @@
  * Output: One JSON result per request, with raw message envelopes for verification.
  */
 
-#define PLSM_INTERNAL_ABI
+#define PLS_INTERNAL_ABI
 #include "plasmite.h"
 
 #include <errno.h>
@@ -20,11 +20,11 @@
 #include <time.h>
 #endif
 
-static int fail(const char *label, plsm_error_t *err) {
+static int fail(const char *label, pls_error_t *err) {
     fprintf(stderr, "%s failed", label);
     if (err != NULL && err->message != NULL) fprintf(stderr, ": %s", err->message);
     fputc('\n', stderr);
-    plsm_error_free(err);
+    pls_error_free(err);
     return 1;
 }
 
@@ -101,23 +101,23 @@ static int parse_u64(const char *text, uint64_t *value) {
 
 static int parse_count(const char *text, size_t *count) {
     uint64_t value;
-    if (!parse_u64(text, &value) || value > SIZE_MAX / sizeof(plsm_buf_t)) return 0;
+    if (!parse_u64(text, &value) || value > SIZE_MAX / sizeof(pls_buf_t)) return 0;
     *count = (size_t)value;
     return 1;
 }
 
-static void free_request(char **lines, plsm_buf_t *messages, uint64_t *latencies, size_t count) {
+static void free_request(char **lines, pls_buf_t *messages, uint64_t *latencies, size_t count) {
     size_t i;
     if (lines != NULL) for (i = 0; i < count; i++) free(lines[i]);
-    if (messages != NULL) for (i = 0; i < count; i++) plsm_buf_free(&messages[i]);
+    if (messages != NULL) for (i = 0; i < count; i++) pls_buf_free(&messages[i]);
     free(lines);
     free(messages);
     free(latencies);
 }
 
-static int run_request(const char *operation, size_t count, plsm_pool_t *pool, uint64_t rate) {
+static int run_request(const char *operation, size_t count, pls_pool_t *pool, uint64_t rate) {
     char **lines = NULL;
-    plsm_buf_t *messages = NULL;
+    pls_buf_t *messages = NULL;
     uint64_t *latencies = NULL;
     uint64_t started;
     size_t i;
@@ -125,7 +125,7 @@ static int run_request(const char *operation, size_t count, plsm_pool_t *pool, u
 
     if (count != 0) {
         lines = (char **)calloc(count, sizeof(char *));
-        messages = (plsm_buf_t *)calloc(count, sizeof(plsm_buf_t));
+        messages = (pls_buf_t *)calloc(count, sizeof(pls_buf_t));
         latencies = (uint64_t *)calloc(count, sizeof(uint64_t));
         if (lines == NULL || messages == NULL || latencies == NULL) {
             fprintf(stderr, "out of memory for request\n");
@@ -150,29 +150,29 @@ static int run_request(const char *operation, size_t count, plsm_pool_t *pool, u
     started = ticks();
     for (i = 0; i < count; i++) {
         uint64_t call_started = ticks();
-        plsm_error_t *err = NULL;
+        pls_error_t *err = NULL;
         int rc;
         if (strcmp(operation, "append") == 0) {
-            rc = plsm_pool_feed_json(pool, (const uint8_t *)lines[i], strlen(lines[i]),
+            rc = pls_pool_feed_json(pool, (const uint8_t *)lines[i], strlen(lines[i]),
                                        NULL, &messages[i], &err);
             if (rc != 0) {
-                result = fail("plsm_pool_feed_json", err);
+                result = fail("pls_pool_feed_json", err);
                 goto done;
             }
         } else {
             uint64_t seq;
             (void)parse_u64(lines[i], &seq);
-            plsm_read_options_t options = {sizeof(options), PLSM_READ_SEQUENCE, seq, NULL, 0};
-            plsm_stream_t *stream = NULL;
-            rc = plsm_pool_fetch(pool, &options, &stream, &err);
+            pls_read_options_t options = {sizeof(options), PLS_READ_SEQUENCE, seq, NULL, 0};
+            pls_reader_t *stream = NULL;
+            rc = pls_pool_fetch(pool, &options, &stream, &err);
             if (rc != 0) {
-                result = fail("plsm_pool_fetch", err);
+                result = fail("pls_pool_fetch", err);
                 goto done;
             }
-            rc = plsm_stream_next_wait(stream, UINT64_MAX, &messages[i], &err);
-            plsm_stream_free(stream);
+            rc = pls_stream_next_wait(stream, UINT64_MAX, &messages[i], &err);
+            pls_reader_free(stream);
             if (rc != 1) {
-                result = fail("plsm_stream_next_wait", err);
+                result = fail("pls_stream_next_wait", err);
                 goto done;
             }
         }
@@ -205,9 +205,9 @@ done:
 }
 
 int main(int argc, char **argv) {
-    plsm_client_t *client = NULL;
-    plsm_pool_t *pool = NULL;
-    plsm_error_t *err = NULL;
+    pls_client_t *client = NULL;
+    pls_pool_t *pool = NULL;
+    pls_error_t *err = NULL;
     uint64_t rate = frequency();
     int result = 0;
 
@@ -219,13 +219,13 @@ int main(int argc, char **argv) {
         fprintf(stderr, "high-resolution clock unavailable\n");
         return 1;
     }
-    if (plsm_client_new(argv[1], &client, &err) != 0) {
-        plsm_client_free(client);
-        return fail("plsm_client_new", err);
+    if (pls_client_new(argv[1], &client, &err) != 0) {
+        pls_client_free(client);
+        return fail("pls_client_new", err);
     }
-    if (plsm_pool_open(client, argv[2], 0, &pool, &err) != 0) {
-        plsm_client_free(client);
-        return fail("plsm_pool_open", err);
+    if (pls_pool_open(client, argv[2], 0, &pool, &err) != 0) {
+        pls_client_free(client);
+        return fail("pls_pool_open", err);
     }
 
     for (;;) {
@@ -253,7 +253,7 @@ int main(int argc, char **argv) {
         if (result != 0) break;
     }
 
-    plsm_pool_free(pool);
-    plsm_client_free(client);
+    pls_pool_free(pool);
+    pls_client_free(client);
     return result;
 }

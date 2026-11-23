@@ -1,5 +1,5 @@
 #define PY_SSIZE_T_CLEAN
-#define PLSM_INTERNAL_ABI
+#define PLS_INTERNAL_ABI
 #include "plasmite.h"
 #include <Python.h>
 #include <stdint.h>
@@ -12,19 +12,19 @@
 
 /* Python owns wrappers; libplasmite owns one independent immutable snapshot. */
 typedef struct {
-    PyObject_HEAD const plsm_message_view_t *view;
+    PyObject_HEAD const pls_message_view_t *view;
 } Snapshot;
 typedef struct {
     PyObject_HEAD Snapshot *snapshot;
-    plsm_value_ref_t value;
+    pls_value_ref_t value;
     Py_ssize_t start, step, length;
     int sliced;
 } Value;
 typedef struct {
     PyObject_HEAD Snapshot *snapshot;
-    plsm_view_cursor_t *cursor;
-    plsm_value_ref_t value;
-    plsm_view_entry_t entries[16];
+    pls_view_cursor_t *cursor;
+    pls_value_ref_t value;
+    pls_view_entry_t entries[16];
     size_t position, count;
     Py_ssize_t index, start, step, length;
     int mode, sliced;
@@ -33,43 +33,43 @@ static PyTypeObject *snapshot_type, *object_type, *array_type, *bytes_type, *ite
 static PyObject *error_factory, *library_owner;
 static uintptr_t configured_handle;
 static PyInterpreterState *configured_interpreter;
-static int (*from_bytes)(const uint8_t *, size_t, uint64_t, uint64_t, const plsm_message_view_t **,
-                         plsm_error_t **);
-static void (*release_view)(const plsm_message_view_t *);
-static uint64_t (*view_seq)(const plsm_message_view_t *), (*view_time)(const plsm_message_view_t *);
-static plsm_value_ref_t (*view_root)(const plsm_message_view_t *),
-    (*view_data)(const plsm_message_view_t *);
-static const uint8_t *(*view_bytes)(const plsm_message_view_t *, size_t *);
-static int (*value_get)(plsm_value_ref_t, const uint8_t *, size_t, plsm_value_ref_t *,
-                        plsm_error_t **);
-static int (*value_index)(plsm_value_ref_t, uint32_t, plsm_value_ref_t *, plsm_error_t **);
-static int (*value_read)(plsm_value_ref_t, plsm_view_value_t *, plsm_error_t **);
-static int (*value_iter)(plsm_value_ref_t, plsm_view_cursor_t **, plsm_error_t **);
-static int (*cursor_next)(plsm_view_cursor_t *, plsm_view_entry_t *, size_t, size_t *,
-                          plsm_error_t **);
-static void (*cursor_free)(plsm_view_cursor_t *);
-static int (*value_json)(plsm_value_ref_t, plsm_buf_t *, plsm_error_t **);
-static int (*view_json)(const plsm_message_view_t *, plsm_buf_t *, plsm_error_t **);
-static void (*buf_free)(plsm_buf_t *);
-static int (*builder_new)(const plsm_text_t *, size_t, plsm_builder_t **, size_t *,
-                          plsm_error_t **);
-static int (*builder_put)(plsm_builder_t *, size_t, const uint8_t *, size_t,
-                          const plsm_view_value_t *, size_t *, plsm_error_t **);
-static int (*append_builder)(plsm_pool_t *, plsm_builder_t *, const plsm_feed_options_t *,
-                             const plsm_message_view_t **, plsm_error_t **);
-static void (*builder_free)(plsm_builder_t *);
-static int (*copy_value)(plsm_builder_t *, size_t, const uint8_t *, size_t, plsm_value_ref_t,
-                         plsm_error_t **);
-static int (*append_owner)(plsm_pool_t *, const plsm_message_view_t *, const plsm_feed_options_t *,
-                           const plsm_message_view_t **, plsm_error_t **);
+static int (*from_bytes)(const uint8_t *, size_t, uint64_t, uint64_t, const pls_message_view_t **,
+                         pls_error_t **);
+static void (*release_view)(const pls_message_view_t *);
+static uint64_t (*view_seq)(const pls_message_view_t *), (*view_time)(const pls_message_view_t *);
+static pls_value_ref_t (*view_root)(const pls_message_view_t *),
+    (*view_data)(const pls_message_view_t *);
+static const uint8_t *(*view_bytes)(const pls_message_view_t *, size_t *);
+static int (*value_get)(pls_value_ref_t, const uint8_t *, size_t, pls_value_ref_t *,
+                        pls_error_t **);
+static int (*value_index)(pls_value_ref_t, uint32_t, pls_value_ref_t *, pls_error_t **);
+static int (*value_read)(pls_value_ref_t, pls_view_value_t *, pls_error_t **);
+static int (*value_iter)(pls_value_ref_t, pls_view_cursor_t **, pls_error_t **);
+static int (*cursor_next)(pls_view_cursor_t *, pls_view_entry_t *, size_t, size_t *,
+                          pls_error_t **);
+static void (*cursor_free)(pls_view_cursor_t *);
+static int (*value_json)(pls_value_ref_t, pls_buf_t *, pls_error_t **);
+static int (*view_json)(const pls_message_view_t *, pls_buf_t *, pls_error_t **);
+static void (*buf_free)(pls_buf_t *);
+static int (*builder_new)(const pls_text_t *, size_t, pls_builder_t **, size_t *,
+                          pls_error_t **);
+static int (*builder_put)(pls_builder_t *, size_t, const uint8_t *, size_t,
+                          const pls_view_value_t *, size_t *, pls_error_t **);
+static int (*append_builder)(pls_pool_t *, pls_builder_t *, const pls_feed_options_t *,
+                             const pls_message_view_t **, pls_error_t **);
+static void (*builder_free)(pls_builder_t *);
+static int (*copy_value)(pls_builder_t *, size_t, const uint8_t *, size_t, pls_value_ref_t,
+                         pls_error_t **);
+static int (*append_owner)(pls_pool_t *, const pls_message_view_t *, const pls_feed_options_t *,
+                           const pls_message_view_t **, pls_error_t **);
 
-static int (*stream_next)(plsm_stream_t *, uint64_t, size_t, size_t, const plsm_message_view_t **,
-                          size_t *, plsm_error_t **);
-static int (*stream_next_message)(plsm_stream_t *, uint64_t, const plsm_message_view_t **,
-                                  plsm_error_t **);
-static int (*builder_finish)(plsm_builder_t *, const plsm_message_view_t **, plsm_error_t **);
+static int (*stream_next)(pls_reader_t *, uint64_t, size_t, size_t, const pls_message_view_t **,
+                          size_t *, pls_error_t **);
+static int (*stream_next_message)(pls_reader_t *, uint64_t, const pls_message_view_t **,
+                                  pls_error_t **);
+static int (*builder_finish)(pls_builder_t *, const pls_message_view_t **, pls_error_t **);
 
-static int fail(plsm_error_t *error) {
+static int fail(pls_error_t *error) {
     PyObject *exc = PyObject_CallFunction(error_factory, "K", (unsigned long long)(uintptr_t)error);
     if (exc) {
         PyErr_SetObject((PyObject *)Py_TYPE(exc), exc);
@@ -82,40 +82,40 @@ static void drop_object(PyObject *self) {
     PyObject_Free(self);
     Py_DECREF(type);
 }
-static PyObject *wrap(Snapshot *, plsm_value_ref_t);
-static PyObject *scalar_native(const plsm_view_value_t *info) {
+static PyObject *wrap(Snapshot *, pls_value_ref_t);
+static PyObject *scalar_native(const pls_view_value_t *info) {
     switch (info->kind) {
-    case PLSM_FIELD_NULL:
+    case PLS_FIELD_NULL:
         Py_RETURN_NONE;
-    case PLSM_FIELD_BOOL:
+    case PLS_FIELD_BOOL:
         return PyBool_FromLong(info->integer != 0);
-    case PLSM_FIELD_I64:
+    case PLS_FIELD_I64:
         return PyLong_FromLongLong(info->integer);
-    case PLSM_FIELD_F64:
+    case PLS_FIELD_F64:
         return PyFloat_FromDouble(info->real);
-    case PLSM_FIELD_STRING:
+    case PLS_FIELD_STRING:
         return PyUnicode_DecodeUTF8((const char *)info->bytes, (Py_ssize_t)info->len, "strict");
-    case PLSM_FIELD_BYTES:
+    case PLS_FIELD_BYTES:
         return PyBytes_FromStringAndSize((const char *)info->bytes, (Py_ssize_t)info->len);
     default:
         PyErr_SetString(PyExc_TypeError, "missing value has no native representation");
         return NULL;
     }
 }
-static PyObject *native(plsm_value_ref_t value) {
-    plsm_view_value_t info;
-    plsm_error_t *error = NULL;
+static PyObject *native(pls_value_ref_t value) {
+    pls_view_value_t info;
+    pls_error_t *error = NULL;
     if (value_read(value, &info, &error)) {
         fail(error);
         return NULL;
     }
-    if (info.kind != PLSM_FIELD_OBJECT && info.kind != PLSM_FIELD_ARRAY)
+    if (info.kind != PLS_FIELD_OBJECT && info.kind != PLS_FIELD_ARRAY)
         return scalar_native(&info);
     PyObject *result =
-        info.kind == PLSM_FIELD_OBJECT ? PyDict_New() : PyList_New((Py_ssize_t)info.len);
+        info.kind == PLS_FIELD_OBJECT ? PyDict_New() : PyList_New((Py_ssize_t)info.len);
     if (!result)
         return NULL;
-    plsm_view_cursor_t *cursor = NULL;
+    pls_view_cursor_t *cursor = NULL;
     if (value_iter(value, &cursor, &error)) {
         Py_DECREF(result);
         fail(error);
@@ -123,7 +123,7 @@ static PyObject *native(plsm_value_ref_t value) {
     }
     Py_ssize_t index = 0;
     for (;;) {
-        plsm_view_entry_t entries[16];
+        pls_view_entry_t entries[16];
         size_t count = 0;
         if (cursor_next(cursor, entries, 16, &count, &error)) {
             fail(error);
@@ -137,7 +137,7 @@ static PyObject *native(plsm_value_ref_t value) {
             PyObject *child = native(entries[i].value);
             if (!child)
                 goto bad;
-            if (info.kind == PLSM_FIELD_OBJECT) {
+            if (info.kind == PLS_FIELD_OBJECT) {
                 PyObject *key = PyUnicode_DecodeUTF8((const char *)entries[i].key,
                                                      (Py_ssize_t)entries[i].key_len, "strict");
                 int rc = key ? PyDict_SetItem(result, key, child) : -1;
@@ -193,25 +193,25 @@ static int snapshot_buffer(Snapshot *self, Py_buffer *buffer, int flags) {
     return PyBuffer_FillInfo(buffer, (PyObject *)self, (void *)bytes, (Py_ssize_t)length, 1, flags);
 }
 static int bytes_buffer(Value *self, Py_buffer *buffer, int flags) {
-    plsm_view_value_t info;
-    plsm_error_t *error = NULL;
+    pls_view_value_t info;
+    pls_error_t *error = NULL;
     if (value_read(self->value, &info, &error))
         return fail(error);
     return PyBuffer_FillInfo(buffer, (PyObject *)self, (void *)info.bytes, (Py_ssize_t)info.len, 1,
                              flags);
 }
-static PyObject *wrap(Snapshot *owner, plsm_value_ref_t ref) {
-    plsm_view_value_t info;
-    plsm_error_t *error = NULL;
+static PyObject *wrap(Snapshot *owner, pls_value_ref_t ref) {
+    pls_view_value_t info;
+    pls_error_t *error = NULL;
     if (value_read(ref, &info, &error)) {
         fail(error);
         return NULL;
     }
-    if (info.kind != PLSM_FIELD_OBJECT && info.kind != PLSM_FIELD_ARRAY &&
-        info.kind != PLSM_FIELD_BYTES)
+    if (info.kind != PLS_FIELD_OBJECT && info.kind != PLS_FIELD_ARRAY &&
+        info.kind != PLS_FIELD_BYTES)
         return scalar_native(&info);
-    PyTypeObject *type = info.kind == PLSM_FIELD_OBJECT  ? object_type
-                         : info.kind == PLSM_FIELD_ARRAY ? array_type
+    PyTypeObject *type = info.kind == PLS_FIELD_OBJECT  ? object_type
+                         : info.kind == PLS_FIELD_ARRAY ? array_type
                                                          : bytes_type;
     Value *value = (Value *)PyType_GenericAlloc(type, 0);
     if (!value)
@@ -222,7 +222,7 @@ static PyObject *wrap(Snapshot *owner, plsm_value_ref_t ref) {
     value->start = 0;
     value->step = 1;
     value->length = (Py_ssize_t)info.len;
-    if (info.kind == PLSM_FIELD_BYTES) {
+    if (info.kind == PLS_FIELD_BYTES) {
         PyObject *buffer = PyMemoryView_FromObject((PyObject *)value);
         Py_DECREF(value);
         return buffer;
@@ -246,8 +246,8 @@ static PyObject *object_getitem(Value *self, PyObject *key) {
         }
         return NULL;
     }
-    plsm_value_ref_t child;
-    plsm_error_t *error = NULL;
+    pls_value_ref_t child;
+    pls_error_t *error = NULL;
     if (value_get(self->value, (const uint8_t *)text, (size_t)length, &child, &error)) {
         fail(error);
         return NULL;
@@ -270,8 +270,8 @@ static int object_contains(Value *self, PyObject *key) {
         }
         return -1;
     }
-    plsm_value_ref_t child;
-    plsm_error_t *error = NULL;
+    pls_value_ref_t child;
+    pls_error_t *error = NULL;
     if (value_get(self->value, (const uint8_t *)text, (size_t)length, &child, &error))
         return fail(error);
     return child.owner != NULL;
@@ -311,8 +311,8 @@ static PyObject *array_getitem(Value *self, PyObject *key) {
         PyErr_SetString(PyExc_IndexError, "array index out of range");
         return NULL;
     }
-    plsm_value_ref_t child;
-    plsm_error_t *error = NULL;
+    pls_value_ref_t child;
+    pls_error_t *error = NULL;
     if (value_index(self->value, (uint32_t)(self->start + index * self->step), &child, &error)) {
         fail(error);
         return NULL;
@@ -332,7 +332,7 @@ static PyObject *iterator_new(Value *value, int mode) {
     self->length = value->length;
     self->sliced = mode == 0 && (value->start != 0 || value->step != 1);
     if (!self->sliced) {
-        plsm_error_t *error = NULL;
+        pls_error_t *error = NULL;
         if (value_iter(value->value, &self->cursor, &error)) {
             Py_DECREF(self);
             fail(error);
@@ -354,8 +354,8 @@ static PyObject *values_iter(Value *self, PyObject *ignored) {
 static PyObject *iterator_next(Iterator *self) {
     if (self->index >= self->length)
         return NULL;
-    plsm_view_entry_t entry;
-    plsm_error_t *error = NULL;
+    pls_view_entry_t entry;
+    pls_error_t *error = NULL;
     if (self->sliced) {
         if (value_index(self->value, (uint32_t)(self->start + self->index * self->step),
                         &entry.value, &error)) {
@@ -395,8 +395,8 @@ static PyObject *value_native(Value *self, PyObject *ignored) {
     if (!out)
         return NULL;
     for (Py_ssize_t i = 0; i < self->length; ++i) {
-        plsm_value_ref_t child;
-        plsm_error_t *error = NULL;
+        pls_value_ref_t child;
+        pls_error_t *error = NULL;
         if (value_index(self->value, (uint32_t)(self->start + i * self->step), &child, &error)) {
             fail(error);
             Py_DECREF(out);
@@ -412,8 +412,8 @@ static PyObject *value_native(Value *self, PyObject *ignored) {
 }
 static PyObject *value_to_json(Value *self, PyObject *ignored) {
     (void)ignored;
-    plsm_buf_t buf = {0};
-    plsm_error_t *error = NULL;
+    pls_buf_t buf = {0};
+    pls_error_t *error = NULL;
     if (self->sliced) {
         PyErr_SetString(PyExc_TypeError, "format sliced arrays through to_json");
         return NULL;
@@ -437,8 +437,8 @@ static PyObject *value_repr(Value *self) {
 }
 static PyObject *snapshot_json(Snapshot *self, PyObject *ignored) {
     (void)ignored;
-    plsm_buf_t buf = {0};
-    plsm_error_t *error = NULL;
+    pls_buf_t buf = {0};
+    pls_error_t *error = NULL;
     int rc;
     Py_BEGIN_ALLOW_THREADS
     rc = view_json(self->view, &buf, &error);
@@ -507,7 +507,7 @@ static PyTypeObject *make_type(const char *name, int size, PyType_Slot *slots) {
     PyType_Spec spec = {name, size, 0, Py_TPFLAGS_DEFAULT, slots};
     return (PyTypeObject *)PyType_FromSpec(&spec);
 }
-static PyObject *snapshot_from_owner(const plsm_message_view_t *view) {
+static PyObject *snapshot_from_owner(const pls_message_view_t *view) {
     Snapshot *result = (Snapshot *)PyType_GenericAlloc(snapshot_type, 0);
     if (!result) {
         release_view(view);
@@ -533,11 +533,11 @@ static PyObject *next_snapshot(PyObject *module, PyObject *args) {
     unsigned long long address, timeout;
     if (!PyArg_ParseTuple(args, "KK", &address, &timeout))
         return NULL;
-    const plsm_message_view_t *owner = NULL;
-    plsm_error_t *error = NULL;
+    const pls_message_view_t *owner = NULL;
+    pls_error_t *error = NULL;
     int status;
     Py_BEGIN_ALLOW_THREADS
-    status = stream_next_message((plsm_stream_t *)(uintptr_t)address, timeout, &owner, &error);
+    status = stream_next_message((pls_reader_t *)(uintptr_t)address, timeout, &owner, &error);
     Py_END_ALLOW_THREADS
     if (status < 0) {
         fail(error);
@@ -559,20 +559,20 @@ static PyObject *next_snapshots(PyObject *module, PyObject *args) {
     if (!PyArg_ParseTuple(args, "KnnK", &address, &max_count, &max_bytes, &timeout))
         return NULL;
     if (max_count <= 0 || max_bytes <= 0 ||
-        (size_t)max_count > SIZE_MAX / sizeof(plsm_message_view_t *)) {
+        (size_t)max_count > SIZE_MAX / sizeof(pls_message_view_t *)) {
         PyErr_SetString(PyExc_ValueError, "batch bounds must be positive and fit address space");
         return NULL;
     }
-    const plsm_message_view_t *local[16];
-    const plsm_message_view_t **owners =
+    const pls_message_view_t *local[16];
+    const pls_message_view_t **owners =
         max_count <= 16 ? local : PyMem_Malloc((size_t)max_count * sizeof(*owners));
     if (!owners)
         return PyErr_NoMemory();
     size_t count = 0;
-    plsm_error_t *error = NULL;
+    pls_error_t *error = NULL;
     int status;
     Py_BEGIN_ALLOW_THREADS
-    status = stream_next((plsm_stream_t *)(uintptr_t)address, timeout, (size_t)max_count,
+    status = stream_next((pls_reader_t *)(uintptr_t)address, timeout, (size_t)max_count,
                          (size_t)max_bytes, owners, &count, &error);
     Py_END_ALLOW_THREADS
     PyObject *items = status < 0 ? NULL : PyList_New((Py_ssize_t)count);
@@ -614,8 +614,8 @@ static PyObject *bytes_snapshot(PyObject *module, PyObject *args) {
     }
     if (PyBytes_AsStringAndSize(payload, &bytes, &length))
         return NULL;
-    const plsm_message_view_t *view = NULL;
-    plsm_error_t *error = NULL;
+    const pls_message_view_t *view = NULL;
+    pls_error_t *error = NULL;
     int rc;
     /* bytes_snapshot accepts immutable bytes; libplasmite copies before return. */
     Py_BEGIN_ALLOW_THREADS
@@ -633,9 +633,9 @@ typedef struct Ancestor {
     const struct Ancestor *parent;
 } Ancestor;
 
-static int write_python(plsm_builder_t *, size_t, const uint8_t *, size_t, PyObject *,
+static int write_python(pls_builder_t *, size_t, const uint8_t *, size_t, PyObject *,
                         const Ancestor *);
-static int write_container(plsm_builder_t *builder, size_t node, PyObject *value,
+static int write_container(pls_builder_t *builder, size_t node, PyObject *value,
                            const Ancestor *parents) {
     for (const Ancestor *p = parents; p; p = p->parent) {
         if (p->value == value) {
@@ -679,22 +679,22 @@ static int write_container(plsm_builder_t *builder, size_t node, PyObject *value
     Py_LeaveRecursiveCall();
     return result;
 }
-static int write_python(plsm_builder_t *builder, size_t parent, const uint8_t *key, size_t key_len,
+static int write_python(pls_builder_t *builder, size_t parent, const uint8_t *key, size_t key_len,
                         PyObject *value, const Ancestor *parents) {
     if (Py_IS_TYPE(value, object_type) || Py_IS_TYPE(value, array_type)) {
         Value *source = (Value *)value;
-        plsm_error_t *error = NULL;
+        pls_error_t *error = NULL;
         if (!source->sliced) {
             int rc = copy_value(builder, parent, key, key_len, source->value, &error);
             return rc ? fail(error) : 0;
         }
-        plsm_view_value_t array = {0};
-        array.kind = PLSM_FIELD_ARRAY;
+        pls_view_value_t array = {0};
+        array.kind = PLS_FIELD_ARRAY;
         size_t node;
         if (builder_put(builder, parent, key, key_len, &array, &node, &error))
             return fail(error);
         for (Py_ssize_t i = 0; i < source->length; ++i) {
-            plsm_value_ref_t child;
+            pls_value_ref_t child;
             if (value_index(source->value, (uint32_t)(source->start + i * source->step), &child,
                             &error) ||
                 copy_value(builder, node, NULL, 0, child, &error))
@@ -702,26 +702,26 @@ static int write_python(plsm_builder_t *builder, size_t parent, const uint8_t *k
         }
         return 0;
     }
-    plsm_view_value_t input = {0};
+    pls_view_value_t input = {0};
     Py_buffer buffer = {0};
     PyObject *contiguous = NULL;
     int container = 0;
     if (value == Py_None)
-        input.kind = PLSM_FIELD_NULL;
+        input.kind = PLS_FIELD_NULL;
     else if (PyBool_Check(value)) {
-        input.kind = PLSM_FIELD_BOOL;
+        input.kind = PLS_FIELD_BOOL;
         input.integer = value == Py_True;
     } else if (PyLong_CheckExact(value)) {
-        input.kind = PLSM_FIELD_I64;
+        input.kind = PLS_FIELD_I64;
         input.integer = PyLong_AsLongLong(value);
         if (PyErr_Occurred())
             return -1;
     } else if (PyFloat_CheckExact(value)) {
-        input.kind = PLSM_FIELD_F64;
+        input.kind = PLS_FIELD_F64;
         input.real = PyFloat_AsDouble(value);
     } else if (PyUnicode_CheckExact(value)) {
         Py_ssize_t length;
-        input.kind = PLSM_FIELD_STRING;
+        input.kind = PLS_FIELD_STRING;
         input.bytes = (const uint8_t *)PyUnicode_AsUTF8AndSize(value, &length);
         if (!input.bytes)
             return -1;
@@ -730,7 +730,7 @@ static int write_python(plsm_builder_t *builder, size_t parent, const uint8_t *k
                PyMemoryView_Check(value)) {
         if (PyObject_GetBuffer(value, &buffer, PyBUF_FULL_RO))
             return -1;
-        input.kind = PLSM_FIELD_BYTES;
+        input.kind = PLS_FIELD_BYTES;
         input.bytes = (const uint8_t *)buffer.buf;
         input.len = (size_t)buffer.len;
         if (!PyBuffer_IsContiguous(&buffer, 'C')) {
@@ -746,10 +746,10 @@ static int write_python(plsm_builder_t *builder, size_t parent, const uint8_t *k
             input.bytes = (const uint8_t *)bytes;
         }
     } else if (PyDict_CheckExact(value)) {
-        input.kind = PLSM_FIELD_OBJECT;
+        input.kind = PLS_FIELD_OBJECT;
         container = 1;
     } else if (PyList_CheckExact(value) || PyTuple_CheckExact(value)) {
-        input.kind = PLSM_FIELD_ARRAY;
+        input.kind = PLS_FIELD_ARRAY;
         container = 1;
     } else {
         PyErr_SetString(
@@ -759,7 +759,7 @@ static int write_python(plsm_builder_t *builder, size_t parent, const uint8_t *k
         return -1;
     }
     size_t node = 0;
-    plsm_error_t *error = NULL;
+    pls_error_t *error = NULL;
     int rc = builder_put(builder, parent, key, key_len, &input, &node, &error);
     if (buffer.obj)
         PyBuffer_Release(&buffer);
@@ -778,19 +778,19 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
     unsigned int durability;
     if (!PyArg_ParseTuple(args, "OOOI", &address, &data, &tags, &durability))
         return NULL;
-    plsm_pool_t *pool = address == Py_None ? NULL : PyLong_AsVoidPtr(address);
+    pls_pool_t *pool = address == Py_None ? NULL : PyLong_AsVoidPtr(address);
     if (PyErr_Occurred())
         return NULL;
     if (address != Py_None && !pool) {
         PyErr_SetString(PyExc_ValueError, "null pool handle");
         return NULL;
     }
-    const plsm_feed_options_t options = {.struct_size = sizeof(options), .durability = durability};
+    const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = durability};
     if (Py_IS_TYPE(data, snapshot_type) && tags == Py_None) {
         if (!pool)
             return Py_NewRef(data);
-        const plsm_message_view_t *view = NULL;
-        plsm_error_t *error = NULL;
+        const pls_message_view_t *view = NULL;
+        pls_error_t *error = NULL;
         int rc;
         Py_BEGIN_ALLOW_THREADS
         rc = append_owner(pool, ((Snapshot *)data)->view, &options, &view, &error);
@@ -812,7 +812,7 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
         return NULL;
     }
     Py_ssize_t count = tags == Py_None ? 0 : PyList_Size(tags);
-    plsm_text_t *spans = count ? PyMem_Calloc((size_t)count, sizeof(plsm_text_t)) : NULL;
+    pls_text_t *spans = count ? PyMem_Calloc((size_t)count, sizeof(pls_text_t)) : NULL;
     if (count && !spans)
         return PyErr_NoMemory();
     for (Py_ssize_t i = 0; i < count; ++i) {
@@ -830,9 +830,9 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
         }
         spans[i].len = (size_t)length;
     }
-    plsm_builder_t *builder = NULL;
+    pls_builder_t *builder = NULL;
     size_t node = 0;
-    plsm_error_t *error = NULL;
+    pls_error_t *error = NULL;
     int rc = builder_new(spans, (size_t)count, &builder, &node, &error);
     PyMem_Free(spans);
     if (rc) {
@@ -845,7 +845,7 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
             return NULL;
         }
     } else {
-        plsm_value_ref_t source = Py_IS_TYPE(data, snapshot_type)
+        pls_value_ref_t source = Py_IS_TYPE(data, snapshot_type)
                                       ? view_data(((Snapshot *)data)->view)
                                       : ((Value *)data)->value;
         if (copy_value(builder, SIZE_MAX, NULL, 0, source, &error)) {
@@ -854,7 +854,7 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
             return NULL;
         }
     }
-    const plsm_message_view_t *view = NULL;
+    const pls_message_view_t *view = NULL;
     /* Input access has finished; the builder now owns all bytes. */
     Py_BEGIN_ALLOW_THREADS
     rc = pool ? append_builder(pool, builder, &options, &view, &error)
@@ -906,31 +906,31 @@ static PyObject *configure(PyObject *module, PyObject *args) {
         }                                                                                          \
         memcpy(&field, &symbol, sizeof(field));                                                    \
     } while (0)
-    LOAD(from_bytes, "plsm_view_from_lite3");
-    LOAD(release_view, "plsm_view_release");
-    LOAD(view_seq, "plsm_view_seq");
-    LOAD(view_time, "plsm_view_time");
-    LOAD(view_root, "plsm_view_root");
-    LOAD(view_data, "plsm_view_data");
-    LOAD(view_bytes, "plsm_view_bytes");
-    LOAD(value_get, "plsm_value_get");
-    LOAD(value_index, "plsm_value_index");
-    LOAD(value_read, "plsm_value_read");
-    LOAD(value_iter, "plsm_value_iter");
-    LOAD(cursor_next, "plsm_cursor_next");
-    LOAD(cursor_free, "plsm_cursor_free");
-    LOAD(value_json, "plsm_value_to_json");
-    LOAD(view_json, "plsm_view_to_json");
-    LOAD(buf_free, "plsm_buf_free");
-    LOAD(builder_new, "plsm_builder_new");
-    LOAD(builder_put, "plsm_builder_put");
-    LOAD(append_builder, "plsm_internal_pool_feed_builder_view");
-    LOAD(builder_free, "plsm_builder_free");
-    LOAD(builder_finish, "plsm_internal_builder_finish");
-    LOAD(copy_value, "plsm_builder_copy_value");
-    LOAD(append_owner, "plsm_internal_pool_feed_view");
-    LOAD(stream_next, "plsm_internal_view_stream_next");
-    LOAD(stream_next_message, "plsm_stream_next_message");
+    LOAD(from_bytes, "pls_view_from_lite3");
+    LOAD(release_view, "pls_message_release");
+    LOAD(view_seq, "pls_message_seq");
+    LOAD(view_time, "pls_message_time");
+    LOAD(view_root, "pls_view_root");
+    LOAD(view_data, "pls_message_data");
+    LOAD(view_bytes, "pls_message_raw");
+    LOAD(value_get, "pls_value_get");
+    LOAD(value_index, "pls_value_index");
+    LOAD(value_read, "pls_value_read");
+    LOAD(value_iter, "pls_value_iter");
+    LOAD(cursor_next, "pls_cursor_next");
+    LOAD(cursor_free, "pls_cursor_free");
+    LOAD(value_json, "pls_value_to_json");
+    LOAD(view_json, "pls_message_to_json");
+    LOAD(buf_free, "pls_buf_free");
+    LOAD(builder_new, "pls_builder_new");
+    LOAD(builder_put, "pls_builder_put");
+    LOAD(append_builder, "pls_internal_pool_feed_builder_view");
+    LOAD(builder_free, "pls_builder_free");
+    LOAD(builder_finish, "pls_internal_builder_finish");
+    LOAD(copy_value, "pls_builder_copy_value");
+    LOAD(append_owner, "pls_internal_pool_feed_view");
+    LOAD(stream_next, "pls_internal_view_stream_next");
+    LOAD(stream_next_message, "pls_reader_next");
     configured_interpreter = PyInterpreterState_Get();
     configured_handle = (uintptr_t)address;
     Py_INCREF(library);

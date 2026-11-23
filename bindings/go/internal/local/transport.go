@@ -38,7 +38,7 @@ func (p *Pool) forwardView(source *messageView, durability Durability) (*message
 	if p.ptr == nil {
 		return nil, closedError("pool")
 	}
-	result := C.plsm_go_forward_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), C.uint32_t(durability))
+	result := C.pls_go_forward_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), C.uint32_t(durability))
 	runtime.KeepAlive(source)
 	if result.status != 0 {
 		return nil, fromCError(result.error)

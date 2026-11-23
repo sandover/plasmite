@@ -29,14 +29,14 @@ cat > "$work_dir/abi_smoke.c" <<'C'
 #include <stdlib.h>
 #include <string.h>
 
-static int fail(const char *label, plsm_error_t *err) {
+static int fail(const char *label, pls_error_t *err) {
     fprintf(stderr, "%s failed", label);
     if (err && err->message) {
         fprintf(stderr, ": %s", err->message);
     }
     fprintf(stderr, "\n");
     if (err) {
-        plsm_error_free(err);
+        pls_error_free(err);
     }
     return 1;
 }
@@ -47,66 +47,66 @@ int main(int argc, char **argv) {
         return 1;
     }
 
-    plsm_client_t *client = NULL;
-    plsm_pool_t *pool = NULL;
-    plsm_error_t *err = NULL;
+    pls_client_t *client = NULL;
+    pls_pool_t *pool = NULL;
+    pls_error_t *err = NULL;
 
-    if (plsm_abi_major() != PLSM_ABI_MAJOR) {
+    if (pls_abi_major() != PLS_ABI_MAJOR) {
         fprintf(stderr, "Plasmite ABI major %u required, loaded %u\n",
-                PLSM_ABI_MAJOR, plsm_abi_major());
+                PLS_ABI_MAJOR, pls_abi_major());
         return 1;
     }
 
-    if (plsm_client_new(argv[1], &client, &err) != 0) {
-        return fail("plsm_client_new", err);
+    if (pls_client_new(argv[1], &client, &err) != 0) {
+        return fail("pls_client_new", err);
     }
 
-    if (plsm_pool_create(client, "smoke", 4 * 1024 * 1024, &pool, &err) != 0) {
-        plsm_client_free(client);
-        return fail("plsm_pool_create", err);
+    if (pls_pool_create(client, "smoke", 4 * 1024 * 1024, &pool, &err) != 0) {
+        pls_client_free(client);
+        return fail("pls_pool_create", err);
     }
 
-    const plsm_text_t tags[] = {{(const uint8_t *)"smoke", 5}};
+    const pls_text_t tags[] = {{(const uint8_t *)"smoke", 5}};
     const char *json = "{\"kind\":\"smoke\"}";
-    const plsm_message_t *message = NULL;
-    const plsm_feed_options_t feed = {
+    const pls_message_t *message = NULL;
+    const pls_feed_options_t feed = {
         .struct_size = sizeof(feed),
         .tags = tags,
         .tags_len = 1,
     };
-    if (plsm_pool_feed(
-            pool, PLSM_FEED_JSON,
+    if (pls_pool_feed(
+            pool, PLS_FEED_JSON,
             (const uint8_t *)json,
             strlen(json),
             &feed,
             &message,
             &err) != 0) {
-        plsm_pool_free(pool);
-        plsm_client_free(client);
-        return fail("plsm_pool_feed", err);
+        pls_pool_free(pool);
+        pls_client_free(client);
+        return fail("pls_pool_feed", err);
     }
 
-    if (plsm_message_seq(message) != 1 || plsm_message_sender(message, &(size_t){0}) != NULL) {
+    if (pls_message_seq(message) != 1 || pls_message_sender(message, &(size_t){0}) != NULL) {
         return 1;
     }
-    plsm_stream_t *reader = NULL;
-    const plsm_message_t *fetched = NULL;
-    if (plsm_pool_fetch(pool, NULL, &reader, &err) != 0 ||
-        plsm_stream_next_message(reader, 1000, &fetched, &err) != 1) {
+    pls_reader_t *reader = NULL;
+    const pls_message_t *fetched = NULL;
+    if (pls_pool_fetch(pool, NULL, &reader, &err) != 0 ||
+        pls_reader_next(reader, 1000, &fetched, &err) != 1) {
         return fail("fetch one message", err);
     }
-    plsm_stream_free(reader);
-    plsm_pool_free(pool);
+    pls_reader_free(reader);
+    pls_pool_free(pool);
     size_t sent_len = 0, fetched_len = 0;
-    const uint8_t *sent = plsm_message_raw(message, &sent_len);
-    const uint8_t *stored = plsm_message_raw(fetched, &fetched_len);
-    if (plsm_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
+    const uint8_t *sent = pls_message_raw(message, &sent_len);
+    const uint8_t *stored = pls_message_raw(fetched, &fetched_len);
+    if (pls_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);
     }
-    plsm_message_release(fetched);
-    plsm_message_release(message);
-    plsm_client_free(client);
+    pls_message_release(fetched);
+    pls_message_release(message);
+    pls_client_free(client);
     return 0;
 }
 C
@@ -137,11 +137,11 @@ if [[ $# -ge 2 ]]; then
 #include "plasmite.h"
 
 int main(int argc, char **argv) {
-    plsm_client_t *client;
-    if (argc != 2 || plsm_client_new(argv[1], &client, NULL) != 0) {
+    pls_client_t *client;
+    if (argc != 2 || pls_client_new(argv[1], &client, NULL) != 0) {
         return 1;
     }
-    plsm_client_free(client);
+    pls_client_free(client);
     return 0;
 }
 C

@@ -680,7 +680,7 @@ mod tests {
             assert_eq!(forwarded.bytes().as_ptr(), view.bytes().as_ptr());
         }
         assert_eq!(
-            unsafe { crate::abi_views::plsm_view_retained_bytes(std::ptr::null()) },
+            unsafe { crate::abi_views::pls_view_retained_bytes(std::ptr::null()) },
             0
         );
     }

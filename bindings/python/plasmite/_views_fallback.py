@@ -10,7 +10,7 @@ from collections.abc import Mapping, Sequence
 from threading import Lock
 
 from . import _LIB as lib
-from . import _take_error, _tag_array, plsm_buf_t, plsm_error_t, plsm_feed_options_t, plsm_pool_t, plsm_stream_t
+from . import _take_error, _tag_array, pls_buf_t, pls_error_t, pls_feed_options_t, pls_pool_t, pls_reader_t
 
 
 class Ref(c.Structure):
@@ -49,16 +49,16 @@ def _configure_unlocked():
     global _ready
     if _ready:
         return
-    err = c.POINTER(c.POINTER(plsm_error_t))
+    err = c.POINTER(c.POINTER(pls_error_t))
     owner = c.POINTER(c.c_void_p)
     signatures = {
-        "plsm_view_from_lite3": (
+        "pls_view_from_lite3": (
             [c.c_char_p, c.c_size_t, c.c_uint64, c.c_uint64, owner, err],
             c.c_int,
         ),
-        "plsm_internal_view_stream_next": (
+        "pls_internal_view_stream_next": (
             [
-                c.POINTER(plsm_stream_t),
+                c.POINTER(pls_reader_t),
                 c.c_uint64,
                 c.c_size_t,
                 c.c_size_t,
@@ -68,51 +68,51 @@ def _configure_unlocked():
             ],
             c.c_int,
         ),
-        "plsm_stream_next_message": ([c.POINTER(plsm_stream_t), c.c_uint64, owner, err], c.c_int),
-        "plsm_internal_pool_feed_view": (
-            [c.POINTER(plsm_pool_t), c.c_void_p, c.POINTER(plsm_feed_options_t), owner, err],
+        "pls_reader_next": ([c.POINTER(pls_reader_t), c.c_uint64, owner, err], c.c_int),
+        "pls_internal_pool_feed_view": (
+            [c.POINTER(pls_pool_t), c.c_void_p, c.POINTER(pls_feed_options_t), owner, err],
             c.c_int,
         ),
-        "plsm_builder_copy_value": (
+        "pls_builder_copy_value": (
             [c.c_void_p, c.c_size_t, c.c_char_p, c.c_size_t, Ref, err],
             c.c_int,
         ),
-        "plsm_view_release": ([c.c_void_p], None),
-        "plsm_view_seq": ([c.c_void_p], c.c_uint64),
-        "plsm_view_time": ([c.c_void_p], c.c_uint64),
-        "plsm_view_root": ([c.c_void_p], Ref),
-        "plsm_view_data": ([c.c_void_p], Ref),
-        "plsm_view_bytes": ([c.c_void_p, c.POINTER(c.c_size_t)], c.c_void_p),
-        "plsm_value_read": ([Ref, c.POINTER(Info), err], c.c_int),
-        "plsm_value_get": ([Ref, c.c_char_p, c.c_size_t, c.POINTER(Ref), err], c.c_int),
-        "plsm_value_index": ([Ref, c.c_uint32, c.POINTER(Ref), err], c.c_int),
-        "plsm_value_iter": ([Ref, owner, err], c.c_int),
-        "plsm_cursor_next": (
+        "pls_message_release": ([c.c_void_p], None),
+        "pls_message_seq": ([c.c_void_p], c.c_uint64),
+        "pls_message_time": ([c.c_void_p], c.c_uint64),
+        "pls_view_root": ([c.c_void_p], Ref),
+        "pls_message_data": ([c.c_void_p], Ref),
+        "pls_message_raw": ([c.c_void_p, c.POINTER(c.c_size_t)], c.c_void_p),
+        "pls_value_read": ([Ref, c.POINTER(Info), err], c.c_int),
+        "pls_value_get": ([Ref, c.c_char_p, c.c_size_t, c.POINTER(Ref), err], c.c_int),
+        "pls_value_index": ([Ref, c.c_uint32, c.POINTER(Ref), err], c.c_int),
+        "pls_value_iter": ([Ref, owner, err], c.c_int),
+        "pls_cursor_next": (
             [c.c_void_p, c.POINTER(Entry), c.c_size_t, c.POINTER(c.c_size_t), err],
             c.c_int,
         ),
-        "plsm_cursor_free": ([c.c_void_p], None),
-        "plsm_value_to_json": ([Ref, c.POINTER(plsm_buf_t), err], c.c_int),
-        "plsm_view_to_json": ([c.c_void_p, c.POINTER(plsm_buf_t), err], c.c_int),
+        "pls_cursor_free": ([c.c_void_p], None),
+        "pls_value_to_json": ([Ref, c.POINTER(pls_buf_t), err], c.c_int),
+        "pls_message_to_json": ([c.c_void_p, c.POINTER(pls_buf_t), err], c.c_int),
     }
     signatures.update(
         {
-            "plsm_internal_pool_feed_json_view": (
+            "pls_internal_pool_feed_json_view": (
                 [
-                    c.POINTER(plsm_pool_t),
+                    c.POINTER(pls_pool_t),
                     c.c_char_p,
                     c.c_size_t,
-                    c.POINTER(plsm_feed_options_t),
+                    c.POINTER(pls_feed_options_t),
                     owner,
                     err,
                 ],
                 c.c_int,
             ),
-            "plsm_builder_new": (
+            "pls_builder_new": (
                 [c.POINTER(Text), c.c_size_t, owner, c.POINTER(c.c_size_t), err],
                 c.c_int,
             ),
-            "plsm_builder_put": (
+            "pls_builder_put": (
                 [
                     c.c_void_p,
                     c.c_size_t,
@@ -124,12 +124,12 @@ def _configure_unlocked():
                 ],
                 c.c_int,
             ),
-            "plsm_internal_pool_feed_builder_view": (
-                [c.POINTER(plsm_pool_t), c.c_void_p, c.POINTER(plsm_feed_options_t), owner, err],
+            "pls_internal_pool_feed_builder_view": (
+                [c.POINTER(pls_pool_t), c.c_void_p, c.POINTER(pls_feed_options_t), owner, err],
                 c.c_int,
             ),
-            "plsm_builder_free": ([c.c_void_p], None),
-            "plsm_internal_builder_finish": ([c.c_void_p, owner, err], c.c_int),
+            "pls_builder_free": ([c.c_void_p], None),
+            "pls_internal_builder_finish": ([c.c_void_p, owner, err], c.c_int),
         }
     )
     try:
@@ -144,14 +144,14 @@ def _configure_unlocked():
 
 
 def _call(function, *args):
-    error = c.POINTER(plsm_error_t)()
+    error = c.POINTER(pls_error_t)()
     if function(*args, c.byref(error)):
         raise _take_error(error)
 
 
 def _info(ref):
     out = Info()
-    _call(lib.plsm_value_read, ref, c.byref(out))
+    _call(lib.pls_value_read, ref, c.byref(out))
     return out
 
 
@@ -181,12 +181,12 @@ def _wrap(snapshot, ref):
 
 def _entries(snapshot, ref):
     cursor = c.c_void_p()
-    _call(lib.plsm_value_iter, ref, c.byref(cursor))
+    _call(lib.pls_value_iter, ref, c.byref(cursor))
     try:
         slots = (Entry * 16)()
         while True:
             count = c.c_size_t()
-            _call(lib.plsm_cursor_next, cursor, slots, 16, c.byref(count))
+            _call(lib.pls_cursor_next, cursor, slots, 16, c.byref(count))
             if not count.value:
                 break
             for i in range(count.value):
@@ -198,50 +198,50 @@ def _entries(snapshot, ref):
                 )
                 yield key, _wrap(snapshot, entry.value)
     finally:
-        lib.plsm_cursor_free(cursor)
+        lib.pls_cursor_free(cursor)
 
 
 class MessageView(bytes):
     def __new__(cls, ptr):
         try:
             size = c.c_size_t()
-            address = lib.plsm_view_bytes(ptr, c.byref(size))
+            address = lib.pls_message_raw(ptr, c.byref(size))
             value = super().__new__(cls, c.string_at(address, size.value))
             value._ptr = ptr
             return value
         except BaseException:
-            lib.plsm_view_release(ptr)
+            lib.pls_message_release(ptr)
             raise
 
     def __del__(self):
         ptr = getattr(self, "_ptr", None)
         if ptr:
             self._ptr = None
-            lib.plsm_view_release(ptr)
+            lib.pls_message_release(ptr)
 
     @property
     def seq(self):
-        return lib.plsm_view_seq(self._ptr)
+        return lib.pls_message_seq(self._ptr)
 
     @property
     def time(self):
-        return lib.plsm_view_time(self._ptr)
+        return lib.pls_message_time(self._ptr)
 
     @property
     def data(self):
-        return _wrap(self, lib.plsm_view_data(self._ptr))
+        return _wrap(self, lib.pls_message_data(self._ptr))
 
     @property
     def _root(self):
-        return _wrap(self, lib.plsm_view_root(self._ptr))
+        return _wrap(self, lib.pls_view_root(self._ptr))
 
     def _json(self):
-        output = plsm_buf_t()
-        _call(lib.plsm_view_to_json, self._ptr, c.byref(output))
+        output = pls_buf_t()
+        _call(lib.pls_message_to_json, self._ptr, c.byref(output))
         try:
             return c.string_at(output.data, output.len).decode("utf-8")
         finally:
-            lib.plsm_buf_free(c.byref(output))
+            lib.pls_buf_free(c.byref(output))
 
     def __repr__(self):
         return f"<plasmite.MessageView seq={self.seq}>"
@@ -273,7 +273,7 @@ class ObjectView(Mapping):
         except UnicodeEncodeError:
             raise KeyError(key) from None
         out = Ref()
-        _call(lib.plsm_value_get, self._ref, text, len(text), c.byref(out))
+        _call(lib.pls_value_get, self._ref, text, len(text), c.byref(out))
         if not out.owner:
             raise KeyError(key)
         return _wrap(self._snapshot, out)
@@ -287,7 +287,7 @@ class ObjectView(Mapping):
         except UnicodeEncodeError:
             return False
         out = Ref()
-        _call(lib.plsm_value_get, self._ref, text, len(text), c.byref(out))
+        _call(lib.pls_value_get, self._ref, text, len(text), c.byref(out))
         return bool(out.owner)
 
     def __iter__(self):
@@ -326,7 +326,7 @@ class ArrayView(Sequence):
             return ArrayView(self._snapshot, self._ref, self._indices[key], True)
         index = self._indices[operator.index(key)]
         out = Ref()
-        _call(lib.plsm_value_index, self._ref, index, c.byref(out))
+        _call(lib.pls_value_index, self._ref, index, c.byref(out))
         return _wrap(self._snapshot, out)
 
     def __iter__(self):
@@ -349,19 +349,19 @@ class ArrayView(Sequence):
 
 
 def _json(ref):
-    output = plsm_buf_t()
-    _call(lib.plsm_value_to_json, ref, c.byref(output))
+    output = pls_buf_t()
+    _call(lib.pls_value_to_json, ref, c.byref(output))
     try:
         return c.string_at(output.data, output.len).decode("utf-8")
     finally:
-        lib.plsm_buf_free(c.byref(output))
+        lib.pls_buf_free(c.byref(output))
 
 
 def from_bytes(payload, seq, timestamp_ns):
     _configure()
     out = c.c_void_p()
     _call(
-        lib.plsm_view_from_lite3, payload, len(payload), seq, timestamp_ns, c.byref(out)
+        lib.pls_view_from_lite3, payload, len(payload), seq, timestamp_ns, c.byref(out)
     )
     return MessageView(out)
 
@@ -398,12 +398,12 @@ def _snapshot_input(value, parents, binary):
 def append(address, data, tags, durability):
     # ctypes releases the GIL. Freeze mutable inputs before its first crossing.
     _configure()
-    pool = c.cast(address, c.POINTER(plsm_pool_t))
+    pool = c.cast(address, c.POINTER(pls_pool_t))
     out = c.c_void_p()
     if type(data) is MessageView and tags is None:
         if address is None:
             return data
-        _call(lib.plsm_internal_pool_feed_view, pool, data._ptr, c.byref(plsm_feed_options_t(c.sizeof(plsm_feed_options_t), durability)), c.byref(out))
+        _call(lib.pls_internal_pool_feed_view, pool, data._ptr, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out))
         return MessageView(out)
     if type(data) is MessageView:
         data = data.data
@@ -418,7 +418,7 @@ def append(address, data, tags, durability):
     data = _snapshot_input(data, (), binary)
     encoded_tags = [tag.encode("utf-8") for tag in tags]
     _configure()
-    pool = c.cast(address, c.POINTER(plsm_pool_t))
+    pool = c.cast(address, c.POINTER(pls_pool_t))
     out = c.c_void_p()
     if not binary[0] and address is not None:
         # Bulk JSON avoids one ctypes call per field on compatibility runtimes.
@@ -428,9 +428,9 @@ def append(address, data, tags, durability):
             "utf-8"
         )
         tag_array, encoded = _tag_array(tags)
-        options = plsm_feed_options_t(c.sizeof(plsm_feed_options_t), durability, tag_array, len(encoded))
+        options = pls_feed_options_t(c.sizeof(pls_feed_options_t), durability, tag_array, len(encoded))
         _call(
-            lib.plsm_internal_pool_feed_json_view,
+            lib.pls_internal_pool_feed_json_view,
             pool,
             payload,
             len(payload),
@@ -442,21 +442,21 @@ def append(address, data, tags, durability):
         *[Text(c.cast(c.c_char_p(tag), c.c_void_p), len(tag)) for tag in encoded_tags]
     )
     builder, root = c.c_void_p(), c.c_size_t()
-    _call(lib.plsm_builder_new, spans, len(tags), c.byref(builder), c.byref(root))
+    _call(lib.pls_builder_new, spans, len(tags), c.byref(builder), c.byref(root))
     try:
         if type(data) is ObjectView:
             _call(
-                lib.plsm_builder_copy_value, builder, c.c_size_t(-1), None, 0, data._ref
+                lib.pls_builder_copy_value, builder, c.c_size_t(-1), None, 0, data._ref
             )
         else:
             _write_container(builder, root.value, data)
         if address is None:
-            _call(lib.plsm_internal_builder_finish, builder, c.byref(out))
+            _call(lib.pls_internal_builder_finish, builder, c.byref(out))
         else:
-            _call(lib.plsm_internal_pool_feed_builder_view, pool, builder, c.byref(plsm_feed_options_t(c.sizeof(plsm_feed_options_t), durability)), c.byref(out))
+            _call(lib.pls_internal_pool_feed_builder_view, pool, builder, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out))
         return MessageView(out)
     finally:
-        lib.plsm_builder_free(builder)
+        lib.pls_builder_free(builder)
 
 
 def _write_container(builder, node, value):
@@ -467,7 +467,7 @@ def _write_container(builder, node, value):
             type(child) is ArrayView and not child._sliced
         ):
             _call(
-                lib.plsm_builder_copy_value,
+                lib.pls_builder_copy_value,
                 builder,
                 node,
                 key_bytes,
@@ -479,7 +479,7 @@ def _write_container(builder, node, value):
             info, next_node = Info(), c.c_size_t()
             info.kind = 8
             _call(
-                lib.plsm_builder_put,
+                lib.pls_builder_put,
                 builder,
                 node,
                 key_bytes,
@@ -489,9 +489,9 @@ def _write_container(builder, node, value):
             )
             for index in child._indices:
                 ref = Ref()
-                _call(lib.plsm_value_index, child._ref, index, c.byref(ref))
+                _call(lib.pls_value_index, child._ref, index, c.byref(ref))
                 _call(
-                    lib.plsm_builder_copy_value, builder, next_node.value, None, 0, ref
+                    lib.pls_builder_copy_value, builder, next_node.value, None, 0, ref
                 )
             continue
         info = Info()
@@ -513,7 +513,7 @@ def _write_container(builder, node, value):
         key_bytes = key.encode("utf-8") if key is not None else None
         next_node = c.c_size_t()
         _call(
-            lib.plsm_builder_put,
+            lib.pls_builder_put,
             builder,
             node,
             key_bytes,
@@ -529,16 +529,16 @@ def adopt_owner(address):
     try:
         _configure()
     except BaseException:
-        lib.plsm_view_release(c.c_void_p(address))
+        lib.pls_message_release(c.c_void_p(address))
         raise
     return MessageView(address)
 
 
 def next_message(address, timeout_ms):
     _configure()
-    message, error = c.c_void_p(), c.POINTER(plsm_error_t)()
-    status = lib.plsm_stream_next_message(
-        c.cast(address, c.POINTER(plsm_stream_t)), timeout_ms, c.byref(message), c.byref(error)
+    message, error = c.c_void_p(), c.POINTER(pls_error_t)()
+    status = lib.pls_reader_next(
+        c.cast(address, c.POINTER(pls_reader_t)), timeout_ms, c.byref(message), c.byref(error)
     )
     if status < 0:
         raise _take_error(error)
@@ -551,9 +551,9 @@ def next_batch(address, max_count, max_bytes, timeout_ms):
     _configure()
     owners = (c.c_void_p * max_count)()
     count = c.c_size_t()
-    error = c.POINTER(plsm_error_t)()
-    status = lib.plsm_internal_view_stream_next(
-        c.cast(address, c.POINTER(plsm_stream_t)),
+    error = c.POINTER(pls_error_t)()
+    status = lib.pls_internal_view_stream_next(
+        c.cast(address, c.POINTER(pls_reader_t)),
         timeout_ms,
         max_count,
         max_bytes,
@@ -573,4 +573,4 @@ def next_batch(address, max_count, max_bytes, timeout_ms):
     finally:
         for index in range(count.value):
             if owners[index]:
-                lib.plsm_view_release(owners[index])
+                lib.pls_message_release(owners[index])

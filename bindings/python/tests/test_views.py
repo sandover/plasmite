@@ -46,7 +46,7 @@ class Views(unittest.TestCase):
                 pool.close()
                 return False
 
-        with patch.object(plasmite._LIB, "plsm_pool_fetch") as get:
+        with patch.object(plasmite._LIB, "pls_pool_fetch") as get:
             with self.assertRaisesRegex(plasmite.PlasmiteError, "closed"):
                 self.get_view(Sequence(1))
             get.assert_not_called()
@@ -73,7 +73,7 @@ class Views(unittest.TestCase):
                 pool.close()
                 return 1
 
-        with patch.object(plasmite._LIB, "plsm_pool_fetch") as get:
+        with patch.object(plasmite._LIB, "pls_pool_fetch") as get:
             with self.assertRaisesRegex(plasmite.PlasmiteError, "closed"):
                 self.get_view(Sequence())
             get.assert_not_called()
@@ -202,7 +202,7 @@ class Views(unittest.TestCase):
         owner = ffi.from_bytes(bytes(message.raw), seq, message.time)
         ref = ffi.Ref()
         ffi._call(
-            ffi.lib.plsm_value_get, owner.data._ref, b"blob", 4, ctypes.byref(ref)
+            ffi.lib.pls_value_get, owner.data._ref, b"blob", 4, ctypes.byref(ref)
         )
         encoded = bytearray(memoryview(owner))
         self.assertEqual(encoded[ref.offset], 5)

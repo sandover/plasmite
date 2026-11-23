@@ -327,7 +327,7 @@ mod tests {
         let expected = vec![
             (
                 "plasmite",
-                vec!["color", "dir", "format", "help", "version"],
+                vec!["color", "dir", "format", "help", "source", "version"],
             ),
             ("plasmite access", vec!["format", "help"]),
             ("plasmite access connect", vec!["format", "help"]),
@@ -473,7 +473,7 @@ mod tests {
         path: &str,
         inventory: &mut Vec<(String, Vec<String>)>,
     ) {
-        for global in ["dir", "color", "help", "version"] {
+        for global in ["dir", "color", "help", "source", "version"] {
             assert!(
                 command
                     .get_arguments()
@@ -485,7 +485,8 @@ mod tests {
             .get_arguments()
             .filter(|arg| !arg.is_hide_set())
             .filter(|arg| {
-                path == "plasmite" || !matches!(arg.get_long(), Some("dir" | "color" | "version"))
+                path == "plasmite"
+                    || !matches!(arg.get_long(), Some("dir" | "color" | "source" | "version"))
             })
             .filter_map(|arg| arg.get_long())
             .map(str::to_string)

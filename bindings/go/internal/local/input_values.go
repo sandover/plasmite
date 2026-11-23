@@ -39,17 +39,17 @@ type inputPointer struct {
 type nativeInput struct {
 	pointers map[inputPointer]bool
 	pin      runtime.Pinner
-	nodes    []C.plsm_go_input_node_t
-	tags     []C.plsm_go_input_span_t
+	nodes    []C.pls_go_input_node_t
+	tags     []C.pls_go_input_span_t
 }
 
-func (in *nativeInput) bytes(data []byte) C.plsm_go_input_span_t {
+func (in *nativeInput) bytes(data []byte) C.pls_go_input_span_t {
 	if len(data) == 0 {
-		return C.plsm_go_input_span_t{}
+		return C.pls_go_input_span_t{}
 	}
 	pointer := unsafe.SliceData(data)
 	in.pin.Pin(pointer)
-	return C.plsm_go_input_span_t{data: (*C.uint8_t)(unsafe.Pointer(pointer)), len: C.size_t(len(data))}
+	return C.pls_go_input_span_t{data: (*C.uint8_t)(unsafe.Pointer(pointer)), len: C.size_t(len(data))}
 }
 func normalizeUTF8(text string) string {
 	if utf8.ValidString(text) {
@@ -58,17 +58,17 @@ func normalizeUTF8(text string) string {
 	// Go's string encoder replaces each invalid byte, not an entire bad run.
 	return string([]rune(text))
 }
-func (in *nativeInput) text(text string) C.plsm_go_input_span_t {
+func (in *nativeInput) text(text string) C.pls_go_input_span_t {
 	text = normalizeUTF8(text)
 	if len(text) == 0 {
-		return C.plsm_go_input_span_t{}
+		return C.pls_go_input_span_t{}
 	}
 	pointer := unsafe.StringData(text)
 	in.pin.Pin(pointer)
-	return C.plsm_go_input_span_t{data: (*C.uint8_t)(unsafe.Pointer(pointer)), len: C.size_t(len(text))}
+	return C.pls_go_input_span_t{data: (*C.uint8_t)(unsafe.Pointer(pointer)), len: C.size_t(len(text))}
 }
 func (in *nativeInput) tagValues(tags []string) error {
-	in.tags = make([]C.plsm_go_input_span_t, len(tags))
+	in.tags = make([]C.pls_go_input_span_t, len(tags))
 	for i, tag := range tags {
 		if !utf8.ValidString(tag) {
 			return &Error{Kind: ErrorUsage, Message: "tag is not UTF-8"}
@@ -83,7 +83,7 @@ func (in *nativeInput) add(parent uintptr, key string, hasKey bool, depth int, k
 	if hasKey {
 		flags |= 1
 	}
-	node := C.plsm_go_input_node_t{parent: C.size_t(parent), kind: C.uint32_t(kind), flags: C.uint32_t(flags)}
+	node := C.pls_go_input_node_t{parent: C.size_t(parent), kind: C.uint32_t(kind), flags: C.uint32_t(flags)}
 	if hasKey {
 		node.key = in.text(key)
 	}

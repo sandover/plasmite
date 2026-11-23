@@ -69,7 +69,7 @@ func (view *messageView) validate() error {
 		copy(aligned, view.encoded)
 		view.encoded = aligned
 	}
-	result := C.plsm_go_validate_result(view.pointer(), C.size_t(len(view.encoded)))
+	result := C.pls_go_validate_result(view.pointer(), C.size_t(len(view.encoded)))
 	runtime.KeepAlive(view)
 	if result.status != 0 {
 		return fromCError(result.error)
@@ -90,7 +90,7 @@ func (view *messageView) validate() error {
 		}
 	}
 	if proof.len != 0 {
-		C.plsm_go_free_buffer(proof)
+		C.pls_go_free_buffer(proof)
 	}
 	return nil
 }
@@ -132,7 +132,7 @@ func (v *messageView) JSON() ([]byte, error) {
 	if v == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("missing view")
 	}
-	result := C.plsm_go_message_result(v.pointer(), C.size_t(len(v.encoded)), v.proofPointer(), C.size_t(len(v.duplicates)), v.dataNode, C.uint64_t(v.seq), C.uint64_t(v.timeNS))
+	result := C.pls_go_message_result(v.pointer(), C.size_t(len(v.encoded)), v.proofPointer(), C.size_t(len(v.duplicates)), v.dataNode, C.uint64_t(v.seq), C.uint64_t(v.timeNS))
 	runtime.KeepAlive(v)
 	if result.status != 0 {
 		return nil, fromCError(result.error)
@@ -147,7 +147,7 @@ func (v *messageView) Decode(destination any) error { return v.Data().Decode(des
 // Close releases its small native path plan; messages and values need no Close.
 type selector struct {
 	mu      sync.RWMutex
-	pointer *C.plsm_selector_t
+	pointer *C.pls_selector_t
 	count   int
 }
 
@@ -159,9 +159,9 @@ func prepareSelector(paths ...string) (*selector, error) {
 	}
 	input, free := cStringArray(paths)
 	defer free()
-	var pointer *C.plsm_selector_t
-	var cErr *C.plsm_error_t
-	if C.plsm_selector_new(input, C.size_t(len(paths)), &pointer, &cErr) != 0 {
+	var pointer *C.pls_selector_t
+	var cErr *C.pls_error_t
+	if C.pls_selector_new(input, C.size_t(len(paths)), &pointer, &cErr) != 0 {
 		return nil, fromCError(cErr)
 	}
 	result := &selector{pointer: pointer, count: len(paths)}
@@ -175,12 +175,12 @@ func (s *selector) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.pointer != nil {
-		C.plsm_selector_free(s.pointer)
+		C.pls_selector_free(s.pointer)
 		s.pointer = nil
 	}
 	runtime.SetFinalizer(s, nil)
 }
-func (s *selector) read(v valueSnapshot, root C.size_t) ([]C.plsm_go_value, error) {
+func (s *selector) read(v valueSnapshot, root C.size_t) ([]C.pls_go_value, error) {
 	if s == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("selector and view are required")
 	}
@@ -189,12 +189,12 @@ func (s *selector) read(v valueSnapshot, root C.size_t) ([]C.plsm_go_value, erro
 	if s.pointer == nil {
 		return nil, closedError("selector")
 	}
-	slots := make([]C.plsm_go_value, s.count)
-	var output *C.plsm_go_value
+	slots := make([]C.pls_go_value, s.count)
+	var output *C.pls_go_value
 	if len(slots) > 0 {
 		output = &slots[0]
 	}
-	result := C.plsm_go_select_result(v.pointer(), C.size_t(len(v.encoded)), v.proofPointer(), C.size_t(len(v.duplicates)), root, s.pointer, output, C.size_t(len(slots)))
+	result := C.pls_go_select_result(v.pointer(), C.size_t(len(v.encoded)), v.proofPointer(), C.size_t(len(v.duplicates)), root, s.pointer, output, C.size_t(len(slots)))
 	runtime.KeepAlive(v)
 	runtime.KeepAlive(s)
 	if result.status != 0 {
@@ -267,7 +267,7 @@ func (v viewValue) JSON() ([]byte, error) {
 	if len(v.owner.encoded) == 0 || v.kind == 0 {
 		return nil, invalidArgumentError("missing value")
 	}
-	result := C.plsm_go_json_result(v.owner.pointer(), C.size_t(len(v.owner.encoded)), v.node)
+	result := C.pls_go_json_result(v.owner.pointer(), C.size_t(len(v.owner.encoded)), v.node)
 	runtime.KeepAlive(v.owner)
 	if result.status != 0 {
 		return nil, fromCError(result.error)
@@ -294,21 +294,21 @@ func (v viewValue) Decode(destination any) error {
 	return json.Unmarshal(raw, destination)
 }
 
-func copyNativeJSON(buffer C.plsm_buf_t) []byte {
+func copyNativeJSON(buffer C.pls_buf_t) []byte {
 	output := C.GoBytes(unsafe.Pointer(buffer.data), C.int(buffer.len))
-	C.plsm_go_free_buffer(buffer)
+	C.pls_go_free_buffer(buffer)
 	return output
 }
 
 // Struct plans contain only native field metadata; they retain no record bytes.
 // The type cache owns them, just as encoding/json retains its type plans.
 type structDecoder struct {
-	pointer *C.plsm_go_decoder_t
+	pointer *C.pls_go_decoder_t
 	count   int
 }
 
 func prepareStructDecoder(selector *selector, objects []byte) (*structDecoder, error) {
-	result := C.plsm_go_prepare_decoder(selector.pointer, (*C.uint8_t)(unsafe.Pointer(&objects[0])), C.size_t(len(objects)))
+	result := C.pls_go_prepare_decoder(selector.pointer, (*C.uint8_t)(unsafe.Pointer(&objects[0])), C.size_t(len(objects)))
 	runtime.KeepAlive(selector)
 	runtime.KeepAlive(objects)
 	if result.status != 0 {
@@ -320,14 +320,14 @@ func prepareStructDecoder(selector *selector, objects []byte) (*structDecoder, e
 }
 func (d *structDecoder) close() {
 	if d.pointer != nil {
-		C.plsm_go_decoder_free(d.pointer)
+		C.pls_go_decoder_free(d.pointer)
 		d.pointer = nil
 	}
 	runtime.SetFinalizer(d, nil)
 }
-func (d *structDecoder) read(view valueSnapshot, root C.size_t) ([]C.plsm_go_value, bool, error) {
-	slots := make([]C.plsm_go_value, d.count)
-	result := C.plsm_go_decode_result(view.pointer(), C.size_t(len(view.encoded)), view.proofPointer(), C.size_t(len(view.duplicates)), root, d.pointer, &slots[0], C.size_t(len(slots)))
+func (d *structDecoder) read(view valueSnapshot, root C.size_t) ([]C.pls_go_value, bool, error) {
+	slots := make([]C.pls_go_value, d.count)
+	result := C.pls_go_decode_result(view.pointer(), C.size_t(len(view.encoded)), view.proofPointer(), C.size_t(len(view.duplicates)), root, d.pointer, &slots[0], C.size_t(len(slots)))
 	runtime.KeepAlive(view)
 	runtime.KeepAlive(d)
 	if result.status == 1 {

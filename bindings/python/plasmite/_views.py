@@ -14,7 +14,7 @@ from . import (
     _LIB,
     _require_open,
     _take_error,
-    plsm_error_t,
+    pls_error_t,
     _wait_deadline,
     _wait_ms,
     _ensure_bytes,
@@ -22,7 +22,7 @@ from . import (
 
 
 def _native_error(address):
-    return _take_error(ctypes.cast(address, ctypes.POINTER(plsm_error_t)))
+    return _take_error(ctypes.cast(address, ctypes.POINTER(pls_error_t)))
 
 
 _native_available = (

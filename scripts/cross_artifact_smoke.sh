@@ -120,13 +120,13 @@ smoke_release_tarball() {
 #include "plasmite.h"
 
 int main(int argc, char **argv) {
-    plsm_client_t *client = 0;
-    plsm_error_t *error = 0;
-    if (argc != 2 || plsm_client_new(argv[1], &client, &error) != 0) {
-        plsm_error_free(error);
+    pls_client_t *client = 0;
+    pls_error_t *error = 0;
+    if (argc != 2 || pls_client_new(argv[1], &client, &error) != 0) {
+        pls_error_free(error);
         return 1;
     }
-    plsm_client_free(client);
+    pls_client_free(client);
     return 0;
 }
 C

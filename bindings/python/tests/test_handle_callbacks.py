@@ -60,7 +60,7 @@ class HandleCallbacks(unittest.TestCase):
     def test_client_and_udp_arguments_finish_before_handle_check(self):
         with plasmite.Client(self.directory.name) as client:
             self.assert_closed_before_native(
-                "plsm_pool_open",
+                "pls_pool_open",
                 lambda: client.open_pool("callbacks", create=closing_int(client.close)),
             )
 
@@ -71,13 +71,13 @@ class HandleCallbacks(unittest.TestCase):
                     return super().encode(*args, **kwargs)
 
             self.assert_closed_before_native(
-                "plsm_pool_delete", lambda: client.delete_pool(PoolName("callbacks"))
+                "pls_pool_delete", lambda: client.delete_pool(PoolName("callbacks"))
             )
 
         with plasmite.UdpClient("udp://127.0.0.1:9701") as client:
             with client.open_pool("callbacks") as pool:
                 self.assert_closed_before_native(
-                    "plsm_internal_udp_pool_feed_lite3",
+                    "pls_internal_udp_pool_feed_lite3",
                     lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="lite3"),
                 )
 
@@ -86,19 +86,19 @@ class HandleCallbacks(unittest.TestCase):
             with self.subTest(format=format):
                 pool = self.fresh_pool()
                 self.assert_closed_before_native(
-                    "plsm_pool_feed",
+                    "pls_pool_feed",
                     lambda: pool.feed(payload, format=format, durability=closing_int(pool.close)),
                 )
 
     def test_append_tags(self):
         pool = self.fresh_pool()
         self.assert_closed_before_native(
-            "plsm_pool_feed",
+            "pls_pool_feed",
             lambda: pool.feed(b"{}", format="json", tags=closing_tags(pool.close)),
         )
 
     def test_open_read_options(self):
-        for method, symbol in [("fetch", "plsm_pool_fetch"), ("follow", "plsm_pool_follow")]:
+        for method, symbol in [("fetch", "pls_pool_fetch"), ("follow", "pls_pool_follow")]:
             with self.subTest(method=method):
                 pool = self.fresh_pool()
                 self.assert_closed_before_native(
@@ -120,8 +120,8 @@ class HandleCallbacks(unittest.TestCase):
                 return b"callbacks"
 
         for method, symbol in [
-            ("open_pool", "plsm_pool_open"),
-            ("create_pool", "plsm_pool_create"),
+            ("open_pool", "pls_pool_open"),
+            ("create_pool", "pls_pool_create"),
         ]:
             with self.subTest(method=method):
                 self.client = client = plasmite.Client(self.directory.name)
@@ -137,30 +137,30 @@ class HandleCallbacks(unittest.TestCase):
         for cls, pointer_type, method, symbol, args in [
             (
                 plasmite.UdpClient,
-                plasmite.plsm_udp_client_t,
+                plasmite.pls_udp_client_t,
                 "open_pool",
-                "plsm_udp_client_open_pool",
+                "pls_udp_client_open_pool",
                 "name",
             ),
             (
                 plasmite.UdpPool,
-                plasmite.plsm_udp_pool_t,
+                plasmite.pls_udp_pool_t,
                 "feed",
-                "plsm_internal_udp_pool_feed_json",
+                "pls_internal_udp_pool_feed_json",
                 "tags",
             ),
             (
                 plasmite.UdpPool,
-                plasmite.plsm_udp_pool_t,
+                plasmite.pls_udp_pool_t,
                 "follow",
-                "plsm_internal_udp_pool_read",
+                "pls_internal_udp_pool_read",
                 "read_tags",
             ),
             (
                 plasmite.UdpFollow,
-                plasmite.plsm_udp_follow_t,
+                plasmite.pls_udp_follow_t,
                 "next_event",
-                "plsm_udp_follow_next_view",
+                "pls_udp_follow_next_view",
                 "timeout",
             ),
         ]:

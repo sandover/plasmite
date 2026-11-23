@@ -48,14 +48,14 @@ A checkpoint belongs to one pool. After completing sequence N, resume by opening
 
 | Operation | Python | JavaScript | Rust | Go | C |
 | --- | --- | --- | --- | --- | --- |
-| Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `plsm_pool_create` |
-| Open | `open_pool` | `openPool` | `open_pool` | `OpenPool` | `plsm_pool_open` |
-| Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `plsm_pool_info` |
-| List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `plsm_pool_list` |
-| Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `plsm_pool_delete` |
-| Store | `feed` | `feed` | `feed` | `Feed` | `plsm_pool_feed` |
-| Live read | `follow` | `follow` | `follow` | `Follow` | `plsm_pool_follow` |
-| Finite read | `fetch` | `fetch` | `fetch` | `Fetch` | `plsm_pool_fetch` |
+| Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `pls_pool_create` |
+| Open | `open_pool` | `openPool` | `open_pool` | `OpenPool` | `pls_pool_open` |
+| Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `pls_pool_info` |
+| List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `pls_pool_list` |
+| Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `pls_pool_delete` |
+| Store | `feed` | `feed` | `feed` | `Feed` | `pls_pool_feed` |
+| Live read | `follow` | `follow` | `follow` | `Follow` | `pls_pool_follow` |
+| Finite read | `fetch` | `fetch` | `fetch` | `Fetch` | `pls_pool_fetch` |
 
 Python and JavaScript provide default-directory module functions and explicit clients. Python opens reads synchronously. JavaScript resolves a Promise after the read opens. Python exposes `RetentionGapError.missing` and `next_seq` and cancels through an event or by closing the reader. JavaScript uses `missing` and `nextSeq` and cancels through an `AbortSignal` or the async iterator's `return`. Both use `plasmite.at(t)` to mark a numeric nanosecond instant, because a bare number means a sequence. Rust uses `Read` and `Feed` option builders, a typed instant selection, and an explicit cancellation flag or dropping the reader. Go uses option functions including `Since`, `Last` and `Tags`, with `At` to mark a nanosecond instant and context cancellation. Rust and Go expose the gap fields with their native casing. C uses size-tagged option structs, an explicit discriminator for the kind of `since`, separate gap fields on the error, reader cancel and explicit free.
 
@@ -69,7 +69,7 @@ A successful stored feed and each reader item return the same message type. The 
 | JavaScript | `format: "json"` or `format: "lite3"` | `message.raw`, an independent byte buffer |
 | Rust | `FeedInput::Json(bytes)` or `FeedInput::Lite3(bytes)` | `message.raw()`, a borrowed byte slice |
 | Go | `api.JSON(bytes)` or `api.Lite3(bytes)` | `message.Raw()`, an independent byte slice |
-| C | `PLSM_FEED_JSON`, `PLSM_FEED_LITE3`, or `PLSM_FEED_MESSAGE` | A byte span borrowed from the owned message |
+| C | `PLS_FEED_JSON`, `PLS_FEED_LITE3`, or `PLS_FEED_MESSAGE` | A byte span borrowed from the owned message |
 
 Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go offers `Select` for individual paths. Use the message itself to forward it as a new feed. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
@@ -83,7 +83,7 @@ The 2.0 C library carries its major version in its file name, so a program built
 | macOS | `libplasmite.dylib` (install name `@rpath/libplasmite.dylib`) | `libplasmite.2.dylib` (install name `@rpath/libplasmite.2.dylib`) |
 | Windows | `plasmite.dll` | `plasmite2.dll`, with import library `plasmite2.lib` |
 
-The header defines `PLSM_ABI_MAJOR 2`, and the library exports `uint32_t plsm_abi_major(void)`, which returns 2. Python and Go load the versioned file. The npm package places that same versioned library next to the Node add-on, which links dynamically against its versioned name. All three check `plsm_abi_major()` at load before using other Plasmite calls. A mismatch fails with a clear error. The versioned filenames allow 1.x and 2.0 libraries to coexist.
+The header defines `PLS_ABI_MAJOR 2`, and the library exports `uint32_t pls_abi_major(void)`, which returns 2. Python and Go load the versioned file. The npm package places that same versioned library next to the Node add-on, which links dynamically against its versioned name. All three check `pls_abi_major()` at load before using other Plasmite calls. A mismatch fails with a clear error. The versioned filenames allow 1.x and 2.0 libraries to coexist.
 
 ## CLI
 

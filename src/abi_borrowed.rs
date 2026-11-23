@@ -6,7 +6,7 @@
 #![allow(clippy::result_large_err)]
 mod decode;
 mod input;
-use crate::abi::{fail, plsm_buf, plsm_error, write_json_buf};
+use crate::abi::{fail, pls_buf, pls_error, write_json_buf};
 use crate::abi_views::PlsmSelector;
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
@@ -24,8 +24,8 @@ pub struct OwnedInfo {
     timestamp_ns: u64,
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_view_info(
-    owner: *const crate::abi_views::plsm_message_view,
+pub unsafe extern "C" fn pls_go_view_info(
+    owner: *const crate::abi_views::pls_message_view,
 ) -> OwnedInfo {
     let Some(view) = (unsafe { crate::abi_views::owner_view(owner) }) else {
         return OwnedInfo::default();
@@ -46,8 +46,8 @@ pub unsafe extern "C" fn plsm_go_view_info(
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_view_duplicates(
-    owner: *const crate::abi_views::plsm_message_view,
+pub unsafe extern "C" fn pls_go_view_duplicates(
+    owner: *const crate::abi_views::pls_message_view,
     out: *mut usize,
     capacity: usize,
 ) -> usize {
@@ -68,14 +68,14 @@ pub unsafe extern "C" fn plsm_go_view_duplicates(
 // The Go binding alone can call this with its private immutable bytes/proof.
 // No pointer survives the synchronous append, and publication supplies identity.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_append_sealed(
-    pool: *mut crate::abi::plsm_pool,
+pub unsafe extern "C" fn pls_go_append_sealed(
+    pool: *mut crate::abi::pls_pool,
     data: *const u8,
     len: usize,
     durability: u32,
     seq: *mut u64,
     timestamp: *mut u64,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if seq.is_null() || timestamp.is_null() {
         return fail(error, usage());
@@ -106,15 +106,15 @@ pub unsafe extern "C" fn plsm_go_append_sealed(
 // A local append can share the checked Go snapshot when forwarding does not
 // change the payload. Status 1 asks Go to use the canonical feed path instead.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_append_checked_view(
-    pool: *mut crate::abi::plsm_pool,
+pub unsafe extern "C" fn pls_go_append_checked_view(
+    pool: *mut crate::abi::pls_pool,
     data: *const u8,
     len: usize,
     meta_node: usize,
     durability: u32,
     seq: *mut u64,
     timestamp: *mut u64,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let handle = match crate::abi::borrow_pool(pool, error) {
         Ok(handle) => handle,
@@ -127,7 +127,7 @@ pub unsafe extern "C" fn plsm_go_append_checked_view(
         unsafe { bytes(data, len) }.and_then(|data| Lite3DocRef::new(data).count_at(meta_node));
     match count {
         Ok(1) => unsafe {
-            plsm_go_append_sealed(pool, data, len, durability, seq, timestamp, error)
+            pls_go_append_sealed(pool, data, len, durability, seq, timestamp, error)
         },
         Ok(_) => 1,
         Err(err) => fail(error, err),
@@ -140,7 +140,7 @@ fn corrupt() -> Error {
 fn usage() -> Error {
     Error::new(ErrorKind::Usage).with_message("invalid borrowed reader arguments")
 }
-fn finish(result: Result<(), Error>, error: *mut *mut plsm_error) -> i32 {
+fn finish(result: Result<(), Error>, error: *mut *mut pls_error) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => fail(error, e),
@@ -350,13 +350,13 @@ pub struct BorrowedValue {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_validate(
+pub unsafe extern "C" fn pls_go_validate(
     data: *const u8,
     len: usize,
     data_node: *mut usize,
     meta_node: *mut usize,
-    duplicate_offsets: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+    duplicate_offsets: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -449,7 +449,7 @@ pub unsafe extern "C" fn plsm_go_validate(
 /// Binding-private proof reuse. Input bytes and duplicate offsets must remain
 /// unchanged since successful validate; every root comes from that same owner.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_select(
+pub unsafe extern "C" fn pls_go_select(
     data: *const u8,
     len: usize,
     duplicates: *const usize,
@@ -458,7 +458,7 @@ pub unsafe extern "C" fn plsm_go_select(
     selector: *const PlsmSelector,
     slots: *mut BorrowedValue,
     capacity: usize,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -487,12 +487,12 @@ pub unsafe extern "C" fn plsm_go_select(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_json(
+pub unsafe extern "C" fn pls_go_json(
     data: *const u8,
     len: usize,
     root: usize,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -509,7 +509,7 @@ pub unsafe extern "C" fn plsm_go_json(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_message_json(
+pub unsafe extern "C" fn pls_go_message_json(
     data: *const u8,
     len: usize,
     duplicates: *const usize,
@@ -517,8 +517,8 @@ pub unsafe extern "C" fn plsm_go_message_json(
     data_node: usize,
     seq: u64,
     timestamp_ns: u64,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -586,7 +586,7 @@ mod tests {
         let mut error = std::ptr::null_mut();
         assert_eq!(
             unsafe {
-                plsm_go_validate(
+                pls_go_validate(
                     encoded.as_slice().as_ptr(),
                     encoded.as_slice().len(),
                     &mut root,
@@ -601,7 +601,7 @@ mod tests {
         let mut out = Buffer::default();
         assert_eq!(
             unsafe {
-                plsm_go_message_json(
+                pls_go_message_json(
                     encoded.as_slice().as_ptr(),
                     encoded.as_slice().len(),
                     std::ptr::null(),
@@ -621,7 +621,7 @@ mod tests {
         assert_eq!(json["seq"].as_u64(), Some(u64::MAX));
         assert_eq!(json["meta"], serde_json::json!({"tags":[]}));
         assert_eq!(json["data"], serde_json::json!({"value":1}));
-        crate::abi::plsm_buf_free((&mut out as *mut Buffer).cast());
+        crate::abi::pls_buf_free((&mut out as *mut Buffer).cast());
     }
     #[test]
     fn duplicate_proof_keeps_lookup_count_and_json_consistent() {
@@ -634,19 +634,19 @@ mod tests {
         let view = crate::view::MessageView::from_bytes(&changed, 9, 17).unwrap();
         let mut owner = std::ptr::null();
         crate::abi_views::publish(view, &mut owner).unwrap();
-        let info = unsafe { plsm_go_view_info(owner) };
+        let info = unsafe { pls_go_view_info(owner) };
         assert_eq!(
             (info.seq, info.timestamp_ns, info.duplicate_count),
             (9, 17, 1)
         );
         let mut exported = [usize::MAX];
         assert_eq!(
-            unsafe { plsm_go_view_duplicates(owner, exported.as_mut_ptr(), 0) },
+            unsafe { pls_go_view_duplicates(owner, exported.as_mut_ptr(), 0) },
             1
         );
         assert_eq!(exported, [usize::MAX]);
         assert_eq!(
-            unsafe { plsm_go_view_duplicates(owner, exported.as_mut_ptr(), 1) },
+            unsafe { pls_go_view_duplicates(owner, exported.as_mut_ptr(), 1) },
             1
         );
         assert_eq!(exported, [data]);
@@ -655,7 +655,7 @@ mod tests {
             changed
         );
         unsafe {
-            crate::abi_views::plsm_view_release(owner);
+            crate::abi_views::pls_message_release(owner);
         }
         let mut root = 0;
         let mut meta = 0;
@@ -663,7 +663,7 @@ mod tests {
         let mut error = std::ptr::null_mut();
         assert_eq!(
             unsafe {
-                plsm_go_validate(
+                pls_go_validate(
                     changed.as_ptr(),
                     changed.len(),
                     &mut root,
@@ -688,7 +688,7 @@ mod tests {
         let mut slots = [BorrowedValue::default(); 2];
         assert_eq!(
             unsafe {
-                plsm_go_select(
+                pls_go_select(
                     changed.as_ptr(),
                     changed.len(),
                     duplicates.as_ptr(),
@@ -707,7 +707,7 @@ mod tests {
         let mut json = Buffer::default();
         assert_eq!(
             unsafe {
-                plsm_go_json(
+                pls_go_json(
                     changed.as_ptr(),
                     changed.len(),
                     root,
@@ -721,7 +721,7 @@ mod tests {
             unsafe { std::slice::from_raw_parts(json.data, json.len) },
             br#"{"ab":2}"#
         );
-        crate::abi::plsm_buf_free((&mut json as *mut Buffer).cast());
-        crate::abi::plsm_buf_free((&mut proof as *mut Buffer).cast());
+        crate::abi::pls_buf_free((&mut json as *mut Buffer).cast());
+        crate::abi::pls_buf_free((&mut proof as *mut Buffer).cast());
     }
 }

@@ -30,7 +30,7 @@ func TagSpans(tags []string) (unsafe.Pointer, func()) {
 		bytes = append(bytes, tag...)
 	}
 	storage := C.CBytes(append(bytes, 0))
-	spans := make([]C.plsm_text_t, len(tags))
+	spans := make([]C.pls_text_t, len(tags))
 	offset := 0
 	for i, tag := range tags {
 		spans[i].data = (*C.uint8_t)(unsafe.Add(storage, offset))
@@ -63,12 +63,12 @@ func (s Snapshot) Identity() (uint64, uint64)  { return s.seq, s.timeNS }
 // CopyAndRelease consumes one retained native owner, including on failure.
 // It copies the already-checked encoding/proof without validating it again.
 func CopyAndRelease(pointer unsafe.Pointer) (Snapshot, error) {
-	owner := (*C.plsm_message_view_t)(pointer)
+	owner := (*C.pls_message_view_t)(pointer)
 	if owner == nil {
 		return Snapshot{}, &api.Error{Kind: api.ErrorInternal, Message: "missing view owner"}
 	}
-	defer C.plsm_view_release(owner)
-	info := C.plsm_go_view_info(owner)
+	defer C.pls_message_release(owner)
+	info := C.pls_go_view_info(owner)
 	if info.bytes == nil || info.len == 0 || uint64(info.len) > uint64(^uint(0)>>1)-3 {
 		return Snapshot{}, &api.Error{Kind: api.ErrorInternal, Message: "invalid native view size"}
 	}
@@ -78,7 +78,7 @@ func CopyAndRelease(pointer unsafe.Pointer) (Snapshot, error) {
 	result := Snapshot{bytes: encoded, data: uintptr(info.data_node), meta: uintptr(info.meta_node), seq: uint64(info.seq), timeNS: uint64(info.timestamp_ns)}
 	if info.duplicate_count != 0 {
 		result.duplicates = make([]uintptr, int(info.duplicate_count))
-		copied := C.plsm_go_view_duplicates(owner, (*C.size_t)(unsafe.Pointer(&result.duplicates[0])), info.duplicate_count)
+		copied := C.pls_go_view_duplicates(owner, (*C.size_t)(unsafe.Pointer(&result.duplicates[0])), info.duplicate_count)
 		runtime.KeepAlive(result.duplicates)
 		if copied != info.duplicate_count {
 			return Snapshot{}, &api.Error{Kind: api.ErrorInternal, Message: "inconsistent native proof"}

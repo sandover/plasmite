@@ -45,7 +45,7 @@ class NetworkResultTests(unittest.TestCase):
 
         try:
             job = loop.run_until_complete(open_job())
-            with patch.object(aio._LIB, "plsm_view_release") as release:
+            with patch.object(aio._LIB, "pls_message_release") as release:
                 aio._network_result(token, 1, 123, None)
                 self.assertFalse(job.future.done())
                 loop.close()

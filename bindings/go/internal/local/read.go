@@ -1,7 +1,7 @@
 package local
 
 /*
-#define PLSM_INTERNAL_ABI
+#define PLS_INTERNAL_ABI
 #include "plasmite.h"
 #include <stdlib.h>
 */
@@ -80,13 +80,13 @@ func (p *Pool) openLite3Read(finite bool, opts []api.ReadOption) (*lite3Stream, 
 	if p.ptr == nil {
 		return nil, closedError("pool")
 	}
-	var stream *C.plsm_lite3_stream_t
-	var nativeErr *C.plsm_error_t
+	var stream *C.pls_lite3_stream_t
+	var nativeErr *C.pls_error_t
 	var status C.int
 	if finite {
-		status = C.plsm_pool_fetch_lite3(p.ptr, &options, &stream, &nativeErr)
+		status = C.pls_pool_fetch_lite3(p.ptr, &options, &stream, &nativeErr)
 	} else {
-		status = C.plsm_pool_follow_lite3(p.ptr, &options, &stream, &nativeErr)
+		status = C.pls_pool_follow_lite3(p.ptr, &options, &stream, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -94,19 +94,19 @@ func (p *Pool) openLite3Read(finite bool, opts []api.ReadOption) (*lite3Stream, 
 	return &lite3Stream{ptr: stream, reading: make(chan struct{}, 1)}, nil
 }
 
-func nativeReadOptions(opts []api.ReadOption) (C.plsm_read_options_t, func(), error) {
+func nativeReadOptions(opts []api.ReadOption) (C.pls_read_options_t, func(), error) {
 	var cfg api.ReadConfig
 	for _, opt := range opts {
 		if err := opt(&cfg); err != nil {
-			return C.plsm_read_options_t{}, nil, err
+			return C.pls_read_options_t{}, nil, err
 		}
 	}
 	tags, free := nativeview.TagSpans(cfg.Tags)
-	return C.plsm_read_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_read_options_t),
+	return C.pls_read_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_read_options_t),
 		start_kind:  C.uint32_t(cfg.Kind),
 		start_value: C.uint64_t(cfg.Value),
-		tags:        (*C.plsm_text_t)(tags),
+		tags:        (*C.pls_text_t)(tags),
 		tags_len:    C.size_t(len(cfg.Tags)),
 	}, free, nil
 }
@@ -125,13 +125,13 @@ func (p *Pool) openRead(finite bool, opts []api.ReadOption) (*stream, error) {
 	if p.ptr == nil {
 		return nil, closedError("pool")
 	}
-	var reader *C.plsm_stream_t
-	var nativeErr *C.plsm_error_t
+	var reader *C.pls_reader_t
+	var nativeErr *C.pls_error_t
 	var status C.int
 	if finite {
-		status = C.plsm_pool_fetch(p.ptr, &options, &reader, &nativeErr)
+		status = C.pls_pool_fetch(p.ptr, &options, &reader, &nativeErr)
 	} else {
-		status = C.plsm_pool_follow(p.ptr, &options, &reader, &nativeErr)
+		status = C.pls_pool_follow(p.ptr, &options, &reader, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -219,9 +219,9 @@ func (p *Pool) Info() (api.PoolInfo, error) {
 	if p.ptr == nil {
 		return info, closedError("pool")
 	}
-	var buf C.plsm_buf_t
-	var nativeErr *C.plsm_error_t
-	if C.plsm_pool_info(p.ptr, &buf, &nativeErr) != 0 {
+	var buf C.pls_buf_t
+	var nativeErr *C.pls_error_t
+	if C.pls_pool_info(p.ptr, &buf, &nativeErr) != 0 {
 		return info, fromCError(nativeErr)
 	}
 	err := json.Unmarshal(copyAndFreeBuf(&buf), &info)
@@ -237,9 +237,9 @@ func (c *Client) ListPools() ([]api.PoolInfo, error) {
 	if c.ptr == nil {
 		return nil, closedError("client")
 	}
-	var buf C.plsm_buf_t
-	var nativeErr *C.plsm_error_t
-	if C.plsm_pool_list(c.ptr, &buf, &nativeErr) != 0 {
+	var buf C.pls_buf_t
+	var nativeErr *C.pls_error_t
+	if C.pls_pool_list(c.ptr, &buf, &nativeErr) != 0 {
 		return nil, fromCError(nativeErr)
 	}
 	var pools []api.PoolInfo
@@ -261,8 +261,8 @@ func (c *Client) DeletePool(ref PoolRef) error {
 	}
 	cRef := C.CString(string(ref))
 	defer C.free(unsafe.Pointer(cRef))
-	var nativeErr *C.plsm_error_t
-	if C.plsm_pool_delete(c.ptr, cRef, &nativeErr) != 0 {
+	var nativeErr *C.pls_error_t
+	if C.pls_pool_delete(c.ptr, cRef, &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
 	return nil
@@ -279,7 +279,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...FeedOption) (*api.Message,
 	case api.Lite3:
 		view, err = p.feedLite3View(input, tags, opts...)
 	case api.JSON:
-		view, err = p.feedEncodedView(C.PLSM_FEED_JSON, input, tags, opts...)
+		view, err = p.feedEncodedView(C.PLS_FEED_JSON, input, tags, opts...)
 	default:
 		view, err = p.feedView(value, tags, opts...)
 	}
@@ -333,20 +333,20 @@ func (p *Pool) feedEncodedReceipt(payload []byte, tags []string, durability Dura
 	}
 	cTags, free := nativeview.TagSpans(tags)
 	defer free()
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
-		tags:        (*C.plsm_text_t)(cTags),
+		tags:        (*C.pls_text_t)(cTags),
 		tags_len:    C.size_t(len(tags)),
 	}
-	var receipt C.plsm_feed_receipt_t
-	var nativeErr *C.plsm_error_t
+	var receipt C.pls_feed_receipt_t
+	var nativeErr *C.pls_error_t
 	bytes := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload)))
 	var status C.int
 	if lite3 {
-		status = C.plsm_pool_feed_lite3_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
+		status = C.pls_pool_feed_lite3_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
 	} else {
-		status = C.plsm_pool_feed_json_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
+		status = C.pls_pool_feed_json_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -372,20 +372,20 @@ func (p *Pool) feedEncoded(payload []byte, tags []string, durability Durability,
 	}
 	cTags, free := nativeview.TagSpans(tags)
 	defer free()
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
-		tags:        (*C.plsm_text_t)(cTags),
+		tags:        (*C.pls_text_t)(cTags),
 		tags_len:    C.size_t(len(tags)),
 	}
-	var buf C.plsm_buf_t
-	var nativeErr *C.plsm_error_t
+	var buf C.pls_buf_t
+	var nativeErr *C.pls_error_t
 	bytes := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload)))
 	var status C.int
 	if lite3 {
-		status = C.plsm_pool_feed_lite3(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
+		status = C.pls_pool_feed_lite3(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
 	} else {
-		status = C.plsm_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
+		status = C.pls_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)

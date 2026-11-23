@@ -184,15 +184,15 @@ Rebuild C programs against the 2.0 header.
 
 | 1.x C call | 2.0 C call |
 | --- | --- |
-| `plsm_pool_append_json`, `plsm_pool_append_lite3` | `plsm_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` and `plsm_feed_options_t` |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `plsm_pool_fetch` at the sequence and take the first message. Use `plsm_message_raw` for stored bytes. |
-| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `plsm_pool_follow` or `plsm_pool_fetch`, with `plsm_read_options_t` |
-| `plsm_stream_next`, `plsm_lite3_stream_next` | `plsm_stream_next_message`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `plsm_stream_next_message` for one message. Read its bytes with `plsm_message_raw` or use `plsm_message_to_json` for the envelope. |
-| Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `plsm_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `plsm_message_release`. |
-| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLSM_ERROR_RETENTION_GAP` |
-| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `plsm_udp_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` |
-| `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `plsm_udp_pool_follow` or `plsm_udp_pool_fetch`. Read messages and control events with `plsm_udp_follow_next_view`. |
+| `pls_pool_append_json`, `pls_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
+| `pls_pool_get_json`, `pls_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_raw` for stored bytes. |
+| `pls_stream_open(_ex)`, `pls_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
+| `pls_stream_next`, `pls_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
+| Earlier 2.0 `pls_stream_next_wait`, `pls_lite3_stream_next_wait`, `pls_view_stream_next` | Use `pls_reader_next` for one message. Read its bytes with `pls_message_raw` or use `pls_message_to_json` for the envelope. |
+| Earlier 2.0 `pls_pool_feed_json`, `pls_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
+| `pls_stream_options_t`, `pls_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
+| `pls_udp_pool_send_json`, `pls_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
+| `pls_udp_pool_follow`, `pls_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
 ## Upgrade Go imports
 

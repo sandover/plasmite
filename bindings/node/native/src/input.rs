@@ -27,7 +27,7 @@ type New = unsafe extern "C" fn(
     usize,
     *mut *mut Builder,
     *mut usize,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type Put = unsafe extern "C" fn(
     *mut Builder,
@@ -36,7 +36,7 @@ type Put = unsafe extern "C" fn(
     usize,
     *const Input,
     *mut usize,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type CopyValue = unsafe extern "C" fn(
     *mut Builder,
@@ -44,29 +44,29 @@ type CopyValue = unsafe extern "C" fn(
     *const u8,
     usize,
     views::ValueRef,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type Commit = unsafe extern "C" fn(
-    *mut plsm_pool_t,
+    *mut pls_pool_t,
     *mut Builder,
-    *const plsm_feed_options_t,
+    *const pls_feed_options_t,
     *mut *const views::Owner,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type Forward = unsafe extern "C" fn(
-    *mut plsm_pool_t,
+    *mut pls_pool_t,
     *const views::Owner,
-    *const plsm_feed_options_t,
+    *const pls_feed_options_t,
     *mut *const views::Owner,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type Json = unsafe extern "C" fn(
-    *mut plsm_pool_t,
+    *mut pls_pool_t,
     *const u8,
     usize,
-    *const plsm_feed_options_t,
+    *const pls_feed_options_t,
     *mut *const views::Owner,
-    *mut *mut plsm_error_t,
+    *mut *mut pls_error_t,
 ) -> i32;
 type Free = unsafe extern "C" fn(*mut Builder);
 struct Api {
@@ -80,64 +80,64 @@ struct Api {
 }
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
-    fn plsm_builder_new(
+    fn pls_builder_new(
         arg0: *const Text,
         arg1: usize,
         arg2: *mut *mut Builder,
         arg3: *mut usize,
-        arg4: *mut *mut plsm_error_t,
+        arg4: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_builder_put(
+    fn pls_builder_put(
         arg0: *mut Builder,
         arg1: usize,
         arg2: *const u8,
         arg3: usize,
         arg4: *const Input,
         arg5: *mut usize,
-        arg6: *mut *mut plsm_error_t,
+        arg6: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_builder_copy_value(
+    fn pls_builder_copy_value(
         arg0: *mut Builder,
         arg1: usize,
         arg2: *const u8,
         arg3: usize,
         arg4: views::ValueRef,
-        arg5: *mut *mut plsm_error_t,
+        arg5: *mut *mut pls_error_t,
     ) -> i32;
-    #[link_name = "plsm_internal_pool_feed_builder_view"]    fn plsm_pool_feed_builder_view(
-        arg0: *mut plsm_pool_t,
+    #[link_name = "pls_internal_pool_feed_builder_view"]    fn pls_pool_feed_builder_view(
+        arg0: *mut pls_pool_t,
         arg1: *mut Builder,
-        arg2: *const plsm_feed_options_t,
+        arg2: *const pls_feed_options_t,
         arg3: *mut *const views::Owner,
-        arg4: *mut *mut plsm_error_t,
+        arg4: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_builder_free(arg0: *mut Builder);
-    #[link_name = "plsm_internal_pool_feed_view"]    fn plsm_pool_feed_view(
-        arg0: *mut plsm_pool_t,
+    fn pls_builder_free(arg0: *mut Builder);
+    #[link_name = "pls_internal_pool_feed_view"]    fn pls_pool_feed_view(
+        arg0: *mut pls_pool_t,
         arg1: *const views::Owner,
-        arg2: *const plsm_feed_options_t,
+        arg2: *const pls_feed_options_t,
         arg3: *mut *const views::Owner,
-        arg4: *mut *mut plsm_error_t,
+        arg4: *mut *mut pls_error_t,
     ) -> i32;
-    #[link_name = "plsm_internal_pool_feed_json_view"]    fn plsm_pool_feed_json_view(
-        arg0: *mut plsm_pool_t,
+    #[link_name = "pls_internal_pool_feed_json_view"]    fn pls_pool_feed_json_view(
+        arg0: *mut pls_pool_t,
         arg1: *const u8,
         arg2: usize,
-        arg3: *const plsm_feed_options_t,
+        arg3: *const pls_feed_options_t,
         arg4: *mut *const views::Owner,
-        arg5: *mut *mut plsm_error_t,
+        arg5: *mut *mut pls_error_t,
     ) -> i32;
 }
 
 fn api() -> &'static Api {
     static API: Api = Api {
-        new: plsm_builder_new,
-        put: plsm_builder_put,
-        copy: plsm_builder_copy_value,
-        commit: plsm_pool_feed_builder_view,
-        free: plsm_builder_free,
-        forward: plsm_pool_feed_view,
-        json: plsm_pool_feed_json_view,
+        new: pls_builder_new,
+        put: pls_builder_put,
+        copy: pls_builder_copy_value,
+        commit: pls_pool_feed_builder_view,
+        free: pls_builder_free,
+        forward: pls_pool_feed_view,
+        json: pls_pool_feed_json_view,
     };
     &API
 }
@@ -555,8 +555,8 @@ impl Task for AppendTask {
         };
         let mut owner = ptr::null();
         let mut error = ptr::null_mut();
-        let feed_options = plsm_feed_options_t {
-            struct_size: std::mem::size_of::<plsm_feed_options_t>() as u32,
+        let feed_options = pls_feed_options_t {
+            struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
             durability: self.durability,
             tags: ptr::null(),
             tags_len: 0,
@@ -630,8 +630,8 @@ impl Task for AppendTask {
             }
             AppendInput::Json { bytes, tags } => {
                 let spans = text_spans(tags);
-                let options = plsm_feed_options_t {
-                    struct_size: std::mem::size_of::<plsm_feed_options_t>() as u32,
+                let options = pls_feed_options_t {
+                    struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
                     durability: self.durability,
                     tags: spans.as_ptr(),
                     tags_len: spans.len(),
@@ -651,7 +651,7 @@ impl Task for AppendTask {
             AppendInput::Lite3(bytes) => {
                 let _operation = lock()?;
                 unsafe {
-                    plsm_pool_feed(
+                    pls_pool_feed(
                         self.handle.ptr,
                         2,
                         bytes.as_ptr().cast(),

@@ -32,12 +32,12 @@ from . import (
     _take_error,
     _wait_deadline,
     at,
-    plsm_error_t,
-    plsm_feed_options_t,
-    plsm_pool_t,
-    plsm_read_options_t,
-    plsm_stream_t,
-    plsm_udp_pool_t,
+    pls_error_t,
+    pls_feed_options_t,
+    pls_pool_t,
+    pls_read_options_t,
+    pls_reader_t,
+    pls_udp_pool_t,
 )
 from ._views import ViewStream, backend
 
@@ -121,7 +121,7 @@ class Pool:
             if self._closed:
                 raise UsageError(ErrorKind.USAGE, "pool is closed")
             self._native = native
-            self._remote = self._udp or _LIB.plsm_internal_pool_is_remote(native._ptr)
+            self._remote = self._udp or _LIB.pls_internal_pool_is_remote(native._ptr)
         return self._native
 
     async def feed(self, value, tags=None, durability=Durability.FAST, *, format=None):
@@ -211,11 +211,11 @@ class _LocalSignal:
 def _open_reader(pool, live, since, last, tags, token):
     kind, value = _read_start(since, last)
     spans, keepalive = _tag_array([] if tags is None else tags)
-    options = plsm_read_options_t(c.sizeof(plsm_read_options_t), kind, value, spans, len(keepalive))
-    stream, error = c.POINTER(plsm_stream_t)(), c.POINTER(plsm_error_t)()
+    options = pls_read_options_t(c.sizeof(pls_read_options_t), kind, value, spans, len(keepalive))
+    stream, error = c.POINTER(pls_reader_t)(), c.POINTER(pls_error_t)()
     with pool._lock:
         _require_open(pool._ptr, "pool")
-        status = _LIB.plsm_internal_local_async_read(
+        status = _LIB.pls_internal_local_async_read(
             pool._ptr, c.byref(options), live, _wake_loop, token, c.byref(stream), c.byref(error)
         )
     if status:
@@ -223,16 +223,16 @@ def _open_reader(pool, live, since, last, tags, token):
     return _SyncReader(ViewStream(_Stream(stream)))
 
 
-_LIB.plsm_internal_pool_is_remote.argtypes = [c.POINTER(plsm_pool_t)]
-_LIB.plsm_internal_pool_is_remote.restype = c.c_bool
-_LIB.plsm_internal_local_async_read.argtypes = [
-    c.POINTER(plsm_pool_t), c.POINTER(plsm_read_options_t), c.c_bool, _WakeCallback, c.c_uint64,
-    c.POINTER(c.POINTER(plsm_stream_t)), c.POINTER(c.POINTER(plsm_error_t)),
+_LIB.pls_internal_pool_is_remote.argtypes = [c.POINTER(pls_pool_t)]
+_LIB.pls_internal_pool_is_remote.restype = c.c_bool
+_LIB.pls_internal_local_async_read.argtypes = [
+    c.POINTER(pls_pool_t), c.POINTER(pls_read_options_t), c.c_bool, _WakeCallback, c.c_uint64,
+    c.POINTER(c.POINTER(pls_reader_t)), c.POINTER(c.POINTER(pls_error_t)),
 ]
-_LIB.plsm_internal_local_async_read.restype = c.c_int
+_LIB.pls_internal_local_async_read.restype = c.c_int
 
 
-_NetReport = c.CFUNCTYPE(None, c.c_uint64, c.c_int, c.c_void_p, c.POINTER(plsm_error_t))
+_NetReport = c.CFUNCTYPE(None, c.c_uint64, c.c_int, c.c_void_p, c.POINTER(pls_error_t))
 _network_jobs = {}
 
 
@@ -251,11 +251,11 @@ class _NetworkResult:
 
     def __del__(self):
         if self.status == 4:
-            _LIB.plsm_internal_async_network_close(self.value)
+            _LIB.pls_internal_async_network_close(self.value)
         elif self.status == 1:
-            _LIB.plsm_view_release(self.value)
+            _LIB.pls_message_release(self.value)
         elif self.status < 0:
-            _LIB.plsm_error_free(self.error)
+            _LIB.pls_error_free(self.error)
 
 
 @_NetReport
@@ -275,7 +275,7 @@ class _NetworkReader:
 
     def close(self):
         if self.address is not None:
-            _LIB.plsm_internal_async_network_close(self.address)
+            _LIB.pls_internal_async_network_close(self.address)
             self.address = None
 
     def __del__(self):
@@ -290,7 +290,7 @@ class _NetworkJob:
         self.discard = False
         token = next(_next_token)
         _network_jobs[token] = self
-        error = c.POINTER(plsm_error_t)()
+        error = c.POINTER(pls_error_t)()
         try:
             status = call(*args, token, _network_result, c.byref(self.address), c.byref(error))
             if status:
@@ -306,7 +306,7 @@ class _NetworkJob:
 
     def _release(self):
         if self.address:
-            _LIB.plsm_internal_async_job_free(self.address)
+            _LIB.pls_internal_async_job_free(self.address)
             self.address = None
 
     def __del__(self):
@@ -334,33 +334,33 @@ class _NetworkJob:
 
 
 _job_args = [
-    c.c_uint64, _NetReport, c.POINTER(c.c_void_p), c.POINTER(c.POINTER(plsm_error_t)),
+    c.c_uint64, _NetReport, c.POINTER(c.c_void_p), c.POINTER(c.POINTER(pls_error_t)),
 ]
-_LIB.plsm_internal_async_network_read.argtypes = [
-    c.POINTER(plsm_pool_t), c.POINTER(plsm_udp_pool_t), c.POINTER(plsm_read_options_t),
+_LIB.pls_internal_async_network_read.argtypes = [
+    c.POINTER(pls_pool_t), c.POINTER(pls_udp_pool_t), c.POINTER(pls_read_options_t),
     c.c_bool, *_job_args,
 ]
-_LIB.plsm_internal_async_network_next.argtypes = [c.c_void_p, *_job_args]
-_LIB.plsm_internal_async_http_feed.argtypes = [
-    c.POINTER(plsm_pool_t), c.c_uint32, c.c_char_p, c.c_size_t,
-    c.POINTER(plsm_feed_options_t), *_job_args,
+_LIB.pls_internal_async_network_next.argtypes = [c.c_void_p, *_job_args]
+_LIB.pls_internal_async_http_feed.argtypes = [
+    c.POINTER(pls_pool_t), c.c_uint32, c.c_char_p, c.c_size_t,
+    c.POINTER(pls_feed_options_t), *_job_args,
 ]
-_LIB.plsm_internal_async_network_close.argtypes = [c.c_void_p]
-_LIB.plsm_internal_async_network_close.restype = None
-_LIB.plsm_internal_async_job_free.argtypes = [c.c_void_p]
-_LIB.plsm_internal_async_job_free.restype = None
-_LIB.plsm_view_release.argtypes = [c.c_void_p]
-_LIB.plsm_view_release.restype = None
+_LIB.pls_internal_async_network_close.argtypes = [c.c_void_p]
+_LIB.pls_internal_async_network_close.restype = None
+_LIB.pls_internal_async_job_free.argtypes = [c.c_void_p]
+_LIB.pls_internal_async_job_free.restype = None
+_LIB.pls_message_release.argtypes = [c.c_void_p]
+_LIB.pls_message_release.restype = None
 
 
 def _open_network(pool, udp, live, since, last, tags):
     kind, value = _read_start(since, last)
     spans, keepalive = _tag_array([] if tags is None else tags)
-    options = plsm_read_options_t(c.sizeof(plsm_read_options_t), kind, value, spans, len(keepalive))
+    options = pls_read_options_t(c.sizeof(pls_read_options_t), kind, value, spans, len(keepalive))
     with pool._lock:
         _require_open(pool._ptr, "pool")
         return _NetworkJob(
-            _LIB.plsm_internal_async_network_read,
+            _LIB.pls_internal_async_network_read,
             None if udp else pool._ptr, pool._ptr if udp else None, c.byref(options), live,
         )
 
@@ -383,11 +383,11 @@ async def _feed_http(pool, value, tags, durability, format):
             # Match the synchronous feed for JSON-compatible subclasses.
             payload, kind = json.dumps(value).encode("utf-8"), 1
     spans, keepalive = _tag_array([] if tags is None else tags)
-    options = plsm_feed_options_t(c.sizeof(plsm_feed_options_t), int(durability), spans, len(keepalive))
+    options = pls_feed_options_t(c.sizeof(pls_feed_options_t), int(durability), spans, len(keepalive))
     with pool._lock:
         _require_open(pool._ptr, "pool")
         job = _NetworkJob(
-            _LIB.plsm_internal_async_http_feed,
+            _LIB.pls_internal_async_http_feed,
             pool._ptr, kind, payload, len(payload), c.byref(options),
         )
     try:
@@ -568,7 +568,7 @@ class Reader:
         if state.closed:
             raise StopAsyncIteration
         if state.network_next is None:
-            state.network_next = _NetworkJob(_LIB.plsm_internal_async_network_next, reader.address)
+            state.network_next = _NetworkJob(_LIB.pls_internal_async_network_next, reader.address)
         job = state.network_next
         try:
             result = await _wait(job.future, deadline)

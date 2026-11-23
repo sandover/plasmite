@@ -35,67 +35,67 @@ struct OwnedCursor(*mut Cursor);
 impl Drop for OwnedCursor {
     fn drop(&mut self) {
         if !self.0.is_null() {
-            unsafe { plsm_cursor_free(self.0) }
+            unsafe { pls_cursor_free(self.0) }
         }
     }
 }
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
-    fn plsm_view_from_lite3(
+    fn pls_view_from_lite3(
         bytes: *const u8,
         len: usize,
         seq: u64,
         timestamp_ns: u64,
         out: *mut *const Owner,
-        err: *mut *mut plsm_error_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_value_iter(value: ValueRef, out: *mut *mut Cursor, err: *mut *mut plsm_error_t) -> i32;
-    fn plsm_cursor_next(
+    fn pls_value_iter(value: ValueRef, out: *mut *mut Cursor, err: *mut *mut pls_error_t) -> i32;
+    fn pls_cursor_next(
         cursor: *mut Cursor,
         slots: *mut Entry,
         capacity: usize,
         written: *mut usize,
-        err: *mut *mut plsm_error_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_cursor_free(cursor: *mut Cursor);
-    fn plsm_view_release(owner: *const Owner);
-    fn plsm_view_data(owner: *const Owner) -> ValueRef;
-    fn plsm_view_root(owner: *const Owner) -> ValueRef;
-    fn plsm_view_seq(owner: *const Owner) -> u64;
-    fn plsm_view_time(owner: *const Owner) -> u64;
-    fn plsm_view_retained_bytes(owner: *const Owner) -> usize;
-    fn plsm_view_json_native_safe(owner: *const Owner) -> bool;
-    fn plsm_value_to_json_stored(
+    fn pls_cursor_free(cursor: *mut Cursor);
+    fn pls_message_release(owner: *const Owner);
+    fn pls_message_data(owner: *const Owner) -> ValueRef;
+    fn pls_view_root(owner: *const Owner) -> ValueRef;
+    fn pls_message_seq(owner: *const Owner) -> u64;
+    fn pls_message_time(owner: *const Owner) -> u64;
+    fn pls_view_retained_bytes(owner: *const Owner) -> usize;
+    fn pls_view_json_native_safe(owner: *const Owner) -> bool;
+    fn pls_value_to_json_stored(
         value: ValueRef,
-        out: *mut plsm_buf_t,
-        error: *mut *mut plsm_error_t,
+        out: *mut pls_buf_t,
+        error: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_view_bytes(owner: *const Owner, len: *mut usize) -> *const u8;
-    fn plsm_value_get(
+    fn pls_message_raw(owner: *const Owner, len: *mut usize) -> *const u8;
+    fn pls_value_get(
         value: ValueRef,
         key: *const u8,
         len: usize,
         out: *mut ValueRef,
-        err: *mut *mut plsm_error_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_value_index(
+    fn pls_value_index(
         value: ValueRef,
         index: u32,
         out: *mut ValueRef,
-        err: *mut *mut plsm_error_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_value_read(value: ValueRef, out: *mut Value, err: *mut *mut plsm_error_t) -> i32;
-    fn plsm_value_entries(
+    fn pls_value_read(value: ValueRef, out: *mut Value, err: *mut *mut pls_error_t) -> i32;
+    fn pls_value_entries(
         value: ValueRef,
         slots: *mut Entry,
         capacity: usize,
         count: *mut usize,
-        err: *mut *mut plsm_error_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
-    fn plsm_value_to_json(
+    fn pls_value_to_json(
         value: ValueRef,
-        out: *mut plsm_buf_t,
-        err: *mut *mut plsm_error_t,
+        out: *mut pls_buf_t,
+        err: *mut *mut pls_error_t,
     ) -> i32;
 }
 
@@ -110,7 +110,7 @@ unsafe impl Send for Owned {}
 unsafe impl Sync for Owned {}
 impl Drop for Owned {
     fn drop(&mut self) {
-        unsafe { plsm_view_release(self.0) }
+        unsafe { pls_message_release(self.0) }
     }
 }
 
@@ -144,8 +144,8 @@ impl NativeView {
     pub(super) fn forwarded(&self, pointer: *const Owner) -> Owned {
         // Replacing sender metadata can produce a different encoding.
         let mut len = 0;
-        let source = unsafe { plsm_view_bytes(self.owner.0, &mut len) };
-        let destination = unsafe { plsm_view_bytes(pointer, &mut len) };
+        let source = unsafe { pls_message_raw(self.owner.0, &mut len) };
+        let destination = unsafe { pls_message_raw(pointer, &mut len) };
         if source != destination {
             return Owned::new(pointer);
         }
@@ -156,7 +156,7 @@ impl NativeView {
     fn read(&self, env: Env, node: u32) -> Result<Value> {
         let mut value = Value::default();
         let mut err = ptr::null_mut();
-        if unsafe { plsm_value_read(self.reference(node), &mut value, &mut err) } != 0 {
+        if unsafe { pls_value_read(self.reference(node), &mut value, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(value)
@@ -212,7 +212,7 @@ impl NativeView {
         let mut count = 0;
         let mut err = ptr::null_mut();
         if unsafe {
-            plsm_value_entries(
+            pls_value_entries(
                 self.reference(node),
                 entries.as_mut_ptr(),
                 entries.len(),
@@ -280,24 +280,24 @@ impl NativeView {
     #[napi]
     pub fn encoded_bytes(&self) -> Buffer {
         let mut len = 0;
-        let bytes = unsafe { plsm_view_bytes(self.owner.0, &mut len) };
+        let bytes = unsafe { pls_message_raw(self.owner.0, &mut len) };
         Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec())
     }
     #[napi]
     pub fn data_node(&self) -> u32 {
-        unsafe { plsm_view_data(self.owner.0).offset as u32 }
+        unsafe { pls_message_data(self.owner.0).offset as u32 }
     }
     #[napi]
     pub fn root(&self, env: Env) -> Result<JsUnknown> {
-        self.descriptor(env, unsafe { plsm_view_root(self.owner.0) })
+        self.descriptor(env, unsafe { pls_view_root(self.owner.0) })
     }
     #[napi(getter)]
     pub fn seq(&self) -> BigInt {
-        BigInt::from(unsafe { plsm_view_seq(self.owner.0) })
+        BigInt::from(unsafe { pls_message_seq(self.owner.0) })
     }
     #[napi(getter)]
     pub fn time(&self) -> BigInt {
-        BigInt::from(unsafe { plsm_view_time(self.owner.0) })
+        BigInt::from(unsafe { pls_message_time(self.owner.0) })
     }
     #[napi]
     pub fn lookup(&self, env: Env, node: u32, key: String) -> Result<JsUnknown> {
@@ -307,7 +307,7 @@ impl NativeView {
         };
         let mut err = ptr::null_mut();
         if unsafe {
-            plsm_value_get(
+            pls_value_get(
                 self.reference(node),
                 key.as_ptr(),
                 key.len(),
@@ -332,7 +332,7 @@ impl NativeView {
         };
         let mut err = ptr::null_mut();
         if unsafe {
-            plsm_value_get(
+            pls_value_get(
                 self.reference(node),
                 key.as_ptr(),
                 key.len(),
@@ -361,7 +361,7 @@ impl NativeView {
             offset: 0,
         };
         let mut err = ptr::null_mut();
-        if unsafe { plsm_value_index(self.reference(node), index, &mut out, &mut err) } != 0 {
+        if unsafe { pls_value_index(self.reference(node), index, &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         self.descriptor(env, out)
@@ -379,13 +379,13 @@ impl NativeView {
     }
     #[napi]
     pub fn materialize(&self, env: Env, node: u32, parse: JsFunction) -> Result<JsUnknown> {
-        if unsafe { plsm_view_json_native_safe(self.owner.0) } {
-            let mut out = plsm_buf_t {
+        if unsafe { pls_view_json_native_safe(self.owner.0) } {
+            let mut out = pls_buf_t {
                 data: ptr::null_mut(),
                 len: 0,
             };
             let mut err = ptr::null_mut();
-            if unsafe { plsm_value_to_json_stored(self.reference(node), &mut out, &mut err) } != 0 {
+            if unsafe { pls_value_to_json_stored(self.reference(node), &mut out, &mut err) } != 0 {
                 return Err(take_error(env, err)?);
             }
             let buffer = NativeBuf(out);
@@ -400,12 +400,12 @@ impl NativeView {
     }
     #[napi]
     pub fn json(&self, env: Env, node: u32) -> Result<JsString> {
-        let mut out = plsm_buf_t {
+        let mut out = pls_buf_t {
             data: ptr::null_mut(),
             len: 0,
         };
         let mut err = ptr::null_mut();
-        if unsafe { plsm_value_to_json(self.reference(node), &mut out, &mut err) } != 0 {
+        if unsafe { pls_value_to_json(self.reference(node), &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         let buffer = NativeBuf(out);
@@ -414,7 +414,7 @@ impl NativeView {
     #[napi]
     pub fn byte_length(&self) -> u32 {
         let mut len = 0;
-        unsafe { plsm_view_bytes(self.owner.0, &mut len) };
+        unsafe { pls_message_raw(self.owner.0, &mut len) };
         len as u32
     }
     #[napi]
@@ -428,7 +428,7 @@ pub fn native_view_from_bytes(env: Env, bytes: Buffer) -> Result<NativeView> {
     let mut owner = ptr::null();
     let mut err = ptr::null_mut();
     let status =
-        unsafe { plsm_view_from_lite3(bytes.as_ptr(), bytes.len(), 0, 0, &mut owner, &mut err) };
+        unsafe { pls_view_from_lite3(bytes.as_ptr(), bytes.len(), 0, 0, &mut owner, &mut err) };
     if status != 0 {
         return Err(take_error(env, err)?);
     }
@@ -462,7 +462,7 @@ impl NativeCursor {
         if self.position == self.available {
             let mut err = ptr::null_mut();
             if unsafe {
-                plsm_cursor_next(
+                pls_cursor_next(
                     self.cursor.0,
                     self.slots.as_mut_ptr(),
                     self.slots.len(),
@@ -492,7 +492,7 @@ impl NativeView {
         let mut cursor = ptr::null_mut();
         if !bytes {
             let mut err = ptr::null_mut();
-            if unsafe { plsm_value_iter(self.reference(node), &mut cursor, &mut err) } != 0 {
+            if unsafe { pls_value_iter(self.reference(node), &mut cursor, &mut err) } != 0 {
                 return Err(take_error(env, err)?);
             }
         }
@@ -538,7 +538,7 @@ impl napi::bindgen_prelude::ObjectFinalize for NativeCursor {
 }
 
 fn backing_bytes(owner: *const Owner) -> usize {
-    unsafe { plsm_view_retained_bytes(owner) }
+    unsafe { pls_view_retained_bytes(owner) }
 }
 
 struct DataProperty {
