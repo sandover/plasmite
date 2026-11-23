@@ -69,29 +69,29 @@ if err != nil { return err }
 fmt.Println(message)
 ```
 
-C, showing status checks and borrowed data lifetime:
+C, showing status checks and borrowed data lifetime. Every C name starts with `pls_` (`PLS_` for constants), matching the `pls` command:
 
 ```c
-plsm_pool_t *pool = NULL;
-plsm_reader_t *reader = NULL;
-plsm_error_t *error = NULL;
-const plsm_message_t *receipt = NULL, *message = NULL;
+pls_pool_t *pool = NULL;
+pls_reader_t *reader = NULL;
+pls_error_t *error = NULL;
+const pls_message_t *receipt = NULL, *message = NULL;
 const char json[] = "{\"hello\":\"world\"}";
-plsm_buf_t output = {0};
-if (plsm_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
-    plsm_pool_follow(pool, NULL, &reader, &error) == 0 &&
-    plsm_pool_feed_json(pool, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
-    plsm_reader_next(reader, 1000, &message, &error) == PLSM_READ_MESSAGE &&
-    plsm_message_to_json(message, &output, &error) == 0) {
+pls_buf_t output = {0};
+if (pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
+    pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
+    pls_pool_feed_json(pool, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
+    pls_reader_next(reader, 1000, &message, &error) == PLS_READ_MESSAGE &&
+    pls_message_to_json(message, &output, &error) == 0) {
     fwrite(output.data, 1, output.len, stdout);
     putchar('\n');
 }
-plsm_buf_free(&output);
-plsm_message_release(message);
-plsm_message_release(receipt);
-if (reader) plsm_reader_free(reader);
-if (pool) plsm_pool_free(pool);
-if (error) plsm_error_free(error);
+pls_buf_free(&output);
+pls_message_release(message);
+pls_message_release(receipt);
+if (reader) pls_reader_free(reader);
+if (pool) pls_pool_free(pool);
+if (error) pls_error_free(error);
 ```
 
 ## Shared behavior
@@ -119,7 +119,7 @@ Every reader offers three ways to take the next message: wait as long as it take
 | Async Python | `await anext(reader)` | `await reader.get(timeout=2.0)` returns `None` | `async for message in reader:` |
 | JavaScript | `await reader.read()` | `await reader.read({ timeoutMs: 2000 })` resolves to `null` | `for await (const message of reader)` |
 | Go | `reader.Next(ctx)` | a context with a deadline, which returns `context.DeadlineExceeded` | `for message, err := range reader.All()` |
-| C | `plsm_reader_next(reader, PLSM_WAIT_FOREVER, …)` | `plsm_reader_next(reader, 2000, …)` returns `PLSM_READ_TIMEOUT` | a loop over `plsm_reader_next` |
+| C | `pls_reader_next(reader, PLS_WAIT_FOREVER, …)` | `pls_reader_next(reader, 2000, …)` returns `PLS_READ_TIMEOUT` | a loop over `pls_reader_next` |
 | CLI | `follow` | `follow --timeout 2s` | `follow` |
 | MCP | `plasmite_follow` | `timeout_ms: 2000` | repeat with `next_seq` |
 
@@ -151,7 +151,7 @@ Python and JavaScript take keyword or object options: `pool.follow(since=42, tag
 
 The durability values are `fast` and `flush`, with enum spelling in typed interfaces. A Rust `writer()` keeps its options for repeated feeds, which suits a sensor loop. Rust `feed` takes `&self` and accepts any value that implements `Serialize`; `message.data::<T>()` decodes into a struct. Go accepts any value `encoding/json` can marshal. Go option names carry no `With` prefix: `plasmite.Tags` works for both reads and feeds, and `plasmite.Create()` and `plasmite.Flush` read as plain words.
 
-`feed_many` (`feedMany`, `FeedMany`, `plsm_pool_feed_many`) stores a sequence of values under one lock acquisition and returns the first and last sequence it assigned. It suits forwarders and sensor hubs that write bursts. Each message still gets its own sequence and time.
+`feed_many` (`feedMany`, `FeedMany`, `pls_pool_feed_many`) stores a sequence of values under one lock acquisition and returns the first and last sequence it assigned. It suits forwarders and sensor hubs that write bursts. Each message still gets its own sequence and time.
 
 ## Messages
 
@@ -159,7 +159,7 @@ Every message has `seq`, `time`, `meta` and `data`. `meta` holds `tags`, `sender
 
 - **Time stays lossless.** Use an integer of nanoseconds in Python, a `bigint` in JavaScript, and nanosecond-capable native types in Rust and Go. A coarser native conversion, such as Python's `message.datetime`, is a convenience beside the exact value. CLI JSON keeps its RFC 3339 spelling.
 - **Messages print as JSON.** Rust implements `Display`, Go implements `String`, Python's `str(message)` and JavaScript's `String(message)` give the same JSON line the CLI prints.
-- **The stored JSON is available as is.** `message.json` (`message.json()` in Rust, `message.JSON()` in Go) returns the message's stored JSON without parsing it, and `feed_json` (`feedJson`, `FeedJSON`, `plsm_pool_feed_json`) stores JSON text without building a value first. Applications that use their own JSON library or forward messages use these to skip a parse.
+- **The stored JSON is available as is.** `message.json` (`message.json()` in Rust, `message.JSON()` in Go) returns the message's stored JSON without parsing it, and `feed_json` (`feedJson`, `FeedJSON`, `pls_pool_feed_json`) stores JSON text without building a value first. Applications that use their own JSON library or forward messages use these to skip a parse.
 - **Source.** `meta.source` is a short, self-declared name such as `claude:api` or `kitchen-pi`. A process sets it once through the `PLASMITE_SOURCE` environment variable, the CLI's `--source` option, or `source` when opening a pool. The MCP server uses the client's announced name when nothing else sets one. Forwarding keeps a message's source and replaces its sender. Anyone can claim any source; access keys provide trust.
 
 ## Encodings
