@@ -17,7 +17,7 @@
         "binary"
       ],
       "report": "docs/performance/pool-formats/README.md",
-      "evidence": [],
+      "evidence": ["docs/performance/pool-formats/backup-compression-mac-2026-11-23.raw.json"],
       "datasets": [
         {
           "id": "mac",

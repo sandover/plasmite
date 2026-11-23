@@ -170,3 +170,11 @@ Errors go to stderr, as readable text in a terminal and JSON in a pipe.
 | 7 | `Corrupt` | a damaged pool file |
 | 8 | `Io` | a disk or network failure |
 | 9 | `RetentionGap` | the read needed messages the pool already overwrote |
+
+## Copy a stopped pool
+
+Stop writers and close readers before copying a pool file. Use an ordinary
+file copy or compress the copy with a standard tool such as `zstd`. To inspect
+the copy with Plasmite, decompress it to a separate path first. A plaintext
+pool with repeated readings or prompts can shrink several-fold. Images
+and other already-compressed data usually save less space. [Compression measurements](performance/pool-formats/README.md#compression-for-copies-and-catch-up)

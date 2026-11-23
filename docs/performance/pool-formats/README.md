@@ -319,3 +319,24 @@ To reproduce the sustained run, apply the resource limits before running
 The compact experiment is commit `255af13`. Build its CLI, library and native extension with
 `bash build-unix.sh BUILDS compact` after extracting it into `compact`. Run
 `measure.py` with `--lanes binary compact --jobs reading json-1k bytes-64 bytes-16k --modes feed handoff retention`.
+
+## Compression for copies and catch-up
+
+Zstandard shrank a stopped 4 MiB plaintext pool about 13× for repeated sensor
+readings and 8× for code prompts. A pool containing high-entropy bytes
+represented as Base64 shrank about 1.4×. The corresponding JSON-line
+exports shrank about 15×, 8×, and 1.3×. The harness checked every retained
+message against its input and compared the decompressed bytes with the
+original file or stream.
+
+These are byte savings measured on a Mac. How much time compression saves
+over HTTPS depends on link speed and the CPU at both ends. For backups, see
+[Copy a stopped pool](../../cli.md#copy-a-stopped-pool). The recorded run
+includes the build and fixture revisions, both codecs, and exact byte counts.
+
+```sh
+python3 docs/performance/pool-formats/compression.py \
+  /path/to/plaintext/plasmite 2d8eb34 5223b6c
+```
+
+[Recorded compression result](backup-compression-mac-2026-11-23.raw.json)
