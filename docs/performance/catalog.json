@@ -739,6 +739,12 @@
           "archive": "docs/performance/results/local-rust-load-mac-2026-11-23.tar.gz",
           "prefix": "mac-evidence",
           "sha256": "e65c4d67ef9a69d81b761e52b30345350e808724f1717b346e33cd3b44817555"
+        },
+        {
+          "id": "mac-contention",
+          "archive": "docs/performance/results/local-rust-contention-mac-2026-11-23.tar.gz",
+          "prefix": "mac-contention",
+          "sha256": "d8ecaa84131d652ed3d512b85460778dee4840785bfbcfa866c660a2074c1fc1"
         }
       ]
     }

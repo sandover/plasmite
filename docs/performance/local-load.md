@@ -33,12 +33,27 @@ behind an overwrite, so p99 alone would hide missing messages. The driver
 timings distinguish scheduler enqueue lag, writer backlog, and reader
 delivery. They do not isolate the underlying lock or wakeup cost.
 
-A separate low-rate neighbor smoke ran at 1,000 offered writes per second
-on the active pool and 25 per second on the quiet pool. All three builds
-verified all 1,025 messages. A matched busy-neighbor, split-pool and quiet-only
-sweep and the Debian run remain open. The pilot results establish an
-overload point between 50,000 and 150,000 for this short four-writer case.
-They do not resolve the rate where the transition starts.
+## Separate the writers across pools
+
+With a single busy pool, the active path fell behind at 150,000 offered
+writes per second. Splitting the same write rate over four independent
+pools, each with its own reader, allowed both 2.0 builds to verify every
+message. The worst active-pool p99 stayed below 2 ms across both splits.
+The 1.3 split still rejected around 57,000–59,000 scheduled writes. The
+layout changes both shared-pool contention and parallel reader work, so
+this comparison cannot allocate costs between the writer lock and the reader.
+
+| Build | Verified messages/s, one active pool | Verified messages/s, four active pools | Quiet-only p99 | Quiet p99 beside one busy pool |
+| --- | ---: | ---: | ---: | ---: |
+| Binary 1.3.0 | 59–63k | 85–87k | 56.8–58.9 ms | 53.1–60.0 ms |
+| Binary 2.0 | 16–24k | ~150k | 5.1–5.3 ms | 5.1 ms |
+| Plaintext 2.0 | 108–123k | ~150k | 5.2 ms | 5.1–5.2 ms |
+
+Both loaded layouts include a quiet neighbor. Quiet-pool p99 includes
+timer lateness. Most of the 2.0 quiet delay came from enqueue timing in
+the load generator. Every quiet reader verified its 25 messages in
+every trial. These are short runs on one host. The Debian repeat and
+focused CPU and lock profiles remain open.
 
 ## Reproduce and inspect the evidence
 
@@ -53,4 +68,5 @@ figures as candidate evidence.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore local-rust-load mac /tmp/local-load-evidence
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-contention /tmp/local-load-contention
 ```
