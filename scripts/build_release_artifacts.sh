@@ -40,10 +40,17 @@ if [[ $# -eq 2 ]]; then
   build_static=true
 fi
 
+msvc_machine=
+case "$target" in
+  x86_64-pc-windows-msvc) msvc_machine=x64 ;;
+  aarch64-pc-windows-msvc) msvc_machine=arm64 ;;
+  *windows-msvc) echo "error: unsupported Visual C++ target: $target" >&2; exit 1 ;;
+esac
 # Git Bash has its own link.exe. Put the configured Visual C++ linker first.
 if [[ "$target" == *windows-msvc && -n "${VCToolsInstallDir:-}" ]]; then
   msvc_dir="$(cygpath -u "$VCToolsInstallDir")"
-  export PATH="$msvc_dir/bin/Hostx64/x64:$PATH"
+  host_arch="${VSCMD_ARG_HOST_ARCH:-x64}"
+  export PATH="$msvc_dir/bin/Host$host_arch/$msvc_machine:$PATH"
 fi
 cargo build --release --locked --target "$target" --bins --lib
 bash "$root_dir/scripts/stage_versioned_library.sh" "$root_dir/target/$target/release" "$target"
@@ -57,7 +64,7 @@ if [[ "$target" == *windows-msvc ]]; then
     [[ -n "$exports" ]] || { echo "no Plasmite exports found in plasmite2.dll" >&2; exit 1; }
     trap 'rm -f plasmite2.def plasmite2.exp' EXIT
     printf 'LIBRARY plasmite2.dll\nEXPORTS\n%s\n' "$exports" > plasmite2.def
-    lib.exe -nologo -machine:x64 -def:plasmite2.def -out:plasmite2.lib
+    lib.exe -nologo "-machine:$msvc_machine" -def:plasmite2.def -out:plasmite2.lib
   )
 fi
 

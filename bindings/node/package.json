@@ -34,6 +34,7 @@
     "native/darwin-x64/**",
     "native/darwin-arm64/**",
     "native/win32-x64/**",
+    "native/win32-arm64/**",
     "portable.js",
     "portable/plasmite_core.wasm",
     "portable/manifest.json",

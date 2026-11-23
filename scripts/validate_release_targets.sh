@@ -34,7 +34,8 @@ jq -e '
     (.upload_wheel | type == "boolean") and
     ((.stage_packages | type) == "null" or (.stage_packages | type) == "boolean") and
     (if .stage_packages then
-       .rust_target == "aarch64-unknown-linux-gnu" and
+       ((.rust_target == "aarch64-unknown-linux-gnu") or
+        (.rust_target == "aarch64-pc-windows-msvc" and (.build_sdk | not))) and
        .channels.npm == null and .channels.pypi == null and
        (.upload_wheel | not) and (.upload_sdist | not)
      else true end) and
@@ -59,6 +60,8 @@ jq -e '
       .runner == "ubuntu-22.04"
     elif .rust_target == "aarch64-unknown-linux-gnu" then
       .runner == "ubuntu-22.04-arm" and .sdk_platform == "linux_arm64"
+    elif .rust_target == "aarch64-pc-windows-msvc" then
+      .runner == "windows-11-arm" and .sdk_platform == "windows_arm64" and .node_platform == "win32-arm64"
     elif .rust_target == "armv7-unknown-linux-gnueabihf" then
       .runner == "ubuntu-22.04" and .sdk_platform == "linux_armv7" and .channels.github_sdk == "preview"
     else true end)

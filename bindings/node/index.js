@@ -24,7 +24,7 @@ const os = require("node:os");
 const PLATFORM_DIRS = Object.freeze({
   linux: Object.freeze({ x64: "linux-x64", arm64: "linux-arm64" }),
   darwin: Object.freeze({ x64: "darwin-x64", arm64: "darwin-arm64" }),
-  win32: Object.freeze({ x64: "win32-x64" }),
+  win32: Object.freeze({ x64: "win32-x64", arm64: "win32-arm64" }),
 });
 
 function resolvePlatformDir() {

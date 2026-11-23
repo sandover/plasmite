@@ -25,6 +25,7 @@ jobs:
       source_sha: ${{ steps.ctx.outputs.source_sha }}
       matrix: ${{ steps.targets.outputs.matrix }}
       stage_linux_arm64: ${{ steps.targets.outputs.stage_linux_arm64 }}
+      stage_windows_arm64: ${{ steps.targets.outputs.stage_windows_arm64 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -72,6 +73,7 @@ jobs:
           {
             echo "matrix=$matrix"
             echo "stage_linux_arm64=$(jq -r 'any(.[]; .target == "aarch64-unknown-linux-gnu" and .stage_packages)' <<<"$matrix")"
+            echo "stage_windows_arm64=$(jq -r 'any(.targets[]; .rust_target == "aarch64-pc-windows-msvc" and .stage_packages)' release/targets.json)"
           } >> "$GITHUB_OUTPUT"
       - name: Record release metadata
         shell: bash
@@ -323,6 +325,14 @@ jobs:
     with:
       source_sha: ${{ needs.release-context.outputs.source_sha }}
       sdk_artifact: dist-aarch64-unknown-linux-gnu
+
+  windows-arm64-package-candidates:
+    needs: [release-context]
+    if: needs.release-context.outputs.stage_windows_arm64 == 'true'
+    uses: ./.github/workflows/windows-arm64-package-candidates.yml
+    with:
+      source_sha: ${{ needs.release-context.outputs.source_sha }}
+      release_tag: ${{ needs.release-context.outputs.tag }}
 
   build-node-dist:
     needs: [release-context, build-platform]

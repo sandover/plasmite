@@ -7,6 +7,8 @@ from pathlib import Path
 import re
 import signal
 import subprocess
+import sys
+import sysconfig
 import tempfile
 import time
 import urllib.error
@@ -18,7 +20,8 @@ def run_runner(kind, package, version):
         root = Path(scratch)
         env = os.environ.copy()
         if kind == "uvx":
-            runner = ["uvx", "--python", "3.11", "--from", package, "plasmite"]
+            interpreter = sys.executable if sysconfig.get_platform() == "win-arm64" else "3.11"
+            runner = ["uvx", "--python", interpreter, "--from", package, "plasmite"]
             env["UV_CACHE_DIR"] = str(root / "uv-cache")
             offline = {"UV_OFFLINE": "true"}
         else:

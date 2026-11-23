@@ -94,16 +94,23 @@ wheel_has_member() {
 # The explicit ctypes wheel also serves PyPy and free-threaded Python.
 mkdir -p "$WORKDIR/sdist" "$ROOT/bindings/python/dist"
 rm -f "$ROOT"/bindings/python/dist/*.whl "$ROOT"/bindings/python/dist/*.tar.gz
-PLASMITE_SDK_DIR="$SDK_DIR" uv build --sdist --python 3.11 \
+variants=(abi3 cp310 fallback)
+abi3_python=3.11
+if [[ "$("$WHEEL_SMOKE_PYTHON" -c 'import sysconfig; print(sysconfig.get_platform())' | tr -d '\r')" == win-arm64 ]]; then
+  # Use the native interpreter selected by the runner for these two wheels.
+  abi3_python="$("$WHEEL_SMOKE_PYTHON" -c 'import sys; print(sys.executable)' | tr -d '\r')"
+  variants=(abi3 fallback)
+fi
+PLASMITE_SDK_DIR="$SDK_DIR" uv build --sdist --python "$abi3_python" \
   --out-dir "$WORKDIR/sdist" "$ROOT/bindings/python"
 sdist_file="$(ls -1 "$WORKDIR"/sdist/*.tar.gz)"
 cp "$sdist_file" "$ROOT/bindings/python/dist/"
 
-for variant in abi3 cp310 fallback; do
+for variant in "${variants[@]}"; do
   case "$variant" in
-    abi3) build_python=3.11; view_mode=1; expected_backend=native ;;
+    abi3) build_python="$abi3_python"; view_mode=1; expected_backend=native ;;
     cp310) build_python=3.10; view_mode=1; expected_backend=native ;;
-    fallback) build_python=3.11; view_mode=0; expected_backend=python ;;
+    fallback) build_python="$abi3_python"; view_mode=0; expected_backend=python ;;
   esac
   wheel_dir="$WORKDIR/wheels-$variant"
   PLASMITE_SDK_DIR="$SDK_DIR" PLASMITE_PYTHON_VIEWS="$view_mode" \
@@ -162,10 +169,10 @@ PY
   plasmite --version >/dev/null
   pls --version >/dev/null
   if [[ "$variant" == abi3 ]]; then
-    BUNDLED_CLI="$(python -c 'from plasmite._cli import _bundled_cli_path; print(_bundled_cli_path())')"
+    BUNDLED_CLI="$(python -c 'from plasmite._cli import _bundled_cli_path; print(_bundled_cli_path())' | tr -d '\r')"
     python "$ROOT/scripts/packaged_serve_smoke.py" --cli "$BUNDLED_CLI" --scratch "$WORKDIR"
   fi
   deactivate
 done
 
-echo "[smoke] Python abi3, cp310 and fallback wheel install + runtime ok"
+echo "[smoke] Python wheel install and runtime checks passed for: ${variants[*]}"

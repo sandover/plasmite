@@ -9,7 +9,7 @@ manifest="${1:-$root_dir/release/targets.json}"
 
 "$root_dir/scripts/validate_release_targets.sh" "$manifest" >/dev/null
 jq -c '[
-  .targets[] | {
+  .targets[] | select(.build_sdk or .upload_sdist or .upload_wheel or .channels.npm != null) | {
     os: .runner,
     target: .rust_target,
     sdk_platform,

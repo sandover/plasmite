@@ -121,6 +121,8 @@ jobs:
               - 'release/**'
               - 'scripts/build_release_artifacts.sh'
               - 'scripts/package_node_natives.sh'
+              - 'scripts/stage_windows_arm64_packages.sh'
+              - 'scripts/package_runner_smoke.py'
               - 'scripts/python_wheel_smoke.sh'
               - 'scripts/verify_python_wheel_platform.py'
               - 'scripts/node_pack_smoke.sh'
@@ -361,6 +363,15 @@ jobs:
         run: uv run --no-project --with mypy==1.19.1 mypy --strict --follow-imports=silent --python-version 3.11 tests/typing_smoke.py
       - name: Run ABI, binding, and cross-artifact checks
         run: just abi-smoke bindings-test cross-artifact-smoke
+
+  windows-arm64-package-candidates:
+    needs: [pr-paths]
+    if: >-
+      github.event_name != 'schedule'
+      && (github.event_name != 'pull_request' || needs.pr-paths.outputs.windows == 'true')
+    uses: ./.github/workflows/windows-arm64-package-candidates.yml
+    with:
+      source_sha: ${{ github.sha }}
 
   windows-smoke:
     needs: [pr-paths]

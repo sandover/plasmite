@@ -21,6 +21,7 @@ const platformByOsArch = {
   "darwin-x64": "darwin-x64",
   "darwin-arm64": "darwin-arm64",
   "win32-x64": "win32-x64",
+  "win32-arm64": "win32-arm64",
 };
 const runtimeKey = `${process.platform}-${process.arch}`;
 const platformDir = platformByOsArch[runtimeKey];
@@ -35,7 +36,7 @@ const libNameByPlatform = {
   win32: "plasmite2.dll",
 };
 const libName = libNameByPlatform[process.platform];
-const cliName = runtimeKey === "win32-x64" ? "plasmite.exe" : "plasmite";
+const cliName = process.platform === "win32" ? "plasmite.exe" : "plasmite";
 const libCandidates = [
   path.join(sdkRoot, "lib", libName),
   path.join(sdkRoot, libName),

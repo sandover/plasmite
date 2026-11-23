@@ -97,6 +97,23 @@
         "pypi": "official",
         "cargo_binstall": null
       }
+    },
+    {
+      "rust_target": "aarch64-pc-windows-msvc",
+      "runner": "windows-11-arm",
+      "sdk_platform": "windows_arm64",
+      "node_platform": "win32-arm64",
+      "stage_packages": true,
+      "build_sdk": false,
+      "upload_sdist": false,
+      "upload_wheel": false,
+      "channels": {
+        "github_sdk": null,
+        "homebrew": null,
+        "npm": null,
+        "pypi": null,
+        "cargo_binstall": null
+      }
     }
   ]
 }

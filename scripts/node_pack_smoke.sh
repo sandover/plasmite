@@ -28,7 +28,7 @@ platform_key() {
     linux-arm64) echo "linux-arm64" ;;
     darwin-x64) echo "darwin-x64" ;;
     darwin-arm64) echo "darwin-arm64" ;;
-    win32-x64) echo "win32-x64" ;;
+    win32-x64|win32-arm64) echo "${os}-${arch}" ;;
     *)
       echo "unsupported platform for node_pack_smoke: ${os}-${arch}" >&2
       return 1
@@ -83,7 +83,7 @@ else
 fi
 
 archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/index\\.node"
-if [[ "$CURRENT_PLATFORM" == "win32-x64" ]]; then
+if [[ "$CURRENT_PLATFORM" == win32-* ]]; then
   archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/plasmite2\\.dll"
   archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/plasmite\\.exe"
 else
@@ -144,7 +144,7 @@ const dir = mkdtempSync(join(tmpdir(), "plasmite-node-pack-"));
 JS
   npx plasmite --version >/dev/null
   cli_binary="$WORKDIR/app/node_modules/plasmite/native/$CURRENT_PLATFORM/plasmite"
-  if [[ "$CURRENT_PLATFORM" == "win32-x64" ]]; then
+  if [[ "$CURRENT_PLATFORM" == win32-* ]]; then
     cli_binary+=".exe"
   fi
   smoke_python="$(command -v python || command -v python3 || true)"

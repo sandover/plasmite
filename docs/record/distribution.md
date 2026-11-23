@@ -22,7 +22,7 @@ Official platforms:
 - Windows: `x86_64-pc-windows-msvc` via npm and PyPI release artifacts
 
 Not currently targeted:
-- Linux distro packages (`apt`, `yum`, `pacman` and so on), musl and Alpine, ARMv6, and native Windows ARM64. An ARM64 Windows machine runs the x64 build through Windows' emulation.
+- Linux distro packages (`apt`, `yum`, `pacman` and so on), musl and Alpine, and ARMv6.
 
 **Linux x86_64.** Ubuntu 22.04 runners build the release SDK, npm native assets and Python wheels against glibc 2.35. Native installs need glibc 2.35 or newer, as on Ubuntu 22.04 and Debian 12. The wheel smoke checks the `manylinux_2_35_x86_64` platform tag and bundled binaries. Check your system with `getconf GNU_LIBC_VERSION`.
 
@@ -37,6 +37,8 @@ Both need glibc 2.35 or newer. Each archive holds the CLI, server and C SDK, so 
 
 On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). Plasmite refuses to create or map a larger pool. A smaller pool can still fail to map when memory is short.
 
+**Windows ARM64 candidates.** The `windows-11-arm` lane builds the CLI, C SDK, native CPython wheels and npm package with ARM64 tools. It checks the binaries’ architecture, links a C program, and exercises the Python and Node package runners. On success it saves the packages and checksums as `candidate-packages-windows-arm64`. Public package promotion requires native CI evidence and the Windows VM checks, including the service smoke. The x64 packages work on Windows ARM64 through emulation when applications also use x64 Python or Node. Native Python support starts at CPython 3.11. [GitHub’s ARM64 runner software](https://github.com/actions/runner-images/blob/main/images/windows/Windows11-VS2026-Arm64-Readme.md) · [CPython 3.10 Windows installers](https://www.python.org/downloads/release/python-31011/)
+
 ## Install matrix
 
 | Channel | Install Command | Provides CLI | Provides Library | Tier | Notes |
@@ -50,6 +52,7 @@ On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). 
 | GitHub release archive | Download from releases | Yes | Yes (SDK layout) | `official` (macOS, Linux x86_64) | Contains `bin/`, `lib/`, `include/` and `lib/pkgconfig/`. |
 | GitHub release archive (Linux ARM64) | Download `plasmite_<version>_linux_arm64.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |
 | GitHub release archive (Linux ARMv7) | Download `plasmite_<version>_linux_armv7.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |
+| Windows ARM64 CI candidate | GitHub Actions artifact `candidate-packages-windows-arm64` | Yes | Yes (C, Python, Node) | Candidate | Windows ARM64, Node 24 and CPython 3.11 or newer. |
 | cargo-binstall (Rust binary installer) | `cargo binstall plasmite --no-confirm` | Yes | No | `preview` (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`) | Maps to the GitHub release archives through `package.metadata.binstall`; the release-publish smoke gate is currently Linux-only. |
 
 The npm package needs Node.js 24 or newer. This gives Plasmite a baseline with built-in JavaScript resource management such as `await using`. The Python package needs Python 3.10 or newer. Go code needs Go 1.24 or newer, and Go's local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
