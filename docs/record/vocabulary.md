@@ -187,8 +187,6 @@ from a checkpoint.
 
 The durability values are `fast` and `flush`, with enum spelling in typed interfaces. A Rust `writer()` keeps its options for repeated feeds, which suits a sensor loop. Rust `feed` takes `&self` and accepts any value that implements `Serialize`; `message.data::<T>()` decodes into a struct. Go accepts any value `encoding/json` can marshal. Go option names carry no `With` prefix: `plasmite.Tags` works for both reads and feeds, and `plasmite.Create()` and `plasmite.Flush` read as plain words.
 
-`feed_many` (`feedMany`, `FeedMany`, `pls_pool_feed_many`) stores a sequence of values under one lock acquisition and returns the first and last sequence it assigned. It suits forwarders and sensor hubs that write bursts. Each message still gets its own sequence and time.
-
 ## Messages
 
 Every message has `seq`, `time`, `meta` and `data`. `meta` holds `tags`, `sender` when a server verified the writer's access key, and `source` when the writer declared one.
@@ -212,4 +210,4 @@ Each place that offers `binary` says once that Plasmite's binary encoding is Lit
 ## Open questions to settle by measurement
 
 - **Feed receipts.** `feed` returns the full committed message, which copies data the caller already holds. Measure whether returning only `seq` and `time` saves enough to justify a second result type; MCP already returns only those two.
-- **`feed_many` and JSON pass-through.** Both exist for speed. Keep each only if the plaintext benchmarks show a material gain over ordinary calls.
+- **JSON pass-through.** Measure the gain on retained reads through the existing fetch and follow APIs. Include starts by sequence and timestamp, and a follow that catches up before waiting for live messages.

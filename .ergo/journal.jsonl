@@ -1409,3 +1409,32 @@
 {"version":1,"task_id":"5FV7ZG","kind":"result","at":"2026-11-23T20:54:14.696868Z","text":"Python and Node structured JSON speedups landed on bc3d78ac. Exact output matched. Rust and Go decoder work remains."}
 {"version":1,"task_id":"2BGDGO","kind":"result","at":"2026-11-23T20:54:27.013305Z","text":"Candidate bc3d78ac migrates a wrapped 1.3 pool with original sequences, times and data. Cutover policy open."}
 {"version":1,"task_id":"SWGZA7","kind":"result","at":"2026-11-23T20:54:43.200017Z","text":"Ready batch gains persist through ring wraps. Follower and crash tests pass. Public API and CLI buffering stay open."}
+{"version":1,"task_id":"SWGZA7","kind":"block","at":"2026-11-23T20:57:07.206979Z","text":"Defer batched feed until a real producer workload needs it. Keep the prototype and measurements for reference."}
+{"version":1,"task_id":"BNTDVJ","kind":"created","at":"2026-11-23T20:58:40.113394Z"}
+{"version":1,"task_id":"GZODW3","kind":"created","at":"2026-11-23T20:58:40.158415Z"}
+{"version":1,"task_id":"BNTDVJ","kind":"claim","at":"2026-11-23T20:58:58.928607Z","agent":"codex@mac"}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T20:58:58.97597Z","text":"Windows is already running and responds over configured SSH. Linux recovery is tracked in BNTDVJ."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T20:58:59.015274Z","text":"Fusion use resumed. Verify existing guests before VM tests. Debian recovery is tracked in BNTDVJ."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-23T20:58:59.054051Z","text":"Fusion use resumed. Verify existing guests before VM tests. Debian recovery is tracked in BNTDVJ."}
+{"version":1,"task_id":"OS37HG","kind":"result","at":"2026-11-23T20:58:59.093985Z","text":"Fusion use resumed. Verify existing guests before VM tests. Debian recovery is tracked in BNTDVJ."}
+{"version":1,"task_id":"BNTDVJ","kind":"result","at":"2026-11-23T21:01:49.33609Z","agent":"codex@mac","text":"The repaired copy shut down cleanly. Preserving the original UUID and NIC on restart restored DHCP and SSH."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:02:58.134739Z","text":"Debian ARM64 built bc3d78ac and passed wrapped migration, sequence/time fetch, and history-to-live follow."}
+{"version":1,"task_id":"OS37HG","kind":"result","at":"2026-11-23T21:02:58.178048Z","text":"Exact candidate bc3d78ac passed sequence/time fetch and history-to-live follow on recovered Debian ARM64."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:03:54.185911Z","text":"Debian ARM64 release tests passed for plaintext pools, shared read conformance, and CLI follow/duplex on bc3d78ac."}
+{"version":1,"task_id":"BNTDVJ","kind":"result","at":"2026-11-23T21:03:54.229044Z","agent":"codex@mac","text":"Fusion GUI prevented the earlier disappearing VM process. Exact native CLI tests passed on the repaired Debian copy."}
+{"version":1,"task_id":"BNTDVJ","kind":"result","at":"2026-11-23T21:04:48.544665Z","agent":"codex@mac","text":"Repeated soft shutdown logged cleanShutdown=TRUE, then GUI startup produced a new Debian boot ID and working SSH."}
+{"version":1,"task_id":"OX3TZP","kind":"created","at":"2026-11-23T21:04:48.590092Z"}
+{"version":1,"task_id":"BNTDVJ","kind":"done","at":"2026-11-23T21:04:48.636273Z","agent":"codex@mac","text":"Repaired copy verified through graceful shutdown, a fresh boot, DHCP, SSH and native Debian ARM64 candidate checks."}
+{"version":1,"task_id":"BNTDVJ","kind":"result","at":"2026-11-23T21:04:53.237009Z","text":"GUI startup stayed running. Retained logs show an unclean shutdown but do not identify what interrupted the guest."}
+{"version":1,"task_id":"OX3TZP","kind":"block","at":"2026-11-23T21:04:53.325076Z","text":"Await explicit approval to swap the original virtual disk while retaining it as a backup."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:06:05.335397Z","text":"Windows x64 bc3d78ac CLI and versioned DLL built. Plaintext feed/follow and stdio MCP passed."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-23T21:06:05.383788Z","text":"Guest has ARM64 Node but x64 MSVC and Python. Exact x64 build and CLI passed. ARM64 native builds still need tools."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:06:17.465035Z","text":"Windows ARM64 Node 24 unpacked npm tarball passed portable HTTPS feed, follow and fetch against candidate x64 server."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:06:52.702481Z","text":"Debian ARM64 Python binding passed 114 of 115 source tests with one native-backend skip on the ctypes path."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-11-23T21:06:52.74314Z","text":"Debian ARM64 CLI and source Python binding verified. Installed-package checks still need Node/uv or candidate artifacts."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:07:24.730942Z","text":"Debian release CLI SHA-256 e952a4caa4b0bf2630678bed4992fb13bc8489d70182f8458a27f921b63416c4."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:07:24.775378Z","text":"Windows x64 CLI SHA-256 97E2E78359CA4943BF211E34E86B0A64D3DB7EE65FC29CDCB67EDD3DDA3F71EE."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:08:08.484389Z","text":"Windows x64 CPython wheel unpacked and passed native extension, bundled DLL and CLI, timed poll, and binary handoff."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:08:08.525804Z","text":"Windows Python wheel SHA-256 7406A07581E866B33027E15B16A0E64E49DA741B4ED65DED4F916D19B80A3A8A."}
+{"version":1,"task_id":"GZODW3","kind":"result","at":"2026-11-23T21:08:08.565648Z","text":"Windows portable npm tarball SHA-256 27FA95AF5818794A4D8D46BB2EDF8A45A47B4A73A3D7EFCE8479BA95D2ADC618."}
+{"version":1,"task_id":"GZODW3","kind":"done","at":"2026-11-23T21:08:08.610484Z","text":"Verified exact candidate on recovered Debian ARM64 and Windows x64, plus Windows portable Node on ARM64."}
