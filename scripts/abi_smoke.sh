@@ -131,6 +131,14 @@ int main(int argc, char **argv) {
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);
     }
+    const uint8_t *unchanged = stored;
+    size_t unchanged_len = fetched_len;
+    if (pls_message_to_binary(NULL, &unchanged, &unchanged_len, &err) == 0 ||
+        !err || err->kind != PLS_ERROR_USAGE || unchanged != stored ||
+        unchanged_len != fetched_len) {
+        return fail("invalid Lite3 export changed the outputs", err);
+    }
+    pls_error_free(err);
     pls_message_release(fetched);
     pls_message_release(message);
     pls_client_free(client);

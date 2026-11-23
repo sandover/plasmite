@@ -210,10 +210,10 @@ Rebuild C programs against the 2.0 header. The function and type prefix changes 
 | --- | --- |
 | `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass `NULL` to open an existing pool or set `create` for a missing pool. |
 | `plsm_pool_append_json`, `plsm_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_raw` for stored bytes. |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_binary` to borrow its Lite3 bytes. |
 | `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
 | `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Read its bytes with `pls_message_raw` or use `pls_message_to_json` for the envelope. |
+| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Export it with `pls_message_to_binary` or `pls_message_to_json`. |
 | Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
 | `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
 | `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
