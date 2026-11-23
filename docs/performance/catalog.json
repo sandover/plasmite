@@ -846,7 +846,10 @@
         "Node",
         "Rust",
         "Go",
+        "C",
+        "CLI",
         "macOS",
+        "Debian",
         "ARM64",
         "JSON",
         "local",
@@ -867,6 +870,12 @@
           "archive": "docs/performance/results/plaintext-stored-json-rust-go-mac-2026-11-23.tar.gz",
           "prefix": "stored-json-rust-go",
           "sha256": "1c1aa03fd07c6e6072f11e170ab1a14f6a71b4f291f2470ef5244ba8fc09bfde"
+        },
+        {
+          "id": "debian-read-spike",
+          "archive": "docs/performance/results/plaintext-reads-debian-2026-11-23.tar.gz",
+          "prefix": "debian-plaintext-reads",
+          "sha256": "75a0120c1347ec7765ab074f379f1594bd869645dbecd961f42ccc418fc1e852"
         }
       ]
     },

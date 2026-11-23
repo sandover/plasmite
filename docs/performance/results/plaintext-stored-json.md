@@ -54,6 +54,36 @@ the binding more frequently. The large Go changes stayed within the spread
 across runs. C already uses the same checked snapshot to export JSON without
 reserializing the stored data. The Rust and Go measurements add no C-only path.
 
+## Native Rust, Python and C on Debian
+
+Seven paired runs compared plaintext revisions `05a6bf74` and
+`4305ac28` on the Debian ARM64 VM. The figures show median messages per
+second. Each run checked the sequence and the complete data of 2,400
+messages. Rust used its public typed decoder, Python used its installed
+native extension, and C exported checked JSON and compared the data bytes.
+The 16 KiB fixture used a large string with line breaks and a signed
+64-bit integer.
+
+| Checked local workflow | Before | After |
+| --- | ---: | ---: |
+| Rust 16 KiB catch-up | 77,200 | 143,300 |
+| Rust 16 KiB feed and read | 37,800 | 50,500 |
+| Python 16 KiB catch-up | 74,900 | 78,600 |
+| Python 16 KiB feed and read | 33,700 | 34,900 |
+| C small catch-up | 937,000 | 965,000 |
+| C small feed and read | 374,000 | 379,000 |
+| C structured catch-up | 563,000 | 581,000 |
+| C structured feed and read | 186,000 | 187,000 |
+| C 16 KiB catch-up | 128,000 | 140,000 |
+| C 16 KiB feed and read | 47,500 | 50,200 |
+
+Rust gained the most. Python and C stayed within 9% of their earlier
+rates. C already exports the checked stored JSON through its public
+message API, so its caller needs no extra parser or new API. These
+measurements compare the integrated changes across the two revisions.
+The [retained-read report](../retained-reads.md#plaintext-read-changes-on-debian)
+shows the CLI scan and corruption checks from the same run.
+
 ## Reproduce
 
 Restore the two-language driver and raw samples from the [benchmark catalog](../README.md). Prepare two worktrees with an optimized staged SDK, the release Node add-on and the installed native Python wheel inside `.venv`. Place the SDK CLI at `sdk/bin/plasmite` and the prepared Node package at `bindings/node`. Run `bash run.sh BASE CANDIDATE` with Node 24. The archived `accepted.jsonl` holds the shape-gated runs, and `ungated.jsonl` holds the initial experiment that parsed eligible objects of every shape.
@@ -61,3 +91,6 @@ Restore the two-language driver and raw samples from the [benchmark catalog](../
 Restore the Rust and Go drivers, hashes and paired results with
 `python3 scripts/benchmark_catalog.py restore plaintext-stored-json rust-go-mac /tmp/stored-json-rust-go`.
 The archive describes how to apply each timed change to the baseline.
+
+Restore the Debian sources, toolchain record, and samples with
+`python3 scripts/benchmark_catalog.py restore plaintext-stored-json debian-read-spike /tmp/debian-plaintext-reads`.

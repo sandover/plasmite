@@ -53,6 +53,31 @@ all reported `Corrupt` before emitting a record. The archive includes the
 corruption fixture and the checked samples. The [benchmark catalog](catalog.json) also records the earlier comparisons
 of JSON parser and output paths.
 
+## Plaintext read changes on Debian
+
+Seven matched pairs compared plaintext revisions `05a6bf74` and
+`4305ac28` on the same Debian ARM64 VM. The CLI read the same stored pool
+through both builds. Each run checked the exact output bytes, and the
+initial check verified the selected sequences and their complete data.
+The sparse trials scanned 65,536 records. The unfiltered trial read all
+2,400 records in its history.
+
+| CLI workflow | Before | After |
+| --- | ---: | ---: |
+| Small records, 1% tag match | 24.7 ms | 19.3 ms |
+| Small records, 0.1% tag match | 20.5 ms | 14.8 ms |
+| 2.4 KiB prompts, 1% tag match | 80.1 ms | 68.2 ms |
+| 2.4 KiB prompts, 0.1% tag match | 75.5 ms | 64.2 ms |
+| Unfiltered 16 KiB history | 51.3 ms | 50.2 ms |
+
+Sparse reads finished about 15–28% sooner. Unfiltered CLI history took
+about the same time. The candidate also rejected a corrupt body and a
+body with valid checksums and an invalid Base64 byte value. In both
+cases, ordinary reads and reads with an unmatched tag returned an
+error before emitting a message. [Mac sparse scans](pool-formats/README.md#sparse-tag-reads)
+and the [Debian binding comparisons](results/plaintext-stored-json.md#native-rust-python-and-c-on-debian)
+cover the remaining paths.
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released
