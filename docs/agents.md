@@ -57,6 +57,8 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
+When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. For local and UDP writes, include `data.from` if readers need to know who wrote the message.
+
 ## Patterns
 
 ### Hand off work
@@ -64,7 +66,7 @@ Use `plasmite_pool_list` and read each pool's description before choosing one. A
 One agent finishes and says so:
 
 ```json
-{"pool": "project", "tags": ["handoff"], "data": {"from": "claude:api", "status": "done", "branch": "fix-login", "summary": "login tests pass"}}
+{"pool": "project", "tags": ["handoff"], "data": {"status": "done", "branch": "fix-login", "summary": "login tests pass"}}
 ```
 
 When you start the receiving agent's next turn, it can call `plasmite_fetch` with `{"pool": "project", "tags": ["handoff"], "last": 20}`. If it's already in a turn, it can fetch the handoff or make a bounded `plasmite_follow` call.
@@ -91,7 +93,7 @@ asyncio.run(main())
 Tag the reply with the question's sequence number, so each question gets its own answer channel. The asking agent posts the question and notes the `seq` that `plasmite_feed` returns, say 41:
 
 ```json
-{"pool": "project", "tags": ["question"], "data": {"from": "claude:api", "ask": "Which port does staging use?"}}
+{"pool": "project", "tags": ["question"], "data": {"ask": "Which port does staging use?"}}
 ```
 
 The agent that answers tags its reply `answer:41`. The asker waits with `plasmite_follow` and `{"pool": "project", "since": 41, "tags": ["answer:41"]}`. Starting at the question's sequence catches an answer that arrived before the asker began waiting.
