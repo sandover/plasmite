@@ -62,6 +62,43 @@ and data value. The comparison used `8c636a4` as its baseline.
 
 [CLI feed samples and harness](cli-json-feed-2026-11-22.tar.gz)
 
+## Publishing ready bursts
+
+Publishing 100 small JSON messages with one lock and one wakeup made the
+plaintext producer 7.3–12.3 times as fast as individual feeds on this Mac.
+For the 1 KiB fixture, it was 3.6–7.7 times as fast. Each message still got
+its own sequence, time, and checksum.
+
+Median verified writes per second for ready 100-message bursts:
+
+| Payload and writers | Binary 1.3.0 | Binary 2.0 single feed | Plaintext single feed | Plaintext batch |
+| --- | ---: | ---: | ---: | ---: |
+| Small JSON, 1 | 66k | 362k | 271k | 1.98M |
+| Small JSON, 4 | 137k | 288k | 186k | 2.29M |
+| 1 KiB JSON, 1 | 62k | 315k | 223k | 796k |
+| 1 KiB JSON, 4 | 129k | 218k | 167k | 1.28M |
+
+Ten-message batches already beat single feeds in every run shape. With four
+writers and 1 KiB messages, going from 100 to 1,000 per batch cut throughput
+from 1.28M to 939k messages/s, while p99 time to receive all batch receipts
+rose from 0.48 ms to 5.44 ms. This supports keeping batches small when work
+already arrives in bursts.
+
+The experiment checks the whole batch before writing, writes to free space,
+then updates one control. Two live followers received every message in a
+separate test. The process interruption test saw the original history before
+publication and all records after publication. An invalid or oversized batch
+left the pool unchanged.
+
+Each timed trial uses fast durability and a fresh 24 MiB pool. Together, 144
+trials verified 1,728,000 messages after timing. The experiment covers producer
+capacity before the pool fills. It needs a wrap and retention design before it
+can cover sustained writes. The timings leave out the wait to collect a burst
+from a pipe and the cost of active readers.
+
+Restore the source patch, workload, and exact samples with
+`python3 scripts/benchmark_catalog.py restore plaintext-optimization mac-bursts OUTPUT`.
+
 ## Checked implementation
 
 The plaintext branch candidate keeps direct Base64 encoding and the faster
