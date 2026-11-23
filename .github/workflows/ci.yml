@@ -202,6 +202,16 @@ jobs:
         run: ./scripts/node_pack_smoke.sh
       - name: Node remote-only smoke
         run: ./scripts/node_remote_only_smoke.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Smoke native and portable npm packages on Node 22
+        env:
+          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
+        run: |
+          ./scripts/node_pack_smoke.sh
+          ./scripts/node_remote_only_smoke.sh
+          cd bindings/node && node --test test/portable-views.test.js
       - name: Python wheel build/install smoke
         env:
           PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
