@@ -527,6 +527,21 @@ pub unsafe extern "C" fn pls_message_sender(
     sender.map_or(std::ptr::null(), str::as_ptr)
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_message_source(
+    owner: *const pls_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    if len.is_null() {
+        return std::ptr::null();
+    }
+    let source = unsafe { owner.as_ref() }.and_then(|owner| owner.view.source());
+    unsafe {
+        *len = source.map_or(0, str::len);
+    }
+    source.map_or(std::ptr::null(), str::as_ptr)
+}
+
 /// Parse once, commit the checked encoding, and retain it as an owned view.
 #[unsafe(export_name = "pls_internal_pool_feed_json_view")]
 pub extern "C" fn pls_pool_feed_json_view(

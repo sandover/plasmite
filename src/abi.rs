@@ -1081,14 +1081,17 @@ pub(crate) fn write_json_buf(out_message: *mut pls_buf, json_bytes: Vec<u8>) -> 
     if out_message.is_null() {
         return Err(Error::new(ErrorKind::Usage).with_message("out_message is null"));
     }
-    unsafe {
-        let buf = &mut *out_message;
-        let mut data = json_bytes.into_boxed_slice();
-        buf.len = data.len();
-        buf.data = data.as_mut_ptr();
-        std::mem::forget(data);
-    }
+    unsafe { out_message.write(owned_bytes(json_bytes)) };
     Ok(())
+}
+
+fn owned_bytes(bytes: Vec<u8>) -> pls_buf {
+    let data = bytes.into_boxed_slice();
+    let len = data.len();
+    pls_buf {
+        data: Box::into_raw(data).cast::<u8>(),
+        len,
+    }
 }
 
 fn write_lite3_frame(
@@ -1220,8 +1223,140 @@ pub extern "C" fn pls_pool_open(
     open_pool_handle(client, pool_ref, options.create == 1, source, out, error)
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct pls_pool_info {
+    path: pls_buf,
+    file_size: u64,
+    oldest_seq: u64,
+    newest_seq: u64,
+    about: pls_buf,
+    example_json: pls_buf,
+}
+
+impl pls_pool_info {
+    fn from_info(info: crate::api::PoolInfo) -> Result<Self, Error> {
+        let example_json = info
+            .description
+            .example
+            .map(|example| serde_json::to_vec(&example))
+            .transpose()
+            .map_err(|err| {
+                Error::new(ErrorKind::Internal)
+                    .with_message("failed to serialize pool example")
+                    .with_source(err)
+            })?;
+        Ok(Self {
+            path: owned_bytes(info.path.to_string_lossy().into_owned().into_bytes()),
+            file_size: info.file_size,
+            oldest_seq: info.bounds.oldest_seq.unwrap_or(0),
+            newest_seq: info.bounds.newest_seq.unwrap_or(0),
+            about: info
+                .description
+                .about
+                .map_or_else(pls_buf::default, |text| owned_bytes(text.into_bytes())),
+            example_json: example_json.map_or_else(pls_buf::default, owned_bytes),
+        })
+    }
+}
+
+impl Drop for pls_pool_info {
+    fn drop(&mut self) {
+        pls_buf_free(&mut self.path);
+        pls_buf_free(&mut self.about);
+        pls_buf_free(&mut self.example_json);
+    }
+}
+
+#[repr(C)]
+pub struct pls_pool_list {
+    entries: *const pls_pool_info,
+    len: usize,
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_pool_info(
+    pool: *mut pls_pool,
+    out: *mut pls_pool_info,
+    error: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("out_info is null"),
+        );
+    }
+    let pool = match borrow_pool(pool, error) {
+        Ok(pool) => pool,
+        Err(code) => return code,
+    };
+    match pool.pool.info().and_then(pls_pool_info::from_info) {
+        Ok(info) => {
+            unsafe { out.write(info) };
+            0
+        }
+        Err(err) => fail(error, err),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_info_free(info: *mut pls_pool_info) {
+    if let Some(info) = unsafe { info.as_mut() } {
+        *info = pls_pool_info::default();
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_list(
+    client: *mut pls_client,
+    out: *mut pls_pool_list,
+    error: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("out_list is null"),
+        );
+    }
+    let client = match borrow_client(client, error) {
+        Ok(client) => client,
+        Err(code) => return code,
+    };
+    let entries = client.client.list_pools().and_then(|pools| {
+        pools
+            .into_iter()
+            .map(pls_pool_info::from_info)
+            .collect::<Result<Vec<_>, _>>()
+    });
+    match entries {
+        Ok(entries) => {
+            let len = entries.len();
+            let entries = if len == 0 {
+                ptr::null()
+            } else {
+                Box::into_raw(entries.into_boxed_slice()).cast::<pls_pool_info>()
+            };
+            unsafe { out.write(pls_pool_list { entries, len }) };
+            0
+        }
+        Err(err) => fail(error, err),
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_list_free(list: *mut pls_pool_list) {
+    if let Some(list) = unsafe { list.as_mut() } {
+        if !list.entries.is_null() {
+            let entries = ptr::slice_from_raw_parts_mut(list.entries.cast_mut(), list.len);
+            unsafe { drop(Box::from_raw(entries)) };
+        }
+        list.entries = ptr::null();
+        list.len = 0;
+    }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_pool_info_json(
     pool: *mut pls_pool,
     out: *mut pls_buf,
     error: *mut *mut pls_error,
@@ -1254,7 +1389,7 @@ pub extern "C" fn pls_pool_set_description(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pls_pool_list(
+pub extern "C" fn pls_internal_pool_list_json(
     client: *mut pls_client,
     out: *mut pls_buf,
     error: *mut *mut pls_error,

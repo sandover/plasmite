@@ -222,12 +222,12 @@ unsafe extern "C" {
         out_pool: *mut *mut pls_pool_t,
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_pool_list(
+    fn pls_internal_pool_list_json(
         client: *mut pls_client_t,
         out: *mut pls_buf_t,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_pool_info(
+    fn pls_internal_pool_info_json(
         pool: *mut pls_pool_t,
         out: *mut pls_buf_t,
         err: *mut *mut pls_error_t,
@@ -522,7 +522,7 @@ impl Client {
             len: 0,
         };
         let mut err = ptr::null_mut();
-        if unsafe { pls_pool_list(self.pointer(), &mut out, &mut err) } != 0 {
+        if unsafe { pls_internal_pool_list_json(self.pointer(), &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(copy_json_buf(out))
@@ -686,7 +686,7 @@ impl Pool {
         };
         let mut err = ptr::null_mut();
         let pool = self.handle.as_ref().expect("open pool").ptr;
-        if unsafe { pls_pool_info(pool, &mut out, &mut err) } != 0 {
+        if unsafe { pls_internal_pool_info_json(pool, &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(copy_json_buf(out))

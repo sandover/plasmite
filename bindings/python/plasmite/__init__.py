@@ -427,10 +427,10 @@ for _open_reader in (
     ]
     _open_reader.restype = c_int
 
-_LIB.pls_pool_info.argtypes = [POINTER(pls_pool_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
-_LIB.pls_pool_info.restype = c_int
-_LIB.pls_pool_list.argtypes = [POINTER(pls_client_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
-_LIB.pls_pool_list.restype = c_int
+_LIB.pls_internal_pool_info_json.argtypes = [POINTER(pls_pool_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
+_LIB.pls_internal_pool_info_json.restype = c_int
+_LIB.pls_internal_pool_list_json.argtypes = [POINTER(pls_client_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
+_LIB.pls_internal_pool_list_json.restype = c_int
 _LIB.pls_pool_delete.argtypes = [POINTER(pls_client_t), c_char_p, POINTER(POINTER(pls_error_t))]
 _LIB.pls_pool_delete.restype = c_int
 
@@ -824,7 +824,7 @@ class Client:
     @_serialized_handle
     def list_pools(self) -> list[PoolInfo]:
         _require_open(self._ptr, "client")
-        return type_cast(list[PoolInfo], _pool_info(_LIB.pls_pool_list, self._ptr))
+        return type_cast(list[PoolInfo], _pool_info(_LIB.pls_internal_pool_list_json, self._ptr))
 
     @_serialized_handle
     def delete_pool(self, pool_ref: str) -> None:
@@ -865,7 +865,7 @@ class Pool:
     @_serialized_handle
     def info(self) -> PoolInfo:
         _require_open(self._ptr, "pool")
-        return type_cast(PoolInfo, _pool_info(_LIB.pls_pool_info, self._ptr))
+        return type_cast(PoolInfo, _pool_info(_LIB.pls_internal_pool_info_json, self._ptr))
 
     @_serialized_handle
     def set_description(self, *, about: str | None = None, example: dict | None = None) -> None:

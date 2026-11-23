@@ -40,7 +40,7 @@ Buffers and outputs:
     pls_buf_free and a UDP event with pls_udp_event_free.
   - A stored message owns its encoded payload. Its borrowed spans stay valid
     until the last owner releases it, including after reader and pool closure.
-  - pls_pool_info and pls_pool_list return JSON describing pools.
+  - pls_pool_info and pls_pool_list return typed snapshots of pool details.
   - Strings inside pls_error_t belong to the error and go away with
     pls_error_free. Free any previous error before reusing its output slot.
 
@@ -263,16 +263,42 @@ typedef struct pls_feed_options {
     size_t tags_len;
 } pls_feed_options_t;
 
-/* Inspect one pool or list the client's pools as a JSON object or array.
- * Free successful results with pls_buf_free. Retained bounds can go stale
- * immediately after these calls return. */
-int pls_pool_info(pls_pool_t *, pls_buf_t *, pls_error_t **);
+/* Bounds are inclusive. Both sequences are zero when no messages remain.
+ * Text is UTF-8 with a length in bytes. An absent description or example has
+ * a NULL pointer and zero length. An example, when present, is a JSON object.
+ * The size and layout of these output structs are fixed for ABI major 2. */
+typedef struct pls_pool_info {
+    pls_buf_t path;
+    uint64_t file_size;
+    uint64_t oldest_seq;
+    uint64_t newest_seq;
+    pls_buf_t about;
+    pls_buf_t example_json;
+} pls_pool_info_t;
+
+typedef struct pls_pool_list {
+    const pls_pool_info_t *entries;
+    size_t len;
+} pls_pool_list_t;
+
+/* Initialize output structs to zero and free each successful result with its
+ * matching free call before reusing it. Treat the views as read-only and free
+ * them only through the owning info result or list. Retained
+ * bounds can go stale immediately after inspection. */
+int pls_pool_info(pls_pool_t *, pls_pool_info_t *, pls_error_t **);
+void pls_pool_info_free(pls_pool_info_t *);
+int pls_pool_list(pls_client_t *, pls_pool_list_t *, pls_error_t **);
+void pls_pool_list_free(pls_pool_list_t *);
+
+#ifdef PLS_INTERNAL_ABI
+int pls_internal_pool_info_json(pls_pool_t *, pls_buf_t *, pls_error_t **);
+int pls_internal_pool_list_json(pls_client_t *, pls_buf_t *, pls_error_t **);
+#endif
 /* Description JSON is an object with optional about and example fields. Set
  * replaces both fields. See the pool size and ownership rules for create. */
 int pls_pool_create_described(pls_client_t *, const char *, uint64_t,
                               const uint8_t *, size_t, pls_pool_t **, pls_error_t **);
 int pls_pool_set_description(pls_pool_t *, const uint8_t *, size_t, pls_error_t **);
-int pls_pool_list(pls_client_t *, pls_buf_t *, pls_error_t **);
 int pls_pool_delete(pls_client_t *, const char *, pls_error_t **);
 
 #ifdef PLS_INTERNAL_ABI
@@ -475,6 +501,8 @@ pls_read_status_t pls_reader_next(pls_reader_t *, uint64_t timeout_ms,
     const pls_message_t **, pls_error_t **);
 /* Borrow the sender's UTF-8 bytes while the owner lives. NULL means absent. */
 const uint8_t *pls_message_sender(const pls_message_t *, size_t *len);
+/* Borrow the declared source's UTF-8 bytes while the owner lives. NULL means absent. */
+const uint8_t *pls_message_source(const pls_message_t *, size_t *len);
 typedef struct pls_value_ref {
     const pls_message_view_t *owner;
     size_t offset;

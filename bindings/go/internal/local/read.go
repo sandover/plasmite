@@ -221,7 +221,7 @@ func (p *Pool) Info() (api.PoolInfo, error) {
 	}
 	var buf C.pls_buf_t
 	var nativeErr *C.pls_error_t
-	if C.pls_pool_info(p.ptr, &buf, &nativeErr) != 0 {
+	if C.pls_internal_pool_info_json(p.ptr, &buf, &nativeErr) != 0 {
 		return info, fromCError(nativeErr)
 	}
 	err := json.Unmarshal(copyAndFreeBuf(&buf), &info)
@@ -239,7 +239,7 @@ func (c *Client) ListPools() ([]api.PoolInfo, error) {
 	}
 	var buf C.pls_buf_t
 	var nativeErr *C.pls_error_t
-	if C.pls_pool_list(c.ptr, &buf, &nativeErr) != 0 {
+	if C.pls_internal_pool_list_json(c.ptr, &buf, &nativeErr) != 0 {
 		return nil, fromCError(nativeErr)
 	}
 	var pools []api.PoolInfo
