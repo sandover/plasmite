@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""Measure checked local delivery at an independently scheduled offered rate."""
+
+import argparse
+from collections import defaultdict
+from contextlib import ExitStack
+from dataclasses import dataclass
+import gzip
+import hashlib
+import itertools
+import json
+import math
+from pathlib import Path
+import platform
+import random
+import subprocess
+import sys
+import tempfile
+import time
+
+DEFAULT_WORKLOAD = Path(__file__).parent / "performance/local-rust.json"
+
+
+@dataclass(frozen=True)
+class Build:
+    name: str
+    revision: str
+    cli: Path
+    driver: Path
+    pool_format: str
+
+    @classmethod
+    def from_args(cls, values):
+        name, revision, directory, pool_format = values
+        directory = Path(directory).resolve()
+        suffix = ".exe" if sys.platform == "win32" else ""
+        return cls(name, revision, directory / f"plasmite{suffix}",
+                   directory / f"examples/performance_driver{suffix}", pool_format)
+
+    def evidence(self):
+        def digest(path):
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+
+        version = subprocess.check_output([self.cli, "--version"], text=True).strip()
+        return {
+            "name": self.name,
+            "revision": self.revision,
+            "cli_version": version,
+            "cli_sha256": digest(self.cli),
+            "driver_sha256": digest(self.driver),
+            "pool_format": self.pool_format,
+            "driver_capabilities": {"transport": "local", "roles": ["writer", "reader"],
+                                    "operation": "live", "consumption": "full",
+                                    "fixtures": ["small-json"]},
+        }
+
+
+def validate(workload):
+    if workload.get("version") != 1 or workload.get("fixture") != "small-json":
+        raise ValueError("the local Rust pilot supports version 1 and small-json")
+    for role in ("writers", "readers"):
+        spec = workload[role]
+        if (spec["language"], spec["transport"]) != ("rust", "local"):
+            raise ValueError("the pilot driver requires local Rust writers and readers")
+        if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
+            raise ValueError("participant counts must be positive integers")
+    if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
+        raise ValueError("the pilot reader verifies every field in every message")
+    rates = workload["rates"]
+    if not rates or any(type(x) is not int or x <= 0 for x in rates):
+        raise ValueError("offered rates must be positive integers")
+    seconds = workload["seconds"]
+    if type(seconds) is not int or seconds <= 0 or max(rates) * seconds > 10_000_000:
+        raise ValueError("duration must be a positive whole second with at most 10 million arrivals")
+    if workload["durability"] not in {"fast", "flush"}:
+        raise ValueError("the pilot supports fast and flush durability")
+    quiet = workload["quiet_rate"]
+    if type(quiet) is not int or not 0 < quiet < min(rates):
+        raise ValueError("quiet rate must be positive and below all measured rates")
+
+
+@dataclass
+class Worker:
+    process: subprocess.Popen
+    ready: Path
+    output: Path
+    pool: str
+
+    def start(self, epoch_ns):
+        self.process.stdin.write(f"{epoch_ns}\n")
+        self.process.stdin.close()
+
+    def finish(self, deadline):
+        if self.process.wait(timeout=max(0.1, deadline - time.monotonic())):
+            raise RuntimeError(f"worker on {self.pool} exited with {self.process.returncode}")
+        return json.loads(self.output.read_text())
+
+
+def reap(process):
+    if process.poll() is None:
+        process.kill()
+        process.wait()
+
+
+def start_worker(stack, build, role, pool, label, *args):
+    ready = pool.with_name(f"{label}.ready")
+    output = pool.with_name(f"{label}.json")
+    process = subprocess.Popen(
+        [build.driver, role, pool, ready, output, *map(str, args)],
+        stdin=subprocess.PIPE if role == "write" else subprocess.DEVNULL,
+        text=True,
+    )
+    stack.callback(reap, process)
+    return Worker(process, ready, output, pool.stem)
+
+
+def await_ready(workers):
+    deadline = time.monotonic() + 15
+    while not all(worker.ready.exists() for worker in workers):
+        if any(worker.process.poll() is not None for worker in workers):
+            raise RuntimeError("worker exited before becoming ready")
+        if time.monotonic() >= deadline:
+            raise TimeoutError("workers did not become ready")
+        time.sleep(0.005)
+
+
+def create(build, path, size):
+    options = ["--text"] if build.pool_format == "plaintext" else []
+    subprocess.run([build.cli, "pool", "create", "--size", str(size), *options, path],
+                   check=True, stdout=subprocess.DEVNULL, timeout=10)
+
+
+def quantile(values, percentile):
+    if not values:
+        return None
+    return sorted(values)[math.ceil(len(values) * percentile) - 1]
+
+
+def summarize(writers, readers, expected, epoch_ns, seconds):
+    due_by_id = {}
+    queued_late = []
+    queue_drop = 0
+    committed = {}
+    for writer in writers:
+        for identifier, due, queued, admitted in writer["scheduled"]:
+            if identifier in due_by_id:
+                raise RuntimeError("writer scheduled the same arrival twice")
+            due_by_id[identifier] = due
+            queued_late.append(queued - due)
+            queue_drop += not admitted
+        for identifier, sequence, started, returned in writer["written"]:
+            if identifier in committed or identifier not in due_by_id:
+                raise RuntimeError("unexpected writer receipt")
+            committed[identifier] = (sequence, started, returned)
+    if len(due_by_id) != expected or len(committed) + queue_drop != expected:
+        raise RuntimeError("write accounting does not match the offered load")
+    if sorted(row[0] for row in committed.values()) != list(range(1, len(committed) + 1)):
+        raise RuntimeError("committed sequences are not contiguous")
+
+    reach_count = defaultdict(int)
+    latest = {}
+    misses = duplicates = reordered = 0
+    reader_counts = []
+    for reader in readers:
+        previous = 0
+        received = set()
+        for identifier, sequence, seen in reader["verified"]:
+            if identifier not in committed or committed[identifier][0] != sequence:
+                raise RuntimeError("reader verified an unexpected message")
+            if identifier in received:
+                duplicates += 1
+                continue
+            reordered += sequence < previous
+            previous = sequence
+            received.add(identifier)
+            reach_count[identifier] += 1
+            latest[identifier] = max(latest.get(identifier, 0), seen)
+        misses += len(committed) - len(received)
+        reader_counts.append(len(received))
+    latencies = [seen - due_by_id[identifier] for identifier, seen in latest.items()
+                 if reach_count[identifier] == len(readers)]
+    last_event = max(
+        epoch_ns + seconds * 1_000_000_000,
+        max((row[2] for row in committed.values()), default=epoch_ns),
+        max(latest.values(), default=epoch_ns),
+    )
+    duration = last_event - epoch_ns
+    return {
+        "scheduled": expected,
+        "queue_rejected": queue_drop,
+        "committed": len(committed),
+        "verified_deliveries": sum(reader_counts),
+        "verification_count_per_reader": reader_counts,
+        "all_readers_verified": len(latencies),
+        "missed_committed_deliveries": misses,
+        "duplicates": duplicates,
+        "reordered": reordered,
+        "reader_errors": [reader["error"] for reader in readers if reader["error"]],
+        "committed_per_second": len(committed) * 1e9 / duration,
+        "fully_verified_per_second": len(latencies) * 1e9 / duration,
+        "scheduled_to_last_reader_p95_ns": quantile(latencies, 0.95),
+        "scheduled_to_last_reader_p99_ns": quantile(latencies, 0.99),
+        "generator_enqueue_late_p99_ns": quantile(queued_late, 0.99),
+        "writer_start_late_p99_ns": quantile(
+            [row[1] - due_by_id[identifier] for identifier, row in committed.items()], 0.99),
+    }
+
+
+def measure(build, workload, writer_count, reader_count, rate, layout):
+    seconds = workload["seconds"]
+    with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
+        assignment = [writer_count] if layout != "split" else [1] * writer_count
+        pools = {}
+        for i, writers in enumerate(assignment):
+            name = f"active-{i}"
+            # Distribute the remainder deterministically when rate divides unevenly.
+            pool_rate = rate * writers // writer_count + int(layout == "split" and i < rate % writer_count)
+            pools[name] = (writers, reader_count, pool_rate)
+        if layout in {"neighbor", "split"}:
+            pools["quiet"] = (1, 1, workload["quiet_rate"])
+        writers = []
+        readers = []
+        for name, (writer_total, reader_total, pool_rate) in pools.items():
+            path = Path(scratch) / f"{name}.plasmite"
+            create(build, path, workload["pools"]["bytes"])
+            for index in range(reader_total):
+                readers.append(start_worker(children, build, "read", path,
+                                            f"{name}-r{index}", pool_rate * seconds))
+            for index in range(writer_total):
+                writers.append(start_worker(children, build, "write", path, f"{name}-w{index}",
+                                            index, writer_total, pool_rate, seconds,
+                                            workload["durability"]))
+        await_ready([*writers, *readers])
+        epoch_ns = time.time_ns() + 40_000_000
+        deadline = time.monotonic() + seconds + 30
+        for writer in writers:
+            writer.start(epoch_ns)
+        writer_results = [(writer.pool, writer.finish(deadline)) for writer in writers]
+        for name in pools:
+            subprocess.run([build.driver, "finish", Path(scratch) / f"{name}.plasmite"],
+                           check=True, timeout=10)
+        reader_results = [(reader.pool, reader.finish(deadline)) for reader in readers]
+
+        stats = {}
+        for name, (_, _, pool_rate) in pools.items():
+            writes = [rows for pool, rows in writer_results if pool == name]
+            reads = [rows for pool, rows in reader_results if pool == name]
+            stats[name] = summarize(writes, reads, pool_rate * seconds, epoch_ns, seconds)
+        return {"pools": stats, "write_events": writer_results, "read_events": reader_results}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--workload", type=Path, default=DEFAULT_WORKLOAD)
+    parser.add_argument("--build", nargs=4, metavar=("NAME", "REVISION", "RELEASE_DIR", "FORMAT"),
+                        action="append", required=True)
+    parser.add_argument("--host", required=True, help="physical or VM host and filesystem description")
+    parser.add_argument("--output", type=Path, required=True, help="new gzip JSONL sample file")
+    parser.add_argument("--repeat", type=int, default=3)
+    parser.add_argument("--layout", choices=["single", "neighbor", "split", "quiet"],
+                        default="single")
+    args = parser.parse_args()
+    if args.repeat <= 0:
+        parser.error("--repeat must be positive")
+    workload = json.loads(args.workload.read_text())
+    validate(workload)
+    builds = [Build.from_args(values) for values in args.build]
+    metadata = {build.name: build.evidence() for build in builds}
+    if len(metadata) != len(builds) or any(
+        build.pool_format not in {"binary", "plaintext"} for build in builds
+    ):
+        parser.error("give each build a unique name and a binary or plaintext format")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.layout == "quiet":
+        scenarios = [(1, 1, workload["quiet_rate"])]
+    else:
+        scenarios = list(itertools.product(workload["writers"]["counts"],
+                                           workload["readers"]["counts"], workload["rates"]))
+    with gzip.open(args.output, "xt") as output:
+        output.write(json.dumps({"version": 1, "workload": workload, "builds": metadata,
+                                 "machine": platform.machine(), "os": platform.platform(),
+                                 "host": args.host, "runner_python": platform.python_version()}) + "\n")
+        for repeat in range(args.repeat):
+            random.Random(repeat).shuffle(scenarios)
+            for writers, readers, rate in scenarios:
+                order = list(builds)
+                random.Random(repeat * 31 + writers * 7 + readers * 3 + rate).shuffle(order)
+                for build in order:
+                    result = measure(build, workload, writers, readers, rate, args.layout)
+                    sample = {"build": build.name, "repeat": repeat, "writers": writers,
+                              "readers_per_pool": readers, "offered_per_second": rate,
+                              "layout": args.layout, **result}
+                    output.write(json.dumps(sample, separators=(",", ":")) + "\n")
+                    output.flush()
+                    print(build.name, writers, readers, rate, repeat,
+                          json.dumps(result["pools"], separators=(",", ":")), flush=True)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scenario": "local-rust-fan-in",
+  "writers": {"language": "rust", "transport": "local", "counts": [1, 4]},
+  "readers": {"language": "rust", "transport": "local", "counts": [1, 4], "consumption": "full"},
+  "pools": {"bytes": 67108864},
+  "fixture": "small-json",
+  "rates": [1000, 10000, 50000, 150000],
+  "seconds": 1,
+  "durability": "fast",
+  "quiet_rate": 25
+}

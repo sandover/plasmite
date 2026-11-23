@@ -716,6 +716,31 @@
           "sha256": "79ef7b255894d3c6f18c3c1b6aff867c7a51a614532c6a9fffede622e189acae"
         }
       ]
+    },
+    {
+      "id": "local-rust-load",
+      "description": "Timed local Rust delivery under independently scheduled load with one or four writers and readers.",
+      "labels": [
+        "Mac",
+        "Rust",
+        "Local",
+        "Live",
+        "Contention",
+        "Binary",
+        "Plaintext",
+        "1.3.0",
+        "2.0"
+      ],
+      "report": "docs/performance/local-load.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/local-rust-load-mac-2026-11-23.tar.gz",
+          "prefix": "mac-evidence",
+          "sha256": "e65c4d67ef9a69d81b761e52b30345350e808724f1717b346e33cd3b44817555"
+        }
+      ]
     }
   ]
 }

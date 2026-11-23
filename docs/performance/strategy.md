@@ -111,3 +111,16 @@ follower beside them. This tells us whether to work on the shared pool lock,
 reader wakeups, or a resource that all pools share. Use those same named jobs
 for the native platform checks, then add HTTPS and UDP as separate runs with
 their own delivery checks.
+
+## Proposed scenario targets
+
+These starting targets need approval before they become release criteria.
+The 1.3 upgrade comparison stays separate from each scenario's target.
+
+| Scenario | Representative work | Proposed target |
+| --- | --- | --- |
+| Agent team | One writer sends five 16 KiB prompts or diffs per second to sixteen matching readers. Exercise local follow, HTTPS, and MCP with equivalent consumer work where each path supports it. | No missing committed messages on reliable paths. P99 to the last reader stays within 100 ms. On a named host, sixteen quiet readers together use at most 1% of one core. |
+| Sensor hub | Four producers each send 25 small JSON readings per second to one reader on a physical Raspberry Pi, using explicit flush to the card. | No missing committed readings. P99 to the reader stays within 100 ms. Size the pool for at least 60 seconds of retained history. |
+| CI log catch-up | A running CLI pipe reads 10,000 retained JSON log records carrying 16 KiB each and checks every record. | Drain the history in two seconds. Report command startup separately. |
+| Image handoff | Two processes send and verify exact image bytes, first at thirty 192 KiB images per second, then at five 769 KiB images per second. | P99 stays within 100 ms with no missing committed images. Include retention and memory with throughput and latency. |
+| Fan-in | Four processes each offer 250 small JSON writes per second to one pool, with one and four independent readers. Extend the rate until queues or lag grow. | At 1,000 total writes per second, deliver every committed message with local P99 within 10 ms. Report the rate where each topology starts to fall behind. |
