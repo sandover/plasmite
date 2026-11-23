@@ -4,7 +4,7 @@
 import argparse
 from collections import defaultdict
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import gzip
 import hashlib
 import itertools
@@ -33,6 +33,7 @@ class Driver:
     files: tuple
     environment: dict
     language: str
+    transports: tuple = ("local",)
 
     def evidence(self):
         version = None
@@ -42,7 +43,7 @@ class Driver:
             ).strip()
         return {
             "language": self.language,
-            "transport": "local",
+            "transports": self.transports,
             "roles": ["writer", "reader"],
             "operation": "live",
             "consumption": "full",
@@ -75,7 +76,8 @@ class Build:
         release = "legacy" if version.split()[-1].startswith("1.") else "current"
         worker = DEFAULT_WORKLOAD.with_name("cli_driver.py")
         drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
-                                (worker, worker.with_name("load_schedule.py"), cli), {}, "cli")
+                                (worker, worker.with_name("load_schedule.py"), cli), {}, "cli",
+                                ("local", "https"))
         return cls(name, revision, cli, drivers, pool_format)
 
     def evidence(self):
@@ -144,8 +146,10 @@ def validate(workload):
         raise ValueError("the local workload supports version 1 and small-json")
     for role in ("writers", "readers"):
         spec = workload[role]
-        if spec["transport"] != "local" or spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
-            raise ValueError("choose a local Rust, C, Node, Python, Go or CLI participant")
+        if spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
+            raise ValueError("choose a Rust, C, Node, Python, Go or CLI participant")
+        if spec["transport"] not in {"local", "https"}:
+            raise ValueError("choose a local or HTTPS transport")
         if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
@@ -190,11 +194,11 @@ def reap(process):
             process.wait()
 
 
-def start_worker(stack, driver, role, pool, label, *args):
+def start_worker(stack, driver, role, pool, label, *args, target=None):
     ready = pool.with_name(f"{label}.ready")
     output = pool.with_name(f"{label}.json")
     process = subprocess.Popen(
-        [*driver.command, role, pool, ready, output, *map(str, args)],
+        [*driver.command, role, target or pool, ready, output, *map(str, args)],
         env=driver.env(),
         stdin=subprocess.PIPE if role == "write" else subprocess.DEVNULL,
         text=True,
@@ -211,6 +215,39 @@ def await_ready(workers):
         if time.monotonic() >= deadline:
             raise TimeoutError("workers did not become ready")
         time.sleep(0.005)
+
+
+def start_https(stack, cli, scratch):
+    access = {"PLASMITE_ACCESS_HOME": str(scratch / "access")}
+    environment = {**os.environ, **access}
+    ready = scratch / "https-ready"
+    pool_directory = scratch / "pools"
+    pool_directory.mkdir()
+    command = [cli, "--dir", pool_directory]
+    with (scratch / "https.log").open("w") as log:
+        server = subprocess.Popen(
+            [*command, "serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0",
+             "--shared-address", "https://localhost:9743"],
+            env={**environment, "PLASMITE_SERVE_READY_FILE": str(ready)}, stdout=log, stderr=log,
+        )
+    stack.callback(reap, server)
+    deadline = time.monotonic() + 10
+    while not ready.is_file():
+        if server.poll() is not None or time.monotonic() >= deadline:
+            raise RuntimeError("loopback HTTPS server did not become ready")
+        time.sleep(0.01)
+    port = int(ready.read_text().strip().rsplit(":", 1)[1])
+    origin = f"https://localhost:{port}"
+    invite = subprocess.check_output(
+        [*command, "access", "invite", "load-runner", "--format", "json"],
+        env=environment, text=True, timeout=10,
+    )
+    key = json.loads(invite)["access_key"]
+    subprocess.run(
+        [cli, "access", "connect", origin], env=environment, input=key + "\n", text=True,
+        stdout=subprocess.DEVNULL, check=True, timeout=10,
+    )
+    return origin, access, pool_directory
 
 
 def create(build, path, size):
@@ -301,7 +338,17 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
+    writer_https = workload["writers"]["transport"] == "https"
+    reader_https = workload["readers"]["transport"] == "https"
     with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
+        pool_directory = Path(scratch)
+        origin = None
+        if writer_https or reader_https:
+            origin, access, pool_directory = start_https(children, build.cli, pool_directory)
+            if writer_https:
+                writer_driver = replace(writer_driver, environment={**writer_driver.environment, **access})
+            if reader_https:
+                reader_driver = replace(reader_driver, environment={**reader_driver.environment, **access})
         assignment = [writer_count] if layout != "split" else [1] * writer_count
         pools = {}
         for i, writers in enumerate(assignment):
@@ -315,15 +362,18 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
         readers = []
         warmups = {}
         for name, (writer_total, reader_total, pool_rate) in pools.items():
-            path = Path(scratch) / f"{name}.plasmite"
+            path = pool_directory / f"{name}.plasmite"
+            writer_target = f"{origin}/{name}" if writer_https else path
+            reader_target = f"{origin}/{name}" if reader_https else path
             create(build, path, workload["pools"]["bytes"])
             warmups[name] = 0
             if reader_driver.language == "cli" and writer_driver.language != "cli":
-                subprocess.run([*reader_driver.command, "warmup", path], check=True, timeout=10)
+                subprocess.run([*reader_driver.command, "warmup", reader_target],
+                               env=reader_driver.env(), check=True, timeout=10)
                 warmups[name] = 1
             pool_writers = [
                 start_worker(children, writer_driver, "write", path, f"{name}-w{index}",
-                             index, writer_total, pool_rate, seconds, workload["durability"])
+                             index, writer_total, pool_rate, seconds, workload["durability"], target=writer_target)
                 for index in range(writer_total)
             ]
             writers.extend(pool_writers)
@@ -333,7 +383,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
                 warmups[name] = writer_total
             for index in range(reader_total):
                 readers.append(start_worker(children, reader_driver, "read", path,
-                                            f"{name}-r{index}", pool_rate * seconds))
+                                            f"{name}-r{index}", pool_rate * seconds, target=reader_target))
         await_ready([*writers, *readers])
         epoch_ns = time.time_ns() + 40_000_000
         deadline = time.monotonic() + seconds + 30
@@ -341,7 +391,8 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             writer.start(epoch_ns)
         writer_results = [(writer.pool, writer.finish(deadline)) for writer in writers]
         for name in pools:
-            subprocess.run([*writer_driver.command, "finish", Path(scratch) / f"{name}.plasmite"],
+            target = f"{origin}/{name}" if writer_https else pool_directory / f"{name}.plasmite"
+            subprocess.run([*writer_driver.command, "finish", target],
                            env=writer_driver.env(), check=True, timeout=10)
         reader_results = [(reader.pool, reader.finish(deadline)) for reader in readers]
 
@@ -383,7 +434,7 @@ def main():
         parser.error("give each build a unique name and a binary or plaintext format")
     attach_drivers(parser, builds, args.python, args.node, {"go": args.go, "c": args.c})
     metadata = {build.name: build.evidence() for build in builds}
-    required = {workload[role]["language"] for role in ("writers", "readers")}
+    required = {(workload[role]["language"], workload[role]["transport"]) for role in ("writers", "readers")}
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.layout == "quiet":
         scenarios = [(1, 1, workload["quiet_rate"])]
@@ -400,9 +451,13 @@ def main():
                 order = list(builds)
                 random.Random(repeat * 31 + writers * 7 + readers * 3 + rate).shuffle(order)
                 for build in order:
-                    missing = required - build.drivers.keys()
+                    missing = {language for language, _ in required} - build.drivers.keys()
+                    unsupported = [(language, transport) for language, transport in sorted(required)
+                                   if language in build.drivers and transport not in build.drivers[language].transports]
                     if missing:
                         result = {"status": "missing_driver", "languages": sorted(missing)}
+                    elif unsupported:
+                        result = {"status": "unsupported", "language_transports": unsupported}
                     else:
                         result = {"status": "measured",
                                   **measure(build, workload, writers, readers, rate, args.layout)}

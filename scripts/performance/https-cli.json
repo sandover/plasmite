@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scenario": "https-cli-live",
+  "writers": {"language": "cli", "transport": "https", "counts": [1, 4]},
+  "readers": {"language": "cli", "transport": "https", "counts": [1, 4], "consumption": "full"},
+  "pools": {"bytes": 67108864},
+  "fixture": "small-json",
+  "rates": [100, 1000],
+  "seconds": 1,
+  "durability": "fast",
+  "quiet_rate": 25
+}

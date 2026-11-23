@@ -167,6 +167,15 @@ python3 scripts/bench_local_load.py --workload scripts/performance/local-cli.jso
   --host 'Physical Mac ARM64, APFS' --output /tmp/local-cli-load.jsonl.gz
 ```
 
+Use the [HTTPS workload](../../scripts/performance/https-cli.json) to run
+the same CLI pipes through HTTPS. Each trial starts a private loopback
+server on an operating-system-assigned port. The runner uses a disposable
+access key and the CLI's normal connection and certificate checks. Setup
+and connection enrollment happen before the first timed work. Set either
+side's transport to `https` to compare it with a local participant. The
+runner marks unsupported binding/transport pairs separately from missing
+driver executables. Loopback measures the software path on one host.
+
 ### Mix language bindings
 
 The local small-JSON workload can use a different public binding on each side.
