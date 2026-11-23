@@ -25,8 +25,20 @@ struct Metadata<'a> {
     sender: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a str>,
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    types: BTreeMap<String, &'static str>,
+    #[serde(
+        serialize_with = "serialize_byte_types",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    types: ByteFields<'a>,
+}
+
+type ByteFields<'a> = BTreeMap<String, &'a [u8]>;
+
+fn serialize_byte_types<S: serde::Serializer>(
+    fields: &ByteFields<'_>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(fields.keys().map(|path| (path, BASE64)))
 }
 
 #[derive(Deserialize)]
@@ -85,7 +97,7 @@ fn visit_byte_fields(
     parsed: &ParsedJson,
     data: usize,
     types: &BTreeMap<String, String>,
-    mut visit: impl FnMut(usize, &[u8]) -> Result<(), Error>,
+    mut visit: impl FnMut(&str, usize, &[u8]) -> Result<(), Error>,
 ) -> Result<(), Error> {
     for (path, kind) in types {
         if kind != BASE64 {
@@ -128,20 +140,34 @@ fn visit_byte_fields(
         }
         // The checked parser owns this string for the duration of the visit.
         let base64 = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
-        visit(offset, base64)?;
+        visit(path, offset, base64)?;
     }
     Ok(())
 }
 
 impl TextSnapshot {
-    fn new(body: Vec<u8>) -> Result<Self, Error> {
+    fn new(body: Vec<u8>, source_bytes: Option<&ByteFields<'_>>) -> Result<Self, Error> {
         let (meta, json) = text_parts(&body)?;
         let json_start = json.as_ptr() as usize - body.as_ptr() as usize;
         let json_data = json_start..json_start + json.len();
         let (parsed, data, meta_offset, v8_safe) = parse_text_body(&body)?;
         let mut native_bytes = HashMap::new();
-        visit_byte_fields(&parsed, data, &meta.types, |offset, encoded| {
-            let bytes = crate::core::lite3::text_base64::decode(encoded)?;
+        visit_byte_fields(&parsed, data, &meta.types, |path, offset, encoded| {
+            let bytes = if let Some(source_bytes) = source_bytes {
+                // The producer just serialized these checked native bytes. The
+                // stored-record reader still decodes and checks the Base64.
+                let source = source_bytes.get(path).ok_or_else(corrupt)?;
+                let mut bytes = Vec::new();
+                bytes.try_reserve_exact(source.len()).map_err(|err| {
+                    Error::new(ErrorKind::Internal)
+                        .with_message("could not allocate decoded byte field")
+                        .with_source(err)
+                })?;
+                bytes.extend_from_slice(source);
+                bytes
+            } else {
+                crate::core::lite3::text_base64::decode(encoded)?
+            };
             native_bytes.insert(offset, bytes);
             Ok(())
         })?;
@@ -221,9 +247,19 @@ impl MessageView {
         time: u64,
         flags: u32,
     ) -> Result<Self, Error> {
+        Self::from_text_body_with_bytes(body, seq, time, flags, None)
+    }
+
+    fn from_text_body_with_bytes(
+        body: Vec<u8>,
+        seq: u64,
+        time: u64,
+        flags: u32,
+        source_bytes: Option<&ByteFields<'_>>,
+    ) -> Result<Self, Error> {
         Ok(Self {
             snapshot: Arc::new(super::Snapshot {
-                storage: super::Storage::Text(Box::new(TextSnapshot::new(body)?)),
+                storage: super::Storage::Text(Box::new(TextSnapshot::new(body, source_bytes)?)),
                 decoded_data: OnceLock::new(),
                 duplicates: HashMap::new(),
                 json_native_safe: false,
@@ -330,6 +366,15 @@ impl MessageView {
         if let Some(body) = self.text_body() {
             return Ok(body.to_vec());
         }
+        self.encode_text_body_and_bytes().map(|(body, _)| body)
+    }
+
+    pub(crate) fn text_receipt(&self) -> Result<Self, Error> {
+        let (body, source_bytes) = self.encode_text_body_and_bytes()?;
+        Self::from_text_body_with_bytes(body, 0, 0, CANONICAL_TEXT, Some(&source_bytes))
+    }
+
+    fn encode_text_body_and_bytes(&self) -> Result<(Vec<u8>, ByteFields<'_>), Error> {
         let tags = self.root().get("meta")?.ok_or_else(corrupt)?;
         let tags = tags.get("tags")?.ok_or_else(corrupt)?;
         let tags = tags
@@ -342,16 +387,13 @@ impl MessageView {
         }
         let mut body = Vec::with_capacity(self.retained_bytes());
         body.extend_from_slice(br#"{"meta":"#);
-        serde_json::to_writer(
-            &mut body,
-            &Metadata {
-                tags,
-                sender: self.sender(),
-                source: self.source(),
-                types,
-            },
-        )
-        .map_err(|_| corrupt())?;
+        let meta = Metadata {
+            tags,
+            sender: self.sender(),
+            source: self.source(),
+            types,
+        };
+        serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
         body.extend_from_slice(br#","data":"#);
         // The view proved this subtree before publication. Store the same
         // canonical JSON used by the output path, including exact numbers.
@@ -370,7 +412,7 @@ impl MessageView {
             })?;
         }
         body.push(b'}');
-        Ok(body)
+        Ok((body, meta.types))
     }
 }
 
@@ -438,7 +480,7 @@ pub(crate) fn text_frame_json(
         (parsed, None)
     } else {
         let (parsed, data_node, _, _) = parse_text_body(&frame.payload)?;
-        visit_byte_fields(&parsed, data_node, &meta.types, |_, encoded| {
+        visit_byte_fields(&parsed, data_node, &meta.types, |_, _, encoded| {
             crate::core::lite3::text_base64::validate(encoded)
         })?;
         (parsed, Some(data_node))
@@ -505,14 +547,14 @@ fn append_segment(path: &mut String, key: Option<&str>, index: usize) {
     }
 }
 
-fn collect_types(
-    value: ValueRef<'_>,
+fn collect_types<'a>(
+    value: ValueRef<'a>,
     path: &mut String,
-    types: &mut BTreeMap<String, &'static str>,
+    types: &mut ByteFields<'a>,
 ) -> Result<(), Error> {
     match value.kind() {
         sys::LITE3_TYPE_BYTES => {
-            types.insert(path.clone(), BASE64);
+            types.insert(path.clone(), value.span().ok_or_else(corrupt)?);
         }
         sys::LITE3_TYPE_ARRAY | sys::LITE3_TYPE_OBJECT => {
             let len = path.len();
@@ -613,6 +655,11 @@ mod tests {
             Some(&[0, 255][..])
         );
         assert_eq!(raw.sender(), Some("reader"));
+        let stored = raw.encode_text_body().unwrap();
+        let decoded = MessageView::from_text_body(stored.clone(), 0, 0, CANONICAL_TEXT).unwrap();
+        let receipt = raw.text_receipt().unwrap();
+        assert_eq!(receipt.text_body(), Some(stored.as_slice()));
+        assert_eq!(receipt.to_lite3().unwrap(), decoded.to_lite3().unwrap());
         assert_eq!(exported.as_ptr(), second.to_lite3().unwrap().as_ptr());
     }
 

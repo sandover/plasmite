@@ -605,12 +605,7 @@ impl Pool {
             let view = if view.text_body().is_some() {
                 view
             } else {
-                crate::view::MessageView::from_text_body(
-                    view.encode_text_body()?,
-                    0,
-                    0,
-                    crate::core::cursor::CANONICAL_TEXT,
-                )?
+                view.text_receipt()?
             };
             let body = view.text_body().ok_or_else(|| {
                 Error::new(ErrorKind::Internal).with_message("plaintext feed has no encoded body")
