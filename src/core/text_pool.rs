@@ -25,6 +25,8 @@ pub(crate) const STRIDE: u64 = 32;
 pub(crate) const PREFIX: usize = 180;
 pub(crate) const MIN_RECORD: usize = 256;
 pub(crate) const MIN_FILE: u64 = 32768;
+const CHECKPOINT_SPAN: u64 = STRIDE * MIN_RECORD as u64 + ENTRY as u64;
+const MAX_FILE: u64 = INDEX as u64 + (u32::MAX as u64 - 1) * CHECKPOINT_SPAN;
 const FORMAT_GUIDE: &str = include_str!("text_pool_guide.txt");
 
 fn corrupt(message: &'static str) -> Error {
@@ -147,8 +149,9 @@ pub(crate) struct Layout {
 impl Layout {
     pub(crate) fn create(file_size: u64) -> Result<Self, Error> {
         let header = geometry(file_size).ok_or_else(|| {
-            Error::new(ErrorKind::Usage)
-                .with_message("plaintext pool size must be at least 32 KiB and fit the index")
+            Error::new(ErrorKind::Usage).with_message(format!(
+                "plaintext pool size {file_size} bytes is outside {MIN_FILE}..={MAX_FILE} bytes"
+            ))
         })?;
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|err| {
@@ -479,8 +482,7 @@ pub(crate) fn geometry(file_size: u64) -> Option<PoolHeader> {
     if file_size < MIN_FILE {
         return None;
     }
-    let entries =
-        (file_size - INDEX as u64).div_ceil(STRIDE * MIN_RECORD as u64 + ENTRY as u64) + 1;
+    let entries = (file_size - INDEX as u64).div_ceil(CHECKPOINT_SPAN) + 1;
     let index_capacity = u32::try_from(entries).ok()?;
     let ring_offset = INDEX as u64 + entries * ENTRY as u64;
     let ring_size = file_size.checked_sub(ring_offset)? / 64 * 64;
@@ -1101,6 +1103,25 @@ mod tests {
             reader.next().unwrap().unwrap_err().kind(),
             ErrorKind::Corrupt
         );
+    }
+
+    #[test]
+    fn plaintext_format_geometry_bounds() {
+        assert!(geometry(MIN_FILE - 1).is_none());
+        assert!(geometry(MIN_FILE).is_some());
+        let largest = geometry(MAX_FILE).unwrap();
+        assert_eq!(largest.index_capacity, u32::MAX);
+        assert!(geometry(MAX_FILE + 1).is_none());
+
+        for size in [MIN_FILE - 1, MAX_FILE + 1] {
+            let Err(error) = Layout::create(size) else {
+                panic!("accepted an out-of-range plaintext pool size");
+            };
+            assert_eq!(error.kind(), ErrorKind::Usage);
+            let message = error.message().unwrap();
+            assert!(message.contains(&size.to_string()));
+            assert!(message.contains(&format!("{MIN_FILE}..={MAX_FILE}")));
+        }
     }
 
     #[test]
