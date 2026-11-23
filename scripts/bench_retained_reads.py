@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Measure the first checked record, history drain, and transition to live."""
+
+import argparse
+from contextlib import ExitStack, contextmanager
+from dataclasses import dataclass
+from datetime import datetime, timezone
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import random
+import subprocess
+import sys
+import tempfile
+import time
+
+FIXTURE_LINE = '14:56:17.916 worker=compile phase="resolve dependencies" attempt=2 ✓\n'
+LANES = ("fetch-sequence", "fetch-time", "follow-lookback")
+SURFACES = ("cli", "python", "rust")
+CLOCK = time.perf_counter_ns
+
+
+def emit(stream, item):
+    stream.write(json.dumps(item, separators=(",", ":"), ensure_ascii=False) + "\n")
+    stream.flush()
+
+
+def payload(seq, text):
+    return {"id": seq, "log": text, "status": "ok"}
+
+
+def verify(seq, data, expected, text, tags):
+    if seq != expected or data != payload(expected, text) or tags:
+        raise ValueError(f"unexpected message at requested sequence {expected}, got {seq}")
+
+
+def timestamp_ns(text):
+    whole, _, fraction = text.removesuffix("Z").partition(".")
+    epoch = int(datetime.fromisoformat(whole).replace(tzinfo=timezone.utc).timestamp())
+    return epoch * 1_000_000_000 + int(fraction.ljust(9, "0"))
+
+
+def file_hash(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+@contextmanager
+def child(command, **options):
+    with subprocess.Popen(command, stdout=subprocess.PIPE, text=True, encoding="utf-8",
+                          **options) as process:
+        try:
+            yield process
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+
+
+def object_line(process):
+    line = process.stdout.readline()
+    if not line:
+        raise RuntimeError(f"process ended before the expected record: {process.args}")
+    return json.loads(line)
+
+
+@dataclass
+class Build:
+    name: str
+    revision: str
+    root: Path
+    format: str
+
+    @property
+    def release(self):
+        return self.root / "target/release"
+
+    @property
+    def cli(self):
+        return self.release / ("plasmite.exe" if sys.platform == "win32" else "plasmite")
+
+    @property
+    def rust(self):
+        name = "retained_read_driver.exe" if sys.platform == "win32" else "retained_read_driver"
+        return self.release / "examples" / name
+
+    @property
+    def binding(self):
+        return self.root / "bindings/python"
+
+    def environment(self):
+        return dict(os.environ, PLASMITE_LIB_DIR=str(self.release), PYTHONPATH=str(self.binding))
+
+    def describe(self):
+        version = subprocess.check_output([self.cli, "--version"], text=True).strip()
+        release = version.split()[-1].split("-", 1)[0]
+        if release not in {"1.3.0", "2.0.0"}:
+            raise ValueError(f"expected matched 1.3.0 or 2.0.0 CLI, got {version}")
+        self.legacy = release == "1.3.0"
+        files = [self.cli]
+        for directory, patterns in [(self.binding / "plasmite", ("*.py", "_views_native.*")),
+                                    (self.release, ("libplasmite*.dylib", "libplasmite.so*", "plasmite*.dll"))]:
+            files.extend(path for pattern in patterns for path in sorted(directory.glob(pattern)))
+        if self.rust.is_file():
+            files.append(self.rust)
+        python = subprocess.check_output(
+            [sys.executable, "-B", Path(__file__).resolve(), "_version"],
+            env=self.environment(), text=True
+        ).strip()
+        return {"revision": self.revision, "format": self.format, "cli_version": version,
+                "python": python, "sha256": {str(path.relative_to(self.root)): file_hash(path)
+                                             for path in files}}
+
+    def prepare(self, directory, fixture, count, text, pool_bytes):
+        self.path = directory / f"{self.name}.plasmite"
+        command = [self.cli, "pool", "create", self.path, "--size", str(pool_bytes)]
+        if self.format == "plaintext":
+            command.append("--text")
+        subprocess.run(command, check=True, capture_output=True, timeout=20)
+        self.times = []
+        fixture.seek(0)
+        with child(self.feed(), stdin=fixture) as process:
+            for seq in range(1, count + 1):
+                record = object_line(process)
+                verify(record["seq"], record["data"], seq, text, record["meta"]["tags"])
+                self.times.append(record["time"])
+            if process.stdout.readline() or process.wait(timeout=5):
+                raise RuntimeError("fixture feed did not finish cleanly")
+        nanoseconds = list(map(timestamp_ns, self.times))
+        if any(a >= b for a, b in zip(nanoseconds, nanoseconds[1:])):
+            raise ValueError("fixture requires strictly increasing stored times")
+
+    def feed(self):
+        return [self.cli, "--format", "json", "feed", self.path, "--input-format", "json"]
+
+    def supports(self, surface, lane):
+        if surface == "rust" and not self.rust.is_file():
+            return "missing_driver"
+        if self.legacy and ((surface == "cli" and lane == "fetch-sequence") or
+                            (surface != "cli" and lane == "fetch-time")):
+            return "unsupported"
+        return "measured"
+
+    def command(self, surface, lane, first, last, fixture):
+        stamp = self.times[first - 1]
+        if surface == "cli":
+            common = [self.cli, "--format", "json"]
+            if lane == "follow-lookback":
+                key = "--tail" if self.legacy else "--last"
+                return [*common, "follow", self.path, key, str(last - first + 1), "--timeout", "5s"]
+            command = ["follow", self.path, "--no-follow"] if self.legacy else ["fetch", self.path]
+            return [*common, *command, "--since", stamp if lane == "fetch-time" else str(first)]
+        worker = [sys.executable, "-B", Path(__file__).resolve(), "_python"] if surface == "python" else [self.rust]
+        return [*worker, self.path, lane, str(first), str(last), str(timestamp_ns(stamp)), fixture]
+
+
+def cli_history(process, first, last, text, began):
+    result = {}
+    for seq in range(first, last + 1):
+        item = object_line(process)
+        verify(item["seq"], item["data"], seq, text, item["meta"]["tags"])
+        if seq == first:
+            result["first_ns"] = CLOCK() - began
+    result["history_ns"] = CLOCK() - began
+    return result
+
+
+def measure(build, surface, lane, depth, fixture, text):
+    last = len(build.times)
+    first = last - depth + 1
+    following = lane == "follow-lookback"
+    with ExitStack() as stack:
+        if following:
+            writer = stack.enter_context(child(build.feed(), stdin=subprocess.PIPE))
+        began = CLOCK()
+        process = stack.enter_context(
+            child(build.command(surface, lane, first, last, fixture), env=build.environment())
+        )
+        if surface == "cli":
+            result = cli_history(process, first, last, text, began)
+        else:
+            result = object_line(process)
+        if following:
+            # The reader has checked all history. Publish to its still-open pool.
+            began_live = CLOCK()
+            emit(writer.stdin, payload(last + 1, text))
+            received = object_line(process)
+            if surface == "cli":
+                verify(received["seq"], received["data"], last + 1, text, received["meta"]["tags"])
+            elif received != {"live_seq": last + 1}:
+                raise ValueError("binding lost the history-to-live transition")
+            result["live_ns"] = CLOCK() - began_live
+            receipt = object_line(writer)
+            verify(receipt["seq"], receipt["data"], last + 1, text, receipt["meta"]["tags"])
+            build.times.append(receipt["time"])
+            writer.stdin.close()
+            if writer.wait(timeout=5):
+                raise RuntimeError("live feed exited with an error")
+        else:
+            if process.stdout.readline() or process.wait(timeout=5):
+                raise RuntimeError("finite read returned extra data or failed")
+        return {"checked_first": first, "checked_last": last, **result}
+
+
+def python_worker(path, lane, first, last, instant, fixture):
+    import plasmite
+
+    first, last = int(first), int(last)
+    text = Path(fixture).read_text(encoding="utf-8")
+    following = lane == "follow-lookback"
+    legacy = not hasattr(plasmite, "open_pool")
+    with ExitStack() as stack:
+        began = CLOCK()
+        if legacy:
+            client = stack.enter_context(plasmite.Client(str(Path(path).parent)))
+            pool = stack.enter_context(client.open_pool(path))
+            reader = stack.enter_context(pool.open_stream(
+                since_seq=first, max_messages=None if following else last - first + 1,
+                timeout_ms=5000, error_on_gap=True
+            ))
+        else:
+            pool = stack.enter_context(plasmite.open_pool(path))
+            if following:
+                reader = stack.enter_context(pool.follow(last=last - first + 1))
+            else:
+                position = plasmite.at(int(instant)) if lane == "fetch-time" else first
+                reader = stack.enter_context(pool.fetch(since=position))
+
+        def check(seq):
+            item = next(reader) if legacy else reader.get(timeout=5)
+            if legacy:
+                item = plasmite.parse_message(item)
+            if item is None:
+                raise TimeoutError("Python reader stopped before receiving all records")
+            verify(item.seq, item.data, seq, text, item.tags)
+
+        for seq in range(first, last + 1):
+            check(seq)
+            if seq == first:
+                first_ns = CLOCK() - began
+        emit(sys.stdout, {"first_ns": first_ns, "history_ns": CLOCK() - began})
+        if following:
+            check(last + 1)
+            emit(sys.stdout, {"live_seq": last + 1})
+        elif next(reader, None) is not None:
+            raise RuntimeError("finite reader returned extra records")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--build", nargs=4, metavar=("NAME", "REVISION", "ROOT", "FORMAT"),
+                        action="append", required=True)
+    parser.add_argument("--host", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--seed-records", default=4096, type=int)
+    parser.add_argument("--depth", default=[], action="append", type=int)
+    parser.add_argument("--repeats", default=5, type=int)
+    args = parser.parse_args()
+    depths = args.depth or [128, 2048]
+    if not 0 < max(depths) <= args.seed_records or min(depths) < 1 or args.repeats < 1:
+        parser.error("provide positive depths up to the seed count and positive repeats")
+    builds = [Build(name, rev, Path(root).resolve(), fmt) for name, rev, root, fmt in args.build]
+    if len({build.name for build in builds}) != len(builds) or any(
+        build.format not in {"binary", "plaintext"} for build in builds
+    ):
+        parser.error("select a unique build name and binary or plaintext format")
+    text = (FIXTURE_LINE * 400).encode()[:16384].decode(errors="ignore")
+    pool_bytes = max(32 << 20, args.seed_records * 32768)
+    with tempfile.TemporaryDirectory(prefix="plasmite-retained-") as scratch, tempfile.TemporaryFile(
+        mode="w+", encoding="utf-8"
+    ) as fixture, args.output.open("x") as output:
+        directory = Path(scratch)
+        text_path = directory / "payload.txt"
+        text_path.write_bytes(text.encode())
+        for seq in range(1, args.seed_records + 1):
+            emit(fixture, payload(seq, text))
+        metadata = {build.name: build.describe() for build in builds}
+        emit(output, {"schema": 1, "host": args.host, "os": platform.platform(),
+                      "architecture": platform.machine(), "runner": platform.python_version(),
+                      "runner_sha256": file_hash(Path(__file__)), "builds": metadata,
+                      "payload_sha256": file_hash(text_path), "log_bytes": len(text.encode()),
+                      "pool_bytes": pool_bytes, "seed_records": args.seed_records, "depths": depths})
+        for build in builds:
+            build.prepare(directory, fixture, args.seed_records, text, pool_bytes)
+        cases = [(surface, lane, depth, build) for surface in SURFACES for lane in LANES
+                 for depth in depths for build in builds]
+        for repeat in range(args.repeats):
+            random.Random(repeat).shuffle(cases)
+            for surface, lane, depth, build in cases:
+                status = build.supports(surface, lane)
+                result = measure(build, surface, lane, depth, text_path, text) if status == "measured" else {}
+                emit(output, {"build": build.name, "surface": surface, "lane": lane, "depth": depth,
+                              "repeat": repeat, "status": status, **result})
+
+
+if __name__ == "__main__":
+    if sys.argv[1:2] == ["_python"]:
+        python_worker(*sys.argv[2:])
+    elif sys.argv[1:2] == ["_version"]:
+        import plasmite
+        backend = "ctypes"
+        if hasattr(plasmite, "open_pool"):
+            from plasmite._views import VIEW_BACKEND
+            backend = VIEW_BACKEND
+        print(f"{platform.python_version()} ({backend})")
+    else:
+        main()
