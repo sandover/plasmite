@@ -67,15 +67,15 @@ const { Message, openPool, createPool } = require(process.argv[2]);
 (async () => {
   const ref = process.env.PLASMITE_TEST_HTTPS_ORIGIN + "/node";
   const created = createPool(ref, { sizeBytes: 65536, about: "Node smoke", example: { from: "node" } });
-  const pool = openPool(ref);
+  const pool = await openPool(ref);
   try {
     assert.equal(pool.info().about, "Node smoke");
     assert.deepEqual(pool.info().example, { from: "node" });
     const live = await pool.follow({ tags: ["test"] });
     try {
-      assert.equal((await live.next(0.01)).value, undefined);
+      assert.equal(await live.read({ timeoutMs: 10 }), null);
       const first = await created.feed({ from: "node" }, { tags: ["test"] });
-      const received = (await live.next(3)).value;
+      const received = await live.read({ timeoutMs: 3000 });
       assert.ok(first instanceof Message);
       assert.ok(received instanceof Message);
       assert.equal(received.seq, first.seq);

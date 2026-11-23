@@ -18,7 +18,7 @@ Record a temperature reading, watch for it, then read recent history. Save this 
 import { Client } from "plasmite";
 
 const client = new Client("./data");
-const pool = client.openPool("sensors", { create: true });
+const pool = await client.openPool("sensors", { create: true });
 
 const live = await pool.follow({ tags: ["kitchen"] });
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
@@ -86,7 +86,7 @@ To use a pool on a shared server, connect once with `plasmite access connect htt
 ```js
 import { openPool } from "plasmite";
 
-const pool = openPool("https://pools.example.net:9743/sensors", { create: true });
+const pool = await openPool("https://pools.example.net:9743/sensors", { create: true });
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 pool.close();
 ```
@@ -99,7 +99,7 @@ UDP trades delivery guarantees for low overhead. A send resolves once the operat
 import { UdpClient } from "plasmite";
 
 const client = new UdpClient("udp://127.0.0.1:9701");
-const pool = client.openPool("sensors");
+const pool = await client.openPool("sensors");
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 for await (const message of await pool.follow({ since: "oldest" })) {
   console.log(message.seq, message.data.temp_c);

@@ -204,7 +204,7 @@ const { Client } = require("./bindings/node");
 const poolDir = process.argv[2];
 (async () => {
   const client = new Client(poolDir);
-  const pool = client.openPool("cookbook-smoke");
+  const pool = await client.openPool("cookbook-smoke");
   try {
     const history = await pool.fetch({ since: 1n });
     const { value: seed } = await history.next();
@@ -216,7 +216,7 @@ const poolDir = process.argv[2];
       execFileSync(process.env.PLASMITE_BIN, [
         "--dir", poolDir, "feed", "cookbook-smoke", '{"writer":"cli"}', "--tag", "external",
       ], { timeout: 10000 });
-      const { value: message } = await stream.next(5);
+      const message = await stream.read({ timeoutMs: 5000 });
       assert.equal(message.seq, 2n);
       assert.deepEqual(message.data, { writer: "cli" });
       assert.deepEqual(message.tags, ["external"]);

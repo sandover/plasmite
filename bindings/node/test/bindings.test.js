@@ -234,13 +234,25 @@ test("explicit JSON feed returns the shared message type", async () => {
 
 test("openPool with create preserves existing pools", async () => {
   await withClient(async ({ client }) => {
-    const first = client.openPool("work", { create: true });
-    const second = client.openPool("work", { create: true });
+    const first = await client.openPool("work", { create: true });
+    const second = await client.openPool("work", { create: true });
     const appended = await feedForTest(first, { kind: "created" }, ["alpha"]);
     const fetched = parseMessage(second._getJson(appended.seq));
     assert.equal(fetched.data.kind, "created");
     first.close();
     second.close();
+  });
+});
+
+test("an in-flight open retains its client and checks UDP creation before sending", async () => {
+  await withClient(async ({ client }) => {
+    await assert.rejects(client.openPool("udp://127.0.0.1:1/events", { create: true }), { kind: ErrorKind.Usage });
+    await using udp = await client.openPool("udp://127.0.0.1:1/events");
+    const opening = client.openPool("work", { create: true });
+    client.close();
+    await using pool = await opening;
+    assert.equal((await pool.feed({ retained: true })).data.retained, true);
+    await assert.rejects(client.openPool("work"), { kind: ErrorKind.Usage });
   });
 });
 
@@ -254,7 +266,7 @@ test("default client creates pool dir in fresh HOME", async () => {
 (async () => {
     const { Client } = require("./index.js");
     const client = new Client();
-    const pool = client.openPool("work", { create: true });
+    const pool = await client.openPool("work", { create: true });
     await pool._feedJson(Buffer.from(JSON.stringify({ kind: "one" })), { tags: ["alpha"] });
     pool.close();
     client.close();
@@ -488,7 +500,7 @@ test("native error paths do not become error metadata", async () => {
   const poolDir = path.join(directory, "pools; seq=99; message=injected");
   const client = new Client(poolDir);
   try {
-    assert.throws(() => client.openPool("missing"), (err) => {
+    await assert.rejects(client.openPool("missing"), (err) => {
       assert.ok(err instanceof PlasmiteNativeError);
       assert.equal(err.kind, ErrorKind.NotFound);
       assert.equal(err.path, path.join(poolDir, "missing.plasmite"));
@@ -511,7 +523,7 @@ test("missing sequences and corrupt pool files carry different error details", a
     pool.close();
     const poolPath = path.join(poolDir, "damaged.plasmite");
     fs.truncateSync(poolPath, 4);
-    assert.throws(() => client.openPool("damaged"), {
+    await assert.rejects(client.openPool("damaged"), {
       kind: ErrorKind.Corrupt,
       path: poolPath,
       seq: undefined,
@@ -1147,7 +1159,7 @@ async function checkReadCases(pool) {
 
 test("2.0 shared conformance covers retained history, snapshots, and gaps", async () => {
   await withPoolAsync("events", async ({ client, pool }) => {
-    assert.throws(() => client.openPool("missing"), err => err.kind === ErrorKind[conformance.pools.missing]);
+    await assert.rejects(client.openPool("missing"), err => err.kind === ErrorKind[conformance.pools.missing]);
     assert.throws(() => client.createPool("events"), err => err.kind === ErrorKind[conformance.pools.existing]);
     await assert.rejects(pool.feed([]), err => err.kind === ErrorKind[conformance.pools.non_object_feed]);
     await conformanceFeed(pool, conformance.seed);
@@ -1169,7 +1181,7 @@ test("2.0 shared conformance covers retained history, snapshots, and gaps", asyn
     const previous = conformance.previous_release;
     fs.copyFileSync(path.resolve(__dirname, "../../..", previous.fixture),
       path.join(poolDir, "previous.plasmite"));
-    const pool = client.openPool("previous");
+    const pool = await client.openPool("previous");
     try {
       const records = [];
       for await (const message of await pool.fetch()) {
@@ -1235,10 +1247,16 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
     assert.ok(server.exitCode === null && Date.now() < deadline, stderr || "server did not start");
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  const client = new RemoteClient("http://" + JSON.parse(fs.readFileSync(bind, "utf8")));
+  const address = "http://" + JSON.parse(fs.readFileSync(bind, "utf8"));
+  const client = new RemoteClient(address);
   assert.equal((await client.listPools()).length, 0);
   await assert.rejects(client.openPool("missing"), { kind: ErrorKind[conformance.pools.missing] });
   const history = await client.createPool("history");
+  using nativeClient = new Client(directory);
+  await using commonOpen = await nativeClient.openPool(address + "/history");
+  assert.match((await commonOpen.info()).name, /history(?:\.plasmite)?$/);
+  await using portableOpen = await nativeClient.openPool(address + "/pools/history", { token: "" });
+  assert.match((await portableOpen.info()).name, /history(?:\.plasmite)?$/);
   await assert.rejects(client.createPool("history"), { kind: ErrorKind[conformance.pools.existing] });
   await assert.rejects(history.feed([]), { kind: ErrorKind[conformance.pools.non_object_feed] });
   const changing = await client.createPool("timed-read");

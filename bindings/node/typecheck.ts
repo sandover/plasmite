@@ -13,6 +13,7 @@ import {
   Message,
   RemoteClient,
   RemoteError,
+  openPool,
 } from ".";
 
 const client = new Client("./data");
@@ -42,6 +43,14 @@ async function smokeRemote() {
     break;
   }
 }
+
+async function openAndRead() {
+  await using opened = await openPool("events", { create: true });
+  await using reader = await opened.follow();
+  await opened.feed({ hello: "world" });
+  console.log((await reader.read())?.data);
+}
+void openAndRead;
 
 async function smokeLocalStreams() {
   const parsed: Message = await appended;

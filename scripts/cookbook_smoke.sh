@@ -135,7 +135,7 @@ const poolPath = path.join(home, ".plasmite", "pools", "cookbook-home.plasmite")
   const client = new Client();
   let pool;
   try {
-    pool = client.openPool("cookbook-home", { create: true });
+    pool = await client.openPool("cookbook-home", { create: true });
     const sent = await pool.feed({ task: "resize", id: 1 }, { tags: ["cookbook"] });
     const reader = await pool.fetch({ since: sent.seq });
     const { value: msg } = await reader.next();

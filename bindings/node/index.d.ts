@@ -88,7 +88,7 @@ export declare class NativeCursor {
 export declare class Client {
   constructor(poolDir: string)
   createPool(poolRef: string, sizeBytes: number | bigint, description?: Buffer | undefined | null): Pool
-  openPool(poolRef: string, create?: boolean | undefined | null): Pool
+  openPool(poolRef: string, create?: boolean | undefined | null): Promise<unknown>
   listPoolsJson(): Buffer
   deletePool(poolRef: string): void
   close(): void

@@ -166,9 +166,13 @@ class Client {
    * @param {string} poolRef
    * @returns {Pool}
    */
-  openPool(poolRef, { create = false } = {}) {
+  async openPool(poolRef, options) {
+    return openRemotePool(poolRef, options) ?? this._openNative(poolRef, options);
+  }
+
+  async _openNative(poolRef, { create = false } = {}) {
     try {
-      return new Pool(this._inner.openPool(poolRef, create));
+      return new Pool(await this._inner.openPool(poolRef, create));
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -353,7 +357,7 @@ class Pool {
     this._inner.close();
   }
 
-  [Symbol.asyncDispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -435,7 +439,7 @@ class Reader {
     return { done: true, value: undefined };
   }
 
-  [Symbol.asyncDispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 
@@ -533,7 +537,7 @@ class UdpPool {
     this._inner.close();
   }
 
-  [Symbol.asyncDispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -652,7 +656,7 @@ class UdpFollow {
     }
   }
 
-  [Symbol.asyncDispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -719,8 +723,42 @@ function withClient(action) {
   }
 }
 
+function openRemotePool(ref, { create = false, token } = {}) {
+  if (typeof ref !== "string") throw usageError("pool reference must be a string");
+  if (!ref.includes("://")) return null;
+  let url;
+  let pool;
+  try {
+    url = new URL(ref);
+    const segments = url.pathname.slice(1).split("/");
+    if (url.protocol === "udp:" && segments.length !== 1) throw new Error();
+    if (segments.length === 3 && segments[0] === "v0" && segments[1] === "pools") segments.splice(0, 2);
+    if (segments.length === 2 && ["pool", "pools"].includes(segments[0])) segments.shift();
+    if (segments.length !== 1) throw new Error();
+    pool = decodeURIComponent(segments[0]);
+  } catch {
+    throw usageError("invalid pool URL");
+  }
+  if (url.username || url.password || ref.includes("?") || ref.includes("#")
+      || !pool || /[\\/\0]/.test(pool)) throw usageError("invalid pool URL");
+  if (url.protocol === "http:" || url.protocol === "https:") {
+    if (native && token === undefined) return null;
+    return new RemoteClient(url.origin, { token }).openPool(pool, { create });
+  }
+  if (url.protocol !== "udp:" || !url.port || url.port === "0") {
+    throw usageError("pool URL must use HTTP, HTTPS, or UDP with an explicit port");
+  }
+  if (create) throw usageError("UDP does not create pools");
+  if (token !== undefined) throw usageError("UDP does not use access tokens");
+  const client = new UdpClient(`udp://${url.host}`);
+  try { return client.openPool(pool); }
+  finally { client.close(); }
+}
+
 const createPool = (ref, size) => withClient(c => c.createPool(ref, size));
-const openPool = (ref, opts) => withClient(c => c.openPool(ref, opts));
+async function openPool(ref, options) {
+  return openRemotePool(ref, options) ?? withClient(c => c._openNative(ref, options));
+}
 const listPools = () => withClient(c => c.listPools());
 const deletePool = ref => withClient(c => c.deletePool(ref));
 

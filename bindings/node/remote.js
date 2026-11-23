@@ -275,7 +275,7 @@ class RemotePool {
     return openV2Reader(this, false, options);
   }
 
-  [Symbol.asyncDispose]() {}
+  async [Symbol.asyncDispose]() {}
 }
 
 async function openV2Reader(pool, live, options = {}) {

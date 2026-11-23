@@ -108,16 +108,16 @@ const dir = mkdtempSync(join(tmpdir(), "plasmite-node-pack-"));
   try {
     const client = new Client(dir);
     try {
-      const pool = client.openPool("events", { create: true });
+      const pool = await client.openPool("events", { create: true });
       try {
         const tags = ["smoke", "a\0b"];
         const reader = await pool.follow({ tags });
         try {
           const stored = await pool.feed({ event: "smoke" }, { tags });
-          const next = await reader.next(2);
-          assert.equal(next.value.seq, stored.seq);
-          assert.equal(next.value.time, stored.time);
-          assert.deepEqual(next.value.tags, tags);
+          const next = await reader.read({ timeoutMs: 2000 });
+          assert.equal(next.seq, stored.seq);
+          assert.equal(next.time, stored.time);
+          assert.deepEqual(next.tags, tags);
           assert.equal(typeof stored.time, "bigint");
           assert.equal(pool.info().bounds.oldest, stored.seq);
           const fetch = await pool.fetch({ since: stored.seq });

@@ -384,7 +384,26 @@ pub enum ErrorKind {
 
 #[napi]
 pub struct Client {
-    ptr: *mut plsm_client_t,
+    handle: Option<Arc<ClientHandle>>,
+}
+
+struct ClientHandle(*mut plsm_client_t);
+// The C client borrows an immutable directory and retains no call inputs.
+unsafe impl Send for ClientHandle {}
+unsafe impl Sync for ClientHandle {}
+
+impl Drop for ClientHandle {
+    fn drop(&mut self) {
+        unsafe { plsm_client_free(self.0) };
+    }
+}
+
+impl Client {
+    fn pointer(&self) -> *mut plsm_client_t {
+        self.handle
+            .as_ref()
+            .map_or(ptr::null_mut(), |handle| handle.0)
+    }
 }
 
 #[napi]
@@ -399,7 +418,9 @@ impl Client {
         if rc != 0 {
             return Err(take_error(env, err)?);
         }
-        Ok(Self { ptr: out })
+        Ok(Self {
+            handle: Some(Arc::new(ClientHandle(out))),
+        })
     }
 
     #[napi]
@@ -418,7 +439,7 @@ impl Client {
         let rc = unsafe {
             match description {
                 Some(description) => plsm_pool_create_described(
-                    self.ptr,
+                    self.pointer(),
                     pool_ref.as_ptr(),
                     size_bytes,
                     description.as_ptr(),
@@ -426,9 +447,13 @@ impl Client {
                     &mut out,
                     &mut err,
                 ),
-                None => {
-                    plsm_pool_create(self.ptr, pool_ref.as_ptr(), size_bytes, &mut out, &mut err)
-                }
+                None => plsm_pool_create(
+                    self.pointer(),
+                    pool_ref.as_ptr(),
+                    size_bytes,
+                    &mut out,
+                    &mut err,
+                ),
             }
         };
         if rc != 0 {
@@ -443,29 +468,24 @@ impl Client {
     }
 
     #[napi]
-    pub fn open_pool(&self, env: Env, pool_ref: String, create: Option<bool>) -> Result<Pool> {
+    pub fn open_pool(
+        &self,
+        env: Env,
+        pool_ref: String,
+        create: Option<bool>,
+    ) -> Result<AsyncTask<OpenPoolTask>> {
+        let handle = self
+            .handle
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| pool_error(env, "Usage", "client is closed"))?;
         let pool_ref = CString::new(pool_ref)
-            .map_err(|_| Error::new(Status::InvalidArg, "pool_ref contains NUL"))?;
-        let mut out = ptr::null_mut();
-        let mut err = ptr::null_mut();
-        let rc = unsafe {
-            plsm_pool_open(
-                self.ptr,
-                pool_ref.as_ptr(),
-                u32::from(create.unwrap_or(false)),
-                &mut out,
-                &mut err,
-            )
-        };
-        if rc != 0 {
-            return Err(take_error(env, err)?);
-        }
-        Ok(Pool {
-            handle: Some(Arc::new(PoolHandle {
-                ptr: out,
-                operation: std::sync::Mutex::new(()),
-            })),
-        })
+            .map_err(|_| pool_error(env, "Usage", "pool reference contains NUL"))?;
+        Ok(AsyncTask::new(OpenPoolTask {
+            handle,
+            pool_ref,
+            create: create.unwrap_or(false),
+        }))
     }
 
     #[napi]
@@ -475,7 +495,7 @@ impl Client {
             len: 0,
         };
         let mut err = ptr::null_mut();
-        if unsafe { plsm_pool_list(self.ptr, &mut out, &mut err) } != 0 {
+        if unsafe { plsm_pool_list(self.pointer(), &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(copy_json_buf(out))
@@ -486,7 +506,7 @@ impl Client {
         let pool_ref = CString::new(pool_ref)
             .map_err(|_| Error::new(Status::InvalidArg, "pool_ref contains NUL"))?;
         let mut err = ptr::null_mut();
-        if unsafe { plsm_pool_delete(self.ptr, pool_ref.as_ptr(), &mut err) } != 0 {
+        if unsafe { plsm_pool_delete(self.pointer(), pool_ref.as_ptr(), &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(())
@@ -494,16 +514,49 @@ impl Client {
 
     #[napi]
     pub fn close(&mut self) {
-        if !self.ptr.is_null() {
-            unsafe { plsm_client_free(self.ptr) };
-            self.ptr = ptr::null_mut();
-        }
+        self.handle = None;
     }
 }
 
-impl Drop for Client {
-    fn drop(&mut self) {
-        self.close();
+pub struct OpenPoolTask {
+    handle: Arc<ClientHandle>,
+    pool_ref: CString,
+    create: bool,
+}
+
+impl Task for OpenPoolTask {
+    type Output = std::result::Result<Pool, FeedFailure>;
+    type JsValue = Pool;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut out = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        let status = unsafe {
+            plsm_pool_open(
+                self.handle.0,
+                self.pool_ref.as_ptr(),
+                u32::from(self.create),
+                &mut out,
+                &mut err,
+            )
+        };
+        Ok(if status == 0 {
+            Ok(Pool {
+                handle: Some(Arc::new(PoolHandle {
+                    ptr: out,
+                    operation: std::sync::Mutex::new(()),
+                })),
+            })
+        } else {
+            Err(FeedFailure(err as usize))
+        })
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Pool> {
+        match output {
+            Ok(pool) => Ok(pool),
+            Err(error) => Err(error.into_error(env)?),
+        }
     }
 }
 

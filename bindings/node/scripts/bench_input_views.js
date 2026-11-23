@@ -69,7 +69,7 @@ async function retention(pool, data) {
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-node-producer-bench-'));
   const client = new Client(dir), pool = client.createPool('input', 64 * 1024 * 1024), destination = client.createPool('output', 64 * 1024 * 1024);
-  const consumer = client.openPool('input');
+  const consumer = await client.openPool('input');
   const measurements = [];
   try {
     for (const [fixture, data] of Object.entries(fixtures)) {

@@ -241,7 +241,7 @@ Install with `npm install plasmite` (Node.js 24 or newer). Save these as `.mjs` 
 ```js
 import { openPool } from "plasmite";
 
-const pool = openPool("builds", { create: true });
+const pool = await openPool("builds", { create: true });
 await pool.feed({ step: "test", status: "ok" }, { tags: ["ci"] });
 for await (const msg of await pool.fetch({ last: 10, tags: ["ci"] })) {
   console.log(msg.seq, msg.field("step"), msg.field("status"));
@@ -256,7 +256,7 @@ import { ErrorKind, openPool, toJson } from "plasmite";
 const checkpoint = "sensors.next"; // the next sequence to handle
 let since = existsSync(checkpoint) ? BigInt(readFileSync(checkpoint, "utf8")) : 1n;
 
-const pool = openPool("sensors", { create: true });
+const pool = await openPool("sensors", { create: true });
 for (;;) {
   try {
     for await (const msg of await pool.follow({ since })) {
