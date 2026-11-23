@@ -26,7 +26,8 @@ A send returns only local validation/OS submission success. Feed emits no
 receipt or stdout. It rejects create and flush options. Clients send
 prepared Lite3 bytes and verify both routed append size and follow DATA size.
 The whole datagram maximum remains 65,507 bytes, including application framing
-and excluding IP/UDP headers. No application fragmentation or reassembly.
+and excluding IP/UDP headers. The operating system may reject datagrams below
+that maximum. Each Plasmite message fits in one datagram.
 
 ## Common header
 

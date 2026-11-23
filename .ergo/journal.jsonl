@@ -1490,3 +1490,9 @@
 {"version":1,"task_id":"GYLVPA","kind":"claim","at":"2026-11-23T23:25:41.883392Z","agent":"codex@mac"}
 {"version":1,"task_id":"GYLVPA","kind":"done","at":"2026-11-23T23:25:41.929983Z","agent":"codex@mac","text":"Completed the Mac and Debian matrix and split/quiet controls. Archived the first limits and matching profiles."}
 {"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-23T23:36:54.320566Z","text":"Mac loopback writes verified 11,200 messages. JSON small bodies used one seventh the bytes. Wire choice remains open."}
+{"version":1,"task_id":"7VSJGL","kind":"claim","at":"2026-11-23T23:55:36.14499Z","agent":"codex@mac"}
+{"version":1,"task_id":"7VSJGL","kind":"done","at":"2026-11-23T23:55:36.190994Z","agent":"codex@mac","text":"Archived Mac and Debian contention trials. Preparing frame prefixes before locking gave no consistent gain."}
+{"version":1,"task_id":"MU5SCR","kind":"result","at":"2026-11-23T23:55:36.235925Z","text":"The compact one-CRC variant retained 44% more small readings. Large writes slowed, so the variant stays experimental."}
+{"version":1,"task_id":"GDHIMW","kind":"result","at":"2026-11-23T23:55:48.92429Z","text":"Compact CLI and HTTPS emitted the stored line exactly. High sequences passed. Testing separate header CRC."}
+{"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-11-23T23:55:48.965904Z","text":"Producer byte reuse improved Python PNG 9.6% Mac and 5.8% Debian. The gap to 1.3 remains."}
+{"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-23T23:58:41.98445Z","text":"Debian repeated the wire tests, including 16 KiB UDP. Keep both ingress formats and existing binary follow."}

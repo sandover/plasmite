@@ -118,6 +118,12 @@
           "sha256": "b1fa8511e5f979fe8b32261c806e948101a584c64226f496a3ea6ef272d7caca"
         },
         {
+          "id": "wire-write-debian",
+          "archive": "docs/performance/results/plaintext-wire-writes-debian-2026-11-23.tar.gz",
+          "prefix": "wire-writes-debian",
+          "sha256": "a3efe3a57550db20bb1dfb6b732dfdf52042ae7f917fcb1a83c832d288bb9272"
+        },
+        {
           "id": "layout-line-e2e-mac",
           "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
           "prefix": "plaintext-line-e2e",

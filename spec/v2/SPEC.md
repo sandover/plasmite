@@ -24,7 +24,7 @@ This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The correspondin
 | Sequence and time | A sequence is a positive unsigned 64-bit integer. A feed after sequence 18,446,744,073,709,551,615 produces `Usage`. Message time uses unsigned 64-bit Unix nanoseconds. |
 | HTTP input | The maximum request body defaults to 1 MiB. Set `serve --max-body-bytes` for larger HTTP requests. |
 | HTTP capacity | A server allows up to 1,536 live reads, 64 fetches, and 64 short storage operations. At capacity, new work can report `Busy`. TLS allows up to 2,048 connections, reduced on Unix when the process lacks enough file descriptors. |
-| UDP | A datagram can carry at most 65,507 bytes, including Plasmite's transport fields. The listener allows up to 64 read subscriptions. |
+| UDP | A datagram can carry at most 65,507 bytes, including Plasmite's transport fields. Operating systems can set lower send limits. The listener allows up to 64 read subscriptions. |
 | Model Context Protocol reads | Ask for 1–200 matching messages and a `timeout_ms` from 0 to 60,000. A call examines at most 1,000 records and returns a continuation position when more work remains. |
 
 ## Errors

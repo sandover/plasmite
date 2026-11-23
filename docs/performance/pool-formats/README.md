@@ -524,22 +524,24 @@ UDP, and slower links need separate runs before changing protocol defaults.
 
 ## JSON and Lite3 writes to a plaintext pool
 
-Seven matched Mac loopback trials per format verified all 11,200 messages.
-HTTPS trials sent 160 requests over a reused connection and checked each
-full JSON receipt. UDP trials paced writes with a two-millisecond pause and
-checked each message through a separate local follower. The UDP columns
-show the median of each trial's p95 from socket submission to receipt.
+Seven matched loopback trials per format verified all 11,200 messages on
+the Mac and all 13,440 on Debian ARM64. HTTPS trials sent 160 requests over
+a reused connection and checked each full JSON receipt. UDP trials paced
+writes with a two-millisecond pause and checked each message through a
+separate local follower. The UDP columns show the median of each trial's
+p95 from socket submission to receipt. Each cell lists JSON first.
 
-| Payload | Body bytes per message, JSON / Lite3 | HTTPS time for 160 writes, ms | UDP p95, ms |
-| --- | ---: | ---: | ---: |
-| Small reading | 67 / 467 | 36.8 / 35.2 | 0.45 / 0.46 |
-| 4 KiB diff | 4,332 / 4,557 | 38.8 / 38.5 | 0.53 / 0.54 |
-| 16 KiB diff | 17,143 / 16,845 | 34.6 / 35.4 | — |
+| Payload | Body bytes per message | Mac HTTPS time, ms | Debian HTTPS time, ms | Mac UDP p95, ms | Debian UDP p95, ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Small reading | 67 / 467 | 36.8 / 35.2 | 44.3 / 44.5 | 0.45 / 0.46 | 0.34 / 0.33 |
+| 4 KiB diff | 4,332 / 4,557 | 38.8 / 38.5 | 36.3 / 35.0 | 0.53 / 0.54 | 0.26 / 0.26 |
+| 16 KiB diff | 17,143 / 16,845 | 34.6 / 35.4 | 55.6 / 51.1 | — | 0.40 / 0.42 |
 
 JSON used about one seventh of the application bytes for small readings.
-The write timings were close on loopback. The Mac's 9,216-byte UDP send
-limit ruled out the 16 KiB trial. Repeat on a representative network before
-using these figures to estimate remote latency, bandwidth or loss.
+The write timings were close on loopback. Debian carried the 16 KiB
+diff over UDP. The Mac's 9,216-byte UDP send limit ruled out that trial.
+Repeat on a representative network before using these figures to estimate
+remote latency, bandwidth or loss.
 
 Keep JSON as the ordinary CLI and HTTP interchange format and keep
 explicit Lite3 for native bytes and bulk pipes. The existing UDP ingress
@@ -549,4 +551,5 @@ the wire protocol with the storage format.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore pool-formats wire-write-mac /tmp/plasmite-wire-writes
+python3 scripts/benchmark_catalog.py restore pool-formats wire-write-debian /tmp/plasmite-wire-writes-debian
 ```
