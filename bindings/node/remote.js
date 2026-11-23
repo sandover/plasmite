@@ -11,7 +11,7 @@ const { parseMessageJson, normalizeMessageSeq, timeText, parsePoolInfo } = requi
 const { feedBytes, snapshotTags, InputShapeError } = require("./input");
 const { messageReference } = require("./views");
 const { ERROR_KIND_VALUES, mapDurability, mapErrorKind } = require("./mappings");
-const { readStart, normalizeWait } = require("./follow");
+const { readStart, timeoutMillis } = require("./follow");
 const MAX_FRAME_BYTES = 256 * 1024 * 1024;
 const LITE3_TYPE = "application/x-plasmite-lite3";
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -274,6 +274,8 @@ class RemotePool {
   fetch(options = {}) {
     return openV2Reader(this, false, options);
   }
+
+  [Symbol.asyncDispose]() {}
 }
 
 async function openV2Reader(pool, live, options = {}) {
@@ -366,43 +368,46 @@ async function openV2Reader(pool, live, options = {}) {
     shutdown = Promise.allSettled([cancelBody, iterator.return()]);
     return shutdown;
   };
+  async function next(wait) {
+    if (shutdown || request.controller.signal.aborted) {
+      await close();
+      return finish;
+    }
+    if (wait !== undefined) {
+      try { wait = timeoutMillis(wait); } catch (err) {
+        throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+      }
+    }
+    if (reading) throw new RemoteError({ kind: "Busy", message: "stream already has an active reader" }, 0);
+    reading = true;
+    const item = pending ??= iterator.next();
+    // A timed-out call leaves one pull pending for the next caller.
+    item.catch(() => {});
+    let timer;
+    try {
+      const result = wait === undefined ? await item : await Promise.race([item,
+        new Promise(resolve => { timer = setTimeout(() => resolve(null), wait); })]);
+      if (result === null) return { done: false, value: undefined };
+      pending = undefined;
+      if (result.done) await close();
+      return result;
+    } catch (err) {
+      const aborted = request.controller.signal.aborted;
+      await close();
+      if (aborted) return finish;
+      if (err instanceof RemoteError) throw err;
+      throw invalid(err.message);
+    } finally {
+      reading = false;
+      clearTimeout(timer);
+    }
+  }
   return {
-    async next(wait) {
-      if (shutdown || request.controller.signal.aborted) {
-        await close();
-        return finish;
-      }
-      if (wait !== undefined) {
-        try { wait = normalizeWait(wait); } catch (err) {
-          throw new RemoteError({ kind: "Usage", message: err.message }, 400);
-        }
-      }
-      if (reading) throw invalid("stream already has an active reader");
-      reading = true;
-      const item = pending ??= iterator.next();
-      // A timed-out call leaves one pull pending for the next caller.
-      item.catch(() => {});
-      let timer;
-      try {
-        const result = wait === undefined ? await item : await Promise.race([item,
-          new Promise(resolve => { timer = setTimeout(() => resolve(null), Math.min(wait, 2147483647)); })]);
-        if (result === null) return { done: false, value: undefined };
-        pending = undefined;
-        if (result.done) await close();
-        return result;
-      } catch (err) {
-        const aborted = request.controller.signal.aborted;
-        await close();
-        if (aborted) return finish;
-        if (err instanceof RemoteError) throw err;
-        throw invalid(err.message);
-      } finally {
-        reading = false;
-        clearTimeout(timer);
-      }
-    },
+    next() { return next(); },
+    async read({ timeoutMs } = {}) { return (await next(timeoutMs)).value ?? null; },
     close() { void close(); },
     async return() { await close(); return finish; },
+    async [Symbol.asyncDispose]() { await close(); },
     [Symbol.asyncIterator]() { return this; },
   };
 }

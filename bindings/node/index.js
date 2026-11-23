@@ -1,7 +1,7 @@
 const unsupportedNode = require("./node-version");
 if (unsupportedNode) throw new Error(unsupportedNode);
 
-const { at, readStart, normalizeWait } = require("./follow");
+const { at, readStart, timeoutMillis } = require("./follow");
 /*
 Purpose: JavaScript entry point for the Plasmite Node binding.
 Key Exports: Client, Pool, Message, Durability, ErrorKind.
@@ -353,7 +353,7 @@ class Pool {
     this._inner.close();
   }
 
-  [Symbol.dispose]() {
+  [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -381,19 +381,27 @@ class Reader {
     else signal?.addEventListener("abort", this._abort, { once: true });
   }
 
-  async next(wait) {
+  next() {
+    return this._next();
+  }
+
+  async read({ timeoutMs } = {}) {
+    return (await this._next(timeoutMs)).value ?? null;
+  }
+
+  async _next(timeoutMs) {
     const stream = this._stream;
     if (!stream) return { done: true, value: undefined };
     let waitMs;
-    if (wait !== undefined) {
-      try { waitMs = normalizeWait(wait); } catch (err) { throw usageError(err.message); }
+    if (timeoutMs !== undefined) {
+      try { waitMs = timeoutMillis(timeoutMs); } catch (err) { throw usageError(err.message); }
     }
     if (this._reading) {
       throw new PlasmiteNativeError("stream already has an active reader", { kind: ErrorKind.Busy });
     }
     this._reading = true;
     try {
-      if (wait !== undefined) {
+      if (timeoutMs !== undefined) {
         const result = await stream.nextJsonWait(BigInt(waitMs));
         if (result.status === 0 && this._stream) return { done: false, value: undefined };
         if (result.status === 1 && this._stream) {
@@ -425,6 +433,10 @@ class Reader {
   async return() {
     this.close();
     return { done: true, value: undefined };
+  }
+
+  [Symbol.asyncDispose]() {
+    this.close();
   }
 
   [Symbol.asyncIterator]() {
@@ -521,7 +533,7 @@ class UdpPool {
     this._inner.close();
   }
 
-  [Symbol.dispose]() {
+  [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -571,9 +583,17 @@ class UdpFollow {
     return this._closed || this._inner.isFinished;
   }
 
-  async next(wait) {
+  next() {
+    return this._next();
+  }
+
+  async read({ timeoutMs } = {}) {
+    return (await this._next(timeoutMs)).value ?? null;
+  }
+
+  async _next(timeoutMs) {
     let waitMs;
-    try { waitMs = wait === undefined ? undefined : normalizeWait(wait); }
+    try { waitMs = timeoutMs === undefined ? undefined : timeoutMillis(timeoutMs); }
     catch (err) { throw usageError(err.message); }
     const deadline = waitMs === undefined ? undefined : performance.now() + waitMs;
     for (;;) {
@@ -632,7 +652,7 @@ class UdpFollow {
     }
   }
 
-  [Symbol.dispose]() {
+  [Symbol.asyncDispose]() {
     this.close();
   }
 }

@@ -63,7 +63,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `append`, `appendJson`, `appendLite3` | `feed`, with `format: "json"` or `format: "lite3"` for bytes |
 | `get(seq)`, `getJson` | The first message of `await pool.fetch({ since: seq })` |
 | `tail(options)`, `replay(options)`, `openStream` | `follow(options)` or `fetch(options)` |
-| `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.next(waitSeconds)`. Retention gaps always raise an error. |
+| `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.read({ timeoutMs })`. Retention gaps always raise an error. |
 | `client.pool(ref, size)` | `client.openPool(ref, { create: true })` |
 | `message.time` (`Date`), `timeRfc3339`, `Lite3Frame.timestampNs` | `time` (`bigint` nanoseconds) |
 | `RemotePool.append`, `get`, `tail` | `RemotePool.feed`, `fetch`, `follow` |

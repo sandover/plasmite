@@ -77,7 +77,7 @@ for (;;) {
 
 `err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained. Saving `nextSeq` accepts the loss and moves on.
 
-To wait for a bounded time, call `await reader.next(seconds)`. It resolves to `{ done: false, value: undefined }` when the wait expires and leaves the reader open; `reader.next(0)` polls. To stop a reader, leave the loop, call `reader.return()`, or pass `signal` from an `AbortController` when you open it.
+Use `await reader.read()` to get one message. Pass `{ timeoutMs: 2000 }` to bound the wait. A timeout returns `null` and leaves the reader open. `reader.read({ timeoutMs: 0 })` polls. Declare pools and readers with `await using` to close them at scope exit. You can also close them explicitly or pass `signal` from an `AbortController` when you open a reader.
 
 ## HTTPS pools and UDP
 
@@ -106,7 +106,7 @@ for await (const message of await pool.follow({ since: "oldest" })) {
 }
 ```
 
-Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.next(seconds)` yields messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
+Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.read({ timeoutMs })` reads messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
 
 ## Errors and concurrency
 

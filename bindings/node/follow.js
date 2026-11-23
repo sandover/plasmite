@@ -32,12 +32,11 @@ function readStart(since, last) {
   throw new TypeError("since must be oldest, a sequence, an instant or a duration");
 }
 
-function normalizeWait(wait) {
-  const ms = Math.ceil(wait * 1000);
-  if (typeof wait !== "number" || wait < 0 || !Number.isSafeInteger(ms)) {
-    throw new TypeError("wait must be a non-negative duration in seconds");
+function timeoutMillis(value) {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 2147483647) {
+    throw new TypeError("timeoutMs must be an integer between 0 and 2147483647");
   }
-  return ms;
+  return value;
 }
 
-module.exports = {at, readStart, normalizeWait};
+module.exports = { at, readStart, timeoutMillis };

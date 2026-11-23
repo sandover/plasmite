@@ -274,9 +274,23 @@ test("default client creates pool dir in fresh HOME", async () => {
 test("follow per-call wait expires and close is safe", async () => {
   await withPoolAsync("live", async ({ pool }) => {
     const reader = await pool.follow();
-    assert.deepEqual(await reader.next(0.01), { done: false, value: undefined });
+    assert.deepEqual(await reader.read({ timeoutMs: 10 }), null);
     await reader.return();
     await reader.return();
+  });
+});
+
+test("a pool and reader leave scope with await using", async () => {
+  await withPoolAsync("scope", async ({ pool }) => {
+    await using scopedPool = pool;
+    let reader;
+    {
+      await using active = await scopedPool.follow();
+      reader = active;
+      await scopedPool.feed({ data: "first" });
+      assert.equal((await active.read()).data.data, "first");
+    }
+    assert.deepEqual(await reader.next(), { done: true, value: undefined });
   });
 });
 
@@ -322,9 +336,9 @@ test("follow timeout keeps the reader open", async () => {
   await withPoolAsync("tail-empty", async ({ pool }) => {
     const reader = await pool.follow({ tags: ["keep"] });
     try {
-      assert.deepEqual(await reader.next(0.01), { done: false, value: undefined });
+      assert.deepEqual(await reader.read({ timeoutMs: 10 }), null);
       const message = await feedForTest(pool, { later: true }, ["keep"]);
-      assert.equal((await reader.next(0.1)).value.seq, message.seq);
+      assert.equal((await reader.read({ timeoutMs: 100 })).seq, message.seq);
     } finally { reader.close(); }
   });
 });
@@ -335,10 +349,9 @@ test("a quiet native tail leaves timers free to append and abort", async () => {
     try {
       timer = setTimeout(() => feedForTest(pool, { from: "timer" }), 10);
       const reader = await pool.follow({ since: "oldest" });
-      const result = await reader.next(1);
+      const message = await reader.read({ timeoutMs: 1000 });
       reader.close();
-      assert.equal(result.done, false);
-      assert.equal(result.value.data.from, "timer");
+      assert.equal(message.data.from, "timer");
     } finally {
       clearTimeout(timer);
     }
@@ -1068,7 +1081,7 @@ test("2.0 listener opens before first pull, resumes, and inspects history", asyn
     const old = await pool.feed({ n: 1 }, { tags: ["keep"] });
     const reader = await pool.follow({ tags: ["keep"] });
     try {
-      assert.deepEqual(await reader.next(0), { done: false, value: undefined });
+      assert.deepEqual(await reader.read({ timeoutMs: 0 }), null);
       await pool.feed({ n: 2 });
       const added = await pool.feed({ n: 3 }, { tags: ["keep"] });
       assert.equal((await reader.next()).value.seq, added.seq);
@@ -1178,7 +1191,7 @@ async function checkLiveCases(withFreshPool) {
       try {
         await conformanceFeed(pool, entry.after_open ?? []);
         const sequences = [];
-        for (const _ of entry.expect) sequences.push(Number((await reader.next(2)).value.seq));
+        for (const _ of entry.expect) sequences.push(Number((await reader.read({ timeoutMs: 2000 })).seq));
         assert.deepEqual(sequences, entry.expect, entry.name);
         controller.abort();
         assert.equal((await reader.next()).done, true);
@@ -1228,6 +1241,15 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
   const history = await client.createPool("history");
   await assert.rejects(client.createPool("history"), { kind: ErrorKind[conformance.pools.existing] });
   await assert.rejects(history.feed([]), { kind: ErrorKind[conformance.pools.non_object_feed] });
+  const changing = await client.createPool("timed-read");
+  {
+    await using active = await changing.follow();
+    assert.equal(await active.read({ timeoutMs: 10 }), null);
+    const pending = active.next();
+    await assert.rejects(active.read({ timeoutMs: 0 }), { kind: ErrorKind.Busy });
+    const stored = await changing.feed({ from: "remote" });
+    assert.equal((await pending).value.seq, stored.seq);
+  }
   await conformanceFeed(history, conformance.seed);
   await checkReadCases(history);
 
