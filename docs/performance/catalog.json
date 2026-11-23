@@ -729,6 +729,8 @@
       "labels": [
         "Mac",
         "Rust",
+        "C",
+        "Node",
         "Python",
         "Go",
         "Mixed languages",
@@ -760,6 +762,12 @@
           "archive": "docs/performance/results/local-mixed-languages-mac-2026-11-23.tar.gz",
           "prefix": "mixed-evidence",
           "sha256": "5cb3f8edfdb7f90ec4c9fe83609e43fa48542ebff37ea965f635915b2c488113"
+        },
+        {
+          "id": "mac-c-node",
+          "archive": "docs/performance/results/local-c-node-mac-2026-11-23.tar.gz",
+          "prefix": "c-node-evidence",
+          "sha256": "7f7e32f99f02a02ff878af66f61358c2b3f8a127eb5481f9069b0d8ceac566aa"
         }
       ]
     }
