@@ -180,7 +180,7 @@ impl UdpPool {
         input: impl Into<super::FeedInput<'a>>,
         options: super::Feed,
     ) -> Result<(), Error> {
-        let (view, durability) = options.prepare(input.into())?;
+        let (view, durability) = options.prepare(input.into(), None)?;
         check_udp_durability(durability)?;
         self.send_payload(view.bytes())
     }

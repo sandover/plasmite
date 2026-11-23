@@ -292,6 +292,7 @@ fn open_pool_handle(
     client: *mut plsm_client,
     pool_ref: *const c_char,
     create: bool,
+    source: Option<&str>,
     out_pool: *mut *mut plsm_pool,
     out_err: *mut *mut plsm_error,
 ) -> i32 {
@@ -311,12 +312,18 @@ fn open_pool_handle(
     }
     let result = match &pool_ref {
         PoolRef::Uri(uri) => crate::api::RemoteClient::for_pool_uri(uri)
-            .and_then(|client| client.open_pool(&pool_ref, create))
+            .and_then(|client| match source {
+                Some(source) => client.open_pool_with_source(&pool_ref, create, source),
+                None => client.open_pool(&pool_ref, create),
+            })
             .map(PoolHandle::Remote),
-        _ => client
-            .client
-            .open_pool(&pool_ref, create)
-            .map(PoolHandle::from),
+        _ => match source {
+            Some(source) => client
+                .client
+                .open_pool_with_source(&pool_ref, create, source),
+            None => client.client.open_pool(&pool_ref, create),
+        }
+        .map(PoolHandle::from),
     };
     let pool = match result {
         Ok(pool) => pool,
@@ -1060,7 +1067,8 @@ fn write_message_buf(
         message.meta.tags,
         message.data,
     )
-    .with_sender(message.meta.sender);
+    .with_sender(message.meta.sender)
+    .with_source(message.meta.source);
     let json_bytes = serde_json::to_vec(&wire).map_err(|err| {
         Error::new(ErrorKind::Internal)
             .with_message("failed to serialize message")
@@ -1178,7 +1186,37 @@ pub extern "C" fn plsm_pool_open(
             Error::new(ErrorKind::Usage).with_message("create must be zero or one"),
         );
     }
-    open_pool_handle(client, pool_ref, create == 1, out, error)
+    open_pool_handle(client, pool_ref, create == 1, None, out, error)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn plsm_pool_open_with_source(
+    client: *mut plsm_client,
+    pool_ref: *const c_char,
+    create: u32,
+    source: *const c_char,
+    out: *mut *mut plsm_pool,
+    error: *mut *mut plsm_error,
+) -> i32 {
+    if source.is_null() {
+        return plsm_pool_open(client, pool_ref, create, out, error);
+    }
+    if create > 1 {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("create must be zero or one"),
+        );
+    }
+    let source = match unsafe { CStr::from_ptr(source) }.to_str() {
+        Ok(source) => source,
+        Err(_) => {
+            return fail(
+                error,
+                Error::new(ErrorKind::Usage).with_message("source must be UTF-8"),
+            );
+        }
+    };
+    open_pool_handle(client, pool_ref, create == 1, Some(source), out, error)
 }
 
 #[unsafe(no_mangle)]
@@ -1298,7 +1336,8 @@ pub extern "C" fn plsm_pool_feed_json(
         let crate::api::FeedReceipt { seq, time } =
             pool.pool.append_prepared(payload.as_slice(), durability)?;
         let wire =
-            crate::interface_wire::MessageWire::new(seq, crate::api::format_ts(time)?, &tags, data);
+            crate::interface_wire::MessageWire::new(seq, crate::api::format_ts(time)?, &tags, data)
+                .with_source(pool.pool.source().map(str::to_owned));
         if len < 4096 {
             return write_wire(out, &wire);
         }

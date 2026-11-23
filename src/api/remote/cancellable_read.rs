@@ -330,6 +330,7 @@ mod tests {
         let base_url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let client = RemoteClient::for_access_probe(base_url.clone());
         let pool = RemotePool {
+            source: None,
             client,
             base_url,
             pool: "events".into(),

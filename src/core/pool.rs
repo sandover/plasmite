@@ -516,6 +516,7 @@ pub struct PoolAgeMetrics {
 }
 
 pub struct Pool {
+    pub(crate) source: Option<String>,
     path: PathBuf,
     // Derive the canonical wake-up name once, outside the append path.
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -631,6 +632,7 @@ impl Pool {
             mmap,
             header,
             snapshot_lock: Mutex::new(()),
+            source: None,
         };
         let index_start = pool.header.index_offset as usize;
         let index_end = pool.header.ring_offset as usize;
@@ -713,6 +715,7 @@ impl Pool {
             mmap,
             header,
             snapshot_lock: Mutex::new(()),
+            source: None,
         })
     }
 

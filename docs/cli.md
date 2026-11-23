@@ -83,7 +83,7 @@ By default `feed` returns once the message is in the pool. `--durability flush` 
 make 2>&1 | plasmite feed builds --input-format lines
 ```
 
-**Forwarding.** An object with exactly `seq`, `time`, `meta` and `data` counts as a message when `meta` is an object with `tags`. `feed` keeps its data and tags. The destination assigns a new sequence and time and supplies any sender name. That makes copying a pool one pipe:
+**Forwarding.** An object with exactly `seq`, `time`, `meta` and `data` counts as a message when `meta` is an object with `tags`. `feed` keeps its data, tags and source. The destination assigns a new sequence and time and supplies any sender name. That makes copying a pool one pipe:
 
 ```bash
 plasmite follow events | plasmite feed archive
@@ -95,9 +95,11 @@ A forwarded message brings its own tags, so adding `--tag` fails.
 
 **Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB.
 
+Use `--source NAME` or set `PLASMITE_SOURCE` to label new messages. The flag takes precedence. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
+
 ## Output
 
-In a terminal, `follow`, `fetch`, and `duplex` show one line per message with its local time, sequence, sender when available, tags, and JSON data. The display includes the date for messages from other days and trims the line to the terminal width. `feed` shows indented JSON in a terminal. Pipes and files receive one complete JSON message per line by default. Choose a format with `--format` or `-o`.
+In a terminal, `follow`, `fetch`, and `duplex` show one line per message with its local time, sequence, source and sender when available, tags, and JSON data. The display includes the date for messages from other days and trims the line to the terminal width. `feed` shows indented JSON in a terminal. Pipes and files receive one complete JSON message per line by default. Choose a format with `--format` or `-o`.
 
 | `--format` | Output |
 | --- | --- |

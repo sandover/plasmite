@@ -67,11 +67,12 @@ fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> Te
     let client = server.client()?;
     let remote = client.create_pool(&PoolRef::name("notes"), PoolOptions::new(65536))?;
     let input = plasmite::api::lite3::Lite3Buf::from_json_str(
-        r#"{"meta":{"tags":["note"],"sender":"pretend","custom":true},"data":{"n":7}}"#,
+        r#"{"meta":{"tags":["note"],"sender":"pretend","source":"agent:writer","custom":true},"data":{"n":7}}"#,
     )?;
     let sent = remote.feed(FeedInput::Lite3(input.as_slice()), Feed::new())?;
     let received = fetch_message(&remote, sent.seq)?;
     assert_eq!(sent.sender(), Some("integration-test"));
+    assert_eq!(sent.source(), Some("agent:writer"));
     assert_eq!(received, sent);
     assert_eq!(received.tags()?, ["note"]);
     assert_eq!(received.data()?, &json!({"n":7}));
@@ -80,6 +81,7 @@ fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> Te
     let mut local = Pool::create(dir.path().join("copy.plasmite"), PoolOptions::new(65536))?;
     let copy = local.feed(&received, Feed::new())?;
     assert_eq!(copy.sender(), None);
+    assert_eq!(copy.source(), Some("agent:writer"));
     assert_eq!(copy.data()?, received.data()?);
     assert_eq!(copy.tags()?, received.tags()?);
     Ok(())

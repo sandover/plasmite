@@ -63,6 +63,7 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                 reader,
                 FeedIngestContext {
                     tags: &args.tags,
+                    source: context.source.as_deref(),
                     durability,
                     pool_handle: &mut pool,
                     color_mode: context.color_mode(),
@@ -85,6 +86,7 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                 reader,
                 RemoteFeedIngestContext {
                     tags: &args.tags,
+                    source: context.source.as_deref(),
                     durability,
                     remote_pool: &pool,
                     color_mode: context.color_mode(),
@@ -111,7 +113,12 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                     details: serde_json::Map::new(),
                 }, context.color_mode(), context.output_mode());
             super::feed_support::ingest_from_stdin_udp(
-                reader, &pool, &args.tags, args.input, None,
+                reader,
+                &pool,
+                &args.tags,
+                context.source.as_deref(),
+                args.input,
+                None,
             )?;
         }
     }

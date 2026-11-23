@@ -290,6 +290,9 @@ int plsm_pool_fetch_lite3(plsm_pool_t *, const plsm_read_options_t *, plsm_lite3
 #endif
 /* Pass create=1 to make a 1 MiB pool if it does not exist, or 0 to open only. */
 int plsm_pool_open(plsm_client_t *, const char *, uint32_t create, plsm_pool_t **, plsm_error_t **);
+/* source labels newly constructed messages. Pass NULL for no label. */
+int plsm_pool_open_with_source(plsm_client_t *, const char *, uint32_t create,
+                               const char *source, plsm_pool_t **, plsm_error_t **);
 int plsm_pool_follow(plsm_pool_t *, const plsm_read_options_t *, plsm_stream_t **, plsm_error_t **);
 #ifdef PLSM_INTERNAL_ABI
 int plsm_pool_follow_lite3(plsm_pool_t *, const plsm_read_options_t *, plsm_lite3_stream_t **, plsm_error_t **);

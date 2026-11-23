@@ -171,7 +171,9 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
         ));
     }
     let pool_dir = cli.dir.into_iter().next().or_else(default_pool_dir);
-    let result = cli::dispatch(command, CliContext::new(pool_dir, color_mode, output_mode));
+    let mut context = CliContext::new(pool_dir, color_mode, output_mode);
+    context.source = cli.source.or_else(|| std::env::var("PLASMITE_SOURCE").ok());
+    let result = cli::dispatch(command, context);
     if overview && output_mode == OutputMode::Human && result.is_ok() {
         use std::io::Write;
         let _ = writeln!(

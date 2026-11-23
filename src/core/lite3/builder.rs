@@ -19,10 +19,14 @@ impl Builder {
         Ok(b)
     }
     pub(crate) fn new_without_data(tags: &[&str]) -> Result<Self, Error> {
-        Self::new_with_sender(tags, None)
+        Self::new_with_metadata(tags, None, None)
     }
 
-    pub(crate) fn new_with_sender(tags: &[&str], sender: Option<&str>) -> Result<Self, Error> {
+    pub(crate) fn new_with_metadata(
+        tags: &[&str],
+        sender: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
         let mut b = Self {
             words: vec![0; 64],
             len: 0,
@@ -39,6 +43,9 @@ impl Builder {
         }
         if let Some(sender) = sender {
             b.string(meta, Some("sender"), sender)?;
+        }
+        if let Some(source) = source {
+            b.string(meta, Some("source"), source)?;
         }
         Ok(b)
     }

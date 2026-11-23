@@ -59,8 +59,8 @@ class Client:
     def __init__(self, pool_dir=None):
         self._client = _SyncClient(pool_dir)
 
-    def open_pool(self, pool_ref, *, create=False):
-        return Pool(partial(self._client.open_pool, pool_ref, create=create))
+    def open_pool(self, pool_ref, *, create=False, source=None):
+        return Pool(partial(self._client.open_pool, pool_ref, create=create, source=source))
 
     def create_pool(self, pool_ref, size_bytes=DEFAULT_POOL_SIZE_BYTES, **description):
         return Pool(partial(self._client.create_pool, pool_ref, size_bytes, **description))
@@ -612,8 +612,8 @@ class Reader:
                 await asyncio.shield(job.future)
 
 
-def open_pool(pool_ref, *, create=False):
-    return Client().open_pool(pool_ref, create=create)
+def open_pool(pool_ref, *, create=False, source=None):
+    return Client().open_pool(pool_ref, create=create, source=source)
 
 
 def create_pool(pool_ref, size_bytes=DEFAULT_POOL_SIZE_BYTES, **description):

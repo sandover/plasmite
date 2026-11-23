@@ -25,11 +25,11 @@ struct Job {
     cancel: Option<Arc<AtomicBool>>,
 }
 
-pub(super) fn serve(pool_dir: PathBuf) -> Result<(), Error> {
+pub(super) fn serve(pool_dir: PathBuf, source: Option<String>) -> Result<(), Error> {
     let pending = InFlight::default();
     let (sender, receiver) = mpsc::channel();
     std::thread::scope(|scope| {
-        let worker = scope.spawn(|| dispatch_requests(receiver, &pending, pool_dir));
+        let worker = scope.spawn(|| dispatch_requests(receiver, &pending, pool_dir, source));
         let input = read_requests(sender, &pending);
         let output = worker.join().map_err(|_| {
             Error::new(ErrorKind::Internal).with_message("MCP request worker failed")
@@ -110,9 +110,10 @@ fn dispatch_requests(
     receiver: mpsc::Receiver<Job>,
     pending: &InFlight,
     pool_dir: PathBuf,
+    source: Option<String>,
 ) -> Result<(), Error> {
     let mut writer = BufWriter::new(io::stdout().lock());
-    let handler = PlasmiteMcpHandler::new(pool_dir);
+    let mut handler = PlasmiteMcpHandler::new(pool_dir).with_source(source.clone());
     let mut legacy_initialized = false;
     for Job {
         payload,
@@ -128,6 +129,14 @@ fn dispatch_requests(
             }
         };
         let initialize = request.get("method").and_then(Value::as_str) == Some("initialize");
+        let client_source = (initialize && source.is_none() && !legacy_initialized)
+            .then(|| {
+                request
+                    .pointer("/params/clientInfo/name")
+                    .and_then(Value::as_str)
+            })
+            .flatten()
+            .map(str::to_owned);
         let cancelled = || {
             cancel
                 .as_ref()
@@ -149,7 +158,12 @@ fn dispatch_requests(
             false
         };
         if !suppress && let DispatchOutcome::Response(response) = outcome {
-            legacy_initialized |= initialize && response.result.is_some();
+            if initialize && response.result.is_some() {
+                legacy_initialized = true;
+                if let Some(source) = client_source {
+                    handler = handler.with_source(Some(source));
+                }
+            }
             let payload = serde_json::to_value(response).map_err(|err| {
                 Error::new(ErrorKind::Internal)
                     .with_message("failed to encode MCP response")

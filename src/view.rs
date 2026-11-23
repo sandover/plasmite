@@ -213,21 +213,48 @@ impl MessageView {
             flags,
         }
     }
-    /// Keep only user data and tags from an input message and assign destination metadata.
+    /// Preserve the original data, tags and source while assigning the destination sender.
     pub(crate) fn for_feed(&self, sender: Option<&str>) -> Result<Self, Error> {
         let meta = self.root().get_key(c"meta").ok_or_else(corrupt)?;
-        if sender.is_none() && meta.len()? == 1 {
+        let source = meta
+            .get_key(c"source")
+            .map(|field| {
+                field.text().ok_or_else(|| {
+                    Error::new(ErrorKind::Usage).with_message("meta.source must be a string")
+                })
+            })
+            .transpose()?;
+        if let Some(source) = source {
+            validate_source(source)?;
+        }
+        if sender.is_none() && meta.len()? == 1 + usize::from(source.is_some()) {
             return Ok(self.clone());
         }
+        self.replace_metadata(sender, source)
+    }
+
+    #[doc(hidden)]
+    pub fn with_source(&self, source: &str) -> Result<Self, Error> {
+        validate_source(source)?;
+        self.replace_metadata(self.sender(), Some(source))
+    }
+
+    fn replace_metadata(&self, sender: Option<&str>, source: Option<&str>) -> Result<Self, Error> {
+        let meta = self.root().get_key(c"meta").ok_or_else(corrupt)?;
         let tags = meta.get_key(c"tags").ok_or_else(corrupt)?;
         let tags = tags
             .iter()?
             .map(|entry| entry?.1.text().ok_or_else(corrupt))
             .collect::<Result<Vec<_>, _>>()?;
-        let mut builder = crate::core::lite3::builder::Builder::new_with_sender(&tags, sender)?;
+        let mut builder =
+            crate::core::lite3::builder::Builder::new_with_metadata(&tags, sender, source)?;
         copy_serialized(&mut builder, 0, Some("data"), &self.data(), 1)?;
         // The writer checks each node and the source snapshot has a valid envelope.
         unsafe { builder.finish_proven() }
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.root().get_key(c"meta")?.get_key(c"source")?.text()
     }
 
     pub fn sender(&self) -> Option<&str> {
@@ -337,6 +364,14 @@ impl MessageView {
         v
     }
 }
+pub(crate) fn validate_source(source: &str) -> Result<(), Error> {
+    if source.is_empty() || source.len() > 64 || source.chars().any(char::is_control) {
+        return Err(Error::new(ErrorKind::Usage)
+            .with_message("source must contain 1 to 64 UTF-8 bytes without control characters"));
+    }
+    Ok(())
+}
+
 impl<'a> ValueRef<'a> {
     fn get_key(self, key: &std::ffi::CStr) -> Option<Self> {
         if self.kind() != sys::LITE3_TYPE_OBJECT {

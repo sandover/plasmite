@@ -130,6 +130,10 @@ class Message:
         return self._view.meta.get("sender")
 
     @property
+    def source(self) -> str | None:
+        return self._view.meta.get("source")
+
+    @property
     def raw(self) -> memoryview:
         """Read-only access to the stored Lite3 payload."""
         return memoryview(self._view)
@@ -348,6 +352,11 @@ _LIB.plsm_pool_open.argtypes = [
     POINTER(POINTER(plsm_pool_t)), POINTER(POINTER(plsm_error_t)),
 ]
 _LIB.plsm_pool_open.restype = c_int
+_LIB.plsm_pool_open_with_source.argtypes = [
+    POINTER(plsm_client_t), c_char_p, c_uint32, c_char_p,
+    POINTER(POINTER(plsm_pool_t)), POINTER(POINTER(plsm_error_t)),
+]
+_LIB.plsm_pool_open_with_source.restype = c_int
 _LIB.plsm_pool_feed.argtypes = [
     POINTER(plsm_pool_t), c_uint32, c_void_p, c_size_t, POINTER(plsm_feed_options_t),
     POINTER(c_void_p), POINTER(POINTER(plsm_error_t)),
@@ -711,7 +720,7 @@ class Client:
         return Pool(out_pool)
 
     @_serialized_handle
-    def open_pool(self, pool_ref: str, *, create: bool = False) -> Pool:
+    def open_pool(self, pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
         _require_open(self._ptr, "client")
         if not pool_ref:
             raise ValueError("pool_ref is required")
@@ -720,13 +729,13 @@ class Client:
         encoded_ref = _encode_c_string(pool_ref, "pool_ref")
         create_flag = int(create)
         _require_open(self._ptr, "client")
-        rc = _LIB.plsm_pool_open(
-            self._ptr,
-            encoded_ref,
-            create_flag,
-            byref(out_pool),
-            byref(out_err),
-        )
+        if source is None:
+            rc = _LIB.plsm_pool_open(self._ptr, encoded_ref, create_flag, byref(out_pool), byref(out_err))
+        else:
+            encoded_source = _encode_c_string(source, "source")
+            rc = _LIB.plsm_pool_open_with_source(
+                self._ptr, encoded_ref, create_flag, encoded_source, byref(out_pool), byref(out_err),
+            )
         if rc != 0:
             raise _take_error(out_err)
         return Pool(out_pool)
@@ -1219,9 +1228,9 @@ def create_pool(
         return client.create_pool(pool_ref, size_bytes, about=about, example=example)
 
 
-def open_pool(pool_ref: str, *, create: bool = False) -> Pool:
+def open_pool(pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
     with Client() as client:
-        return client.open_pool(pool_ref, create=create)
+        return client.open_pool(pool_ref, create=create, source=source)
 
 
 def list_pools() -> list[dict]:

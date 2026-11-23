@@ -110,6 +110,18 @@ impl LocalClient {
         }
     }
 
+    pub fn open_pool_with_source(
+        &self,
+        pool_ref: &PoolRef,
+        create: bool,
+        source: &str,
+    ) -> ApiResult<Pool> {
+        crate::view::validate_source(source)?;
+        let mut pool = self.open_pool(pool_ref, create)?;
+        pool.source = Some(source.to_owned());
+        Ok(pool)
+    }
+
     pub fn pool_info(&self, pool_ref: &PoolRef) -> ApiResult<PoolInfo> {
         self.open_pool(pool_ref, false)?.info()
     }

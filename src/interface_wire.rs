@@ -36,6 +36,8 @@ pub(crate) struct MessageMetaWire<T = Vec<String>> {
     pub(crate) tags: T,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) sender: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) source: Option<String>,
 }
 
 impl<D, T> MessageWire<D, T> {
@@ -43,13 +45,22 @@ impl<D, T> MessageWire<D, T> {
         Self {
             seq,
             time,
-            meta: MessageMetaWire { tags, sender: None },
+            meta: MessageMetaWire {
+                tags,
+                sender: None,
+                source: None,
+            },
             data,
         }
     }
 
     pub(crate) fn with_sender(mut self, sender: Option<String>) -> Self {
         self.meta.sender = sender;
+        self
+    }
+
+    pub(crate) fn with_source(mut self, source: Option<String>) -> Self {
+        self.meta.source = source;
         self
     }
 }
@@ -60,6 +71,9 @@ impl MessageWire {
         let mut meta = Value::from_iter([("tags", Value::from(self.meta.tags))]);
         if let Some(sender) = self.meta.sender {
             meta["sender"] = sender.into();
+        }
+        if let Some(source) = self.meta.source {
+            meta["source"] = source.into();
         }
         Value::from_iter([
             ("seq", self.seq.into()),
@@ -335,6 +349,7 @@ mod tests {
             meta: MessageMetaWire {
                 tags: vec!["build".to_string(), "green".to_string()],
                 sender: None,
+                source: None,
             },
             data: json!({"ok": true}),
         };

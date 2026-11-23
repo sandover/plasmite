@@ -186,7 +186,7 @@ pub extern "C" fn plsm_internal_async_http_feed(
             2 => FeedInput::Lite3(bytes),
             _ => return Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
         };
-        parse_feed(options)?.prepare(input)
+        parse_feed(options)?.prepare(input, pool.source.as_deref())
     })();
     let (view, durability) = match prepared {
         Ok(prepared) => prepared,

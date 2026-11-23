@@ -208,6 +208,7 @@ fn mcp_stdio_negotiates_legacy_and_still_validates_modern_requests() {
     let pool_dir = temp.path().join("pools");
     let mut child = cli()
         .args(["--dir", pool_dir.to_str().expect("pool dir"), "mcp"])
+        .env_remove("PLASMITE_SOURCE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -258,6 +259,28 @@ fn mcp_stdio_negotiates_legacy_and_still_validates_modern_requests() {
     assert_eq!(
         reply["error"]["data"]["supported"],
         json!(["2026-07-28", "2025-11-25"])
+    );
+
+    send_mcp(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{
+            "name":"plasmite_feed", "arguments":{"pool":"project","create":true,"data":{"hello":"world"}}
+        }}),
+    );
+    assert_eq!(
+        read_mcp(&mut stdout)["result"]["structuredContent"]["seq"],
+        1
+    );
+    send_mcp(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{
+            "name":"plasmite_fetch", "arguments":{"pool":"project","since":"oldest"}
+        }}),
+    );
+    let result = read_mcp(&mut stdout);
+    assert_eq!(
+        result["result"]["structuredContent"]["messages"][0]["meta"]["source"],
+        "test"
     );
 
     drop(stdin);

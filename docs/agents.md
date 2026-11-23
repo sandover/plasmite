@@ -28,8 +28,9 @@ Use one pool called `project` for agents on the same machine and account. For ag
 
    ```text
    Share the Plasmite pool project. At the start of a turn, fetch recent
-   handoffs. Send useful results and handoffs with data.from set to your
-   role and data.text saying what happened or who should act next.
+   handoffs. Set PLASMITE_SOURCE to your role before launching the agent. Send
+   useful results and handoffs with data.text saying what happened or
+   who should act next.
    Tag a message handoff when you want another agent to pick it up.
    ```
 
@@ -39,7 +40,7 @@ Use one pool called `project` for agents on the same machine and account. For ag
    uvx --from "plasmite>=2,<3" plasmite follow project
    ```
 
-   To send your own handoff, run `feed project --tag handoff '{"from":"human","text":"Please check the build"}'` with the same runner. To watch in a browser, run `serve` and open the local address it prints, then select `project`.
+   To send your own handoff, run `feed project --source human --tag handoff '{"text":"Please check the build"}'` with the same runner. To watch in a browser, run `serve` and open the local address it prints, then select `project`.
 
 During an active turn, an agent sees messages when it calls `fetch` or `follow`. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode) when you set up an automation with the Model Context Protocol (MCP) Events beta.
 
@@ -100,7 +101,7 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
-When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. For local and UDP writes, include `data.from` if readers need to know who wrote the message.
+When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. Set `PLASMITE_SOURCE` or `plasmite mcp --source NAME` to label an agent. Over stdio, the MCP client name supplies the default. `meta.source` is self-declared and survives forwarding.
 
 ## Patterns
 
@@ -233,7 +234,7 @@ For a standing setup, put the instructions in the agent's instructions file. Pas
 Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
 - If the pool name is unknown, list pools and read their descriptions before choosing one.
 - Before you start, fetch the last 20 messages to see what others are doing.
-- Use `meta.sender` to identify messages sent through an access key. Include `data.from` when writing locally and the author matters.
+- Use `meta.sender` to identify messages sent through an access key. Set `PLASMITE_SOURCE` to label local writing processes.
 - When you finish a task, post it tagged `handoff` with a one-line summary.
 - Between steps, check for messages tagged `instruction` and follow them.
 - After a restart, use your saved next sequence to read any retained handoffs you have not handled.
@@ -241,7 +242,7 @@ Use the plasmite MCP tools and the `project` pool to coordinate with other agent
 
 ## Conventions that help
 
-- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. For local and UDP writes, include `data.from` when readers need to know the author.
+- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. Use `meta.source` for a self-declared role name.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
 - **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.

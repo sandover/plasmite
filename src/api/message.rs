@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct Meta {
     pub tags: Vec<String>,
     pub sender: Option<String>,
+    pub source: Option<String>,
 }
 
 impl Meta {
@@ -91,6 +92,10 @@ impl Message {
         self.view.tags()
     }
 
+    pub fn source(&self) -> Option<&str> {
+        self.view.source()
+    }
+
     pub fn sender(&self) -> Option<&str> {
         self.view.sender()
     }
@@ -126,6 +131,7 @@ impl Message {
         let data = unsafe { crate::core::lite3::JsonValue::from_validated(doc, offset) };
         crate::interface_wire::MessageWire::new(self.seq, format_ts(self.time)?, self.tags()?, data)
             .with_sender(self.sender().map(str::to_owned))
+            .with_source(self.source().map(str::to_owned))
             .to_cli_json_bytes(self.raw().len())
             .map_err(payload_json_error)
     }
@@ -258,6 +264,7 @@ impl Default for Read {
 #[derive(Clone, Debug, Default)]
 pub struct Feed {
     tags: Option<Vec<String>>,
+    source: Option<String>,
     durability: Durability,
 }
 
@@ -268,6 +275,11 @@ impl Feed {
 
     pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
         self
     }
 
@@ -301,6 +313,7 @@ impl Feed {
     pub(crate) fn prepare(
         &self,
         input: FeedInput<'_>,
+        default_source: Option<&str>,
     ) -> Result<(crate::view::MessageView, Durability), Error> {
         use crate::view::MessageView;
         let tags = self.tags.as_deref().unwrap_or_default();
@@ -321,6 +334,10 @@ impl Feed {
                 self.encoded_durability()?;
                 message.view.for_feed(None)?
             }
+        };
+        let view = match (self.source.as_deref().or(default_source), input) {
+            (Some(source), FeedInput::Data(_) | FeedInput::Json(_)) => view.with_source(source)?,
+            _ => view,
         };
         Ok((view, self.durability))
     }
@@ -373,6 +390,7 @@ pub trait LocalPoolTransport {
         tags: Vec<String>,
         durability: Durability,
         sender: Option<&str>,
+        source: Option<&str>,
     ) -> Result<MessageEnvelope, Error>;
 
     fn follow_view(&self, read: Read) -> Result<ViewFollow<'_>, Error>;
@@ -393,10 +411,17 @@ impl LocalPoolTransport for Pool {
                 .with_message("invalid JSON object")
                 .with_source(err)
         })?;
-        self.append_json_now(
+        self.feed_received_data(
             &data,
-            options.tags.as_deref().unwrap_or_default(),
+            options.tags.unwrap_or_default(),
             options.durability,
+            None,
+            options
+                .source
+                .as_deref()
+                .or(self.source.as_deref())
+                .map(str::to_owned)
+                .as_deref(),
         )
     }
 
@@ -446,17 +471,22 @@ impl LocalPoolTransport for Pool {
         tags: Vec<String>,
         durability: Durability,
         sender: Option<&str>,
+        source: Option<&str>,
     ) -> Result<MessageEnvelope, Error> {
-        let Some(sender) = sender else {
+        if sender.is_none() && source.is_none() {
             return self.append_json_now(data, &tags, durability);
-        };
+        }
         let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
         let view = crate::view::MessageView::encode_legacy_value(data, &labels).or_else(|_| {
             let payload = crate::core::lite3::encode_message(&tags, data)?;
             crate::view::MessageView::from_feed_bytes(payload.as_slice())
         })?;
+        let view = match source {
+            Some(source) => view.with_source(source)?,
+            None => view,
+        };
         let prepared =
-            self.feed_received_view(&view, Feed::new().durability(durability), Some(sender))?;
+            self.feed_received_view(&view, Feed::new().durability(durability), sender)?;
         MessageEnvelope::from_lite3(prepared.seq, prepared.time, prepared.bytes())
     }
 
@@ -491,7 +521,7 @@ impl Pool {
         input: impl Into<FeedInput<'a>>,
         options: Feed,
     ) -> Result<Message, Error> {
-        let (view, durability) = options.prepare(input.into())?;
+        let (view, durability) = options.prepare(input.into(), self.source.as_deref())?;
         self.feed_prepared_view(view, durability)
             .map(Message::from_view)
     }
@@ -1397,6 +1427,7 @@ impl PoolApiExt for Pool {
             meta: Meta {
                 tags: tags.to_vec(),
                 sender: None,
+                source: None,
             },
             data: data.clone(),
         })
@@ -1430,6 +1461,7 @@ impl PoolApiExt for Pool {
             meta: Meta {
                 tags: tags.to_vec(),
                 sender: None,
+                source: None,
             },
             data,
         })
@@ -1519,6 +1551,11 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
             serde_json::to_writer(&mut out, sender)?;
             out.push(b',');
         }
+        if let Some(source) = &self.meta.source {
+            out.extend_from_slice(b"\"source\":");
+            serde_json::to_writer(&mut out, source)?;
+            out.push(b',');
+        }
         out.extend_from_slice(b"\"tags\":");
         serde_json::to_writer(&mut out, &self.meta.tags)?;
         out.extend_from_slice(b"},\"seq\":");
@@ -1561,7 +1598,8 @@ fn frame_json_with_order(
         tags,
         data,
     )
-    .with_sender(meta_sender(doc)?);
+    .with_sender(meta_sender(doc)?)
+    .with_source(meta_text(doc, c"source")?);
     let result = if cli_order {
         wire.to_cli_json_bytes(frame.payload.len())
     } else {
@@ -1640,17 +1678,21 @@ fn decode_meta(doc: Lite3DocRef<'_>) -> Result<Meta, Error> {
     Ok(Meta {
         tags,
         sender: meta_sender(doc)?,
+        source: meta_text(doc, c"source")?,
     })
 }
 
 fn meta_sender(doc: Lite3DocRef<'_>) -> Result<Option<String>, Error> {
+    meta_text(doc, c"sender").map_err(|err| err.with_message("meta.sender must be a string"))
+}
+
+fn meta_text(doc: Lite3DocRef<'_>, key: &std::ffi::CStr) -> Result<Option<String>, Error> {
     let meta = doc.key_offset_cstr_at(0, c"meta")?;
-    if doc.key_offset_cstr_at(meta, c"sender").is_err() {
+    if doc.key_offset_cstr_at(meta, key).is_err() {
         return Ok(None);
     }
-    doc.str_at_key(meta, c"sender")
-        .map(|sender| Some(sender.to_owned()))
-        .map_err(|err| err.with_message("meta.sender must be a string"))
+    doc.str_at_key(meta, key)
+        .map(|value| Some(value.to_owned()))
 }
 
 fn validate_data(doc: Lite3DocRef<'_>) -> Result<(), Error> {

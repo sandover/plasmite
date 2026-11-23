@@ -93,7 +93,8 @@ impl MessageView {
             &tags,
             data,
         )
-        .with_sender(self.sender().map(str::to_owned));
+        .with_sender(self.sender().map(str::to_owned))
+        .with_source(self.source().map(str::to_owned));
         serde_json::to_vec(&wire).map_err(|_| corrupt())
     }
 }

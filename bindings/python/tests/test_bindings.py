@@ -218,6 +218,18 @@ class BindingTests(unittest.TestCase):
             first.close()
             second.close()
 
+    def test_source_belongs_to_the_new_message_and_survives_forwarding(self) -> None:
+        with self._new_client() as client:
+            with client.open_pool("events", create=True, source="sensor:west") as writer:
+                first = writer.feed({"reading": 21})
+                self.assertEqual(first.source, "sensor:west")
+                self.assertEqual(get_message(writer, first.seq).source, "sensor:west")
+            with client.open_pool("archive", create=True, source="archive-writer") as archive:
+                forwarded = archive.feed(first)
+                self.assertEqual(forwarded.source, "sensor:west")
+                self.assertIsNone(forwarded.sender)
+                self.assertEqual(archive.feed({"note": "new"}).source, "archive-writer")
+
     @unittest.skipIf(os.name == "nt", "Unix account database policy")
     def test_default_directory_uses_account_for_invalid_home(self) -> None:
         import pwd
