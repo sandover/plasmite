@@ -780,6 +780,32 @@
           "sha256": "5cb3f8edfdb7f90ec4c9fe83609e43fa48542ebff37ea965f635915b2c488113"
         }
       ]
+    },
+    {
+      "id": "plaintext-stored-json",
+      "description": "Matched native message decoding, JSON output and feed-and-read lanes for checked plaintext.",
+      "labels": [
+        "2.0",
+        "plaintext",
+        "Python",
+        "Node",
+        "macOS",
+        "ARM64",
+        "JSON",
+        "local",
+        "handoff",
+        "catch-up"
+      ],
+      "report": "docs/performance/results/plaintext-stored-json.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/plaintext-stored-json-mac-2026-11-23.tar.gz",
+          "prefix": "stored-json",
+          "sha256": "0251c81e8656ea364fef095be82ef9c45dc97becd93e3061527d86fac7f92494"
+        }
+      ]
     }
   ]
 }

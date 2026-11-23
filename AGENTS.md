@@ -28,6 +28,7 @@ docs/
 ├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
 ├── performance/results/                        — Read when restoring archived benchmarks or evaluating plaintext trials
 │   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
+│   ├── plaintext-stored-json.md                — Read when choosing a Python or Node decoder for plaintext reads
 │   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3
 ├── performance/watcher-capacity/              — Read when measuring idle watchers, delivery or competing short requests
 ├── performance/udp-transport.md               — Read when assessing UDP versus HTTP delivery, measured latency, or maximum datagram support
