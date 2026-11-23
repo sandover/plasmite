@@ -784,6 +784,7 @@
       "description": "Checked live delivery under independently scheduled load, including Rust contention, mixed bindings, and local, HTTPS, and UDP CLI pipes.",
       "labels": [
         "Mac",
+        "Debian ARM64",
         "Rust",
         "C",
         "Node",
@@ -815,6 +816,12 @@
           "archive": "docs/performance/results/local-rust-contention-mac-2026-11-23.tar.gz",
           "prefix": "mac-contention",
           "sha256": "d8ecaa84131d652ed3d512b85460778dee4840785bfbcfa866c660a2074c1fc1"
+        },
+        {
+          "id": "debian-arm64",
+          "archive": "docs/performance/results/local-rust-load-debian-2026-11-23.tar.gz",
+          "prefix": "debian-load",
+          "sha256": "d3b2f6867e10ed731bf445cd0e34bc2549704728873ff9582aba93d517b11bf7"
         },
         {
           "id": "mac-mixed-languages",

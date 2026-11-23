@@ -52,8 +52,67 @@ this comparison cannot allocate costs between the writer lock and the reader.
 Both loaded layouts include a quiet neighbor. Quiet-pool p99 includes
 timer lateness. Most of the 2.0 quiet delay came from enqueue timing in
 the load generator. Every quiet reader verified its 25 messages in
-every trial. These are short runs on one host. The Debian repeat and
-focused CPU and lock profiles remain open.
+every trial. The Debian repeat below checks the same load with CPU and
+lock samples.
+
+## Debian ARM64
+
+A four-vCPU Debian 13 guest on the same Mac repeated the 48-trial matrix
+with the same source revisions and driver. Debian used tmpfs for its
+pools. It tested each combination once and repeated the 50,000/s
+four-writer/four-reader row twice after one generator stall. That stall
+made Binary 2.0 queue writes 87 ms late at p99 and reject 640 arrivals.
+Both retries accepted and delivered every write. The archive keeps the
+original trial and uses the retries for the load curve.
+
+All three formats delivered every message through 50,000 offered
+writes/s in each Debian topology after the retry. At 150,000 offered
+writes/s, both 2.0 builds kept up with one writer and one reader. The
+1.3 writer rejected about 18,000 arrivals with only one writer and one
+reader. Write starts lagged their due times by 8.8 ms at p99 while
+generator p99 stayed below 1 µs. That puts the first 1.3 limit in the
+write path even without another writer. Quiet 1.3 readers slept in the
+timer wait channel. Quiet 2.0 readers slept in the futex wait channel.
+
+With four writers and one reader at 150,000 offered writes/s, each
+format queued writes behind their due times on one busy pool. Splitting
+the same offered load over four pools restored all deliveries, including
+the separate quiet neighbor. The table sums verified throughput over the
+active pools and takes their highest p99.
+
+| Build | Verified/s, one busy pool | Verified/s, four busy pools | Active p99, one → four pools | Quiet p99, alone → beside one busy pool |
+| --- | ---: | ---: | ---: | ---: |
+| Binary 1.3.0 | 148k | 150k | 85.4 → 7.3 ms | 7.0 → 7.7 ms |
+| Binary 2.0 | 148k | 150k | 41.5 → 4.9 ms | 2.4 → 9.0 ms |
+| Plaintext 2.0 | 147k | 150k | 101.4 → 5.0 ms | 2.3 → 1.5 ms |
+
+For both 2.0 formats, the Debian one-reader sweep identifies the shared
+pool as the first write limit. The separate overload profiles sampled
+Binary 2.0 writers waiting on the inode lock 99 times in 252 observations.
+Plaintext 2.0 writers waited there 79 times in 248 observations. The split
+runs recorded zero writer inode-lock waits even with the guest CPU
+still at 100% median use. Splitting also gives readers independent work,
+so the samples do not divide the improvement between lock removal and
+read parallelism. At four readers, all formats had larger write
+backlogs at 150,000/s. The busy-neighbor controls delivered all 25 quiet
+messages in every trial.
+
+On Mac, Binary 1.3.0 also hit write rejection, while Binary 2.0's four
+writers with one reader reached 150,000 commits/s and lost most deliveries
+to retention gaps. Plaintext 2.0 showed writer queuing and no gaps in
+the same topology. Thus a slower reader can be the first visible limit
+for Binary 2.0 even when its writers keep up, and the first observable
+failure depends on the host. The one-second runs locate these limits
+between tested rates. Sustained throughput needs longer runs.
+
+The archive contains offered, committed and verified curves with p95
+and p99 for every topology on both hosts, plus the Linux wait-channel
+samples and reproduction command. The check treats CPU use, waiting work
+and failed deliveries separately. [Utilization, saturation and errors](https://www.brendangregg.com/usemethod.html)
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load debian-arm64 /tmp/local-load-debian
+```
 
 ## Rust, Python and Go in the same live workload
 
