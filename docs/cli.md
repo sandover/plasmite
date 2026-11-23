@@ -93,7 +93,7 @@ A forwarded message brings its own tags, so adding `--tag` fails.
 
 **Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `binary`, `binary-raw` or `lines`.
 
-**Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB.
+**Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB. See the [shared limits](../spec/v2/SPEC.md#limits) for exact values and server capacity.
 
 Use `--source NAME` or set `PLASMITE_SOURCE` to label new messages. The flag takes precedence. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
 
