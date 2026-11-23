@@ -94,3 +94,42 @@ func TestOpenFileAndUDPOptions(t *testing.T) {
 		t.Fatalf("UDP pool info returned %v", err)
 	}
 }
+
+func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
+	ctx := context.Background()
+	client, err := plasmite.NewClient(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	source, err := client.Open(ctx, "source", plasmite.Create(), plasmite.Source("kitchen-pi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer source.Close()
+	message, err := source.Feed(ctx, map[string]int{"value": 21})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if message.Source() != "kitchen-pi" || message.Sender() != "" {
+		t.Fatalf("fresh message declaration missing: %v", message)
+	}
+
+	destination, err := client.Open(ctx, "destination", plasmite.Create(), plasmite.Source("archiver"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer destination.Close()
+	forwarded, err := destination.Feed(ctx, message)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwarded.Source() != "kitchen-pi" || forwarded.Sender() != "" {
+		t.Fatalf("forwarded message lost its declaration: %v", forwarded)
+	}
+
+	if _, err := client.Open(ctx, "source", plasmite.Source("bad\x00label")); !errors.Is(err, plasmite.ErrUsage) {
+		t.Fatalf("open accepted a source containing NUL: %v", err)
+	}
+}

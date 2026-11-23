@@ -56,6 +56,11 @@ var (
 // Create opens an existing pool or creates a missing one with defaults.
 func Create() OpenOption { return api.Create(true) }
 
+// Source gives newly written messages a self-declared label.
+func Source(name string) OpenOption {
+	return func(cfg *api.OpenConfig) { cfg.Source = &name }
+}
+
 // Description supplies the purpose and example shown by Pool.Info.
 func Description(description PoolDescription) CreateOption {
 	return local.WithDescription(description)
@@ -126,6 +131,9 @@ func openUDP(ref string, options []OpenOption) (*Pool, error) {
 	}
 	if config.Create {
 		return nil, api.InvalidArgumentError("UDP cannot create a pool")
+	}
+	if config.Source != nil {
+		return nil, api.InvalidArgumentError("UDP does not support a source option")
 	}
 	address, err := url.Parse(ref)
 	if err != nil || address.Hostname() == "" || address.Port() == "" ||

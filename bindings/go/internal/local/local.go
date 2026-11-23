@@ -279,7 +279,17 @@ func (c *Client) OpenPool(ref PoolRef, opts ...api.OpenOption) (*Pool, error) {
 	if cfg.Create {
 		create = 1
 	}
-	rc := C.plsm_pool_open(c.ptr, cRef, create, &cPool, &cErr)
+	var rc C.int
+	if cfg.Source == nil {
+		rc = C.plsm_pool_open(c.ptr, cRef, create, &cPool, &cErr)
+	} else {
+		if strings.ContainsRune(*cfg.Source, 0) {
+			return nil, invalidArgumentError("source must not contain NUL")
+		}
+		cSource := C.CString(*cfg.Source)
+		defer C.free(unsafe.Pointer(cSource))
+		rc = C.plsm_pool_open_with_source(c.ptr, cRef, create, cSource, &cPool, &cErr)
+	}
 	if rc != 0 {
 		return nil, fromCError(cErr)
 	}

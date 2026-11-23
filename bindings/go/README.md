@@ -128,6 +128,12 @@ the full envelope. Use `message.Decode(&value)` to read it into a Go
 type. `message.ToBinary()` copies its Lite3 bytes. A message remains valid
 after the reader closes or the pool overwrites the record.
 
+
+Use `plasmite.Source("kitchen-pi")` when opening a local or HTTPS pool
+to label fresh writes. `message.Source()` returns the declared label.
+Forwarding keeps it. `message.Sender()` is the access key name a server
+verified independently.
+
 ## HTTPS and UDP
 
 Connect to a shared server with `plasmite access connect`, then

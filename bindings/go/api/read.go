@@ -11,7 +11,10 @@ import (
 	"time"
 )
 
-type OpenConfig struct{ Create bool }
+type OpenConfig struct {
+	Create bool
+	Source *string
+}
 type OpenOption func(*OpenConfig)
 
 func Create(create bool) OpenOption {
