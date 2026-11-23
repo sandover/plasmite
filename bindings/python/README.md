@@ -109,6 +109,8 @@ Read with `reader.events()` or `reader.next_event(wait=...)` to include `UdpSkip
 
 ## Errors and threads
 
+See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
+
 Native failures raise a subclass of `PlasmiteError` for each of the nine error kinds: `UsageError`, `NotFoundError`, `AlreadyExistsError`, `BusyError`, `PermissionDeniedError`, `CorruptError`, `IoError`, `RetentionGapError` and `InternalError`. Each carries `kind` and, when known, `path`, `seq` and `offset`. Bad values such as an empty pool name or an invalid read position raise `UsageError`, a subclass of `ValueError`. `NotFoundError` is a subclass of `LookupError`. A value of the wrong Python type can raise `TypeError`.
 
 Each `Client` and pool serializes its own native calls. Separate handles can run concurrently. A second concurrent read on the same reader raises `BusyError`. To stop a reader from another thread, call its `close()` or pass a `threading.Event` as `cancel` when you open it and set the event when you want to stop. Messages are independent Python values and outlive the pool.

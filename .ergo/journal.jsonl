@@ -1477,3 +1477,11 @@
 {"version":1,"task_id":"ALUPDO","kind":"done","at":"2026-11-23T23:12:14.861488Z","agent":"codex@mac","text":"Verified archived Mac 1/4 writer and reader matrix and quiet-neighbor runs across three builds. Current just check passes."}
 {"version":1,"task_id":"DWZP47","kind":"result","at":"2026-11-23T23:13:07.142351Z","text":"Rust and the offline extractor reject oversized lengths with valid header checksums. Candidate tests pass."}
 {"version":1,"task_id":"GT3AZR","kind":"result","at":"2026-11-23T23:13:07.186204Z","text":"Landed a regression proving late validation preserves a wrapped pool and its next sequence."}
+{"version":1,"task_id":"OS37HG","kind":"claim","at":"2026-11-23T23:15:33.203705Z","agent":"codex@mac"}
+{"version":1,"task_id":"OS37HG","kind":"done","at":"2026-11-23T23:15:33.25136Z","agent":"codex@mac","text":"Archived matched CLI and binding reads on Mac and Debian. Bad CRC and invalid byte markers fail before delivery."}
+{"version":1,"task_id":"5FV7ZG","kind":"claim","at":"2026-11-23T23:15:33.297097Z","agent":"codex@mac"}
+{"version":1,"task_id":"5FV7ZG","kind":"done","at":"2026-11-23T23:15:33.342781Z","agent":"codex@mac","text":"Verified stored JSON in all five APIs. Rust, Go, Python and Node changes landed, and C keeps its checked direct export."}
+{"version":1,"task_id":"BTFKTW","kind":"result","at":"2026-11-23T23:16:06.705255Z","text":"Prototype reports the exact plaintext format bounds. All language READMEs link shared limits. Real Pi limit still open."}
+{"version":1,"task_id":"GT3AZR","kind":"claim","at":"2026-11-23T23:20:12.83317Z","agent":"codex@mac"}
+{"version":1,"task_id":"GT3AZR","kind":"done","at":"2026-11-23T23:20:12.883936Z","agent":"codex@mac","text":"Matched trials found no practical fused-copy gain. Kept bulk copy and tested that late validation preserves history."}
+{"version":1,"task_id":"DWZP47","kind":"result","at":"2026-11-23T23:21:24.175962Z","text":"Fixed spinning reads on mixed persisted controls and frames. Copied snapshots now report Corrupt for fast and flush."}

@@ -110,6 +110,8 @@ Use `reader.events()` to see `skip` ranges and `progress` alongside received mes
 
 ## Errors and concurrency
 
+See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
+
 Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequences and offsets use `bigint`.
 
 Feeds and reads return promises. Open one reader per consumer. A second concurrent read on the same reader throws `Busy`.

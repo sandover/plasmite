@@ -112,6 +112,7 @@ plasmite feed builds '{"step": "test", "status": "ok"}'  # terminal 2
 ```
 
 The [README](https://github.com/sandover/plasmite#readme) covers the CLI, sharing pools across machines, and other install channels. The [Cookbook](https://github.com/sandover/plasmite/blob/main/docs/cookbook.md) has task-by-task recipes.
+See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
 
 ## License
 

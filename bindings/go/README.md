@@ -4,6 +4,8 @@ Plasmite stores messages in fixed-size pools. The oldest messages make room
 when the pool fills. `Feed` writes a message, `Follow` waits for new ones,
 and `Fetch` reads retained history and stops. The same Go package opens
 local files, HTTPS pools, and UDP references.
+See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits)
+for pool sizes, message sizes and transport capacity.
 
 ## Install
 
