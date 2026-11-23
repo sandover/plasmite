@@ -176,6 +176,12 @@ side's transport to `https` to compare it with a local participant. The
 runner marks unsupported binding/transport pairs separately from missing
 driver executables. Loopback measures the software path on one host.
 
+The [agent-team workload](../../scripts/performance/agent-team-cli.json)
+sends five 16 KiB diffs per second to one or sixteen CLI readers. Each reader
+checks the full payload, including all the diff text. This workload uses a
+synthetic diff with line breaks and quoting. The CLI supports it over any of
+its live transports. The binding drivers currently report it as unsupported.
+
 ### Measure UDP delivery
 
 Use the [UDP workload](../../scripts/performance/udp-cli.json) for live UDP

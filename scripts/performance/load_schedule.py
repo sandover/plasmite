@@ -22,7 +22,11 @@ class Clock:
                 time.sleep((delay - 50_000) / 1e9)
 
 
-def write_results(feed, clock, ready, args):
+def reading(identifier):
+    return {"device": "roof", "id": identifier, "reading": 21}
+
+
+def write_results(feed, clock, ready, args, payload=reading):
     writer, writers, rate, seconds = map(int, args[:4])
     ready.touch()
     start = int(sys.stdin.readline())
@@ -47,7 +51,7 @@ def write_results(feed, clock, ready, args):
     scheduler.start()
     while (identifier := queue.get()) is not None:
         began = clock.now()
-        sequence = feed({"device": "roof", "id": identifier, "reading": 21})
+        sequence = feed(payload(identifier))
         written.append((identifier, sequence, began, clock.now()))
     scheduler.join()
     return {"scheduled": scheduled, "written": written}

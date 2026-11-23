@@ -821,6 +821,12 @@
           "archive": "docs/performance/results/cli-transport-smoke-mac-2026-11-23.tar.gz",
           "prefix": "transport-smoke",
           "sha256": "d2e3f53026c771fcd08e4b35f87b5f3751ed5bc11cf97f9789131d98628041cf"
+        },
+        {
+          "id": "mac-agent-team-cli",
+          "archive": "docs/performance/results/agent-team-cli-mac-2026-11-23.tar.gz",
+          "prefix": "agent-team-cli",
+          "sha256": "f0c0a97c10bec222d9fa200f0630f095ad2908ede884b65d08e2f58ec361f5bb"
         }
       ]
     },

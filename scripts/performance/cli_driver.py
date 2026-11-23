@@ -2,16 +2,31 @@
 
 from contextlib import contextmanager
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
 import sys
 from threading import Event, Thread
 
-from load_schedule import Clock, write_results
+from load_schedule import Clock, reading, write_results
 
 # Native readers also know this fixture. The runner omits untimed sequences.
 WARMUP = {"device": "roof", "id": 9007199254740991, "reading": 21}
+DIFF = (
+    "diff --git a/service/checks.py b/service/checks.py\n"
+    "--- a/service/checks.py\n+++ b/service/checks.py\n" +
+    "".join(
+        f"@@ -{line},2 +{line},2 @@ def check_{line}(record):\n"
+        f"-    return record.status == 'ready' and record.code == {line}\n"
+        f"+    return record.enabled and record.status == 'ready' and record.code == {line}\n"
+        for line in range(40, 3240, 20)
+    )
+)[:16 * 1024]
+
+
+def agent_diff(identifier):
+    return {"id": identifier, "path": "service/checks.py", "diff": DIFF}
 
 
 def feed_command(cli, path, durability):
@@ -42,7 +57,7 @@ def next_message(process):
     return json.loads(line) if line else None
 
 
-def feed_through_pipe(cli, path, clock, ready, args):
+def feed_through_pipe(cli, path, clock, ready, args, payload):
     datagram_send = path.startswith("udp://")
     with open_pipe(feed_command(cli, path, args[4]), writing=True, datagram_send=datagram_send) as process:
         def feed(payload):
@@ -65,7 +80,7 @@ def feed_through_pipe(cli, path, clock, ready, args):
             feed(WARMUP)
             startup_key = "cli_start_to_first_warmup_receipt_ns"
         started_ns = clock.now()
-        result = write_results(feed, clock, ready, args[:4])
+        result = write_results(feed, clock, ready, args[:4], payload)
         process.stdin.close()
         if process.wait(timeout=5):
             detail = process.stderr.read() if datagram_send else ""
@@ -76,7 +91,7 @@ def feed_through_pipe(cli, path, clock, ready, args):
         return result, startup_key, started_ns
 
 
-def follow_through_pipe(cli, legacy, path, clock, ready):
+def follow_through_pipe(cli, legacy, path, clock, ready, payload):
     lookback = "--tail" if legacy else "--last"
     datagram_read = path.startswith("udp://")
     command = [cli, "follow", path, "--format", "json", lookback, "1"]
@@ -106,7 +121,7 @@ def follow_through_pipe(cli, legacy, path, clock, ready):
             if data == {"end": True}:
                 break
             identifier = data["id"]
-            if type(identifier) is not int or data != {"device": "roof", "id": identifier, "reading": 21}:
+            if type(identifier) is not int or data != payload(identifier):
                 raise ValueError(f"invalid benchmark payload: {data!r}")
             verified.append((identifier, message["seq"], clock.now()))
         else:
@@ -135,12 +150,14 @@ def main():
 
     signal.signal(signal.SIGTERM, terminate)
     ready, output = map(Path, args[:2])
+    fixture = os.environ.get("PLASMITE_BENCH_FIXTURE", "small-json")
+    payload = {"small-json": reading, "agent-diff": agent_diff}[fixture]
     clock = Clock()
     started = clock.now()
     if role == "write":
-        result, startup_key, first_receipt_ns = feed_through_pipe(cli, path, clock, ready, args[2:])
+        result, startup_key, first_receipt_ns = feed_through_pipe(cli, path, clock, ready, args[2:], payload)
     elif role == "read":
-        result, startup_key, first_receipt_ns = follow_through_pipe(cli, release == "legacy", path, clock, ready)
+        result, startup_key, first_receipt_ns = follow_through_pipe(cli, release == "legacy", path, clock, ready, payload)
     else:
         raise ValueError(f"unknown role {role}")
     result[startup_key] = first_receipt_ns - started

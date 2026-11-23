@@ -36,6 +36,7 @@ class Driver:
     language: str
     write_transports: tuple = ("local",)
     read_transports: tuple = ("local",)
+    fixtures: tuple = ("small-json",)
 
     def evidence(self):
         version = None
@@ -49,7 +50,7 @@ class Driver:
             "roles": ["writer", "reader"],
             "operation": "live",
             "consumption": "full",
-            "fixtures": ["small-json"],
+            "fixtures": self.fixtures,
             "artifact_sha256": {str(path): digest(path) for path in self.files},
             "runtime": version,
         }
@@ -80,7 +81,8 @@ class Build:
         drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
                                 (worker, worker.with_name("load_schedule.py"), cli), {}, "cli",
                                 ("local", "https", "udp"),
-                                ("local", "https") if release == "legacy" else ("local", "https", "udp"))
+                                ("local", "https") if release == "legacy" else ("local", "https", "udp"),
+                                fixtures=("small-json", "agent-diff"))
         return cls(name, revision, cli, drivers, pool_format)
 
     def evidence(self):
@@ -145,8 +147,8 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
 
 
 def validate(workload):
-    if workload.get("version") != 1 or workload.get("fixture") != "small-json":
-        raise ValueError("the local workload supports version 1 and small-json")
+    if workload.get("version") != 1 or workload.get("fixture") not in {"small-json", "agent-diff"}:
+        raise ValueError("choose workload version 1 with small-json or agent-diff")
     for role in ("writers", "readers"):
         spec = workload[role]
         if spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
@@ -369,6 +371,9 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
+    fixture = {"PLASMITE_BENCH_FIXTURE": workload["fixture"]}
+    writer_driver = replace(writer_driver, environment={**writer_driver.environment, **fixture})
+    reader_driver = replace(reader_driver, environment={**reader_driver.environment, **fixture})
     writer_transport = workload["writers"]["transport"]
     reader_transport = workload["readers"]["transport"]
     transports = {writer_transport, reader_transport}
@@ -514,10 +519,17 @@ def main():
                                        build.drivers[language].write_transports if role == "writers"
                                        else build.drivers[language].read_transports
                                    )]
+                    unsupported_fixtures = sorted({
+                        language for _, language, _ in required
+                        if language in build.drivers and workload["fixture"] not in build.drivers[language].fixtures
+                    })
                     if missing:
                         result = {"status": "missing_driver", "languages": sorted(missing)}
                     elif unsupported:
                         result = {"status": "unsupported", "role_language_transports": unsupported}
+                    elif unsupported_fixtures:
+                        result = {"status": "unsupported", "fixture": workload["fixture"],
+                                  "languages": unsupported_fixtures}
                     else:
                         result = {"status": "measured",
                                   **measure(build, workload, writers, readers, rate, args.layout)}

@@ -129,6 +129,18 @@ Use longer runs and target workloads for capacity comparisons.
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-cli-transports /tmp/local-cli-evidence
 ```
 
+## 16 KiB agent diffs over HTTPS
+
+One CLI writer on the Mac sent five 16 KiB diffs per second over loopback
+HTTPS. One reader and sixteen readers each kept up for ten seconds on
+Binary 1.3.0, Binary 2.0, and Plaintext 2.0. Across the six trials, every
+reader verified the full diff and sequence for all 2,550 expected
+deliveries. The archive includes the workload, runner and build hashes.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-agent-team-cli /tmp/agent-team-evidence
+```
+
 ## Reproduce and inspect the Rust sweep
 
 See the [runner instructions](README.md#local-live-load-workload). The evidence
