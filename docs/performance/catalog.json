@@ -769,7 +769,7 @@
     },
     {
       "id": "local-rust-load",
-      "description": "Checked local live delivery under independently scheduled load, including Rust contention and mixed-language workloads.",
+      "description": "Checked live delivery under independently scheduled load, including Rust contention, mixed bindings, and local, HTTPS, and UDP CLI pipes.",
       "labels": [
         "Mac",
         "Rust",
@@ -779,6 +779,9 @@
         "Go",
         "Mixed languages",
         "Local",
+        "CLI",
+        "HTTPS",
+        "UDP",
         "Live",
         "Contention",
         "Binary",
@@ -812,6 +815,12 @@
           "archive": "docs/performance/results/local-c-node-mac-2026-11-23.tar.gz",
           "prefix": "c-node-evidence",
           "sha256": "7f7e32f99f02a02ff878af66f61358c2b3f8a127eb5481f9069b0d8ceac566aa"
+        },
+        {
+          "id": "mac-cli-transports",
+          "archive": "docs/performance/results/cli-transport-smoke-mac-2026-11-23.tar.gz",
+          "prefix": "transport-smoke",
+          "sha256": "d2e3f53026c771fcd08e4b35f87b5f3751ed5bc11cf97f9789131d98628041cf"
         }
       ]
     },

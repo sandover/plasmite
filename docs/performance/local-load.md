@@ -114,6 +114,21 @@ the archive:
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-c-node /tmp/local-load-c-node
 ```
 
+## Smoke checks for local, HTTPS, and UDP CLI pipes
+
+On the Mac, the shared runner verified 10,100 deliveries across 44
+short runs at 100 offered messages per second. It exercised local CLI
+pipes, both directions of CLI and Rust pairing, authenticated loopback
+HTTPS, and the supported combinations of local access and UDP. The archive
+also records five unsupported combinations, including UDP follow on 1.3.0.
+The UDP sender trace measures pipe submissions and reader delivery, with
+no estimate of commit time. These runs check the runner at a low rate.
+Use longer runs and target workloads for capacity comparisons.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-cli-transports /tmp/local-cli-evidence
+```
+
 ## Reproduce and inspect the Rust sweep
 
 See the [runner instructions](README.md#local-live-load-workload). The evidence
