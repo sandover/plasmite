@@ -17,6 +17,8 @@ On CPython 3.11 the installed wheel loaded its native extension and preserved
 binary data in a live handoff. On Node 24.22.2 the npm package loaded its
 native add-on and restarted the bundled server. Both `uvx` and `npx` ran the
 bundled CLI from empty caches and repeated the checks from their caches.
+The Node 24 binding suite passed 144 tests with one skip after a test fix
+that waits for a scheduled write to finish before opening the next reader.
 
 This test used glibc 2.41. The package candidate workflow on Ubuntu 22.04
 still needs to establish the glibc 2.35 compatibility claim.
