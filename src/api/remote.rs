@@ -59,6 +59,7 @@ enum CredentialSource {
 
 #[derive(Clone)]
 pub struct RemotePool {
+    pub(crate) source: Option<String>,
     client: RemoteClient,
     base_url: Url,
     pool: String,
@@ -220,8 +221,21 @@ impl RemoteClient {
         Ok(self.pool_handle(pool_ref, resolved))
     }
 
+    pub fn open_pool_with_source(
+        &self,
+        pool_ref: &PoolRef,
+        create: bool,
+        source: &str,
+    ) -> ApiResult<RemotePool> {
+        crate::view::validate_source(source)?;
+        let mut pool = self.open_pool(pool_ref, create)?;
+        pool.source = Some(source.to_owned());
+        Ok(pool)
+    }
+
     fn pool_handle(&self, pool_ref: &PoolRef, resolved: ResolvedPool) -> RemotePool {
         RemotePool {
+            source: None,
             client: self.clone(),
             base_url: resolved.base_url,
             pool: resolved.pool,
@@ -838,6 +852,7 @@ fn message_from_remote(remote: MessageWire) -> ApiResult<DecodedMessage> {
         meta: Meta {
             tags: remote.meta.tags,
             sender: remote.meta.sender,
+            source: remote.meta.source,
         },
         data: remote.data,
     })

@@ -57,7 +57,7 @@ async function main() {
   let pool;
   if (mode === "local") {
     client = new Client(serverOrDir);
-    pool = client.openPool(poolName);
+    pool = await client.openPool(poolName);
   } else {
     const options = mode === "https" ? { token: readSecret(keyFile) } : {};
     client = new RemoteClient(serverOrDir, options);

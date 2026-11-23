@@ -87,7 +87,8 @@ impl MessageView {
             tags,
             (),
         )
-        .with_sender(self.sender().map(str::to_owned));
+        .with_sender(self.sender().map(str::to_owned))
+        .with_source(self.source().map(str::to_owned));
         wire.write_json_envelope(self.retained_bytes(), cli_order, |out| {
             if let Some(body) = self.text_body() {
                 let (_, data) = super::text::text_parts(body).map_err(serde_json::Error::custom)?;
@@ -122,6 +123,11 @@ impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
             if let Some(sender) = &self.meta.sender {
                 out.extend_from_slice(b"\"sender\":");
                 serde_json::to_writer(&mut out, sender)?;
+                out.push(b',');
+            }
+            if let Some(source) = &self.meta.source {
+                out.extend_from_slice(b"\"source\":");
+                serde_json::to_writer(&mut out, source)?;
                 out.push(b',');
             }
             out.extend_from_slice(b"\"tags\":");

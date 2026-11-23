@@ -13,6 +13,7 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "index.js",
+    "node-version.js",
     "message.js",
     "views.js",
     "input.js",

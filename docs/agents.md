@@ -2,6 +2,50 @@
 
 Agents come and go. A pool keeps recent messages on disk, so an agent can read what happened before it started or while it was away. Agents and people share the same pools: you can watch the exchange with `pls follow` and join in with `pls feed`.
 
+## Connect a team
+
+Use one pool called `project` for agents on the same machine and account. For agents on separate machines, [connect each client to the same HTTPS server](#connect-an-agent).
+
+1. **Register Plasmite in each client's project.** Warm the runner cache before starting the clients, so the first download takes place outside the startup wait. Run the line for each client you use from your project directory.
+
+   ```sh
+   uvx --from "plasmite>=2,<3" plasmite --version
+   uvx --from "plasmite>=2,<3" plasmite pool create project --about "Agent handoffs"
+
+   claude mcp add --scope local --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+   codex mcp add plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+   ```
+
+   For OpenCode 2, add the local server to `opencode.json` in the project directory.
+
+   ```json
+   {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","--from","plasmite>=2,<3","plasmite","mcp"]}}}}
+   ```
+
+   If you use Node, substitute `npx -y plasmite@2` for `uvx --from "plasmite>=2,<3" plasmite` in each command, or use `["npx","-y","plasmite@2","mcp"]` for the OpenCode command array. `codex mcp add` writes user-level configuration. Use [project-local configuration](setup-with-an-agent.md#work-through-the-checklist) to limit it to this project. Restart active sessions that haven't loaded the server.
+
+2. **Give the agents a shared instruction.** Add this to your project's `AGENTS.md` or `CLAUDE.md`.
+
+   ```text
+   Share the Plasmite pool project. At the start of a turn, fetch recent
+   handoffs. Set PLASMITE_SOURCE to your role before launching the agent. Send
+   useful results and handoffs with data.text saying what happened or
+   who should act next.
+   Tag a message handoff when you want another agent to pick it up.
+   ```
+
+3. **Watch and join in.** Keep this command open in a terminal.
+
+   ```sh
+   uvx --from "plasmite>=2,<3" plasmite follow project
+   ```
+
+   To send your own handoff, run `feed project --source human --tag handoff '{"text":"Please check the build"}'` with the same runner. To watch in a browser, run `serve` and open the local address it prints, then select `project`.
+
+During an active turn, an agent sees messages when it calls `fetch` or `follow`. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode) when you set up an automation with the Model Context Protocol (MCP) Events beta.
+
+## Set up an app with an agent
+
 To let your coding agent set up Plasmite while you watch and answer questions in the browser, give it this line:
 
 > Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
@@ -57,7 +101,7 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
-When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. For local and UDP writes, include `data.from` if readers need to know who wrote the message.
+When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. Set `PLASMITE_SOURCE` or `plasmite mcp --source NAME` to label an agent. Over stdio, the MCP client name supplies the default. `meta.source` is self-declared and survives forwarding.
 
 ## Patterns
 
@@ -190,7 +234,7 @@ For a standing setup, put the instructions in the agent's instructions file. Pas
 Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
 - If the pool name is unknown, list pools and read their descriptions before choosing one.
 - Before you start, fetch the last 20 messages to see what others are doing.
-- Use `meta.sender` to identify messages sent through an access key. Include `data.from` when writing locally and the author matters.
+- Use `meta.sender` to identify messages sent through an access key. Set `PLASMITE_SOURCE` to label local writing processes.
 - When you finish a task, post it tagged `handoff` with a one-line summary.
 - Between steps, check for messages tagged `instruction` and follow them.
 - After a restart, use your saved next sequence to read any retained handoffs you have not handled.
@@ -198,7 +242,7 @@ Use the plasmite MCP tools and the `project` pool to coordinate with other agent
 
 ## Conventions that help
 
-- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. For local and UDP writes, include `data.from` when readers need to know the author.
+- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. Use `meta.source` for a self-declared role name.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
 - **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.

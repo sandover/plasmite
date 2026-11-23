@@ -1,6 +1,6 @@
 //! Select requested values from an owned frame without building a data tree.
 #![allow(clippy::result_large_err)]
-use crate::abi::{fail, plsm_buf, plsm_error, write_json_buf};
+use crate::abi::{fail, pls_buf, pls_error, write_json_buf};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{Lite3DocRef, sys};
 use std::ffi::CStr;
@@ -8,7 +8,7 @@ use std::os::raw::c_char;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, Debug)]
-pub struct plsm_field_value {
+pub struct pls_field_value {
     kind: u32,
     reserved: u32,
     integer: i64,
@@ -99,14 +99,14 @@ fn lookup(doc: Lite3DocRef<'_>, root: usize, tokens: &[String]) -> Result<Option
     Ok(Some(offset))
 }
 
-fn project(payload: &[u8], paths: &[&str]) -> Result<(Vec<plsm_field_value>, Vec<u8>), Error> {
+fn project(payload: &[u8], paths: &[&str]) -> Result<(Vec<pls_field_value>, Vec<u8>), Error> {
     crate::abi::with_aligned_payload(payload, |payload| project_aligned(payload, paths))
 }
 
 fn project_aligned(
     payload: &[u8],
     paths: &[&str],
-) -> Result<(Vec<plsm_field_value>, Vec<u8>), Error> {
+) -> Result<(Vec<pls_field_value>, Vec<u8>), Error> {
     let doc = Lite3DocRef::new(payload);
     doc.validate()?;
     let root = doc.key_offset("data")?;
@@ -114,11 +114,11 @@ fn project_aligned(
     let mut bytes = Vec::new();
     for path in paths {
         let Some(offset) = lookup(doc, root, &pointer_tokens(path)?)? else {
-            fields.push(plsm_field_value::default());
+            fields.push(pls_field_value::default());
             continue;
         };
         let native = view(doc, offset);
-        let mut field = plsm_field_value::default();
+        let mut field = pls_field_value::default();
         field.kind = match native.kind {
             sys::LITE3_TYPE_NULL => 1,
             sys::LITE3_TYPE_BOOL => {
@@ -186,10 +186,10 @@ pub(crate) unsafe fn paths<'a>(
 }
 
 fn output(
-    fields: Vec<plsm_field_value>,
+    fields: Vec<pls_field_value>,
     bytes: Vec<u8>,
-    slots: *mut plsm_field_value,
-    out_bytes: *mut plsm_buf,
+    slots: *mut pls_field_value,
+    out_bytes: *mut pls_buf,
 ) -> Result<(), Error> {
     write_json_buf(out_bytes, bytes)?;
     if !fields.is_empty() {
@@ -199,14 +199,14 @@ fn output(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_lite3_select(
+pub extern "C" fn pls_lite3_select(
     payload: *const u8,
     len: usize,
     input_paths: *const *const c_char,
     count: usize,
-    out_values: *mut plsm_field_value,
-    out_bytes: *mut plsm_buf,
-    out_err: *mut *mut plsm_error,
+    out_values: *mut pls_field_value,
+    out_bytes: *mut pls_buf,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     let result = (|| {
         if payload.is_null() || out_bytes.is_null() || (count > 0 && out_values.is_null()) {

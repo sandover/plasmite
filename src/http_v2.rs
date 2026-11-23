@@ -82,6 +82,7 @@ pub(super) async fn feed(
         struct BinaryReplyInput<'a> {
             #[serde(borrow)]
             data: &'a serde_json::value::RawValue,
+            source: Option<String>,
             tags: Option<Vec<String>>,
             durability: Option<String>,
         }
@@ -97,6 +98,7 @@ pub(super) async fn feed(
         }
         let pool_ref = pool_ref_from_request(&path)?;
         let data = request.data.get().as_bytes().to_vec();
+        let source = request.source;
         let tags = request.tags.unwrap_or_default();
         let durability = durability_from_str(request.durability.as_deref());
         let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
@@ -106,6 +108,10 @@ pub(super) async fn feed(
             .run_authorized(grant, move || {
                 let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
                 let view = plasmite::view::MessageView::from_json(&data, &tags)?;
+                let view = match source {
+                    Some(source) => view.with_source(&source)?,
+                    None => view,
+                };
                 let mut pool = client.open_pool(&pool_ref, false)?;
                 pool.feed_received_view(
                     &view,

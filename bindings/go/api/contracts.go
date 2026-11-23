@@ -32,6 +32,25 @@ const (
 	ErrorRetentionGap  ErrorKind = 9
 )
 
+type kindError struct {
+	kind    ErrorKind
+	message string
+}
+
+func (e kindError) Error() string { return "plasmite: " + e.message }
+
+var (
+	ErrInternal      = kindError{ErrorInternal, "internal error"}
+	ErrUsage         = kindError{ErrorUsage, "invalid use"}
+	ErrNotFound      = kindError{ErrorNotFound, "not found"}
+	ErrAlreadyExists = kindError{ErrorAlreadyExists, "already exists"}
+	ErrBusy          = kindError{ErrorBusy, "busy"}
+	ErrPermission    = kindError{ErrorPermission, "permission denied"}
+	ErrCorrupt       = kindError{ErrorCorrupt, "corrupt data"}
+	ErrIO            = kindError{ErrorIO, "I/O error"}
+	ErrRetentionGap  = kindError{ErrorRetentionGap, "retention gap"}
+)
+
 type Error struct {
 	Kind    ErrorKind
 	Message string
@@ -50,6 +69,12 @@ func (e *Error) Error() string {
 		return fmt.Sprintf("plasmite: %s (%s)", e.Message, e.Path)
 	}
 	return fmt.Sprintf("plasmite: %s", e.Message)
+}
+
+// Is matches an error against the sentinel for its kind.
+func (e *Error) Is(target error) bool {
+	kind, ok := target.(kindError)
+	return e != nil && ok && e.Kind == kind.kind
 }
 
 func ClosedError(target string) error {

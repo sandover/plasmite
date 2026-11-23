@@ -101,12 +101,14 @@ def verify_body(body):
         raise ValueError("invalid message body")
     check_value(body, 0)
     meta = body["meta"]
-    if not isinstance(meta, dict) or set(meta) - {"tags", "sender", "types"}:
+    if not isinstance(meta, dict) or set(meta) - {"tags", "sender", "source", "types"}:
         raise ValueError("invalid message metadata")
     if not isinstance(meta["tags"], list) or any(not isinstance(tag, str) for tag in meta["tags"]):
         raise ValueError("invalid message tags")
     if "sender" in meta and not isinstance(meta["sender"], str):
         raise ValueError("invalid sender")
+    if "source" in meta and not isinstance(meta["source"], str):
+        raise ValueError("invalid source")
     for pointer, kind in meta.get("types", {}).items():
         value = marker_target(body, pointer)
         if kind != "bytes/base64" or not isinstance(value, str):

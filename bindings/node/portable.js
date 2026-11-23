@@ -262,7 +262,7 @@ class Encoder extends InputWalker {
     this.data = core().wasm.builder_data();
   }
   close() {
-    if (this.pointer) core().wasm.plsm_builder_free(this.pointer);
+    if (this.pointer) core().wasm.pls_builder_free(this.pointer);
     this.pointer = 0;
     this.scratch.close();
     for (const owner of this.imports.values()) releaseOwner(owner);

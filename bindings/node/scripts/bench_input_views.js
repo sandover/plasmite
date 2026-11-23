@@ -69,7 +69,7 @@ async function retention(pool, data) {
 async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-node-producer-bench-'));
   const client = new Client(dir), pool = client.createPool('input', 64 * 1024 * 1024), destination = client.createPool('output', 64 * 1024 * 1024);
-  const consumer = client.openPool('input');
+  const consumer = await client.openPool('input');
   const measurements = [];
   try {
     for (const [fixture, data] of Object.entries(fixtures)) {
@@ -108,7 +108,7 @@ async function main() {
           ['foreign-forward/warm-import', async () => (await destination.feed(retained)).field('metrics').power],
         );
       }
-      lanes.push(['encoded-export/copy', async () => source.toLite3().length]);
+      lanes.push(['encoded-export/copy', async () => source.raw.length]);
       const measured = selectedLanes ? lanes.filter(([name]) => selectedLanes.has(name)) : lanes;
       if (!measured.length) throw new Error('selected lanes match no operations');
       for (const [, fn] of measured) for (let i = 0; i < warmup; i++) sink += await fn();

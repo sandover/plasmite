@@ -222,7 +222,7 @@ test("explicit JSON feed returns the shared message type", async () => {
     assert.equal(parsed.data.kind, "alias");
     assert.equal(parsed.data.ok, true);
     assert.deepEqual(parsed.meta.tags, ["alpha"]);
-    assert.ok(Buffer.isBuffer(parsed.toLite3()));
+    assert.ok(Buffer.isBuffer(parsed.raw));
     assert.equal(typeof parsed.time, "bigint");
 
     const fetched = (await (await pool.fetch({ since: parsed.seq })).next()).value;
@@ -234,13 +234,40 @@ test("explicit JSON feed returns the shared message type", async () => {
 
 test("openPool with create preserves existing pools", async () => {
   await withClient(async ({ client }) => {
-    const first = client.openPool("work", { create: true });
-    const second = client.openPool("work", { create: true });
+    const first = await client.openPool("work", { create: true });
+    const second = await client.openPool("work", { create: true });
     const appended = await feedForTest(first, { kind: "created" }, ["alpha"]);
     const fetched = parseMessage(second._getJson(appended.seq));
     assert.equal(fetched.data.kind, "created");
     first.close();
     second.close();
+  });
+});
+
+test("local sources label new writes and preserve the source of forwards", async () => {
+  await withClient(async ({ client }) => {
+    await using labeled = await client.openPool("events", { create: true, source: "sensor 東京" });
+    await using unlabeled = await client.openPool("events");
+    const original = await labeled.feed({ value: 1 });
+    const noSource = await unlabeled.feed({ value: 2 });
+    assert.equal(original.meta.source, "sensor 東京");
+    assert.equal(toNative(original).meta.source, "sensor 東京");
+    assert.equal(JSON.parse(require("../views").toJson(original)).meta.source, "sensor 東京");
+    assert.equal((await unlabeled.feed(original)).meta.source, "sensor 東京");
+    assert.equal((await labeled.feed(noSource)).meta.source, undefined);
+    await assert.rejects(client.openPool("events", { source: "\uD800" }), { kind: ErrorKind.Usage });
+  });
+});
+
+test("an in-flight open retains its client and checks UDP creation before sending", async () => {
+  await withClient(async ({ client }) => {
+    await assert.rejects(client.openPool("udp://127.0.0.1:1/events", { create: true }), { kind: ErrorKind.Usage });
+    await using udp = await client.openPool("udp://127.0.0.1:1/events");
+    const opening = client.openPool("work", { create: true });
+    client.close();
+    await using pool = await opening;
+    assert.equal((await pool.feed({ retained: true })).data.retained, true);
+    await assert.rejects(client.openPool("work"), { kind: ErrorKind.Usage });
   });
 });
 
@@ -254,7 +281,7 @@ test("default client creates pool dir in fresh HOME", async () => {
 (async () => {
     const { Client } = require("./index.js");
     const client = new Client();
-    const pool = client.openPool("work", { create: true });
+    const pool = await client.openPool("work", { create: true });
     await pool._feedJson(Buffer.from(JSON.stringify({ kind: "one" })), { tags: ["alpha"] });
     pool.close();
     client.close();
@@ -274,9 +301,23 @@ test("default client creates pool dir in fresh HOME", async () => {
 test("follow per-call wait expires and close is safe", async () => {
   await withPoolAsync("live", async ({ pool }) => {
     const reader = await pool.follow();
-    assert.deepEqual(await reader.next(0.01), { done: false, value: undefined });
+    assert.deepEqual(await reader.read({ timeoutMs: 10 }), null);
     await reader.return();
     await reader.return();
+  });
+});
+
+test("a pool and reader leave scope with await using", async () => {
+  await withPoolAsync("scope", async ({ pool }) => {
+    await using scopedPool = pool;
+    let reader;
+    {
+      await using active = await scopedPool.follow();
+      reader = active;
+      await scopedPool.feed({ data: "first" });
+      assert.equal((await active.read()).data.data, "first");
+    }
+    assert.deepEqual(await reader.next(), { done: true, value: undefined });
   });
 });
 
@@ -293,8 +334,8 @@ test("text and Lite3 fetch readers share finite iteration", async () => {
     const seed = await pool.fetch({ since: first.seq });
     const { value: frameSeed } = await seed.next();
     await seed.return();
-    const liteSeq = (await pool.feed(frameSeed.toLite3(), { format: "lite3" })).seq;
-    await pool.feed(frameSeed.toLite3(), { format: "lite3" });
+    const liteSeq = (await pool.feed(frameSeed.raw, { format: "lite3" })).seq;
+    await pool.feed(frameSeed.raw, { format: "lite3" });
     const frameSeqs = [];
     for await (const frame of await pool.fetch({ since: liteSeq })) frameSeqs.push(frame.seq);
     assert.deepEqual(frameSeqs, [liteSeq, liteSeq + 1n]);
@@ -322,9 +363,9 @@ test("follow timeout keeps the reader open", async () => {
   await withPoolAsync("tail-empty", async ({ pool }) => {
     const reader = await pool.follow({ tags: ["keep"] });
     try {
-      assert.deepEqual(await reader.next(0.01), { done: false, value: undefined });
+      assert.deepEqual(await reader.read({ timeoutMs: 10 }), null);
       const message = await feedForTest(pool, { later: true }, ["keep"]);
-      assert.equal((await reader.next(0.1)).value.seq, message.seq);
+      assert.equal((await reader.read({ timeoutMs: 100 })).seq, message.seq);
     } finally { reader.close(); }
   });
 });
@@ -335,10 +376,9 @@ test("a quiet native tail leaves timers free to append and abort", async () => {
     try {
       timer = setTimeout(() => feedForTest(pool, { from: "timer" }), 10);
       const reader = await pool.follow({ since: "oldest" });
-      const result = await reader.next(1);
+      const message = await reader.read({ timeoutMs: 1000 });
       reader.close();
-      assert.equal(result.done, false);
-      assert.equal(result.value.data.from, "timer");
+      assert.equal(message.data.from, "timer");
     } finally {
       clearTimeout(timer);
     }
@@ -475,7 +515,7 @@ test("native error paths do not become error metadata", async () => {
   const poolDir = path.join(directory, "pools; seq=99; message=injected");
   const client = new Client(poolDir);
   try {
-    assert.throws(() => client.openPool("missing"), (err) => {
+    await assert.rejects(client.openPool("missing"), (err) => {
       assert.ok(err instanceof PlasmiteNativeError);
       assert.equal(err.kind, ErrorKind.NotFound);
       assert.equal(err.path, path.join(poolDir, "missing.plasmite"));
@@ -498,7 +538,7 @@ test("missing sequences and corrupt pool files carry different error details", a
     pool.close();
     const poolPath = path.join(poolDir, "damaged.plasmite");
     fs.truncateSync(poolPath, 4);
-    assert.throws(() => client.openPool("damaged"), {
+    await assert.rejects(client.openPool("damaged"), {
       kind: ErrorKind.Corrupt,
       path: poolPath,
       seq: undefined,
@@ -574,7 +614,7 @@ test("Lite3 feed and fetch round-trip bytes", async () => {
     const { value: next } = await stream.next();
     assert.ok(next);
     assert.equal(next.seq, seq2);
-    assert.deepEqual(next.toLite3(), lite3Frame.payload);
+    assert.deepEqual(next.raw, lite3Frame.payload);
     assert.equal((await stream.next()).done, true);
     stream.close();
   });
@@ -907,7 +947,7 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
     ownedFollow.close();
     assert.equal(ownedFrame.data.origin, "lite3");
     assert.equal(ownedFrame.seq, original.seq);
-    assert.deepEqual(ownedFrame.toLite3(), originalLite3);
+    assert.deepEqual(ownedFrame.raw, originalLite3);
     ownedFrame.data.value = 123;
     assert.equal(ownedFrame.field("value"), 7);
 
@@ -1031,7 +1071,7 @@ test("feed returns the immutable stored message with exact identity", async () =
     assert.ok(first.time > 2n ** 53n);
     value.nested.length = 0;
     assert.deepEqual(toNative(first.data), { nested: [1, { text: "hello" }] });
-    const second = await pool.feed(first.toLite3(), { format: "lite3" });
+    const second = await pool.feed(first.raw, { format: "lite3" });
     assert.equal(second.seq, 2n);
     assert.equal(second.time, pool._getLite3(2n).time);
     await assert.rejects(pool.feed(Buffer.from("bad")), { kind: ErrorKind.Usage });
@@ -1068,7 +1108,7 @@ test("2.0 listener opens before first pull, resumes, and inspects history", asyn
     const old = await pool.feed({ n: 1 }, { tags: ["keep"] });
     const reader = await pool.follow({ tags: ["keep"] });
     try {
-      assert.deepEqual(await reader.next(0), { done: false, value: undefined });
+      assert.deepEqual(await reader.read({ timeoutMs: 0 }), null);
       await pool.feed({ n: 2 });
       const added = await pool.feed({ n: 3 }, { tags: ["keep"] });
       assert.equal((await reader.next()).value.seq, added.seq);
@@ -1134,7 +1174,7 @@ async function checkReadCases(pool) {
 
 test("2.0 shared conformance covers retained history, snapshots, and gaps", async () => {
   await withPoolAsync("events", async ({ client, pool }) => {
-    assert.throws(() => client.openPool("missing"), err => err.kind === ErrorKind[conformance.pools.missing]);
+    await assert.rejects(client.openPool("missing"), err => err.kind === ErrorKind[conformance.pools.missing]);
     assert.throws(() => client.createPool("events"), err => err.kind === ErrorKind[conformance.pools.existing]);
     await assert.rejects(pool.feed([]), err => err.kind === ErrorKind[conformance.pools.non_object_feed]);
     await conformanceFeed(pool, conformance.seed);
@@ -1156,7 +1196,7 @@ test("2.0 shared conformance covers retained history, snapshots, and gaps", asyn
     const previous = conformance.previous_release;
     fs.copyFileSync(path.resolve(__dirname, "../../..", previous.fixture),
       path.join(poolDir, "previous.plasmite"));
-    const pool = client.openPool("previous");
+    const pool = await client.openPool("previous");
     try {
       const records = [];
       for await (const message of await pool.fetch()) {
@@ -1178,7 +1218,7 @@ async function checkLiveCases(withFreshPool) {
       try {
         await conformanceFeed(pool, entry.after_open ?? []);
         const sequences = [];
-        for (const _ of entry.expect) sequences.push(Number((await reader.next(2)).value.seq));
+        for (const _ of entry.expect) sequences.push(Number((await reader.read({ timeoutMs: 2000 })).seq));
         assert.deepEqual(sequences, entry.expect, entry.name);
         controller.abort();
         assert.equal((await reader.next()).done, true);
@@ -1222,12 +1262,27 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
     assert.ok(server.exitCode === null && Date.now() < deadline, stderr || "server did not start");
     await new Promise(resolve => setTimeout(resolve, 10));
   }
-  const client = new RemoteClient("http://" + JSON.parse(fs.readFileSync(bind, "utf8")));
+  const address = "http://" + JSON.parse(fs.readFileSync(bind, "utf8"));
+  const client = new RemoteClient(address);
   assert.equal((await client.listPools()).length, 0);
   await assert.rejects(client.openPool("missing"), { kind: ErrorKind[conformance.pools.missing] });
   const history = await client.createPool("history");
+  using nativeClient = new Client(directory);
+  await using commonOpen = await nativeClient.openPool(address + "/history");
+  assert.match((await commonOpen.info()).name, /history(?:\.plasmite)?$/);
+  await using portableOpen = await nativeClient.openPool(address + "/pools/history", { token: "" });
+  assert.match((await portableOpen.info()).name, /history(?:\.plasmite)?$/);
   await assert.rejects(client.createPool("history"), { kind: ErrorKind[conformance.pools.existing] });
   await assert.rejects(history.feed([]), { kind: ErrorKind[conformance.pools.non_object_feed] });
+  const changing = await client.createPool("timed-read");
+  {
+    await using active = await changing.follow();
+    assert.equal(await active.read({ timeoutMs: 10 }), null);
+    const pending = active.next();
+    await assert.rejects(active.read({ timeoutMs: 0 }), { kind: ErrorKind.Busy });
+    const stored = await changing.feed({ from: "remote" });
+    assert.equal((await pending).value.seq, stored.seq);
+  }
   await conformanceFeed(history, conformance.seed);
   await checkReadCases(history);
 

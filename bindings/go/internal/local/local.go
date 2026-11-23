@@ -9,11 +9,11 @@ package local
 
 /*
 #cgo pkg-config: plasmite
-#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo CFLAGS: -I${SRCDIR}/../../../../include
 #cgo darwin LDFLAGS: -lplasmite.2
 #cgo linux LDFLAGS: -l:libplasmite.so.2
 #cgo windows LDFLAGS: -lplasmite2
-#define PLSM_INTERNAL_ABI
+#define PLS_INTERNAL_ABI
 #include "plasmite.h"
 #include <stdlib.h>
 */
@@ -55,14 +55,14 @@ type Error = api.Error
 // A Client must not be copied.
 type Client struct {
 	mu  sync.Mutex
-	ptr *C.plsm_client_t
+	ptr *C.pls_client_t
 }
 
 // Pool serializes native handle access, including Close and stream creation.
 // A Pool must not be copied; streams own separate handles.
 type Pool struct {
 	mu  sync.Mutex
-	ptr *C.plsm_pool_t
+	ptr *C.pls_pool_t
 }
 
 // stream serializes native reads and Close. A stream must not be copied.
@@ -71,7 +71,7 @@ type stream struct {
 	closeMu sync.Mutex
 	mu      sync.Mutex
 	reading chan struct{}
-	ptr     *C.plsm_stream_t
+	ptr     *C.pls_reader_t
 }
 
 // lite3Stream serializes native reads and Close. A lite3Stream must not be copied.
@@ -80,7 +80,7 @@ type lite3Stream struct {
 	closeMu sync.Mutex
 	mu      sync.Mutex
 	reading chan struct{}
-	ptr     *C.plsm_lite3_stream_t
+	ptr     *C.pls_lite3_stream_t
 }
 
 type Durability = api.Durability
@@ -118,7 +118,7 @@ var (
 )
 
 func NewClient(poolDir string) (*Client, error) {
-	if major := C.plsm_abi_major(); major != 2 {
+	if major := C.pls_abi_major(); major != 2 {
 		return nil, &Error{Kind: ErrorUsage, Message: fmt.Sprintf("Plasmite requires ABI major 2; found %d", major)}
 	}
 	if poolDir == "" || strings.ContainsRune(poolDir, 0) {
@@ -127,9 +127,9 @@ func NewClient(poolDir string) (*Client, error) {
 	cPoolDir := C.CString(poolDir)
 	defer C.free(unsafe.Pointer(cPoolDir))
 
-	var cClient *C.plsm_client_t
-	var cErr *C.plsm_error_t
-	rc := C.plsm_client_new(cPoolDir, &cClient, &cErr)
+	var cClient *C.pls_client_t
+	var cErr *C.pls_error_t
+	rc := C.pls_client_new(cPoolDir, &cClient, &cErr)
 	if rc != 0 {
 		return nil, fromCError(cErr)
 	}
@@ -176,7 +176,7 @@ func (c *Client) Close() {
 	if c.ptr == nil {
 		return
 	}
-	C.plsm_client_free(c.ptr)
+	C.pls_client_free(c.ptr)
 	c.ptr = nil
 }
 
@@ -214,9 +214,9 @@ func (c *Client) CreatePool(ref PoolRef, sizeBytes uint64, options ...CreateOpti
 	if c.ptr == nil {
 		return nil, closedError("client")
 	}
-	var cPool *C.plsm_pool_t
-	var cErr *C.plsm_error_t
-	rc := C.plsm_pool_create_described(c.ptr, cRef, C.uint64_t(sizeBytes),
+	var cPool *C.pls_pool_t
+	var cErr *C.pls_error_t
+	rc := C.pls_pool_create_described(c.ptr, cRef, C.uint64_t(sizeBytes),
 		(*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(raw))), C.size_t(len(raw)), &cPool, &cErr)
 	if rc != 0 {
 		return nil, fromCError(cErr)
@@ -246,8 +246,8 @@ func (p *Pool) SetDescription(description PoolDescription) error {
 	if p.ptr == nil {
 		return closedError("pool")
 	}
-	var nativeErr *C.plsm_error_t
-	if C.plsm_pool_set_description(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(raw))),
+	var nativeErr *C.pls_error_t
+	if C.pls_pool_set_description(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(raw))),
 		C.size_t(len(raw)), &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
@@ -273,13 +273,20 @@ func (c *Client) OpenPool(ref PoolRef, opts ...api.OpenOption) (*Pool, error) {
 	cRef := C.CString(string(ref))
 	defer C.free(unsafe.Pointer(cRef))
 
-	var cPool *C.plsm_pool_t
-	var cErr *C.plsm_error_t
-	var create C.uint32_t
+	var cPool *C.pls_pool_t
+	var cErr *C.pls_error_t
+	options := C.pls_open_options_t{struct_size: C.uint32_t(C.sizeof_pls_open_options_t)}
 	if cfg.Create {
-		create = 1
+		options.create = 1
 	}
-	rc := C.plsm_pool_open(c.ptr, cRef, create, &cPool, &cErr)
+	if cfg.Source != nil {
+		if strings.ContainsRune(*cfg.Source, 0) {
+			return nil, invalidArgumentError("source must not contain NUL")
+		}
+		options.source = C.CString(*cfg.Source)
+		defer C.free(unsafe.Pointer(options.source))
+	}
+	rc := C.pls_pool_open(c.ptr, cRef, &options, &cPool, &cErr)
 	if rc != 0 {
 		return nil, fromCError(cErr)
 	}
@@ -295,7 +302,7 @@ func (p *Pool) Close() {
 	if p.ptr == nil {
 		return
 	}
-	C.plsm_pool_free(p.ptr)
+	C.pls_pool_free(p.ptr)
 	p.ptr = nil
 }
 
@@ -338,10 +345,10 @@ func (s *stream) Close() {
 	if s.ptr == nil {
 		return
 	}
-	C.plsm_stream_cancel(s.ptr)
+	C.pls_reader_cancel(s.ptr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	C.plsm_stream_free(s.ptr)
+	C.pls_reader_free(s.ptr)
 	s.ptr = nil
 }
 
@@ -355,10 +362,10 @@ func (s *lite3Stream) Close() {
 	if s.ptr == nil {
 		return
 	}
-	C.plsm_lite3_stream_cancel(s.ptr)
+	C.pls_lite3_stream_cancel(s.ptr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	C.plsm_lite3_stream_free(s.ptr)
+	C.pls_lite3_stream_free(s.ptr)
 	s.ptr = nil
 }
 
@@ -368,9 +375,9 @@ func (s *stream) nextWait(wait uint64) ([]byte, int, error) {
 	if s.ptr == nil {
 		return nil, -1, closedError("stream")
 	}
-	var buf C.plsm_buf_t
-	var err *C.plsm_error_t
-	status := int(C.plsm_stream_next_wait(s.ptr, C.uint64_t(wait), &buf, &err))
+	var buf C.pls_buf_t
+	var err *C.pls_error_t
+	status := int(C.pls_stream_next_wait(s.ptr, C.uint64_t(wait), &buf, &err))
 	if status < 0 {
 		return nil, status, fromCError(err)
 	}
@@ -386,9 +393,9 @@ func (s *lite3Stream) nextWait(wait uint64) (*lite3Frame, int, error) {
 	if s.ptr == nil {
 		return nil, -1, closedError("stream")
 	}
-	var frame C.plsm_lite3_frame_t
-	var err *C.plsm_error_t
-	status := int(C.plsm_lite3_stream_next_wait(s.ptr, C.uint64_t(wait), &frame, &err))
+	var frame C.pls_lite3_frame_t
+	var err *C.pls_error_t
+	status := int(C.pls_lite3_stream_next_wait(s.ptr, C.uint64_t(wait), &frame, &err))
 	if status < 0 {
 		return nil, status, fromCError(err)
 	}
@@ -398,11 +405,11 @@ func (s *lite3Stream) nextWait(wait uint64) (*lite3Frame, int, error) {
 	return nil, status, nil
 }
 
-func copyAndFreeBuf(buf *C.plsm_buf_t) []byte {
+func copyAndFreeBuf(buf *C.pls_buf_t) []byte {
 	if buf == nil {
 		return nil
 	}
-	defer C.plsm_buf_free(buf)
+	defer C.pls_buf_free(buf)
 	if buf.data == nil || buf.len == 0 {
 		return nil
 	}
@@ -410,7 +417,7 @@ func copyAndFreeBuf(buf *C.plsm_buf_t) []byte {
 	return data
 }
 
-func copyAndFreeLite3Frame(frame *C.plsm_lite3_frame_t) *lite3Frame {
+func copyAndFreeLite3Frame(frame *C.pls_lite3_frame_t) *lite3Frame {
 	if frame == nil {
 		return nil
 	}
@@ -424,15 +431,15 @@ func copyAndFreeLite3Frame(frame *C.plsm_lite3_frame_t) *lite3Frame {
 		Flags:   uint32(frame.flags),
 		Payload: payload,
 	}
-	C.plsm_lite3_frame_free(frame)
+	C.pls_lite3_frame_free(frame)
 	return out
 }
 
-func fromCError(cErr *C.plsm_error_t) *Error {
+func fromCError(cErr *C.pls_error_t) *Error {
 	if cErr == nil {
 		return &Error{Kind: ErrorInternal, Message: "unknown error"}
 	}
-	defer C.plsm_error_free(cErr)
+	defer C.pls_error_free(cErr)
 
 	err := &Error{Kind: ErrorKind(cErr.kind), Missing: uint64(cErr.missing), NextSeq: uint64(cErr.next_seq)}
 	if cErr.message != nil {

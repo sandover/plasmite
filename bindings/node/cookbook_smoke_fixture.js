@@ -20,7 +20,7 @@ async function main() {
   const client = new Client(poolDir);
   let pool = null;
   try {
-    pool = client.openPool("cookbook-smoke", { create: true });
+    pool = await client.openPool("cookbook-smoke", { create: true });
     const msg = await pool.feed({ task: "resize", id: 1 }, { tags: ["cookbook"] });
     if (msg.seq < 1) {
       throw new Error("expected positive seq");
@@ -33,7 +33,7 @@ async function main() {
     }
 
     try {
-      client.openPool("missing-cookbook-smoke-pool");
+      await client.openPool("missing-cookbook-smoke-pool");
       throw new Error("expected not-found error");
     } catch (err) {
       if (!(err instanceof PlasmiteNativeError) || err.kind !== ErrorKind.NotFound) {

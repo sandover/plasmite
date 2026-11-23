@@ -330,6 +330,7 @@ mod tests {
         let base_url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
         let client = RemoteClient::for_access_probe(base_url.clone());
         let pool = RemotePool {
+            source: None,
             client,
             base_url,
             pool: "events".into(),
@@ -383,7 +384,7 @@ mod tests {
         let view = MessageView::encode(&serde_json::json!({"id": 1}), &[]).unwrap();
         let feed = || pool.feed_view_async(view.clone(), Durability::Fast);
         assert_eq!(feed().await.unwrap().seq, 1);
-        let text = MessageView::from_text_json(br#"{"id":2}"#, &["from-text"]).unwrap();
+        let text = MessageView::from_text_json(br#"{"id":2}"#, &["from-text"], None).unwrap();
         let receipt = pool
             .feed_view_async(text.clone(), Durability::Fast)
             .await

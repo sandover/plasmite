@@ -60,11 +60,10 @@ async function main() {
       let remaining = limit, closed = false;
       return { async next(ms) {
         if (remaining === 0) return { status: 2 };
-        const result = await reader.next(ms / 1000);
-        if (result.done) return { status: closed ? 3 : 2 };
-        if (result.value === undefined) return { status: 0 };
+        const message = await reader.read({ timeoutMs: ms });
+        if (message === null) return { status: closed ? 3 : 0 };
         if (remaining !== null) remaining--;
-        return { status: 1, message: result.value };
+        return { status: 1, message };
       }, close() { closed = true; reader.close(); } };
     }
     const follow = await udpPools[poolNumber(i)].follow({ since: since ?? 1n });

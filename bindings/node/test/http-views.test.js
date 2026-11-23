@@ -53,7 +53,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.equal(first.data.exact, 9223372036854775807n);
   assert.ok(Object.is(first.data.zero, -0));
   assert.ok(first.time > 0n);
-  const encoded = first.toLite3();
+  const encoded = first.raw;
   encoded.fill(0);
   assert.equal(first.data.exact, 9223372036854775807n);
   const copied = toNative(first.data);
@@ -96,6 +96,14 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.ok(json instanceof Message);
   assert.equal(json.data.maximum, 9223372036854775807n);
   assert.deepEqual(json.tags, ['exact']);
+  await using labeled = await client.openPool('views', { source: 'sensor + 東京' });
+  const labeledValue = await labeled.feed({ value: 1 });
+  assert.equal(labeledValue.meta.source, 'sensor + 東京');
+  assert.equal((await labeled.feed(Buffer.from('{"value":2}'), { format: 'json' })).meta.source, 'sensor + 東京');
+  assert.equal((await pool.feed(labeledValue)).meta.source, 'sensor + 東京');
+  assert.equal((await labeled.feed(first)).meta.source, undefined);
+  assert.equal((await labeled.feed(first.raw, { format: 'lite3' })).meta.source, undefined);
+  await assert.rejects(client.openPool('views', { source: 'bad\nsource' }), { kind: ErrorKind.Usage });
   const child = fetched.data.samples;
   await client.deletePool('views');
   assert.equal(child[0].value, 1);

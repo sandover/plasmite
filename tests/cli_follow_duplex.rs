@@ -1221,7 +1221,7 @@ fn binary_fetch_validates_before_filtering() {
         let raw = cmd()
             .arg("--dir")
             .arg(temp.path())
-            .args(["fetch", &reference, "--format", "lite3"])
+            .args(["fetch", &reference, "--format", "binary"])
             .output()
             .unwrap();
         assert!(!raw.status.success());
@@ -1233,7 +1233,7 @@ fn binary_fetch_validates_before_filtering() {
             let filtered = cmd()
                 .arg("--dir")
                 .arg(temp.path())
-                .args(["fetch", &reference, "--format", "lite3"])
+                .args(["fetch", &reference, "--format", "binary"])
                 .args(extra)
                 .output()
                 .unwrap();

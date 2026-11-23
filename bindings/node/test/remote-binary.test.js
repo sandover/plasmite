@@ -35,11 +35,11 @@ test("binary HTTP tail preserves complete frames across arbitrary transport boun
     assert.ok(received[0] instanceof Message);
     assert.equal(received[0].time, ns);
     assert.equal(received[1].seq, seq + 1n);
-    assert.deepEqual(received[0].toLite3(), payload);
-    assert.deepEqual(received[1].toLite3(), payload);
+    assert.deepEqual(received[0].raw, payload);
+    assert.deepEqual(received[1].raw, payload);
     bytes.fill(0);
-    assert.deepEqual(received[0].toLite3(), payload);
-    assert.deepEqual(received[1].toLite3(), payload);
+    assert.deepEqual(received[0].raw, payload);
+    assert.deepEqual(received[1].raw, payload);
     const call = getCall();
     assert.match(call.url, /a%2Fb\/fetch/);
     assert.equal(new URL(call.url).searchParams.get("since"), String(seq));

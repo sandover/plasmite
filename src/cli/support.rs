@@ -253,6 +253,7 @@ pub(crate) fn message_to_json(message: plasmite::api::MessageEnvelope) -> Value 
         message.data,
     )
     .with_sender(message.meta.sender)
+    .with_source(message.meta.source)
     .into_json()
 }
 

@@ -750,6 +750,7 @@ pub struct PlasmiteMcpHandler {
     client: LocalClient,
     cancel: Option<Arc<AtomicBool>>,
     sender: Option<String>,
+    source: Option<String>,
 }
 
 impl PlasmiteMcpHandler {
@@ -762,6 +763,7 @@ impl PlasmiteMcpHandler {
             client,
             cancel: None,
             sender: None,
+            source: None,
         }
     }
 
@@ -773,6 +775,12 @@ impl PlasmiteMcpHandler {
     #[doc(hidden)]
     pub fn with_sender(mut self, sender: Option<String>) -> Self {
         self.sender = sender;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn with_source(mut self, source: Option<String>) -> Self {
+        self.source = source;
         self
     }
 
@@ -967,6 +975,7 @@ impl PlasmiteMcpHandler {
             tags,
             crate::api::Durability::Fast,
             self.sender.as_deref(),
+            self.source.as_deref(),
         ) {
             Ok(message) => message,
             Err(err) => return api_error_tool_result("plasmite_feed", err),
@@ -1769,6 +1778,7 @@ fn message_json_value(message: crate::api::MessageEnvelope) -> Value {
         message.data,
     )
     .with_sender(message.meta.sender)
+    .with_source(message.meta.source)
     .into_json()
 }
 

@@ -699,7 +699,7 @@ fn fetch_defaults_to_json_and_pretty_and_raw_lite3_are_explicit() {
     let machine = parse_json(std::str::from_utf8(&format_json.stdout).expect("json utf8"));
     assert_eq!(machine["meta"]["tags"], json!(["fixture", "binary"]));
 
-    let raw = fetch_output(&pool_dir, "source", "1", &["--format", "lite3-raw"]);
+    let raw = fetch_output(&pool_dir, "source", "1", &["--format", "binary-raw"]);
     assert!(raw.status.success());
     assert_eq!(raw.stderr, b"");
     assert_eq!(raw.stdout, payload);
@@ -726,7 +726,7 @@ fn feed_lite3_file_preserves_bytes_tags_and_assigns_fresh_identity() {
             "feed",
             "target",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--format",
             "json",
         ])
@@ -744,7 +744,7 @@ fn feed_lite3_file_preserves_bytes_tags_and_assigns_fresh_identity() {
     assert_eq!(receipt["meta"]["tags"], json!(["fixture", "binary"]));
     assert!(receipt["data"].is_object());
 
-    let raw = fetch_output(&pool_dir, "target", "2", &["--format", "lite3-raw"]);
+    let raw = fetch_output(&pool_dir, "target", "2", &["--format", "binary-raw"]);
     assert!(raw.status.success());
     assert_eq!(raw.stdout, payload);
     let message = fetch_output(&pool_dir, "target", "2", &["--format", "json"]);
@@ -770,7 +770,7 @@ fn feed_lite3_reads_one_binary_document_from_stdin() {
             "feed",
             "target",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--format",
             "json",
         ])
@@ -792,7 +792,7 @@ fn feed_lite3_reads_one_binary_document_from_stdin() {
     let receipt = parse_json(std::str::from_utf8(&output.stdout).expect("receipt utf8"));
     assert_eq!(receipt["seq"], 1);
 
-    let raw = fetch_output(&pool_dir, "target", "1", &["--format", "lite3-raw"]);
+    let raw = fetch_output(&pool_dir, "target", "1", &["--format", "binary-raw"]);
     assert!(raw.status.success());
     assert_eq!(raw.stdout, payload);
 }
@@ -816,7 +816,7 @@ fn native_fetch_pipe_feeds_the_same_lite3_bytes() {
             "source",
             "1",
             "--format",
-            "lite3-raw",
+            "binary-raw",
         ])
         .stdout(Stdio::piped())
         .spawn()
@@ -829,7 +829,7 @@ fn native_fetch_pipe_feeds_the_same_lite3_bytes() {
             "feed",
             "target",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--format",
             "json",
         ])
@@ -847,7 +847,7 @@ fn native_fetch_pipe_feeds_the_same_lite3_bytes() {
     let receipt = parse_json(std::str::from_utf8(&output.stdout).expect("receipt utf8"));
     assert_eq!(receipt["seq"], 2);
 
-    let raw = fetch_output(&pool_dir, "target", "2", &["--format", "lite3-raw"]);
+    let raw = fetch_output(&pool_dir, "target", "2", &["--format", "binary-raw"]);
     assert!(raw.status.success());
     assert_eq!(raw.stdout, payload);
 }
@@ -863,7 +863,7 @@ fn http_fetch_and_feed_match_local_lite3_bytes() {
     append_marker(&mut target);
     drop(target);
 
-    let local = fetch_output(&pool_dir, "source", "1", &["--format", "lite3-raw"]);
+    let local = fetch_output(&pool_dir, "source", "1", &["--format", "binary-raw"]);
     assert!(local.status.success());
     assert_eq!(local.stdout, payload);
 
@@ -871,7 +871,7 @@ fn http_fetch_and_feed_match_local_lite3_bytes() {
     let source_url = format!("{}/source", server.base_url);
     let target_url = format!("{}/target", server.base_url);
     let remote = cmd()
-        .args(["fetch", &source_url, "1", "--format", "lite3-raw"])
+        .args(["fetch", &source_url, "1", "--format", "binary-raw"])
         .output()
         .expect("HTTP fetch Lite3");
     assert!(
@@ -888,7 +888,7 @@ fn http_fetch_and_feed_match_local_lite3_bytes() {
             "feed",
             &target_url,
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--format",
             "json",
         ])
@@ -904,9 +904,9 @@ fn http_fetch_and_feed_match_local_lite3_bytes() {
     assert_eq!(receipt["seq"], 2);
     assert_eq!(receipt["meta"]["tags"], json!(["fixture", "binary"]));
 
-    let local_target = fetch_output(&pool_dir, "target", "2", &["--format", "lite3-raw"]);
+    let local_target = fetch_output(&pool_dir, "target", "2", &["--format", "binary-raw"]);
     let remote_target = cmd()
-        .args(["fetch", &target_url, "2", "--format", "lite3-raw"])
+        .args(["fetch", &target_url, "2", "--format", "binary-raw"])
         .output()
         .expect("HTTP fetch appended Lite3");
     assert!(local_target.status.success());
@@ -929,7 +929,7 @@ fn feed_lite3_rejects_invalid_options_before_pool_side_effects() {
             &[
                 "--create",
                 "--input-format",
-                "lite3-raw",
+                "binary-raw",
                 "{\"x\":1}",
                 "--format",
                 "json",
@@ -940,7 +940,7 @@ fn feed_lite3_rejects_invalid_options_before_pool_side_effects() {
             &[
                 "--create",
                 "--input-format",
-                "lite3-raw",
+                "binary-raw",
                 "--tag",
                 "extra",
                 "--format",
@@ -952,7 +952,7 @@ fn feed_lite3_rejects_invalid_options_before_pool_side_effects() {
             &[
                 "--create",
                 "--input-format",
-                "lite3-raw",
+                "binary-raw",
                 "--errors",
                 "skip",
                 "--format",
@@ -992,7 +992,7 @@ fn feed_lite3_rejects_invalid_options_before_pool_side_effects() {
             "feed",
             "missing",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--tag",
             "extra",
             "--format",
@@ -1035,7 +1035,7 @@ fn feed_lite3_raw_allows_empty_stream_and_rejects_invalid_payloads() {
             "feed",
             "target",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
         ])
         .stdin(File::open(&empty_file).expect("open input"))
         .output()
@@ -1063,7 +1063,7 @@ fn feed_lite3_raw_allows_empty_stream_and_rejects_invalid_payloads() {
                 "feed",
                 "target",
                 "--input-format",
-                "lite3-raw",
+                "binary-raw",
                 "--format",
                 "json",
             ])
@@ -1082,7 +1082,7 @@ fn feed_lite3_raw_allows_empty_stream_and_rejects_invalid_payloads() {
             "feed",
             "target",
             "--input-format",
-            "lite3-raw",
+            "binary-raw",
             "--format",
             "json",
         ])
@@ -1100,7 +1100,7 @@ fn feed_lite3_raw_allows_empty_stream_and_rejects_invalid_payloads() {
         "invalid payloads advanced the pool bounds"
     );
 
-    let raw = fetch_output(&pool_dir, "target", "1", &["--format", "lite3-raw"]);
+    let raw = fetch_output(&pool_dir, "target", "1", &["--format", "binary-raw"]);
     assert!(raw.status.success());
     assert_eq!(raw.stdout, payload);
 }

@@ -43,7 +43,7 @@ To adopt a new upstream revision, pick a full commit SHA and run:
 just update-lite3 <40-character-commit>
 ```
 
-The updater rebuilds `vendor/lite3/` from a fixed allowlist, applies `vendor/lite3-read-safety.patch` and updates the provenance and checksums. The patch checks node bounds and alignment before the compiler assumes alignment, and keeps iterator prefetch indexes inside their seven-slot array. If the patch no longer applies, the updater stops before replacing the snapshot. Retire the patch when upstream ships an equivalent fix. The updater fetches the selected commit from upstream.
+The updater fetches the selected upstream commit, copies a fixed list of files into `vendor/lite3/`, and updates the provenance and checksums. Lite3 supplies the reader bounds, alignment, and iterator prefetch corrections in the pinned source.
 
 Scheduled CI reports new commits on Lite3's `main` branch. Run the same check on demand with `just check-lite3-upstream`. On Linux with Clang, `just test-lite3-sanitizers` builds the C sources with AddressSanitizer and UndefinedBehaviorSanitizer and runs the Lite3 tests and C append checks at `-O0` and `-O2`, as CI does.
 

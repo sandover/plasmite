@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Debug)]
 pub(crate) struct CliContext {
     pool_dir: Option<PathBuf>,
+    pub(crate) source: Option<String>,
     color_mode: ColorMode,
     output_mode: OutputMode,
 }
@@ -21,6 +22,7 @@ impl CliContext {
     ) -> Self {
         Self {
             pool_dir,
+            source: None,
             color_mode,
             output_mode,
         }

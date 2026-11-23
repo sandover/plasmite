@@ -25,6 +25,7 @@ struct MessageInput {
 #[derive(Deserialize)]
 struct MessageMeta {
     tags: Vec<String>,
+    source: Option<String>,
 }
 
 // Reserve only the canonical output envelope. Partial envelopes and objects
@@ -41,9 +42,19 @@ fn is_message_shape(value: &Value) -> bool {
     })
 }
 
-fn record_data(value: Value, tags: &[String]) -> Result<(Value, Vec<String>), Error> {
+struct RecordData {
+    data: Value,
+    tags: Vec<String>,
+    source: Option<String>,
+}
+
+fn record_data(value: Value, tags: &[String], source: Option<&str>) -> Result<RecordData, Error> {
     if !is_message_shape(&value) {
-        return Ok((value, tags.to_vec()));
+        return Ok(RecordData {
+            data: value,
+            tags: tags.to_vec(),
+            source: source.map(str::to_owned),
+        });
     }
     if !tags.is_empty() {
         return Err(Error::new(ErrorKind::Usage)
@@ -77,10 +88,18 @@ fn record_data(value: Value, tags: &[String]) -> Result<(Value, Vec<String>), Er
             .with_hint("Use an RFC 3339 timestamp.")
             .with_source(err)
     })?;
-    Ok((message.data, message.meta.tags))
+    Ok(RecordData {
+        data: message.data,
+        tags: message.meta.tags,
+        source: message.meta.source,
+    })
 }
 
-pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec<u8>, Error> {
+fn record_payload(
+    record: InputRecord,
+    tags: &[String],
+    source: Option<&str>,
+) -> Result<Vec<u8>, Error> {
     match record {
         InputRecord::Lite3 {
             seq,
@@ -96,11 +115,18 @@ pub(crate) fn record_payload(record: InputRecord, tags: &[String]) -> Result<Vec
             Ok(payload)
         }
         InputRecord::Json(value) => {
-            let (data, tags) = record_data(value, tags)?;
-            Ok(lite3::encode_message(&tags, &data)
-                .map_err(|err| err.with_hint("Put message contents in an object."))?
-                .as_slice()
-                .to_vec())
+            let RecordData { data, tags, source } = record_data(value, tags, source)?;
+            let payload = lite3::encode_message(&tags, &data)
+                .map_err(|err| err.with_hint("Put message contents in an object."))?;
+            match source {
+                Some(source) => Ok(plasmite::view::MessageView::from_feed_bytes(
+                    payload.as_slice(),
+                )?
+                .with_source(&source)?
+                .to_lite3()?
+                .to_vec()),
+                None => Ok(payload.as_slice().to_vec()),
+            }
         }
     }
 }
@@ -113,6 +139,7 @@ pub(crate) fn missing_feed_data_error() -> Error {
 
 pub(crate) struct FeedIngestContext<'a> {
     pub(crate) tags: &'a [String],
+    pub(crate) source: Option<&'a str>,
     pub(crate) durability: Durability,
     pub(crate) pool_handle: &'a mut Pool,
     pub(crate) color_mode: ColorMode,
@@ -123,6 +150,7 @@ pub(crate) struct FeedIngestContext<'a> {
 
 pub(crate) struct RemoteFeedIngestContext<'a> {
     pub(crate) tags: &'a [String],
+    pub(crate) source: Option<&'a str>,
     pub(crate) durability: Durability,
     pub(crate) remote_pool: &'a RemotePool,
     pub(crate) color_mode: ColorMode,
@@ -134,6 +162,7 @@ pub(crate) struct RemoteFeedIngestContext<'a> {
 #[derive(Copy, Clone)]
 struct IngestOptions<'a> {
     tags: &'a [String],
+    source: Option<&'a str>,
     input: InputFormat,
     output: OutputMode,
     color: ColorMode,
@@ -147,7 +176,7 @@ fn ingest_with_append(
     mut append: impl FnMut(&[u8]) -> Result<Message, Error>,
 ) -> Result<u64, Error> {
     let count = read_records(reader, options.input, |record| {
-        let payload = record_payload(record, options.tags)?;
+        let payload = record_payload(record, options.tags, options.source)?;
         if options
             .stop
             .is_some_and(|stop| stop.load(Ordering::Acquire))
@@ -201,7 +230,7 @@ pub(crate) fn ingest_from_stdin(
         let feed = Feed::new().durability(ctx.durability);
         let receipt = match record {
             InputRecord::Json(value) => {
-                let (data, tags) = record_data(value, ctx.tags)?;
+                let RecordData { data, tags, source } = record_data(value, ctx.tags, ctx.source)?;
                 if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
                     return Ok(());
                 }
@@ -210,10 +239,15 @@ pub(crate) fn ingest_from_stdin(
                         .with_message("data must be object")
                         .with_hint("Put message contents in an object."));
                 }
-                ctx.pool_handle.feed(&data, feed.tags(tags))?
+                let feed = feed.tags(tags);
+                let feed = match source {
+                    Some(source) => feed.source(source),
+                    None => feed,
+                };
+                ctx.pool_handle.feed(&data, feed)?
             }
             record => {
-                let payload = record_payload(record, ctx.tags)?;
+                let payload = record_payload(record, ctx.tags, ctx.source)?;
                 if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
                     return Ok(());
                 }
@@ -234,6 +268,7 @@ pub(crate) fn ingest_from_stdin_remote(
 ) -> Result<u64, Error> {
     let options = IngestOptions {
         tags: ctx.tags,
+        source: ctx.source,
         input: ctx.input,
         output: ctx.output_mode,
         color: ctx.color_mode,
@@ -251,11 +286,12 @@ pub(crate) fn ingest_from_stdin_udp(
     reader: impl Read,
     pool: &plasmite::api::UdpPool,
     tags: &[String],
+    source: Option<&str>,
     input: InputFormat,
     stop: Option<&AtomicBool>,
 ) -> Result<u64, Error> {
     read_records(reader, input, |record| {
-        let payload = record_payload(record, tags)?;
+        let payload = record_payload(record, tags, source)?;
         if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
             return Ok(());
         }
@@ -282,7 +318,8 @@ mod tests {
             let path = tempfile::tempdir().unwrap();
             let mut pool = Pool::create(path.path().join("events"), options).unwrap();
             for tags in [vec![], vec!["plain tag".into(), "🐍".into()]] {
-                let expected = record_payload(InputRecord::Json(data.clone()), &tags).unwrap();
+                let expected =
+                    record_payload(InputRecord::Json(data.clone()), &tags, None).unwrap();
                 let receipt = pool.feed(&data, Feed::new().tags(tags)).unwrap();
                 if pool.stores_plaintext() {
                     // Text pools export Lite3 from the stored canonical JSON.
@@ -319,11 +356,13 @@ mod tests {
             let mut value = message.clone();
             value["time"] = json!(time);
             assert!(
-                record_payload(InputRecord::Json(value), &[]).is_ok(),
+                record_payload(InputRecord::Json(value), &[], None).is_ok(),
                 "{time}"
             );
         }
-        assert!(record_payload(InputRecord::Json(message.clone()), &["outer".into()]).is_err());
+        assert!(
+            record_payload(InputRecord::Json(message.clone()), &["outer".into()], None).is_err()
+        );
         for (field, invalid) in [
             ("seq", Value::Null),
             ("seq", json!(0)),
@@ -341,7 +380,7 @@ mod tests {
             let mut value = message.clone();
             value[field] = invalid;
             assert!(
-                record_payload(InputRecord::Json(value), &[]).is_err(),
+                record_payload(InputRecord::Json(value), &[], None).is_err(),
                 "{field}"
             );
         }
@@ -352,7 +391,7 @@ mod tests {
             json!({"seq": 7, "time": "bad", "meta": {}, "data": {}}),
         ] {
             assert!(!is_message_shape(&value));
-            assert!(record_payload(InputRecord::Json(value), &[]).is_ok());
+            assert!(record_payload(InputRecord::Json(value), &[], None).is_ok());
         }
     }
 
@@ -360,7 +399,7 @@ mod tests {
     fn forwarding_ignores_other_metadata() {
         let input = json!({"seq":7,"time":"2026-10-14T00:00:00Z",
             "meta":{"tags":["keep"],"sender":"old","custom":true},"data":{"value":1}});
-        let bytes = record_payload(InputRecord::Json(input), &[]).unwrap();
+        let bytes = record_payload(InputRecord::Json(input), &[], None).unwrap();
         let message = Message::from_lite3(1, 1, &bytes).unwrap();
         assert_eq!(message.tags().unwrap(), ["keep"]);
         assert_eq!(message.data().unwrap(), &json!({"value":1}));
@@ -372,6 +411,7 @@ mod tests {
         let stop = AtomicBool::new(true);
         let options = IngestOptions {
             tags: &[],
+            source: None,
             input: InputFormat::Auto,
             output: OutputMode::Json,
             color: ColorMode::Never,

@@ -164,7 +164,7 @@ impl ParsedJson {
         if self.value().kind() != sys::LITE3_TYPE_OBJECT {
             return Err(Error::new(ErrorKind::Usage).with_message("data must be object"));
         }
-        let mut builder = builder::Builder::new_with_sender(tags, sender)?;
+        let mut builder = builder::Builder::new_with_metadata(tags, sender, None)?;
         builder.data = builder.container(0, Some("data"), false)?;
         builder.copy_parsed(unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) })?;
         // Preparation and the copy walk checked text, finite/exact numbers,

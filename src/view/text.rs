@@ -22,6 +22,8 @@ struct Metadata<'a> {
     tags: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sender: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a str>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     types: BTreeMap<String, &'static str>,
 }
@@ -40,6 +42,8 @@ pub(super) struct StoredMetadata {
     tags: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     types: BTreeMap<String, String>,
 }
@@ -151,13 +155,14 @@ impl TextSnapshot {
             .get_or_init(|| {
                 let tags = view.tags().map_err(Box::new)?;
                 if self.native_bytes.is_empty() {
-                    let mut builder = Builder::new_with_sender(&tags, view.sender())?;
+                    let mut builder =
+                        Builder::new_with_metadata(&tags, view.sender(), view.source())?;
                     builder.data = builder.container(0, Some("data"), false)?;
                     builder.copy_parsed(self.parsed.root() + view.data().offset)?;
                     // The parsed snapshot and builder checked the complete data.
                     return unsafe { builder.finish_proven() }.map_err(Box::new);
                 }
-                let mut builder = Builder::new_with_sender(&tags, view.sender())?;
+                let mut builder = Builder::new_with_metadata(&tags, view.sender(), view.source())?;
                 copy_serialized(&mut builder, 0, Some("data"), &view.data(), 1)?;
                 builder.finish().map_err(Box::new)
             })
@@ -166,13 +171,22 @@ impl TextSnapshot {
     }
 }
 
-fn write_body_start(body: &mut Vec<u8>, tags: &[&str]) -> Result<(), Error> {
+fn write_body_start(
+    body: &mut Vec<u8>,
+    tags: &[&str],
+    sender: Option<&str>,
+    source: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(source) = source {
+        super::validate_source(source)?;
+    }
     body.extend_from_slice(br#"{"meta":"#);
     serde_json::to_writer(
         &mut *body,
         &Metadata {
             tags: tags.to_vec(),
-            sender: None,
+            sender,
+            source,
             types: BTreeMap::new(),
         },
     )
@@ -210,11 +224,15 @@ impl MessageView {
         (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
     }
 
-    pub(crate) fn from_text_json(data: &[u8], tags: &[&str]) -> Result<Self, Error> {
+    pub(crate) fn from_text_json(
+        data: &[u8],
+        tags: &[&str],
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
         // Parse once. The parser owns its strings, so the source body can
         // take its canonical spelling while we retain the same document.
         let mut body = Vec::with_capacity(data.len() + 64);
-        write_body_start(&mut body, tags)?;
+        write_body_start(&mut body, tags, None, source)?;
         let data_start = body.len();
         body.extend_from_slice(data);
         body.push(b'}');
@@ -241,21 +259,31 @@ impl MessageView {
         Ok(view)
     }
 
-    pub(crate) fn from_text_value(data: &serde_json::Value, tags: &[&str]) -> Result<Self, Error> {
+    pub(crate) fn from_text_value(
+        data: &serde_json::Value,
+        tags: &[&str],
+        sender: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
         let mut body = Vec::new();
-        write_body_start(&mut body, tags)?;
+        write_body_start(&mut body, tags, sender, source)?;
         serde_json::to_writer(&mut body, data).map_err(|_| corrupt())?;
         body.push(b'}');
         Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
     }
 
-    pub(super) fn text_for_feed(&self, sender: Option<&str>) -> Result<Self, Error> {
+    pub(super) fn replace_text_metadata(
+        &self,
+        sender: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
         let text = self.text_snapshot().expect("text view");
         let (mut meta, data) = text_parts(&text.body)?;
-        if meta.sender.as_deref() == sender {
+        if meta.sender.as_deref() == sender && meta.source.as_deref() == source {
             return Ok(self.clone());
         }
         meta.sender = sender.map(str::to_owned);
+        meta.source = source.map(str::to_owned);
         let mut body = Vec::with_capacity(text.body.len());
         body.extend_from_slice(br#"{"meta":"#);
         serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
@@ -287,6 +315,7 @@ impl MessageView {
             &Metadata {
                 tags,
                 sender: self.sender(),
+                source: self.source(),
                 types,
             },
         )
@@ -342,6 +371,7 @@ pub(crate) fn text_frame_json(
     let estimated_size = frame.payload.len() + 80;
     crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
         .with_sender(meta.sender)
+        .with_source(meta.source)
         .write_json_envelope(estimated_size, cli_order, |output| {
             if frame.flags & CANONICAL_TEXT == 0 {
                 let value = parsed.value();

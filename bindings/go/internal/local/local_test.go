@@ -513,7 +513,7 @@ func TestSharedV2ReadCases(t *testing.T) {
 		Follow   []scenario
 		Snapshot scenario `json:"fetch_snapshot"`
 	}
-	fixture, err := os.ReadFile("../../../tests/fixtures/conformance/reads.json")
+	fixture, err := os.ReadFile("../../../../tests/fixtures/conformance/reads.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestFeedForwardsAllMessageRepresentations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []any{Lite3(mustLite3(t, original)), *original, original} {
+	for _, source := range []any{Lite3(requireBinary(t, original)), *original, original} {
 		forwarded, err := pool.Feed(source, nil)
 		if err != nil || string(forwarded.Data()) != string(original.Data()) || !reflect.DeepEqual(forwarded.Tags(), []string{"tag"}) {
 			t.Fatalf("forward %T: %#v, %v", source, forwarded, err)
@@ -696,7 +696,7 @@ func TestHTTPSPoolReference(t *testing.T) {
 	if err != nil || message.Seq() != first.Seq() {
 		t.Fatalf("follow: %#v, %v", message, err)
 	}
-	if first.Sender() != message.Sender() || !bytes.Equal(mustLite3(t, first), mustLite3(t, message)) {
+	if first.Sender() != message.Sender() || !bytes.Equal(requireBinary(t, first), requireBinary(t, message)) {
 		t.Fatal("HTTPS feed and follow returned different message encodings")
 	}
 	reader, err := pool.Fetch(Last(1))
@@ -755,13 +755,4 @@ func TestLocalIdentifiersRejectEmbeddedNUL(t *testing.T) {
 	if err != nil || len(pools) != 1 || filepath.Base(pools[0].Path) != "events.plasmite" {
 		t.Fatalf("pools changed: %+v, %v", pools, err)
 	}
-}
-
-func mustLite3(t testing.TB, m interface{ ToLite3() ([]byte, error) }) []byte {
-	t.Helper()
-	bytes, err := m.ToLite3()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return bytes
 }

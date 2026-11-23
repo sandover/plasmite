@@ -99,7 +99,7 @@ Output:
 
 Options:
   --dir <DIR>          Pool directory (default ~/.plasmite/pools)
-  -o, --format <FMT>   compact, pretty, json, yaml, lite3 or lite3-raw
+  -o, --format <FMT>   compact, pretty, json, yaml, binary or binary-raw
   --color <WHEN>       auto, always or never; NO_COLOR is honored
   -h, --help           Short help; --help prints this full version
   -V, --version        Print the version
@@ -129,6 +129,14 @@ pub(crate) struct Cli {
         value_hint = ValueHint::DirPath
     )]
     pub(crate) dir: Vec<PathBuf>,
+    #[arg(
+        long,
+        global = true,
+        hide_short_help = true,
+        help_heading = "Global options",
+        help = "Name the source for new messages (overrides PLASMITE_SOURCE)"
+    )]
+    pub(crate) source: Option<String>,
     #[arg(
         long,
         global = true,
@@ -222,7 +230,7 @@ INPUT AND OUTPUT
   - Choose one input source: a message argument or stdin
   - JSON, marked YAML, and framed Lite3 detect automatically and append one message at a time
   - --input-format lines stores each input line as a message with a line field
-  - --input-format lite3-raw reads one attachment through EOF
+  - --input-format binary-raw reads one attachment through EOF
   - Each append gets a new sequence and time and writes the complete destination message
   - UDP sends produce no storage receipt and may be lost, duplicated, or reordered
   - Invalid input stops immediately; earlier successful appends remain stored
@@ -245,7 +253,7 @@ INPUT AND OUTPUT
             default_value = "auto",
             value_enum,
             help = "Input mode for stdin streams",
-            long_help = "Input encoding: auto recognizes JSON objects, marked YAML documents, and framed Lite3. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lines stores each input line as a message with a line field. lite3-raw reads one attachment through EOF."
+            long_help = "Input encoding: auto recognizes JSON objects, marked YAML documents, and framed Lite3. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lines stores each input line as a message with a line field. binary-raw reads one attachment through EOF."
         )]
         input: InputMode,
     },
@@ -324,12 +332,12 @@ Give a sequence as a positional argument to fetch exactly one message."#,
   $ plasmite fetch builds --since 5m
   $ plasmite fetch builds 7 | plasmite feed archive --create
   $ plasmite fetch builds 7 --format yaml
-  $ plasmite fetch builds 7 --format lite3-raw > build.lite3
+  $ plasmite fetch builds 7 --format binary-raw > build.lite3
 
 OUTPUT
   Shows one line per message in a terminal or complete JSON messages in a pipe.
   Use --format pretty to see the complete message as indented JSON.
-  lite3 writes framed messages; lite3-raw requires an exact sequence.
+  binary writes framed Lite3 messages; binary-raw requires an exact sequence.
   Local and remote reads share these formats. Errors go to stderr."#
     )]
     Fetch {
@@ -561,7 +569,7 @@ Pools include an inline sequence index by default for fast `fetch POOL SEQ` look
   $ plasmite pool create chat
   $ plasmite pool create --size 8M builds sensors events
   $ plasmite pool create --size 8M --index-capacity 4096 builds
-  $ plasmite pool create --format json chat
+  $ plasmite pool create --text chat
 
 NOTES
   - Sizes: 64K, 1M, 8M, 1G (K/M/G are 1024-based)"#
@@ -589,8 +597,11 @@ NOTES
     },
     #[command(about = "Copy a local binary pool to a new plaintext pool")]
     Migrate {
-        #[arg(help = "Local binary pool name or path to preserve")]
-        source: String,
+        #[arg(
+            value_name = "SOURCE",
+            help = "Local binary pool name or path to preserve"
+        )]
+        from: String,
         #[arg(help = "New local plaintext pool name or path")]
         destination: String,
         #[arg(long, help = "Destination size, in bytes or K/M/G")]

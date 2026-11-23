@@ -177,7 +177,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "24.0.0"
           cache: npm
           cache-dependency-path: bindings/node/package-lock.json
       - uses: actions/setup-python@v5
@@ -202,6 +202,12 @@ jobs:
         run: ./scripts/node_pack_smoke.sh
       - name: Node remote-only smoke
         run: ./scripts/node_remote_only_smoke.sh
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Check the installed package rejects Node 22
+        shell: bash
+        run: ./scripts/node_remote_only_smoke.sh --unsupported-node
       - name: Python wheel build/install smoke
         env:
           PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
@@ -320,7 +326,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.24"
           cache: true
           cache-dependency-path: bindings/go/go.sum
       - uses: actions/setup-node@v4
@@ -435,7 +441,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.22"
+          go-version: "1.24"
           cache: true
           cache-dependency-path: bindings/go/go.sum
       - uses: actions/setup-node@v4

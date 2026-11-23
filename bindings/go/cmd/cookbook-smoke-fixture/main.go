@@ -9,12 +9,13 @@ Notes: Designed for scripts/cookbook_smoke.sh integration.
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 
-	plasmite "github.com/sandover/plasmite/bindings/go/v2/local"
+	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
 func main() {
@@ -42,17 +43,14 @@ func run() error {
 	}
 	defer client.Close()
 
-	pool, err := client.OpenPool(plasmite.PoolRefName("cookbook-smoke"), plasmite.Create(true))
+	ctx := context.Background()
+	pool, err := client.Open(ctx, "cookbook-smoke", plasmite.Create())
 	if err != nil {
 		return fmt.Errorf("pool open/create: %w", err)
 	}
 	defer pool.Close()
 
-	msg, err := pool.Feed(
-		map[string]any{"task": "resize", "id": 1},
-		[]string{"cookbook"},
-		plasmite.WithDurability(plasmite.DurabilityFast),
-	)
+	msg, err := pool.Feed(ctx, map[string]any{"task": "resize", "id": 1}, plasmite.Tags("cookbook"))
 	if err != nil {
 		return fmt.Errorf("feed: %w", err)
 	}
@@ -70,12 +68,11 @@ func run() error {
 		return fmt.Errorf("unexpected data: %#v", payload)
 	}
 
-	_, err = client.OpenPool(plasmite.PoolRefName("missing-cookbook-smoke-pool"))
+	_, err = client.Open(ctx, "missing-cookbook-smoke-pool")
 	if err == nil {
 		return errors.New("expected not-found error")
 	}
-	var perr *plasmite.Error
-	if !errors.As(err, &perr) || perr.Kind != plasmite.ErrorNotFound {
+	if !errors.Is(err, plasmite.ErrNotFound) {
 		return fmt.Errorf("unexpected error for missing pool: %w", err)
 	}
 

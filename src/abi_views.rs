@@ -1,24 +1,24 @@
 //! C ownership and borrowed access for immutable Lite3 snapshots.
 #![allow(clippy::result_large_err)]
-use crate::abi::{borrow_pool, fail, plsm_buf, plsm_error, plsm_pool, write_json_buf};
+use crate::abi::{borrow_pool, fail, pls_buf, pls_error, pls_pool, write_json_buf};
 use crate::api::TailOutcome;
 use crate::core::error::{Error, ErrorKind};
 use crate::view::{MessageView, ValueRef};
 use std::sync::Arc;
 
 #[allow(non_camel_case_types)]
-pub struct plsm_message_view {
+pub struct pls_message_view {
     view: MessageView,
 }
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
-pub struct plsm_value_ref {
-    owner: *const plsm_message_view,
+pub struct pls_value_ref {
+    owner: *const pls_message_view,
     offset: usize,
 }
 #[repr(C)]
 #[derive(Default)]
-pub struct plsm_view_value {
+pub struct pls_view_value {
     kind: u32,
     integer: i64,
     real: f64,
@@ -26,52 +26,52 @@ pub struct plsm_view_value {
     len: usize,
 }
 #[repr(C)]
-pub struct plsm_view_entry {
+pub struct pls_view_entry {
     key: *const u8,
     key_len: usize,
-    value: plsm_value_ref,
+    value: pls_value_ref,
 }
 fn usage() -> Error {
     Error::new(ErrorKind::Usage).with_message("invalid view argument")
 }
-fn finish(r: Result<(), Error>, err: *mut *mut plsm_error) -> i32 {
+fn finish(r: Result<(), Error>, err: *mut *mut pls_error) -> i32 {
     match r {
         Ok(()) => 0,
         Err(e) => fail(err, e),
     }
 }
-pub(crate) unsafe fn owner_view<'a>(owner: *const plsm_message_view) -> Option<&'a MessageView> {
+pub(crate) unsafe fn owner_view<'a>(owner: *const pls_message_view) -> Option<&'a MessageView> {
     unsafe { owner.as_ref() }.map(|owner| &owner.view)
 }
 
-pub(crate) unsafe fn value<'a>(v: plsm_value_ref) -> Result<ValueRef<'a>, Error> {
+pub(crate) unsafe fn value<'a>(v: pls_value_ref) -> Result<ValueRef<'a>, Error> {
     let owner = unsafe { v.owner.as_ref() }.ok_or_else(usage)?;
     // The C contract requires refs obtained from this live owner, unchanged.
     Ok(unsafe { owner.view.value_at(v.offset) })
 }
-fn reference(owner: *const plsm_message_view, v: ValueRef<'_>) -> plsm_value_ref {
-    plsm_value_ref {
+fn reference(owner: *const pls_message_view, v: ValueRef<'_>) -> pls_value_ref {
+    pls_value_ref {
         owner,
         offset: v.offset(),
     }
 }
-pub(crate) fn publish(view: MessageView, out: *mut *const plsm_message_view) -> Result<(), Error> {
+pub(crate) fn publish(view: MessageView, out: *mut *const pls_message_view) -> Result<(), Error> {
     if out.is_null() {
         return Err(usage());
     }
     unsafe {
-        *out = Arc::into_raw(Arc::new(plsm_message_view { view }));
+        *out = Arc::into_raw(Arc::new(pls_message_view { view }));
     }
     Ok(())
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_view_from_lite3(
+pub extern "C" fn pls_view_from_lite3(
     bytes: *const u8,
     len: usize,
     seq: u64,
     timestamp_ns: u64,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -92,7 +92,7 @@ pub extern "C" fn plsm_view_from_lite3(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_retain(owner: *const plsm_message_view) {
+pub unsafe extern "C" fn pls_message_retain(owner: *const pls_message_view) {
     if !owner.is_null() {
         unsafe {
             Arc::increment_strong_count(owner);
@@ -100,7 +100,7 @@ pub unsafe extern "C" fn plsm_view_retain(owner: *const plsm_message_view) {
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_release(owner: *const plsm_message_view) {
+pub unsafe extern "C" fn pls_message_release(owner: *const pls_message_view) {
     if !owner.is_null() {
         unsafe {
             Arc::decrement_strong_count(owner);
@@ -108,32 +108,32 @@ pub unsafe extern "C" fn plsm_view_release(owner: *const plsm_message_view) {
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_data(owner: *const plsm_message_view) -> plsm_value_ref {
+pub unsafe extern "C" fn pls_message_data(owner: *const pls_message_view) -> pls_value_ref {
     match unsafe { owner.as_ref() } {
         Some(o) => reference(owner, o.view.data()),
-        None => plsm_value_ref::default(),
+        None => pls_value_ref::default(),
     }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_seq(owner: *const plsm_message_view) -> u64 {
+pub unsafe extern "C" fn pls_message_seq(owner: *const pls_message_view) -> u64 {
     unsafe { (*owner).view.seq }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_time(owner: *const plsm_message_view) -> u64 {
+pub unsafe extern "C" fn pls_message_time(owner: *const pls_message_view) -> u64 {
     unsafe { (*owner).view.time }
 }
 /// Backing payload capacity; no owner/index metadata or double-counted shares.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_retained_bytes(owner: *const plsm_message_view) -> usize {
+pub unsafe extern "C" fn pls_view_retained_bytes(owner: *const pls_message_view) -> usize {
     unsafe { owner.as_ref() }.map_or(0, |owner| owner.view.retained_bytes())
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_get(
-    v: plsm_value_ref,
+pub extern "C" fn pls_value_get(
+    v: pls_value_ref,
     key: *const u8,
     len: usize,
-    out: *mut plsm_value_ref,
-    err: *mut *mut plsm_error,
+    out: *mut pls_value_ref,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -152,11 +152,11 @@ pub extern "C" fn plsm_value_get(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_index(
-    v: plsm_value_ref,
+pub extern "C" fn pls_value_index(
+    v: pls_value_ref,
     index: u32,
-    out: *mut plsm_value_ref,
-    err: *mut *mut plsm_error,
+    out: *mut pls_value_ref,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -173,10 +173,10 @@ pub extern "C" fn plsm_value_index(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_read(
-    v: plsm_value_ref,
-    out: *mut plsm_view_value,
-    err: *mut *mut plsm_error,
+pub extern "C" fn pls_value_read(
+    v: pls_value_ref,
+    out: *mut pls_view_value,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -185,7 +185,7 @@ pub extern "C" fn plsm_value_read(
             }
             if v.owner.is_null() {
                 unsafe {
-                    *out = plsm_view_value::default();
+                    *out = pls_view_value::default();
                 }
                 return Ok(());
             }
@@ -202,7 +202,7 @@ pub extern "C" fn plsm_value_read(
                 }
             };
             unsafe {
-                *out = plsm_view_value {
+                *out = pls_view_value {
                     kind: match node.kind() {
                         4 => 6,
                         5 => 5,
@@ -220,12 +220,12 @@ pub extern "C" fn plsm_value_read(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_entries(
-    v: plsm_value_ref,
-    slots: *mut plsm_view_entry,
+pub extern "C" fn pls_value_entries(
+    v: pls_value_ref,
+    slots: *mut pls_view_entry,
     capacity: usize,
     out_count: *mut usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -245,7 +245,7 @@ pub extern "C" fn plsm_value_entries(
             }
             for (i, (key, child)) in node.entries()?.into_iter().enumerate() {
                 unsafe {
-                    *slots.add(i) = plsm_view_entry {
+                    *slots.add(i) = pls_view_entry {
                         key: key.map_or(std::ptr::null(), |s| s.as_ptr()),
                         key_len: key.map_or(0, str::len),
                         value: reference(v.owner, child),
@@ -258,10 +258,10 @@ pub extern "C" fn plsm_value_entries(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_to_json(
-    v: plsm_value_ref,
-    out: *mut plsm_buf,
-    err: *mut *mut plsm_error,
+pub extern "C" fn pls_value_to_json(
+    v: pls_value_ref,
+    out: *mut pls_buf,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| write_json_buf(out, unsafe { value(v) }?.to_json()?))(),
@@ -270,21 +270,21 @@ pub extern "C" fn plsm_value_to_json(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_root(owner: *const plsm_message_view) -> plsm_value_ref {
+pub unsafe extern "C" fn pls_view_root(owner: *const pls_message_view) -> pls_value_ref {
     match unsafe { owner.as_ref() } {
         Some(o) => reference(owner, o.view.root()),
-        None => plsm_value_ref::default(),
+        None => pls_value_ref::default(),
     }
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_json_native_safe(owner: *const plsm_message_view) -> bool {
+pub unsafe extern "C" fn pls_view_json_native_safe(owner: *const pls_message_view) -> bool {
     unsafe { owner.as_ref() }.is_some_and(|owner| owner.view.json_native_safe())
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_bytes(
-    owner: *const plsm_message_view,
+pub unsafe extern "C" fn pls_message_raw(
+    owner: *const pls_message_view,
     len: *mut usize,
 ) -> *const u8 {
     if owner.is_null() || len.is_null() {
@@ -301,11 +301,11 @@ pub unsafe extern "C" fn plsm_view_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_message_to_lite3(
-    owner: *const plsm_message_view,
+pub extern "C" fn pls_message_to_binary(
+    owner: *const pls_message_view,
     out: *mut *const u8,
     len: *mut usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -325,15 +325,13 @@ pub extern "C" fn plsm_message_to_lite3(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_internal_view_is_text(owner: *const plsm_message_view) -> bool {
+pub unsafe extern "C" fn pls_internal_view_is_text(owner: *const pls_message_view) -> bool {
     unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
 }
 
 /// Charge native runtimes for the text body and the parser's retained buffers.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_internal_view_external_bytes(
-    owner: *const plsm_message_view,
-) -> usize {
+pub unsafe extern "C" fn pls_internal_view_external_bytes(owner: *const pls_message_view) -> usize {
     unsafe { owner_view(owner) }.map_or(0, |view| {
         let encoded = view.retained_bytes();
         if let Some(body) = view.text_body() {
@@ -347,8 +345,8 @@ pub unsafe extern "C" fn plsm_internal_view_external_bytes(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_text_body(
-    owner: *const plsm_message_view,
+pub unsafe extern "C" fn pls_go_text_body(
+    owner: *const pls_message_view,
     len: *mut usize,
 ) -> *const u8 {
     unsafe { owner_view(owner) }
@@ -360,13 +358,13 @@ pub unsafe extern "C" fn plsm_go_text_body(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_go_text_view(
+pub extern "C" fn pls_go_text_view(
     body: *const u8,
     len: usize,
     seq: u64,
     time: u64,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -389,9 +387,9 @@ pub extern "C" fn plsm_go_text_view(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_internal_views_share_storage(
-    source: *const plsm_message_view,
-    destination: *const plsm_message_view,
+pub unsafe extern "C" fn pls_internal_views_share_storage(
+    source: *const pls_message_view,
+    destination: *const pls_message_view,
 ) -> bool {
     match unsafe { (owner_view(source), owner_view(destination)) } {
         (Some(source), Some(destination)) => source.shares_storage(destination),
@@ -400,7 +398,7 @@ pub unsafe extern "C" fn plsm_internal_views_share_storage(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_internal_pool_is_text(pool: *mut plsm_pool) -> bool {
+pub unsafe extern "C" fn pls_internal_pool_is_text(pool: *mut pls_pool) -> bool {
     borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_plaintext())
 }
 
@@ -409,11 +407,11 @@ pub struct PlsmSelector {
     pub(crate) paths: Vec<Vec<String>>,
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_selector_new(
+pub extern "C" fn pls_selector_new(
     paths: *const *const std::os::raw::c_char,
     count: usize,
     out: *mut *mut PlsmSelector,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -434,18 +432,18 @@ pub extern "C" fn plsm_selector_new(
     )
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_selector_free(selector: *mut PlsmSelector) {
+pub unsafe extern "C" fn pls_selector_free(selector: *mut PlsmSelector) {
     if !selector.is_null() {
         drop(unsafe { Box::from_raw(selector) });
     }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_view_select(
-    owner: *const plsm_message_view,
+pub extern "C" fn pls_view_select(
+    owner: *const pls_message_view,
     selector: *const PlsmSelector,
-    slots: *mut plsm_value_ref,
+    slots: *mut pls_value_ref,
     capacity: usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -488,20 +486,20 @@ pub extern "C" fn plsm_view_select(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_feed(
-    pool: *mut plsm_pool,
+pub extern "C" fn pls_pool_feed(
+    pool: *mut pls_pool,
     kind: u32,
     input: *const std::ffi::c_void,
     len: usize,
-    options: *const crate::abi::plsm_feed_options,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+    options: *const crate::abi::pls_feed_options,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     if input.is_null() || out.is_null() || len > isize::MAX as usize {
         return fail(err, usage());
     }
     match kind {
-        1 => plsm_pool_feed_json_view(pool, input.cast(), len, options, out, err),
+        1 => pls_pool_feed_json_view(pool, input.cast(), len, options, out, err),
         2 => {
             let pool = match borrow_pool(pool, err) {
                 Ok(pool) => pool,
@@ -517,8 +515,8 @@ pub extern "C" fn plsm_pool_feed(
                 err,
             )
         }
-        3 if len == 0 => plsm_pool_feed_view(pool, input.cast(), options, out, err),
-        4 if len == 0 => crate::abi_builder::plsm_pool_feed_builder_view(
+        3 if len == 0 => pls_pool_feed_view(pool, input.cast(), options, out, err),
+        4 if len == 0 => crate::abi_builder::pls_pool_feed_builder_view(
             pool,
             input.cast_mut().cast(),
             options,
@@ -533,13 +531,13 @@ pub extern "C" fn plsm_pool_feed(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_pool_feed(
-    pool: *mut crate::abi::plsm_udp_pool,
+pub extern "C" fn pls_udp_pool_feed(
+    pool: *mut crate::abi::pls_udp_pool,
     kind: u32,
     input: *const std::ffi::c_void,
     len: usize,
-    options: *const crate::abi::plsm_feed_options,
-    err: *mut *mut plsm_error,
+    options: *const crate::abi::pls_feed_options,
+    err: *mut *mut pls_error,
 ) -> i32 {
     use crate::api::{FeedInput, Message};
     if pool.is_null() || input.is_null() || len > isize::MAX as usize {
@@ -560,7 +558,7 @@ pub extern "C" fn plsm_udp_pool_feed(
                     pool.pool.feed(source, options)
                 }
                 3 if len == 0 => {
-                    let source = unsafe { &*input.cast::<plsm_message_view>() };
+                    let source = unsafe { &*input.cast::<pls_message_view>() };
                     let message = Message::from_view(source.view.clone());
                     pool.pool.feed(&message, options)
                 }
@@ -575,11 +573,11 @@ pub extern "C" fn plsm_udp_pool_feed(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_stream_next_message(
-    stream: *mut crate::abi::plsm_stream,
+pub extern "C" fn pls_reader_next(
+    stream: *mut crate::abi::pls_reader,
     timeout_ms: u64,
-    out: *mut *const plsm_message_view,
-    error: *mut *mut plsm_error,
+    out: *mut *const pls_message_view,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(error, usage());
@@ -605,9 +603,9 @@ pub extern "C" fn plsm_stream_next_message(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_message_tags(owner: *const plsm_message_view) -> plsm_value_ref {
+pub unsafe extern "C" fn pls_message_tags(owner: *const pls_message_view) -> pls_value_ref {
     let Some(message) = (unsafe { owner.as_ref() }) else {
-        return plsm_value_ref::default();
+        return pls_value_ref::default();
     };
     message
         .view
@@ -616,12 +614,12 @@ pub unsafe extern "C" fn plsm_message_tags(owner: *const plsm_message_view) -> p
         .ok()
         .flatten()
         .and_then(|meta| meta.get("tags").ok().flatten())
-        .map_or_else(plsm_value_ref::default, |tags| reference(owner, tags))
+        .map_or_else(pls_value_ref::default, |tags| reference(owner, tags))
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_message_sender(
-    owner: *const plsm_message_view,
+pub unsafe extern "C" fn pls_message_sender(
+    owner: *const pls_message_view,
     len: *mut usize,
 ) -> *const u8 {
     if len.is_null() {
@@ -635,14 +633,14 @@ pub unsafe extern "C" fn plsm_message_sender(
 }
 
 /// Parse once, commit the checked encoding, and retain it as an owned view.
-#[unsafe(export_name = "plsm_internal_pool_feed_json_view")]
-pub extern "C" fn plsm_pool_feed_json_view(
-    pool: *mut plsm_pool,
+#[unsafe(export_name = "pls_internal_pool_feed_json_view")]
+pub extern "C" fn pls_pool_feed_json_view(
+    pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
-    options: *const crate::abi::plsm_feed_options,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+    options: *const crate::abi::pls_feed_options,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     if bytes.is_null() || out.is_null() {
         return fail(err, usage());
@@ -666,10 +664,10 @@ pub extern "C" fn plsm_pool_feed_json_view(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_to_json_stored(
-    v: plsm_value_ref,
-    out: *mut plsm_buf,
-    err: *mut *mut plsm_error,
+pub extern "C" fn pls_value_to_json_stored(
+    v: pls_value_ref,
+    out: *mut pls_buf,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| write_json_buf(out, unsafe { value(v) }?.to_json_stored()?))(),
@@ -677,10 +675,10 @@ pub extern "C" fn plsm_value_to_json_stored(
     )
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_view_to_json(
-    owner: *const plsm_message_view,
-    out: *mut plsm_buf,
-    err: *mut *mut plsm_error,
+pub unsafe extern "C" fn pls_message_to_json(
+    owner: *const pls_message_view,
+    out: *mut pls_buf,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -697,7 +695,7 @@ mod tests {
     use crate::core::lite3::Lite3Buf;
     #[test]
     fn retained_owner_and_prepared_selector_keep_borrowed_results() {
-        assert!(!unsafe { plsm_view_json_native_safe(std::ptr::null()) });
+        assert!(!unsafe { pls_view_json_native_safe(std::ptr::null()) });
         let mut bytes = Lite3Buf::from_json_str(
             r#"{"meta":{"tags":[]},"data":{"nested":{"x":7},"s":"hello"}}"#,
         )
@@ -707,55 +705,55 @@ mod tests {
         let mut owner = std::ptr::null();
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_view_from_lite3(bytes.as_ptr(), bytes.len(), 17, 99, &mut owner, &mut err),
+            pls_view_from_lite3(bytes.as_ptr(), bytes.len(), 17, 99, &mut owner, &mut err),
             0
         );
-        assert!(unsafe { plsm_view_json_native_safe(owner) });
+        assert!(unsafe { pls_view_json_native_safe(owner) });
         bytes.fill(0);
         unsafe {
-            plsm_view_retain(owner);
-            plsm_view_release(owner);
+            pls_message_retain(owner);
+            pls_message_release(owner);
         }
         let paths = [c"/nested/x".as_ptr(), c"/s".as_ptr(), c"/missing".as_ptr()];
         let mut selector = std::ptr::null_mut();
         assert_eq!(
-            plsm_selector_new(paths.as_ptr(), 3, &mut selector, &mut err),
+            pls_selector_new(paths.as_ptr(), 3, &mut selector, &mut err),
             0
         );
-        let mut slots = [plsm_value_ref::default(); 3];
+        let mut slots = [pls_value_ref::default(); 3];
         for _ in 0..3 {
             assert_eq!(
-                plsm_view_select(owner, selector, slots.as_mut_ptr(), 3, &mut err),
+                pls_view_select(owner, selector, slots.as_mut_ptr(), 3, &mut err),
                 0
             );
-            let mut out = plsm_view_value::default();
-            assert_eq!(plsm_value_read(slots[0], &mut out, &mut err), 0);
+            let mut out = pls_view_value::default();
+            assert_eq!(pls_value_read(slots[0], &mut out, &mut err), 0);
             assert_eq!((out.kind, out.integer), (3, 7));
-            assert_eq!(plsm_value_read(slots[1], &mut out, &mut err), 0);
+            assert_eq!(pls_value_read(slots[1], &mut out, &mut err), 0);
             assert_eq!(out.kind, 5);
             assert_eq!(
                 unsafe { std::slice::from_raw_parts(out.bytes, out.len) },
                 b"hello"
             );
-            assert_eq!(plsm_value_read(slots[2], &mut out, &mut err), 0);
+            assert_eq!(pls_value_read(slots[2], &mut out, &mut err), 0);
             assert_eq!(out.kind, 0);
         }
-        assert_eq!(unsafe { plsm_view_seq(owner) }, 17);
+        assert_eq!(unsafe { pls_message_seq(owner) }, 17);
         unsafe {
-            plsm_selector_free(selector);
-            plsm_view_release(owner);
+            pls_selector_free(selector);
+            pls_message_release(owner);
         }
     }
 }
 
 /// Forward immutable bytes with a fresh destination identity and no payload copy.
-#[unsafe(export_name = "plsm_internal_pool_feed_view")]
-pub extern "C" fn plsm_pool_feed_view(
-    pool: *mut plsm_pool,
-    source: *const plsm_message_view,
-    options: *const crate::abi::plsm_feed_options,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+#[unsafe(export_name = "pls_internal_pool_feed_view")]
+pub extern "C" fn pls_pool_feed_view(
+    pool: *mut pls_pool,
+    source: *const pls_message_view,
+    options: *const crate::abi::pls_feed_options,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     if source.is_null() || out.is_null() {
         return fail(err, usage());
@@ -785,17 +783,11 @@ mod forwarding_tests {
         let mut pool = std::ptr::null_mut();
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            crate::abi::plsm_client_new(path.as_ptr(), &mut client, &mut err),
+            crate::abi::pls_client_new(path.as_ptr(), &mut client, &mut err),
             0
         );
         assert_eq!(
-            crate::abi::plsm_pool_create(
-                client,
-                c"test".as_ptr(),
-                1024 * 1024,
-                &mut pool,
-                &mut err
-            ),
+            crate::abi::pls_pool_create(client, c"test".as_ptr(), 1024 * 1024, &mut pool, &mut err),
             0
         );
         let bytes =
@@ -804,7 +796,7 @@ mod forwarding_tests {
         let mut source = std::ptr::null();
         let mut forwarded = std::ptr::null();
         assert_eq!(
-            plsm_view_from_lite3(
+            pls_view_from_lite3(
                 bytes.as_slice().as_ptr(),
                 bytes.len(),
                 99,
@@ -815,47 +807,47 @@ mod forwarding_tests {
             0
         );
         assert_eq!(
-            plsm_pool_feed_view(pool, source, std::ptr::null(), &mut forwarded, &mut err),
+            pls_pool_feed_view(pool, source, std::ptr::null(), &mut forwarded, &mut err),
             0
         );
         let mut old_len = 0;
         let mut new_len = 0;
-        assert_eq!(unsafe { plsm_view_bytes(source, &mut old_len) }, unsafe {
-            plsm_view_bytes(forwarded, &mut new_len)
+        assert_eq!(unsafe { pls_message_raw(source, &mut old_len) }, unsafe {
+            pls_message_raw(forwarded, &mut new_len)
         });
         assert_eq!(old_len, new_len);
-        assert_eq!(unsafe { plsm_view_seq(forwarded) }, 1);
-        assert_ne!(unsafe { plsm_view_time(forwarded) }, 123);
-        crate::abi::plsm_pool_free(pool);
-        crate::abi::plsm_client_free(client);
+        assert_eq!(unsafe { pls_message_seq(forwarded) }, 1);
+        assert_ne!(unsafe { pls_message_time(forwarded) }, 123);
+        crate::abi::pls_pool_free(pool);
+        crate::abi::pls_client_free(client);
         unsafe {
-            plsm_view_release(source);
+            pls_message_release(source);
         }
-        let data = unsafe { plsm_view_data(forwarded) };
-        let mut selected = plsm_value_ref::default();
+        let data = unsafe { pls_message_data(forwarded) };
+        let mut selected = pls_value_ref::default();
         assert_eq!(
-            plsm_value_get(data, b"x".as_ptr(), 1, &mut selected, &mut err),
+            pls_value_get(data, b"x".as_ptr(), 1, &mut selected, &mut err),
             0
         );
-        let mut out = plsm_view_value::default();
-        assert_eq!(plsm_value_read(selected, &mut out, &mut err), 0);
+        let mut out = pls_view_value::default();
+        assert_eq!(pls_value_read(selected, &mut out, &mut err), 0);
         assert_eq!(out.integer, 7);
         unsafe {
-            plsm_view_release(forwarded);
+            pls_message_release(forwarded);
         }
     }
 }
 
 /// One bounded iterator state and one owner reference; no entry array is retained.
 pub struct PlsmViewCursor {
-    owner: Arc<plsm_message_view>,
+    owner: Arc<pls_message_view>,
     cursor: crate::view::NodeCursor,
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_value_iter(
-    v: plsm_value_ref,
+pub extern "C" fn pls_value_iter(
+    v: pls_value_ref,
     out: *mut *mut PlsmViewCursor,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -877,12 +869,12 @@ pub extern "C" fn plsm_value_iter(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_cursor_next(
+pub extern "C" fn pls_cursor_next(
     cursor: *mut PlsmViewCursor,
-    slots: *mut plsm_view_entry,
+    slots: *mut pls_view_entry,
     capacity: usize,
     written: *mut usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -898,10 +890,10 @@ pub extern "C" fn plsm_cursor_next(
                     break;
                 };
                 unsafe {
-                    *slots.add(i) = plsm_view_entry {
+                    *slots.add(i) = pls_view_entry {
                         key: key.map_or(std::ptr::null(), |s| s.as_ptr()),
                         key_len: key.map_or(0, str::len),
-                        value: plsm_value_ref {
+                        value: pls_value_ref {
                             owner: Arc::as_ptr(&cursor.owner),
                             offset,
                         },
@@ -915,7 +907,7 @@ pub extern "C" fn plsm_cursor_next(
     )
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_cursor_free(cursor: *mut PlsmViewCursor) {
+pub unsafe extern "C" fn pls_cursor_free(cursor: *mut PlsmViewCursor) {
     if !cursor.is_null() {
         drop(unsafe { Box::from_raw(cursor) });
     }
@@ -934,7 +926,7 @@ mod cursor_tests {
         let mut owner = std::ptr::null();
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_view_from_lite3(
+            pls_view_from_lite3(
                 encoded.as_slice().as_ptr(),
                 encoded.len(),
                 1,
@@ -944,10 +936,10 @@ mod cursor_tests {
             ),
             0
         );
-        let mut array = plsm_value_ref::default();
+        let mut array = pls_value_ref::default();
         assert_eq!(
-            plsm_value_get(
-                unsafe { plsm_view_data(owner) },
+            pls_value_get(
+                unsafe { pls_message_data(owner) },
                 b"samples".as_ptr(),
                 7,
                 &mut array,
@@ -956,21 +948,21 @@ mod cursor_tests {
             0
         );
         let mut cursor = std::ptr::null_mut();
-        assert_eq!(plsm_value_iter(array, &mut cursor, &mut err), 0);
+        assert_eq!(pls_value_iter(array, &mut cursor, &mut err), 0);
         unsafe {
-            plsm_view_release(owner);
+            pls_message_release(owner);
         }
-        let mut slots: [plsm_view_entry; 7] = std::array::from_fn(|_| plsm_view_entry {
+        let mut slots: [pls_view_entry; 7] = std::array::from_fn(|_| pls_view_entry {
             key: std::ptr::null(),
             key_len: 0,
-            value: plsm_value_ref::default(),
+            value: pls_value_ref::default(),
         });
         let mut sum = 0;
         let mut count = 0;
         loop {
             let mut written = 0;
             assert_eq!(
-                plsm_cursor_next(cursor, slots.as_mut_ptr(), 7, &mut written, &mut err),
+                pls_cursor_next(cursor, slots.as_mut_ptr(), 7, &mut written, &mut err),
                 0
             );
             assert!(written <= 7);
@@ -979,8 +971,8 @@ mod cursor_tests {
             }
             for slot in &slots[..written] {
                 assert!(slot.key.is_null());
-                let mut scalar = plsm_view_value::default();
-                assert_eq!(plsm_value_read(slot.value, &mut scalar, &mut err), 0);
+                let mut scalar = pls_view_value::default();
+                assert_eq!(pls_value_read(slot.value, &mut scalar, &mut err), 0);
                 sum += scalar.integer;
                 count += 1;
             }
@@ -988,7 +980,7 @@ mod cursor_tests {
         assert_eq!(count, 1000);
         assert_eq!(sum, 499500);
         unsafe {
-            plsm_cursor_free(cursor);
+            pls_cursor_free(cursor);
         }
     }
 }

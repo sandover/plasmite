@@ -167,14 +167,14 @@ func (v viewValue) decodeStruct(destination any) (bool, error) {
 	if plan == nil {
 		return false, nil
 	}
-	var text *C.plsm_message_t
+	var text *C.pls_message_t
 	if v.owner.text != nil {
 		var err error
 		text, err = v.owner.text.view(0, 0)
 		if err != nil {
 			return true, err
 		}
-		defer C.plsm_view_release(text)
+		defer C.pls_message_release(text)
 	}
 	slots, supported, err := plan.decoder.read(v.owner, v.node, text)
 	if err != nil {

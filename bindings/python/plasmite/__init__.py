@@ -129,9 +129,15 @@ class Message:
     def sender(self) -> str | None:
         return self._view.meta.get("sender")
 
-    def to_lite3(self) -> memoryview:
-        """Export data and metadata as a read-only Lite3 payload."""
-        return self._view._lite3() if hasattr(self._view, "_lite3") else memoryview(self._view)
+    @property
+    def source(self) -> str | None:
+        return self._view.meta.get("source")
+
+    @property
+    def raw(self) -> memoryview:
+        """Read-only access to the message as a Lite3 payload."""
+        native_export = getattr(self._view, "_lite3", None)
+        return native_export() if native_export else memoryview(self._view)
 
     def to_json(self) -> str:
         """Export the complete message envelope as JSON text."""
@@ -162,38 +168,38 @@ class Message:
         return f"<plasmite.Message seq={self.seq}>"
 
 
-class plsm_client_t(Structure):
+class pls_client_t(Structure):
     pass
 
 
-class plsm_pool_t(Structure):
+class pls_pool_t(Structure):
     pass
 
 
-class plsm_stream_t(Structure):
+class pls_reader_t(Structure):
     pass
 
 
-class plsm_udp_client_t(Structure):
+class pls_udp_client_t(Structure):
     pass
 
 
-class plsm_udp_pool_t(Structure):
+class pls_udp_pool_t(Structure):
     pass
 
 
-class plsm_udp_follow_t(Structure):
+class pls_udp_follow_t(Structure):
     pass
 
 
-class plsm_buf_t(Structure):
+class pls_buf_t(Structure):
     _fields_ = [
         ("data", c_void_p),
         ("len", c_size_t),
     ]
 
 
-class plsm_udp_event_t(Structure):
+class pls_udp_event_t(Structure):
     _fields_ = [
         ("kind", c_uint32),
         ("reason", c_uint32),
@@ -207,11 +213,11 @@ class plsm_udp_event_t(Structure):
         ("has_end", c_uint8),
         ("terminal", c_uint8),
         ("reserved", c_uint8),
-        ("payload", plsm_buf_t),
+        ("payload", pls_buf_t),
     ]
 
 
-class plsm_error_t(Structure):
+class pls_error_t(Structure):
     _fields_ = [
         ("kind", c_int),
         ("message", c_char_p),
@@ -225,25 +231,33 @@ class plsm_error_t(Structure):
     ]
 
 
-class plsm_text_t(Structure):
+class pls_text_t(Structure):
     _fields_ = [("data", c_char_p), ("len", c_size_t)]
 
 
-class plsm_read_options_t(Structure):
+class pls_open_options_t(Structure):
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("create", c_uint32),
+        ("source", c_char_p),
+    ]
+
+
+class pls_read_options_t(Structure):
     _fields_ = [
         ("struct_size", c_uint32),
         ("start_kind", c_uint32),
         ("start_value", c_uint64),
-        ("tags", POINTER(plsm_text_t)),
+        ("tags", POINTER(pls_text_t)),
         ("tags_len", c_size_t),
     ]
 
 
-class plsm_feed_options_t(Structure):
+class pls_feed_options_t(Structure):
     _fields_ = [
         ("struct_size", c_uint32),
         ("durability", c_uint32),
-        ("tags", POINTER(plsm_text_t)),
+        ("tags", POINTER(pls_text_t)),
         ("tags_len", c_size_t),
     ]
 
@@ -269,7 +283,7 @@ def _load_lib() -> CDLL:
 
 def _check_abi(lib: CDLL) -> CDLL:
     try:
-        major = lib.plsm_abi_major
+        major = lib.pls_abi_major
     except AttributeError as exc:
         raise ImportError("Plasmite requires ABI major 2; library does not report its ABI") from exc
     major.argtypes = []
@@ -324,114 +338,114 @@ try:
 except ValueError:
     DEFAULT_POOL_DIR = None
 
-_LIB.plsm_client_new.argtypes = [c_char_p, POINTER(POINTER(plsm_client_t)), POINTER(POINTER(plsm_error_t))]
-_LIB.plsm_client_new.restype = c_int
-_LIB.plsm_client_free.argtypes = [POINTER(plsm_client_t)]
-_LIB.plsm_client_free.restype = None
+_LIB.pls_client_new.argtypes = [c_char_p, POINTER(POINTER(pls_client_t)), POINTER(POINTER(pls_error_t))]
+_LIB.pls_client_new.restype = c_int
+_LIB.pls_client_free.argtypes = [POINTER(pls_client_t)]
+_LIB.pls_client_free.restype = None
 
-_LIB.plsm_pool_create.argtypes = [
-    POINTER(plsm_client_t),
+_LIB.pls_pool_create.argtypes = [
+    POINTER(pls_client_t),
     c_char_p,
     c_uint64,
-    POINTER(POINTER(plsm_pool_t)),
-    POINTER(POINTER(plsm_error_t)),
+    POINTER(POINTER(pls_pool_t)),
+    POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_pool_create.restype = c_int
-_LIB.plsm_pool_create_described.argtypes = [
-    POINTER(plsm_client_t), c_char_p, c_uint64, c_char_p, c_size_t,
-    POINTER(POINTER(plsm_pool_t)), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_pool_create.restype = c_int
+_LIB.pls_pool_create_described.argtypes = [
+    POINTER(pls_client_t), c_char_p, c_uint64, c_char_p, c_size_t,
+    POINTER(POINTER(pls_pool_t)), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_pool_create_described.restype = c_int
-_LIB.plsm_pool_set_description.argtypes = [
-    POINTER(plsm_pool_t), c_char_p, c_size_t, POINTER(POINTER(plsm_error_t)),
+_LIB.pls_pool_create_described.restype = c_int
+_LIB.pls_pool_set_description.argtypes = [
+    POINTER(pls_pool_t), c_char_p, c_size_t, POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_pool_set_description.restype = c_int
-_LIB.plsm_pool_open.argtypes = [
-    POINTER(plsm_client_t), c_char_p, c_uint32,
-    POINTER(POINTER(plsm_pool_t)), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_pool_set_description.restype = c_int
+_LIB.pls_pool_open.argtypes = [
+    POINTER(pls_client_t), c_char_p, POINTER(pls_open_options_t),
+    POINTER(POINTER(pls_pool_t)), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_pool_open.restype = c_int
-_LIB.plsm_pool_feed.argtypes = [
-    POINTER(plsm_pool_t), c_uint32, c_void_p, c_size_t, POINTER(plsm_feed_options_t),
-    POINTER(c_void_p), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_pool_open.restype = c_int
+_LIB.pls_pool_feed.argtypes = [
+    POINTER(pls_pool_t), c_uint32, c_void_p, c_size_t, POINTER(pls_feed_options_t),
+    POINTER(c_void_p), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_pool_feed.restype = c_int
+_LIB.pls_pool_feed.restype = c_int
 for _open_reader in (
-    _LIB.plsm_pool_follow, _LIB.plsm_pool_fetch,
+    _LIB.pls_pool_follow, _LIB.pls_pool_fetch,
 ):
     _open_reader.argtypes = [
-        POINTER(plsm_pool_t), POINTER(plsm_read_options_t),
-        POINTER(POINTER(plsm_stream_t)), POINTER(POINTER(plsm_error_t)),
+        POINTER(pls_pool_t), POINTER(pls_read_options_t),
+        POINTER(POINTER(pls_reader_t)), POINTER(POINTER(pls_error_t)),
     ]
     _open_reader.restype = c_int
 
-_LIB.plsm_pool_info.argtypes = [POINTER(plsm_pool_t), POINTER(plsm_buf_t), POINTER(POINTER(plsm_error_t))]
-_LIB.plsm_pool_info.restype = c_int
-_LIB.plsm_pool_list.argtypes = [POINTER(plsm_client_t), POINTER(plsm_buf_t), POINTER(POINTER(plsm_error_t))]
-_LIB.plsm_pool_list.restype = c_int
-_LIB.plsm_pool_delete.argtypes = [POINTER(plsm_client_t), c_char_p, POINTER(POINTER(plsm_error_t))]
-_LIB.plsm_pool_delete.restype = c_int
+_LIB.pls_pool_info.argtypes = [POINTER(pls_pool_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
+_LIB.pls_pool_info.restype = c_int
+_LIB.pls_pool_list.argtypes = [POINTER(pls_client_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
+_LIB.pls_pool_list.restype = c_int
+_LIB.pls_pool_delete.argtypes = [POINTER(pls_client_t), c_char_p, POINTER(POINTER(pls_error_t))]
+_LIB.pls_pool_delete.restype = c_int
 
-_LIB.plsm_pool_free.argtypes = [POINTER(plsm_pool_t)]
-_LIB.plsm_pool_free.restype = None
+_LIB.pls_pool_free.argtypes = [POINTER(pls_pool_t)]
+_LIB.pls_pool_free.restype = None
 
 
-_LIB.plsm_stream_cancel.argtypes = [POINTER(plsm_stream_t)]
-_LIB.plsm_stream_cancel.restype = None
-_LIB.plsm_stream_free.argtypes = [POINTER(plsm_stream_t)]
-_LIB.plsm_stream_free.restype = None
+_LIB.pls_reader_cancel.argtypes = [POINTER(pls_reader_t)]
+_LIB.pls_reader_cancel.restype = None
+_LIB.pls_reader_free.argtypes = [POINTER(pls_reader_t)]
+_LIB.pls_reader_free.restype = None
 
-_LIB.plsm_buf_free.argtypes = [POINTER(plsm_buf_t)]
-_LIB.plsm_buf_free.restype = None
+_LIB.pls_buf_free.argtypes = [POINTER(pls_buf_t)]
+_LIB.pls_buf_free.restype = None
 
-_LIB.plsm_error_free.argtypes = [POINTER(plsm_error_t)]
-_LIB.plsm_error_free.restype = None
+_LIB.pls_error_free.argtypes = [POINTER(pls_error_t)]
+_LIB.pls_error_free.restype = None
 
-_LIB.plsm_udp_client_new.argtypes = [
+_LIB.pls_udp_client_new.argtypes = [
     c_char_p,
-    POINTER(POINTER(plsm_udp_client_t)),
-    POINTER(POINTER(plsm_error_t)),
+    POINTER(POINTER(pls_udp_client_t)),
+    POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_udp_client_new.restype = c_int
-_LIB.plsm_udp_client_free.argtypes = [POINTER(plsm_udp_client_t)]
-_LIB.plsm_udp_client_free.restype = None
-_LIB.plsm_udp_client_open_pool.argtypes = [
-    POINTER(plsm_udp_client_t),
+_LIB.pls_udp_client_new.restype = c_int
+_LIB.pls_udp_client_free.argtypes = [POINTER(pls_udp_client_t)]
+_LIB.pls_udp_client_free.restype = None
+_LIB.pls_udp_client_open_pool.argtypes = [
+    POINTER(pls_udp_client_t),
     c_char_p,
-    POINTER(POINTER(plsm_udp_pool_t)),
-    POINTER(POINTER(plsm_error_t)),
+    POINTER(POINTER(pls_udp_pool_t)),
+    POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_udp_client_open_pool.restype = c_int
-_LIB.plsm_udp_pool_free.argtypes = [POINTER(plsm_udp_pool_t)]
-_LIB.plsm_udp_pool_free.restype = None
-_LIB.plsm_internal_udp_pool_feed_lite3.argtypes = [
-    POINTER(plsm_udp_pool_t),
+_LIB.pls_udp_client_open_pool.restype = c_int
+_LIB.pls_udp_pool_free.argtypes = [POINTER(pls_udp_pool_t)]
+_LIB.pls_udp_pool_free.restype = None
+_LIB.pls_internal_udp_pool_feed_lite3.argtypes = [
+    POINTER(pls_udp_pool_t),
     c_char_p,
     c_size_t,
-    POINTER(plsm_feed_options_t),
-    POINTER(POINTER(plsm_error_t)),
+    POINTER(pls_feed_options_t),
+    POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_internal_udp_pool_feed_lite3.restype = c_int
-_LIB.plsm_internal_udp_pool_read.argtypes = [
-    POINTER(plsm_udp_pool_t), POINTER(plsm_read_options_t), c_uint32, c_uint32,
-    POINTER(POINTER(plsm_udp_follow_t)), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_internal_udp_pool_feed_lite3.restype = c_int
+_LIB.pls_internal_udp_pool_read.argtypes = [
+    POINTER(pls_udp_pool_t), POINTER(pls_read_options_t), c_uint32, c_uint32,
+    POINTER(POINTER(pls_udp_follow_t)), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_internal_udp_pool_read.restype = c_int
-_LIB.plsm_internal_udp_pool_feed_json.argtypes = [
-    POINTER(plsm_udp_pool_t), c_char_p, c_size_t, POINTER(plsm_feed_options_t), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_internal_udp_pool_read.restype = c_int
+_LIB.pls_internal_udp_pool_feed_json.argtypes = [
+    POINTER(pls_udp_pool_t), c_char_p, c_size_t, POINTER(pls_feed_options_t), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_internal_udp_pool_feed_json.restype = c_int
-_LIB.plsm_udp_follow_next_view.argtypes = [
-    POINTER(plsm_udp_follow_t), c_uint64, POINTER(plsm_udp_event_t),
-    POINTER(c_void_p), POINTER(POINTER(plsm_error_t)),
+_LIB.pls_internal_udp_pool_feed_json.restype = c_int
+_LIB.pls_udp_follow_next_view.argtypes = [
+    POINTER(pls_udp_follow_t), c_uint64, POINTER(pls_udp_event_t),
+    POINTER(c_void_p), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.plsm_udp_follow_next_view.restype = c_int
-_LIB.plsm_udp_follow_cancel.argtypes = [POINTER(plsm_udp_follow_t)]
-_LIB.plsm_udp_follow_cancel.restype = None
-_LIB.plsm_udp_follow_close.argtypes = [POINTER(plsm_udp_follow_t)]
-_LIB.plsm_udp_follow_close.restype = None
-_LIB.plsm_udp_event_free.argtypes = [POINTER(plsm_udp_event_t)]
-_LIB.plsm_udp_event_free.restype = None
+_LIB.pls_udp_follow_next_view.restype = c_int
+_LIB.pls_udp_follow_cancel.argtypes = [POINTER(pls_udp_follow_t)]
+_LIB.pls_udp_follow_cancel.restype = None
+_LIB.pls_udp_follow_free.argtypes = [POINTER(pls_udp_follow_t)]
+_LIB.pls_udp_follow_free.restype = None
+_LIB.pls_udp_event_free.argtypes = [POINTER(pls_udp_event_t)]
+_LIB.pls_udp_event_free.restype = None
 _ERROR_KIND_TO_CLASS: dict[ErrorKind, type[PlasmiteError]] = {
     ErrorKind.INTERNAL: InternalError,
     ErrorKind.USAGE: UsageError,
@@ -445,7 +459,7 @@ _ERROR_KIND_TO_CLASS: dict[ErrorKind, type[PlasmiteError]] = {
 }
 
 
-def _take_error(err_ptr: POINTER(plsm_error_t) | None) -> PlasmiteError:
+def _take_error(err_ptr: POINTER(pls_error_t) | None) -> PlasmiteError:
     if not err_ptr:
         return PlasmiteError(ErrorKind.INTERNAL, "plasmite: unknown error")
     err = err_ptr.contents
@@ -456,7 +470,7 @@ def _take_error(err_ptr: POINTER(plsm_error_t) | None) -> PlasmiteError:
     offset = int(err.offset) if err.has_offset else None
     missing = int(err.missing) or None
     next_seq = int(err.next_seq) or None
-    _LIB.plsm_error_free(err_ptr)
+    _LIB.pls_error_free(err_ptr)
     try:
         kind = ErrorKind(raw_kind)
     except ValueError:
@@ -484,18 +498,18 @@ def _default_error_message(kind: ErrorKind) -> str:
     return mapping.get(kind, "error")
 
 
-def _buf_to_bytes(buf: plsm_buf_t) -> bytes:
+def _buf_to_bytes(buf: pls_buf_t) -> bytes:
     if not buf.data or buf.len == 0:
-        _LIB.plsm_buf_free(byref(buf))
+        _LIB.pls_buf_free(byref(buf))
         return b""
     out = string_at(buf.data, buf.len)
-    _LIB.plsm_buf_free(byref(buf))
+    _LIB.pls_buf_free(byref(buf))
     return out
 
 
 def _pool_info(inspect, handle):
-    buf = plsm_buf_t()
-    error = POINTER(plsm_error_t)()
+    buf = pls_buf_t()
+    error = POINTER(pls_error_t)()
     if inspect(handle, byref(buf), byref(error)) != 0:
         raise _take_error(error)
     return json.loads(_buf_to_bytes(buf))
@@ -504,8 +518,8 @@ def _pool_info(inspect, handle):
 def _tag_array(values: Iterable[str]):
     encoded = [_ensure_bytes(value.encode("utf-8"), "tag") for value in values]
     if not encoded:
-        return POINTER(plsm_text_t)(), encoded
-    array = (plsm_text_t * len(encoded))(*(plsm_text_t(value, len(value)) for value in encoded))
+        return POINTER(pls_text_t)(), encoded
+    array = (pls_text_t * len(encoded))(*(pls_text_t(value, len(value)) for value in encoded))
     return array, encoded
 
 
@@ -673,9 +687,9 @@ class Client:
             pool_dir = default_pool_dir()
         if not pool_dir:
             raise ValueError("pool_dir is required")
-        out_client = POINTER(plsm_client_t)()
-        out_err = POINTER(plsm_error_t)()
-        rc = _LIB.plsm_client_new(_encode_c_string(pool_dir, "pool_dir"), byref(out_client), byref(out_err))
+        out_client = POINTER(pls_client_t)()
+        out_err = POINTER(pls_error_t)()
+        rc = _LIB.pls_client_new(_encode_c_string(pool_dir, "pool_dir"), byref(out_client), byref(out_err))
         if rc != 0:
             raise _take_error(out_err)
         self._ptr = out_client
@@ -693,12 +707,12 @@ class Client:
         if not pool_ref:
             raise ValueError("pool_ref is required")
         size_bytes = _ensure_non_negative_int(size_bytes, "size_bytes")
-        out_pool = POINTER(plsm_pool_t)()
-        out_err = POINTER(plsm_error_t)()
+        out_pool = POINTER(pls_pool_t)()
+        out_err = POINTER(pls_error_t)()
         encoded_ref = _encode_c_string(pool_ref, "pool_ref")
         native_size = c_uint64(size_bytes)
         description = None if about is None and example is None else _description_json(about, example)
-        create = _LIB.plsm_pool_create if description is None else _LIB.plsm_pool_create_described
+        create = _LIB.pls_pool_create if description is None else _LIB.pls_pool_create_described
         fields = () if description is None else (description, len(description))
         _require_open(self._ptr, "client")
         rc = create(
@@ -714,21 +728,18 @@ class Client:
         return Pool(out_pool)
 
     @_serialized_handle
-    def open_pool(self, pool_ref: str, *, create: bool = False) -> Pool:
+    def open_pool(self, pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
         _require_open(self._ptr, "client")
         if not pool_ref:
             raise ValueError("pool_ref is required")
-        out_pool = POINTER(plsm_pool_t)()
-        out_err = POINTER(plsm_error_t)()
+        out_pool = POINTER(pls_pool_t)()
+        out_err = POINTER(pls_error_t)()
         encoded_ref = _encode_c_string(pool_ref, "pool_ref")
-        create_flag = int(create)
+        encoded_source = None if source is None else _encode_c_string(source, "source")
+        options = pls_open_options_t(sizeof(pls_open_options_t), int(create), encoded_source)
         _require_open(self._ptr, "client")
-        rc = _LIB.plsm_pool_open(
-            self._ptr,
-            encoded_ref,
-            create_flag,
-            byref(out_pool),
-            byref(out_err),
+        rc = _LIB.pls_pool_open(
+            self._ptr, encoded_ref, byref(options), byref(out_pool), byref(out_err),
         )
         if rc != 0:
             raise _take_error(out_err)
@@ -737,21 +748,21 @@ class Client:
     @_serialized_handle
     def list_pools(self) -> list[dict]:
         _require_open(self._ptr, "client")
-        return _pool_info(_LIB.plsm_pool_list, self._ptr)
+        return _pool_info(_LIB.pls_pool_list, self._ptr)
 
     @_serialized_handle
     def delete_pool(self, pool_ref: str) -> None:
         _require_open(self._ptr, "client")
-        error = POINTER(plsm_error_t)()
+        error = POINTER(pls_error_t)()
         encoded = _encode_c_string(pool_ref, "pool_ref")
         _require_open(self._ptr, "client")
-        if _LIB.plsm_pool_delete(self._ptr, encoded, byref(error)) != 0:
+        if _LIB.pls_pool_delete(self._ptr, encoded, byref(error)) != 0:
             raise _take_error(error)
 
     @_serialized_handle
     def close(self) -> None:
         if getattr(self, "_ptr", None):
-            _LIB.plsm_client_free(self._ptr)
+            _LIB.pls_client_free(self._ptr)
             self._ptr = None
 
     def __enter__(self) -> Client:
@@ -767,7 +778,7 @@ class Client:
 
 
 class Pool:
-    def __init__(self, ptr: POINTER(plsm_pool_t)) -> None:
+    def __init__(self, ptr: POINTER(pls_pool_t)) -> None:
         from ._views import backend
 
         self._lock = RLock()
@@ -778,16 +789,16 @@ class Pool:
     @_serialized_handle
     def info(self) -> dict:
         _require_open(self._ptr, "pool")
-        return _pool_info(_LIB.plsm_pool_info, self._ptr)
+        return _pool_info(_LIB.pls_pool_info, self._ptr)
 
     @_serialized_handle
     def set_description(self, *, about: str | None = None, example: dict | None = None) -> None:
         """Replace the pool's description and example. Omitted fields are cleared."""
         _require_open(self._ptr, "pool")
         description = _description_json(about, example)
-        out_err = POINTER(plsm_error_t)()
+        out_err = POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
-        if _LIB.plsm_pool_set_description(self._ptr, description, len(description), byref(out_err)):
+        if _LIB.pls_pool_set_description(self._ptr, description, len(description), byref(out_err)):
             raise _take_error(out_err)
 
     @_serialized_handle
@@ -814,12 +825,12 @@ class Pool:
                 # also accepts subclasses that feed has always supported.
                 value, format = json.dumps(value).encode("utf-8"), "json"
         encoded_tags, keepalive = _tag_array([] if tags is None else tags)
-        options = plsm_feed_options_t(sizeof(plsm_feed_options_t), durability,
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), durability,
                                       encoded_tags, len(keepalive))
-        owner, error = c_void_p(), POINTER(plsm_error_t)()
+        owner, error = c_void_p(), POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
         kind = 1 if format == "json" else 2
-        if _LIB.plsm_pool_feed(self._ptr, kind, c_char_p(value), len(value),
+        if _LIB.pls_pool_feed(self._ptr, kind, c_char_p(value), len(value),
                                byref(options), byref(owner), byref(error)):
             raise _take_error(error)
         return Message(self._backend.adopt_owner(owner.value))
@@ -829,12 +840,12 @@ class Pool:
         _require_open(self._ptr, "pool")
         kind, value = _read_start(since, last)
         tag_array, encoded_tags = _tag_array([] if tags is None else tags)
-        options = plsm_read_options_t(sizeof(plsm_read_options_t), kind, value,
+        options = pls_read_options_t(sizeof(pls_read_options_t), kind, value,
                                       tag_array, len(encoded_tags))
         from ._views import ViewStream
 
-        native = POINTER(plsm_stream_t)()
-        error = POINTER(plsm_error_t)()
+        native = POINTER(pls_reader_t)()
+        error = POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
         if open_native(self._ptr, byref(options), byref(native), byref(error)) != 0:
             raise _take_error(error)
@@ -842,16 +853,16 @@ class Pool:
 
     def fetch(self, *, since=None, last=None, tags=None, cancel=None) -> Reader:
         """Read through the last sequence present when this call opens the reader."""
-        return self._open_reader(_LIB.plsm_pool_fetch, since, last, tags, cancel)
+        return self._open_reader(_LIB.pls_pool_fetch, since, last, tags, cancel)
 
     def follow(self, *, since=None, last=None, tags=None, cancel=None) -> Reader:
         """Open a live reader now. With no selection, read new messages."""
-        return self._open_reader(_LIB.plsm_pool_follow, since, last, tags, cancel)
+        return self._open_reader(_LIB.pls_pool_follow, since, last, tags, cancel)
 
     @_serialized_handle
     def close(self) -> None:
         if getattr(self, "_ptr", None):
-            _LIB.plsm_pool_free(self._ptr)
+            _LIB.pls_pool_free(self._ptr)
             self._ptr = None
 
     def __enter__(self) -> Pool:
@@ -867,7 +878,7 @@ class Pool:
 
 
 class _Stream:
-    def __init__(self, ptr: POINTER(plsm_stream_t)) -> None:
+    def __init__(self, ptr: POINTER(pls_reader_t)) -> None:
         self._lock = RLock()
         self._state_lock = RLock()
         self._ptr = ptr
@@ -876,7 +887,7 @@ class _Stream:
         """Permanently cancel a read, including one running on another thread."""
         with self._state_lock:
             if self._ptr:
-                _LIB.plsm_stream_cancel(self._ptr)
+                _LIB.pls_reader_cancel(self._ptr)
 
     def close(self) -> None:
         if not hasattr(self, "_state_lock"):
@@ -885,7 +896,7 @@ class _Stream:
         with self._lock:
             with self._state_lock:
                 if self._ptr:
-                    _LIB.plsm_stream_free(self._ptr)
+                    _LIB.pls_reader_free(self._ptr)
                     self._ptr = None
 
     def __enter__(self) -> _Stream:
@@ -963,9 +974,9 @@ class UdpClient:
         self._ptr = None
         if not endpoint:
             raise ValueError("endpoint is required")
-        out_client = POINTER(plsm_udp_client_t)()
-        out_err = POINTER(plsm_error_t)()
-        rc = _LIB.plsm_udp_client_new(_encode_c_string(endpoint, "endpoint"), byref(out_client), byref(out_err))
+        out_client = POINTER(pls_udp_client_t)()
+        out_err = POINTER(pls_error_t)()
+        rc = _LIB.pls_udp_client_new(_encode_c_string(endpoint, "endpoint"), byref(out_client), byref(out_err))
         if rc != 0:
             raise _take_error(out_err)
         self._ptr = out_client
@@ -975,11 +986,11 @@ class UdpClient:
         _require_open(self._ptr, "UDP client")
         if not pool_name:
             raise ValueError("pool_name is required")
-        out_pool = POINTER(plsm_udp_pool_t)()
-        out_err = POINTER(plsm_error_t)()
+        out_pool = POINTER(pls_udp_pool_t)()
+        out_err = POINTER(pls_error_t)()
         encoded_name = _encode_c_string(pool_name, "pool_name")
         _require_open(self._ptr, "UDP client")
-        rc = _LIB.plsm_udp_client_open_pool(
+        rc = _LIB.pls_udp_client_open_pool(
             self._ptr,
             encoded_name,
             byref(out_pool),
@@ -992,7 +1003,7 @@ class UdpClient:
     @_serialized_handle
     def close(self) -> None:
         if self._ptr:
-            _LIB.plsm_udp_client_free(self._ptr)
+            _LIB.pls_udp_client_free(self._ptr)
             self._ptr = None
 
     def __enter__(self) -> UdpClient:
@@ -1010,7 +1021,7 @@ class UdpClient:
 class UdpPool:
     """A named pool on one UDP endpoint."""
 
-    def __init__(self, ptr: POINTER(plsm_udp_pool_t)) -> None:
+    def __init__(self, ptr: POINTER(pls_udp_pool_t)) -> None:
         self._lock = RLock()
         self._ptr = ptr
 
@@ -1020,10 +1031,10 @@ class UdpPool:
         payload = _ensure_bytes(payload, "payload")
         if not payload:
             raise ValueError("payload is required")
-        out_err = POINTER(plsm_error_t)()
-        options = plsm_feed_options_t(sizeof(plsm_feed_options_t), int(durability))
+        out_err = POINTER(pls_error_t)()
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), int(durability))
         _require_open(self._ptr, "UDP pool")
-        rc = _LIB.plsm_internal_udp_pool_feed_lite3(
+        rc = _LIB.pls_internal_udp_pool_feed_lite3(
             self._ptr,
             payload,
             c_size_t(len(payload)),
@@ -1040,13 +1051,13 @@ class UdpPool:
         if format == "lite3":
             return self._feed_lite3(value, durability)
         if isinstance(value, Message):
-            return self._feed_lite3(value.to_lite3(), durability)
+            return self._feed_lite3(value.raw, durability)
         payload = value if format == "json" else json.dumps(value).encode("utf-8")
         encoded, values = _tag_array([] if tags is None else tags)
-        options = plsm_feed_options_t(sizeof(plsm_feed_options_t), int(durability), encoded, len(values))
-        error = POINTER(plsm_error_t)()
+        options = pls_feed_options_t(sizeof(pls_feed_options_t), int(durability), encoded, len(values))
+        error = POINTER(pls_error_t)()
         _require_open(self._ptr, "UDP pool")
-        if _LIB.plsm_internal_udp_pool_feed_json(self._ptr, payload, len(payload), byref(options), byref(error)) != 0:
+        if _LIB.pls_internal_udp_pool_feed_json(self._ptr, payload, len(payload), byref(options), byref(error)) != 0:
             raise _take_error(error)
 
     def follow(self, *, since=None, last=None, tags=None, cancel=None) -> UdpFollow:
@@ -1060,18 +1071,18 @@ class UdpPool:
         _require_open(self._ptr, "UDP pool")
         kind, value = _read_start(since, last)
         encoded, values = _tag_array([] if tags is None else tags)
-        options = plsm_read_options_t(sizeof(plsm_read_options_t), kind, value, encoded, len(values))
-        native = POINTER(plsm_udp_follow_t)()
-        error = POINTER(plsm_error_t)()
+        options = pls_read_options_t(sizeof(pls_read_options_t), kind, value, encoded, len(values))
+        native = POINTER(pls_udp_follow_t)()
+        error = POINTER(pls_error_t)()
         _require_open(self._ptr, "UDP pool")
-        if _LIB.plsm_internal_udp_pool_read(self._ptr, byref(options), live, True, byref(native), byref(error)) != 0:
+        if _LIB.pls_internal_udp_pool_read(self._ptr, byref(options), live, True, byref(native), byref(error)) != 0:
             raise _take_error(error)
         return UdpFollow(native, cancel=cancel)
 
     @_serialized_handle
     def close(self) -> None:
         if self._ptr:
-            _LIB.plsm_udp_pool_free(self._ptr)
+            _LIB.pls_udp_pool_free(self._ptr)
             self._ptr = None
 
     def __enter__(self) -> UdpPool:
@@ -1089,7 +1100,7 @@ class UdpPool:
 class UdpFollow:
     """Best-effort UDP event stream. Close cancels a blocked wait."""
 
-    def __init__(self, ptr: POINTER(plsm_udp_follow_t), *, cancel=None) -> None:
+    def __init__(self, ptr: POINTER(pls_udp_follow_t), *, cancel=None) -> None:
         from ._views import backend
 
         self._state_lock = RLock()
@@ -1117,11 +1128,11 @@ class UdpFollow:
                 if self._cancel is not None and self._cancel.is_set():
                     self.cancel()
                     return None
-                event = plsm_udp_event_t()
-                out_err = POINTER(plsm_error_t)()
+                event = pls_udp_event_t()
+                out_err = POINTER(pls_error_t)()
                 wait_ms = _wait_ms(deadline, self._cancel)
                 owner = c_void_p()
-                rc = _LIB.plsm_udp_follow_next_view(
+                rc = _LIB.pls_udp_follow_next_view(
                     ptr, c_uint64(wait_ms), byref(event), byref(owner), byref(out_err)
                 )
                 if rc == 1:
@@ -1129,7 +1140,7 @@ class UdpFollow:
                         try:
                             return Message(self._adopt_owner(owner.value))
                         finally:
-                            _LIB.plsm_udp_event_free(byref(event))
+                            _LIB.pls_udp_event_free(byref(event))
                     return _udp_event_to_python(event)
                 if rc == 2 or rc == 3:
                     with self._state_lock:
@@ -1168,7 +1179,7 @@ class UdpFollow:
     def cancel(self) -> None:
         with self._state_lock:
             if self._ptr and not self._cancelled:
-                _LIB.plsm_udp_follow_cancel(self._ptr)
+                _LIB.pls_udp_follow_cancel(self._ptr)
                 self._cancelled = True
 
     def close(self) -> None:
@@ -1177,11 +1188,11 @@ class UdpFollow:
             if not ptr:
                 return
             self._closing = True
-            _LIB.plsm_udp_follow_cancel(ptr)
+            _LIB.pls_udp_follow_cancel(ptr)
         with self._read_lock:
             with self._state_lock:
                 if self._ptr:
-                    _LIB.plsm_udp_follow_close(self._ptr)
+                    _LIB.pls_udp_follow_free(self._ptr)
                     self._ptr = None
                     self._cancelled = True
 
@@ -1197,7 +1208,7 @@ class UdpFollow:
         self.close()
 
 
-def _udp_event_to_python(event: plsm_udp_event_t) -> UdpEvent:
+def _udp_event_to_python(event: pls_udp_event_t) -> UdpEvent:
     try:
         if event.kind == 2:
             reasons = {0: "unknown", 1: "oversized", 2: "retention", 3: "pressure"}
@@ -1211,7 +1222,7 @@ def _udp_event_to_python(event: plsm_udp_event_t) -> UdpEvent:
             )
         raise PlasmiteError(ErrorKind.INTERNAL, f"plasmite: unknown UDP event kind {event.kind}")
     finally:
-        _LIB.plsm_udp_event_free(byref(event))
+        _LIB.pls_udp_event_free(byref(event))
 
 
 def create_pool(
@@ -1222,9 +1233,9 @@ def create_pool(
         return client.create_pool(pool_ref, size_bytes, about=about, example=example)
 
 
-def open_pool(pool_ref: str, *, create: bool = False) -> Pool:
+def open_pool(pool_ref: str, *, create: bool = False, source: str | None = None) -> Pool:
     with Client() as client:
-        return client.open_pool(pool_ref, create=create)
+        return client.open_pool(pool_ref, create=create, source=source)
 
 
 def list_pools() -> list[dict]:

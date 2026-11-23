@@ -31,6 +31,7 @@ export const DEFAULT_POOL_SIZE_BYTES: number
 export interface MessageMeta {
   readonly tags: readonly string[]
   readonly sender?: string
+  readonly source?: string
 }
 
 export class Message<T = unknown> {
@@ -42,7 +43,7 @@ export class Message<T = unknown> {
   readonly tags: readonly string[]
   readonly sender?: string
   /** Export a complete Lite3 payload. */
-  toLite3(): Buffer
+  readonly raw: Buffer
   /** Export the complete message envelope as JSON text. */
   toJson(): string
   field<K extends keyof T & string>(name: K): View<T[K]> | undefined
@@ -59,7 +60,12 @@ export class PlasmiteNativeError extends Error {
   cause?: unknown
 }
 
-export interface OpenPoolOptions { create?: boolean }
+export interface OpenPoolOptions {
+  create?: boolean
+  token?: string
+  /** Default source for new messages on local and HTTP pools. */
+  source?: string
+}
 export interface PoolDescription {
   about?: string
   example?: Record<string, unknown>
@@ -87,21 +93,26 @@ declare const instantType: unique symbol
 export interface Instant { readonly [instantType]: true }
 export function at(time: number | bigint): Instant
 export function createPool(poolRef: string, options?: number | bigint | CreatePoolOptions): Pool
-export function openPool(poolRef: string, options?: OpenPoolOptions): Pool
+type OpenedPool<Ref extends string> = string extends Ref ? Pool | RemotePool | UdpPool
+  : Lowercase<Ref> extends `udp://${string}` ? UdpPool
+  : Lowercase<Ref> extends `http://${string}` | `https://${string}` ? Pool | RemotePool
+  : Pool
+export function openPool<Ref extends string>(poolRef: Ref, options?: OpenPoolOptions): Promise<OpenedPool<Ref>>
 export function listPools(): PoolInfo[]
 export function deletePool(poolRef: string): void
 
 export interface Reader<T = Message> extends AsyncIterableIterator<T> {
   next(): Promise<IteratorResult<T, undefined>>
-  next(wait: number): Promise<IteratorResult<T | undefined, undefined>>
+  read(options?: { timeoutMs?: number }): Promise<T | null>
   return(): Promise<IteratorResult<T, undefined>>
+  [Symbol.asyncDispose](): Promise<void>
   close(): void
 }
 
 export class Client {
   constructor(poolDir?: string)
   createPool(poolRef: string, options?: number | bigint | CreatePoolOptions): Pool
-  openPool(poolRef: string, options?: OpenPoolOptions): Pool
+  openPool<Ref extends string>(poolRef: Ref, options?: OpenPoolOptions): Promise<OpenedPool<Ref>>
   listPools(): PoolInfo[]
   deletePool(poolRef: string): void
   close(): void
@@ -118,7 +129,7 @@ export interface BytesView extends Iterable<number> {
 export type View<T> = T extends Uint8Array ? BytesView
   : T extends object ? { readonly [K in keyof T]: View<T[K]> } : T
 export type Native<T> = T extends Message<infer D>
-  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string }; data: Native<View<D>> }
+  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string; source?: string }; data: Native<View<D>> }
   : T extends BytesView ? Uint8Array
   : T extends Uint8Array ? T
   : T extends object ? { -readonly [K in keyof T]: Native<T[K]> } : T
@@ -136,7 +147,7 @@ export class Pool {
   fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   close(): void
-  [Symbol.dispose](): void
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 export interface UdpWaitOptions {
@@ -175,19 +186,19 @@ export class UdpPool {
   fetch<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
   follow<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
   close(): void
-  [Symbol.dispose](): void
+  [Symbol.asyncDispose](): Promise<void>
 }
 
 export class UdpFollow<T = unknown> implements Reader<Message<T>> {
   readonly finished: boolean
   nextEvent(timeoutMs?: number, options?: UdpWaitOptions): Promise<UdpEvent<T> | null>
   next(): Promise<IteratorResult<Message<T>, undefined>>
-  next(wait?: number): Promise<IteratorResult<Message<T> | undefined, undefined>>
+  read(options?: { timeoutMs?: number }): Promise<Message<T> | null>
   return(): Promise<IteratorResult<Message<T>, undefined>>
   events(options?: { signal?: AbortSignal }): AsyncGenerator<UdpEvent<T>, void, unknown>
   cancel(): void
   close(): void
-  [Symbol.dispose](): void
+  [Symbol.asyncDispose](): Promise<void>
   [Symbol.asyncIterator](): UdpFollow<T>
 }
 
@@ -231,6 +242,7 @@ export class RemotePool {
   feed<T>(message: Message<T>, options?: ForwardOptions<RemoteFeedOptions>): Promise<Message<T>>
   feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<RemoteFeedOptions>): Promise<Message<T>>
   feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: RemoteFeedOptions): Promise<Message<T>>
+  [Symbol.asyncDispose](): Promise<void>
   fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
 }

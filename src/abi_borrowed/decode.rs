@@ -1,6 +1,6 @@
 //! Dispatch ordinary ASCII Go struct fields without formatting a whole object.
 use super::{BorrowedValue, Reader, bytes, corrupt, finish, offsets, usage};
-use crate::abi::plsm_error;
+use crate::abi::pls_error;
 use crate::abi_views::PlsmSelector;
 use crate::core::error::Error;
 use crate::core::lite3::{Lite3DocRef, sys};
@@ -241,12 +241,12 @@ impl GoDecoder {
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_decoder_new(
+pub unsafe extern "C" fn pls_go_decoder_new(
     selector: *const PlsmSelector,
     objects: *const u8,
     count: usize,
     out: *mut *mut GoDecoder,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -265,14 +265,14 @@ pub unsafe extern "C" fn plsm_go_decoder_new(
     )
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_decoder_free(decoder: *mut GoDecoder) {
+pub unsafe extern "C" fn pls_go_decoder_free(decoder: *mut GoDecoder) {
     if !decoder.is_null() {
         drop(unsafe { Box::from_raw(decoder) });
     }
 }
 /// 1 requests the standard JSON path; it is a capability result, not an error.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_decode_fields(
+pub unsafe extern "C" fn pls_go_decode_fields(
     data: *const u8,
     len: usize,
     duplicates: *const usize,
@@ -281,7 +281,7 @@ pub unsafe extern "C" fn plsm_go_decode_fields(
     decoder: *const GoDecoder,
     slots: *mut BorrowedValue,
     capacity: usize,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let result = (|| {
         let input = unsafe { bytes(data, len) }?;
@@ -306,13 +306,13 @@ pub unsafe extern "C" fn plsm_go_decode_fields(
 
 /// Apply the same Go field plan to a checked, immutable text message.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_decode_text_fields(
-    owner: *const crate::abi_views::plsm_message_view,
+pub unsafe extern "C" fn pls_go_decode_text_fields(
+    owner: *const crate::abi_views::pls_message_view,
     root: usize,
     decoder: *const GoDecoder,
     slots: *mut BorrowedValue,
     capacity: usize,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let result = (|| {
         let owner = unsafe { crate::abi_views::owner_view(owner) }.ok_or_else(usage)?;

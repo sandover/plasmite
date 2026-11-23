@@ -1,0 +1,596 @@
+//! Public Rust handles for local and remote pools.
+use super::internal::RemotePoolTransport;
+use super::message::ReadStart;
+use super::{
+    Durability, Feed, FeedInput, LocalClient, Pool as CorePool, PoolDescription, PoolInfo,
+    PoolOptions, PoolRef, Read, RemoteClient, RemotePool, Since, TailOutcome, TailState, UdpClient,
+    UdpFollow, UdpPool, UdpStreamEvent, select_view,
+};
+use crate::abi_remote::RemoteFrames;
+use crate::view::MessageView;
+use crate::{Error, ErrorKind};
+use serde::{Deserialize, Serialize};
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+impl From<&str> for PoolRef {
+    fn from(reference: &str) -> Self {
+        if reference.contains("://") {
+            Self::uri(reference)
+        } else if reference.chars().any(std::path::is_separator) {
+            Self::path(reference)
+        } else {
+            Self::name(reference)
+        }
+    }
+}
+
+impl From<String> for PoolRef {
+    fn from(reference: String) -> Self {
+        Self::from(reference.as_str())
+    }
+}
+
+impl From<&Path> for PoolRef {
+    fn from(path: &Path) -> Self {
+        Self::path(path)
+    }
+}
+
+impl From<PathBuf> for PoolRef {
+    fn from(path: PathBuf) -> Self {
+        Self::path(path)
+    }
+}
+
+/// Opens pools in a default or explicit local directory, or by network URL.
+#[derive(Clone, Debug, Default)]
+pub struct Client {
+    local: LocalClient,
+}
+
+impl Client {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_pool_dir(mut self, directory: impl Into<PathBuf>) -> Self {
+        self.local = self.local.with_pool_dir(directory);
+        self
+    }
+
+    pub fn open(&self, reference: impl Into<PoolRef>) -> Result<Pool, Error> {
+        OpenOptions::new().open_with(self, reference)
+    }
+
+    pub fn create_pool(
+        &self,
+        reference: impl Into<PoolRef>,
+        options: PoolOptions,
+    ) -> Result<Pool, Error> {
+        let reference = reference.into();
+        let storage = match &reference {
+            PoolRef::Uri(uri) => {
+                reject_udp_management(uri)?;
+                let remote = RemoteClient::for_pool_uri(uri)?;
+                Storage::Remote(Box::new(remote.create_pool(&reference, options)?))
+            }
+            _ => Storage::local(self.local.create_pool(&reference, options)?),
+        };
+        Ok(Pool {
+            storage,
+            source: None,
+        })
+    }
+
+    /// List pools in this client's local directory.
+    pub fn list_pools(&self) -> Result<Vec<PoolInfo>, Error> {
+        self.local.list_pools()
+    }
+
+    pub fn delete_pool(&self, reference: impl Into<PoolRef>) -> Result<(), Error> {
+        let reference = reference.into();
+        if let PoolRef::Uri(uri) = &reference {
+            reject_udp_management(uri)?;
+            return RemoteClient::for_pool_uri(uri)?.delete_pool(&reference);
+        }
+        self.local.delete_pool(&reference)
+    }
+}
+
+fn is_udp(uri: &str) -> bool {
+    uri.get(..6)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("udp://"))
+}
+
+fn reject_udp_management(uri: &str) -> Result<(), Error> {
+    if is_udp(uri) {
+        Err(usage("UDP does not support pool management"))
+    } else {
+        Ok(())
+    }
+}
+
+/// Opens a pool with the default client and requires it to exist.
+pub fn open_pool(reference: impl Into<PoolRef>) -> Result<Pool, Error> {
+    OpenOptions::new().open(reference)
+}
+
+/// Set create-on-open and the declared source for new messages.
+#[derive(Clone, Debug, Default)]
+pub struct OpenOptions {
+    create: bool,
+    source: Option<String>,
+}
+
+impl OpenOptions {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn create(mut self, create: bool) -> Self {
+        self.create = create;
+        self
+    }
+
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
+        self
+    }
+
+    pub fn open(self, reference: impl Into<PoolRef>) -> Result<Pool, Error> {
+        self.open_with(&Client::new(), reference)
+    }
+
+    pub fn open_with(self, client: &Client, reference: impl Into<PoolRef>) -> Result<Pool, Error> {
+        if let Some(source) = &self.source {
+            crate::view::validate_source(source)?;
+        }
+        let reference = reference.into();
+        let storage = match &reference {
+            PoolRef::Uri(uri) if is_udp(uri) => {
+                if self.create {
+                    return Err(usage("UDP cannot create a pool"));
+                }
+                let (endpoint, name) = UdpClient::parse_pool_url(uri)?;
+                Storage::Udp(UdpClient::new(endpoint)?.open_pool(&PoolRef::name(name))?)
+            }
+            PoolRef::Uri(uri) => {
+                let remote = RemoteClient::for_pool_uri(uri)?;
+                Storage::Remote(Box::new(remote.open_pool(&reference, self.create)?))
+            }
+            _ => Storage::local(client.local.open_pool(&reference, self.create)?),
+        };
+        Ok(Pool {
+            storage,
+            source: self.source,
+        })
+    }
+}
+
+enum Storage {
+    Local(Box<Local>),
+    Remote(Box<RemotePool>),
+    Udp(UdpPool),
+}
+
+impl Storage {
+    fn local(pool: CorePool) -> Self {
+        Self::Local(Box::new(Local {
+            plaintext: pool.stores_plaintext(),
+            writer: Mutex::new(pool),
+            reader: OnceLock::new(),
+        }))
+    }
+}
+
+struct Local {
+    plaintext: bool,
+    writer: Mutex<CorePool>,
+    reader: OnceLock<Arc<CorePool>>,
+}
+
+impl Local {
+    fn writer(&self) -> Result<std::sync::MutexGuard<'_, CorePool>, Error> {
+        self.writer
+            .lock()
+            .map_err(|_| Error::new(ErrorKind::Internal).with_message("pool writer is unavailable"))
+    }
+
+    fn reader(&self) -> Result<Arc<CorePool>, Error> {
+        if let Some(reader) = self.reader.get() {
+            return Ok(Arc::clone(reader));
+        }
+        let writer = self.writer()?;
+        if let Some(reader) = self.reader.get() {
+            return Ok(Arc::clone(reader));
+        }
+        // The writer's original file identity must match the separate mapping.
+        let reader = Arc::new(writer.reopen_same()?);
+        let _ = self.reader.set(Arc::clone(&reader));
+        Ok(reader)
+    }
+}
+
+/// One pool handle supports both writing and opening independent readers.
+pub struct Pool {
+    storage: Storage,
+    source: Option<String>,
+}
+
+impl Pool {
+    pub fn info(&self) -> Result<PoolInfo, Error> {
+        match &self.storage {
+            Storage::Local(local) => local.writer()?.info(),
+            Storage::Remote(remote) => remote.info(),
+            Storage::Udp(_) => Err(usage("UDP does not support pool info")),
+        }
+    }
+
+    pub fn set_description(&self, description: PoolDescription) -> Result<(), Error> {
+        match &self.storage {
+            Storage::Local(local) => local.writer()?.set_description(description),
+            Storage::Remote(remote) => remote.set_description(description),
+            Storage::Udp(_) => Err(usage("UDP does not support pool descriptions")),
+        }
+    }
+
+    pub fn feed(&self, data: &(impl Serialize + ?Sized)) -> Result<Option<Message>, Error> {
+        self.writer().feed(data)
+    }
+
+    pub fn feed_json(&self, data: &[u8]) -> Result<Option<Message>, Error> {
+        self.writer().feed_json(data)
+    }
+
+    pub fn feed_binary(&self, bytes: &[u8]) -> Result<Option<Message>, Error> {
+        self.writer().feed_binary(bytes)
+    }
+
+    pub fn forward(&self, message: &Message) -> Result<Option<Message>, Error> {
+        self.writer().forward(message)
+    }
+
+    pub fn writer(&self) -> Writer<'_> {
+        Writer {
+            pool: self,
+            tags: None,
+            durability: Durability::Fast,
+        }
+    }
+
+    pub fn reader(&self) -> ReadOptions<'_> {
+        ReadOptions {
+            pool: self,
+            read: Read::default(),
+        }
+    }
+
+    pub fn fetch(&self) -> Result<Reader, Error> {
+        self.reader().fetch()
+    }
+
+    pub fn follow(&self) -> Result<Reader, Error> {
+        self.reader().follow()
+    }
+}
+
+/// Retains write options for the next feed or a repeated feed loop.
+pub struct Writer<'a> {
+    pool: &'a Pool,
+    tags: Option<Vec<String>>,
+    durability: Durability,
+}
+
+impl Writer<'_> {
+    pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    pub fn durability(mut self, durability: Durability) -> Self {
+        self.durability = durability;
+        self
+    }
+
+    /// The local and HTTPS paths return the committed message. UDP returns
+    /// None because the socket only confirms submission.
+    pub fn feed(&self, data: &(impl Serialize + ?Sized)) -> Result<Option<Message>, Error> {
+        let tags = self
+            .tags
+            .as_deref()
+            .unwrap_or_default()
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        let mut view = MessageView::encode(data, &tags)?;
+        if let Some(source) = &self.pool.source {
+            view = view.with_source(source)?;
+        }
+        self.feed_view(view)
+    }
+
+    pub fn feed_json(&self, data: &[u8]) -> Result<Option<Message>, Error> {
+        self.feed_input(FeedInput::Json(data))
+    }
+
+    pub fn feed_binary(&self, bytes: &[u8]) -> Result<Option<Message>, Error> {
+        self.feed_input(FeedInput::Lite3(bytes))
+    }
+
+    pub fn forward(&self, message: &Message) -> Result<Option<Message>, Error> {
+        self.feed_input(FeedInput::Message(&message.0))
+    }
+
+    fn feed_input(&self, input: FeedInput<'_>) -> Result<Option<Message>, Error> {
+        let mut feed = Feed::new().durability(self.durability);
+        if let Some(tags) = &self.tags {
+            feed = feed.tags(tags.iter().cloned());
+        }
+        if matches!(input, FeedInput::Json(_))
+            && let Storage::Local(local) = &self.pool.storage
+            && local.plaintext
+        {
+            if let Some(source) = &self.pool.source {
+                feed = feed.source(source);
+            }
+            return local.writer()?.feed(input, feed).map(Message).map(Some);
+        }
+        let (view, _) = feed.prepare(input, self.pool.source.as_deref())?;
+        self.feed_view(view)
+    }
+
+    fn feed_view(&self, view: MessageView) -> Result<Option<Message>, Error> {
+        let message = match &self.pool.storage {
+            Storage::Local(local) => local.writer()?.feed_prepared_view(view, self.durability)?,
+            Storage::Remote(remote) => {
+                remote.feed_committed_view(view.to_lite3()?, self.durability)?
+            }
+            Storage::Udp(udp) => {
+                udp.feed_prepared(view.to_lite3()?, self.durability)?;
+                return Ok(None);
+            }
+        };
+        Ok(Some(Message(super::Message::from_view(message))))
+    }
+}
+
+/// Selects retained messages or a live start before a reader opens.
+pub struct ReadOptions<'a> {
+    pool: &'a Pool,
+    read: Read,
+}
+
+impl ReadOptions<'_> {
+    pub fn since(mut self, sequence: u64) -> Self {
+        self.read.start = ReadStart::Since(Since::Seq(sequence));
+        self
+    }
+
+    pub fn since_time(mut self, time: SystemTime) -> Result<Self, Error> {
+        let time = time
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_nanos()).ok())
+            .ok_or_else(|| usage("time must fit Unix nanoseconds"))?;
+        self.read.start = ReadStart::Since(Since::At(time));
+        Ok(self)
+    }
+
+    pub fn since_ago(mut self, age: Duration) -> Self {
+        self.read.start = ReadStart::Since(Since::Ago(age));
+        self
+    }
+
+    pub fn oldest(mut self) -> Self {
+        self.read.start = ReadStart::Since(Since::Oldest);
+        self
+    }
+
+    pub fn last(mut self, count: u64) -> Self {
+        self.read.start = ReadStart::Last(count);
+        self
+    }
+
+    pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        self.read = self.read.tags(tags);
+        self
+    }
+
+    pub fn follow(self) -> Result<Reader, Error> {
+        self.open(true)
+    }
+
+    pub fn fetch(self) -> Result<Reader, Error> {
+        self.open(false)
+    }
+
+    fn open(self, live: bool) -> Result<Reader, Error> {
+        let kind = match &self.pool.storage {
+            Storage::Local(local) => {
+                let pool = local.reader()?;
+                pool.check_current_path()?;
+                let state = pool.read_state(self.read, live)?;
+                ReaderKind::Local(Box::new(LocalRead { pool, state }))
+            }
+            Storage::Remote(remote) => {
+                let cancel = Arc::new(AtomicBool::new(false));
+                let selection = self.read.cancel(Arc::clone(&cancel));
+                let stream = if live {
+                    remote.follow_lite3(selection)
+                } else {
+                    remote.fetch_lite3(selection)
+                }?;
+                ReaderKind::Remote(Box::new(RemoteFrames::start(stream, cancel)?))
+            }
+            Storage::Udp(udp) => ReaderKind::Udp(Box::new(if live {
+                udp.follow(self.read)
+            } else {
+                udp.fetch(self.read)
+            }?)),
+        };
+        Ok(Reader { kind })
+    }
+}
+
+struct LocalRead {
+    pool: Arc<CorePool>,
+    state: TailState,
+}
+
+enum ReaderKind {
+    Local(Box<LocalRead>),
+    Remote(Box<RemoteFrames>),
+    Udp(Box<UdpFollow>),
+    Closed,
+}
+
+/// A message, skip notice, or progress notice from a UDP reader.
+pub type UdpEvent = UdpStreamEvent<Message>;
+
+/// Reads from a fixed fetch boundary or a live subscription.
+pub struct Reader {
+    kind: ReaderKind,
+}
+
+impl Reader {
+    /// Wait for a message. A finished or closed reader returns NotFound.
+    pub fn recv(&mut self) -> Result<Message, Error> {
+        self.wait(None)?
+            .ok_or_else(|| Error::new(ErrorKind::NotFound).with_message("reader is complete"))
+    }
+
+    /// Wait for a message up to the deadline. A timeout leaves the reader open.
+    pub fn recv_timeout(&mut self, timeout: Duration) -> Result<Option<Message>, Error> {
+        self.wait(Some(timeout))
+    }
+
+    pub fn recv_event(&mut self) -> Result<Option<UdpEvent>, Error> {
+        let ReaderKind::Udp(reader) = &mut self.kind else {
+            return Err(usage("transport events require a UDP reader"));
+        };
+        reader.next_event().map(|event| {
+            event.map(|event| match event {
+                UdpStreamEvent::Frame(message) => UdpStreamEvent::Frame(Message(message)),
+                UdpStreamEvent::Skip {
+                    first,
+                    last,
+                    reason,
+                } => UdpStreamEvent::Skip {
+                    first,
+                    last,
+                    reason,
+                },
+                UdpStreamEvent::Progress {
+                    start_seq,
+                    next_seq,
+                    end_seq,
+                    terminal,
+                } => UdpStreamEvent::Progress {
+                    start_seq,
+                    next_seq,
+                    end_seq,
+                    terminal,
+                },
+            })
+        })
+    }
+
+    pub fn close(&mut self) {
+        self.kind = ReaderKind::Closed;
+    }
+
+    fn wait(&mut self, wait: Option<Duration>) -> Result<Option<Message>, Error> {
+        let outcome = match &mut self.kind {
+            ReaderKind::Local(reader) => {
+                reader
+                    .state
+                    .next_wait_current(&reader.pool, wait, select_view)?
+            }
+            ReaderKind::Remote(reader) => reader.next(wait, usize::MAX, select_view)?,
+            ReaderKind::Udp(reader) => {
+                let Some(wait) = wait else {
+                    return reader.next_message().map(|result| result.map(Message));
+                };
+                let started = Instant::now();
+                let mut remaining = wait;
+                while let Some(event) = reader.next_event_timeout(remaining)? {
+                    if let UdpStreamEvent::Frame(message) = event {
+                        return Ok(Some(Message(message)));
+                    }
+                    let Some(unspent) = wait.checked_sub(started.elapsed()) else {
+                        break;
+                    };
+                    remaining = unspent;
+                }
+                return Ok(None);
+            }
+            ReaderKind::Closed => return Ok(None),
+        };
+        match outcome {
+            TailOutcome::Item(view) => Ok(Some(Message(super::Message::from_view(view)))),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl Iterator for Reader {
+    type Item = Result<Message, Error>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        self.wait(None).transpose()
+    }
+}
+
+/// Owns a checked stored message after its reader and pool close.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Message(super::Message);
+
+impl Message {
+    pub fn seq(&self) -> u64 {
+        self.0.seq
+    }
+
+    pub fn time(&self) -> SystemTime {
+        UNIX_EPOCH + Duration::from_nanos(self.0.time)
+    }
+
+    pub fn tags(&self) -> Vec<&str> {
+        self.0.tags().expect("checked message metadata")
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.0.source()
+    }
+
+    pub fn sender(&self) -> Option<&str> {
+        self.0.sender()
+    }
+
+    pub fn data<'a, T: Deserialize<'a>>(&'a self) -> Result<T, Error> {
+        self.0.decode()
+    }
+
+    pub fn json(&self) -> Result<Vec<u8>, Error> {
+        self.0.to_json()
+    }
+
+    /// Return the Lite3 payload of one message.
+    pub fn to_binary(&self) -> Result<&[u8], Error> {
+        self.0.to_lite3()
+    }
+}
+
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let bytes = self.0.to_cli_json().map_err(|_| fmt::Error)?;
+        f.write_str(std::str::from_utf8(&bytes).map_err(|_| fmt::Error)?)
+    }
+}
+
+fn usage(message: &str) -> Error {
+    Error::new(ErrorKind::Usage).with_message(message)
+}

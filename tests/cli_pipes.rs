@@ -56,6 +56,47 @@ fn follow_tail(directory: &Path, pool: &str, count: &str) -> std::process::Outpu
 }
 
 #[test]
+fn feed_preserves_the_source_through_a_json_pipe() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    create_pool(temp.path(), "original");
+    create_pool(temp.path(), "copy");
+    let write = |source: Option<&str>| {
+        let mut command = cmd();
+        command
+            .arg("--dir")
+            .arg(temp.path())
+            .env("PLASMITE_SOURCE", "env-agent");
+        if let Some(source) = source {
+            command.args(["--source", source]);
+        }
+        command
+            .args(["feed", "original", r#"{"value":21}"#])
+            .output()
+            .expect("feed")
+    };
+    let from_env = write(None);
+    assert!(from_env.status.success(), "{from_env:?}");
+    assert_eq!(
+        parse_json_lines(&from_env.stdout)[0]["meta"]["source"],
+        "env-agent"
+    );
+    let explicit = write(Some("cli-agent"));
+    assert!(explicit.status.success(), "{explicit:?}");
+    assert_eq!(
+        parse_json_lines(&explicit.stdout)[0]["meta"]["source"],
+        "cli-agent"
+    );
+    let fetched = follow_tail(temp.path(), "original", "1");
+    let copied = feed_stdin(temp.path(), "copy", &fetched.stdout);
+    assert!(copied.status.success(), "{copied:?}");
+    let messages = parse_json_lines(&copied.stdout);
+    assert_eq!(messages[0]["meta"]["source"], "cli-agent");
+    assert_eq!(messages[0]["seq"], 1);
+    assert!(messages[0]["meta"].get("sender").is_none());
+    assert!(!write(Some(&"x".repeat(65))).status.success());
+}
+
+#[test]
 fn feed_lines_keeps_line_contents_and_rejects_invalid_utf8() {
     let temp = tempfile::tempdir().expect("tempdir");
     create_pool(temp.path(), "logs");

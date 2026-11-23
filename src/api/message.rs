@@ -20,6 +20,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 pub struct Meta {
     pub tags: Vec<String>,
     pub sender: Option<String>,
+    pub source: Option<String>,
 }
 
 impl Meta {
@@ -89,6 +90,10 @@ impl Message {
 
     pub fn tags(&self) -> Result<Vec<&str>, Error> {
         self.view.tags()
+    }
+
+    pub fn source(&self) -> Option<&str> {
+        self.view.source()
     }
 
     pub fn sender(&self) -> Option<&str> {
@@ -251,6 +256,7 @@ impl Default for Read {
 #[derive(Clone, Debug, Default)]
 pub struct Feed {
     tags: Option<Vec<String>>,
+    source: Option<String>,
     durability: Durability,
 }
 
@@ -261,6 +267,11 @@ impl Feed {
 
     pub fn tags(mut self, tags: impl IntoIterator<Item = impl Into<String>>) -> Self {
         self.tags = Some(tags.into_iter().map(Into::into).collect());
+        self
+    }
+
+    pub fn source(mut self, source: impl Into<String>) -> Self {
+        self.source = Some(source.into());
         self
     }
 
@@ -294,6 +305,7 @@ impl Feed {
     pub(crate) fn prepare(
         &self,
         input: FeedInput<'_>,
+        default_source: Option<&str>,
     ) -> Result<(crate::view::MessageView, Durability), Error> {
         use crate::view::MessageView;
         let tags = self.tags.as_deref().unwrap_or_default();
@@ -314,6 +326,10 @@ impl Feed {
                 self.encoded_durability()?;
                 message.view.for_feed(None)?
             }
+        };
+        let view = match (self.source.as_deref().or(default_source), input) {
+            (Some(source), FeedInput::Data(_) | FeedInput::Json(_)) => view.with_source(source)?,
+            _ => view,
         };
         Ok((view, self.durability))
     }
@@ -366,6 +382,7 @@ pub trait LocalPoolTransport {
         tags: Vec<String>,
         durability: Durability,
         sender: Option<&str>,
+        source: Option<&str>,
     ) -> Result<MessageEnvelope, Error>;
 
     fn follow_view(&self, read: Read) -> Result<ViewFollow<'_>, Error>;
@@ -386,10 +403,17 @@ impl LocalPoolTransport for Pool {
                 .with_message("invalid JSON object")
                 .with_source(err)
         })?;
-        self.append_json_now(
+        self.feed_received_data(
             &data,
-            options.tags.as_deref().unwrap_or_default(),
+            options.tags.unwrap_or_default(),
             options.durability,
+            None,
+            options
+                .source
+                .as_deref()
+                .or(self.source.as_deref())
+                .map(str::to_owned)
+                .as_deref(),
         )
     }
 
@@ -439,32 +463,37 @@ impl LocalPoolTransport for Pool {
         tags: Vec<String>,
         durability: Durability,
         sender: Option<&str>,
+        source: Option<&str>,
     ) -> Result<MessageEnvelope, Error> {
         if self.stores_plaintext() {
             let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
-            let view = crate::view::MessageView::from_text_value(data, &labels)?;
-            let view =
-                self.feed_received_view(&view, Feed::new().durability(durability), sender)?;
+            let view = crate::view::MessageView::from_text_value(data, &labels, sender, source)?;
+            let view = self.feed_prepared_view(view, durability)?;
             return Ok(MessageEnvelope {
                 seq: view.seq,
                 time: view.time,
                 meta: Meta {
                     tags,
                     sender: view.sender().map(str::to_owned),
+                    source: view.source().map(str::to_owned),
                 },
                 data: view.decoded_data()?.clone(),
             });
         }
-        let Some(sender) = sender else {
+        if sender.is_none() && source.is_none() {
             return self.append_json_now(data, &tags, durability);
-        };
+        }
         let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
         let view = crate::view::MessageView::encode_legacy_value(data, &labels).or_else(|_| {
             let payload = crate::core::lite3::encode_message(&tags, data)?;
             crate::view::MessageView::from_feed_bytes(payload.as_slice())
         })?;
+        let view = match source {
+            Some(source) => view.with_source(source)?,
+            None => view,
+        };
         let prepared =
-            self.feed_received_view(&view, Feed::new().durability(durability), Some(sender))?;
+            self.feed_received_view(&view, Feed::new().durability(durability), sender)?;
         MessageEnvelope::from_lite3(prepared.seq, prepared.time, prepared.to_lite3()?)
     }
 
@@ -503,13 +532,14 @@ impl Pool {
         if self.stores_plaintext() {
             let tags = options.tags.as_deref().unwrap_or_default();
             let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+            let source = options.source.as_deref().or(self.source.as_deref());
             let view = match input {
-                FeedInput::Json(data) => {
-                    Some(crate::view::MessageView::from_text_json(data, &tags)?)
-                }
-                FeedInput::Data(data) => {
-                    Some(crate::view::MessageView::from_text_value(data, &tags)?)
-                }
+                FeedInput::Json(data) => Some(crate::view::MessageView::from_text_json(
+                    data, &tags, source,
+                )?),
+                FeedInput::Data(data) => Some(crate::view::MessageView::from_text_value(
+                    data, &tags, None, source,
+                )?),
                 _ => None,
             };
             if let Some(view) = view {
@@ -518,7 +548,7 @@ impl Pool {
                     .map(Message::from_view);
             }
         }
-        let (view, durability) = options.prepare(input)?;
+        let (view, durability) = options.prepare(input, self.source.as_deref())?;
         self.feed_prepared_view(view, durability)
             .map(Message::from_view)
     }
@@ -553,9 +583,13 @@ impl Pool {
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
         let view = if self.stores_plaintext() {
-            crate::view::MessageView::from_text_json(data, tags)?
+            crate::view::MessageView::from_text_json(data, tags, self.source.as_deref())?
         } else {
-            crate::view::MessageView::from_json(data, tags)?
+            let view = crate::view::MessageView::from_json(data, tags)?;
+            match self.source.as_deref() {
+                Some(source) => view.with_source(source)?,
+                None => view,
+            }
         };
         self.feed_prepared_view(view, durability)
     }
@@ -826,6 +860,26 @@ impl TailState {
             wait,
             None,
             |cursor, expected| cursor.next_snapshot(pool, expected),
+            select,
+        )
+    }
+
+    pub(super) fn next_wait_current<T>(
+        &mut self,
+        pool: &Pool,
+        wait: Option<Duration>,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<TailOutcome<T>, Error> {
+        self.next_wait_using(
+            wait,
+            None,
+            |cursor, expected| {
+                let item = cursor.next_checked(pool, expected)?;
+                if matches!(item, CursorResult::WouldBlock) {
+                    pool.check_current_path()?;
+                }
+                Ok(item)
+            },
             select,
         )
     }
@@ -1472,6 +1526,7 @@ impl PoolApiExt for Pool {
             meta: Meta {
                 tags: tags.to_vec(),
                 sender: None,
+                source: None,
             },
             data: data.clone(),
         })
@@ -1505,6 +1560,7 @@ impl PoolApiExt for Pool {
             meta: Meta {
                 tags: tags.to_vec(),
                 sender: None,
+                source: None,
             },
             data,
         })
@@ -1582,6 +1638,11 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
             serde_json::to_writer(&mut out, sender)?;
             out.push(b',');
         }
+        if let Some(source) = &self.meta.source {
+            out.extend_from_slice(b"\"source\":");
+            serde_json::to_writer(&mut out, source)?;
+            out.push(b',');
+        }
         out.extend_from_slice(b"\"tags\":");
         serde_json::to_writer(&mut out, &self.meta.tags)?;
         out.extend_from_slice(b"},\"seq\":");
@@ -1627,7 +1688,8 @@ fn frame_json_with_order(
         tags,
         data,
     )
-    .with_sender(meta_sender(doc)?);
+    .with_sender(meta_sender(doc)?)
+    .with_source(meta_text(doc, c"source")?);
     let result = if cli_order {
         wire.to_cli_json_bytes(frame.payload.len())
     } else {
@@ -1706,17 +1768,21 @@ fn decode_meta(doc: Lite3DocRef<'_>) -> Result<Meta, Error> {
     Ok(Meta {
         tags,
         sender: meta_sender(doc)?,
+        source: meta_text(doc, c"source")?,
     })
 }
 
 fn meta_sender(doc: Lite3DocRef<'_>) -> Result<Option<String>, Error> {
+    meta_text(doc, c"sender").map_err(|err| err.with_message("meta.sender must be a string"))
+}
+
+fn meta_text(doc: Lite3DocRef<'_>, key: &std::ffi::CStr) -> Result<Option<String>, Error> {
     let meta = doc.key_offset_cstr_at(0, c"meta")?;
-    if doc.key_offset_cstr_at(meta, c"sender").is_err() {
+    if doc.key_offset_cstr_at(meta, key).is_err() {
         return Ok(None);
     }
-    doc.str_at_key(meta, c"sender")
-        .map(|sender| Some(sender.to_owned()))
-        .map_err(|err| err.with_message("meta.sender must be a string"))
+    doc.str_at_key(meta, key)
+        .map(|value| Some(value.to_owned()))
 }
 
 fn validate_data(doc: Lite3DocRef<'_>) -> Result<(), Error> {

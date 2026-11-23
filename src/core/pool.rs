@@ -544,6 +544,7 @@ pub struct PoolAgeMetrics {
 }
 
 pub struct Pool {
+    pub(crate) source: Option<String>,
     path: PathBuf,
     // Derive the canonical wake-up name once, outside the append path.
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -686,6 +687,7 @@ impl Pool {
             header,
             plaintext,
             snapshot_lock: Mutex::new(()),
+            source: None,
         };
         Ok(pool)
     }
@@ -915,6 +917,7 @@ impl Pool {
             header,
             plaintext,
             snapshot_lock: Mutex::new(()),
+            source: None,
         })
     }
 
@@ -1040,6 +1043,13 @@ impl Pool {
                 .with_path(&self.path)
                 .with_source(err)
         })
+    }
+
+    /// Open a separate mapping for readers while this handle keeps writing.
+    pub(crate) fn reopen_same(&self) -> Result<Self, Error> {
+        let reader = Self::open(&self.path)?;
+        require_same_file(&self.file, &reader.file, &self.path)?;
+        Ok(reader)
     }
 
     /// Release the mapping and keep only the file and path for identity checks.

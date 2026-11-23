@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
-	"github.com/sandover/plasmite/bindings/go/v2/local"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/local"
 )
 
 func fetchStored(pool *local.Pool, seq uint64) (*api.Message, error) {
@@ -82,7 +82,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
-	originalLite3 := mustLite3(t, original)
+	originalLite3 := requireBinary(t, original)
 
 	port, err := reserveUDPPort()
 	if err != nil {
@@ -172,7 +172,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
 	}
-	if !bytes.Equal(mustLite3(t, storedJSON), mustLite3(t, fromJSON)) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time() <= 1<<53 {
+	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
 		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
@@ -184,12 +184,12 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 			t.Fatalf("forward %T: %v", input, err)
 		}
 		forwarded := nextFrame(t, follow).Message
-		if !bytes.Equal(mustLite3(t, forwarded), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
+		if !bytes.Equal(requireBinary(t, forwarded), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
 			t.Fatal("forwarded record differs from source")
 		}
 	}
 	follow.Close()
-	if !bytes.Equal(mustLite3(t, storedJSON), mustLite3(t, fromJSON)) {
+	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) {
 		t.Fatal("owned bytes changed after follow close")
 	}
 
@@ -355,7 +355,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := mustLite3(t, original)
+	stored := requireBinary(t, original)
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 		case *Frame:
 			message := event.Message
 			sequences = append(sequences, message.Seq())
-			if message.Time() != timestamp || !bytes.Equal(mustLite3(t, message), stored) {
+			if uint64(message.Time().UnixNano()) != timestamp || !bytes.Equal(requireBinary(t, message), stored) {
 				t.Fatal("message identity or bytes changed")
 			}
 			retained = append(retained, message)
@@ -555,11 +555,11 @@ func isUsage(err error) bool {
 	return errors.As(err, &typed) && typed.Kind == api.ErrorUsage
 }
 
-func mustLite3(t testing.TB, m interface{ ToLite3() ([]byte, error) }) []byte {
+func requireBinary(t testing.TB, message interface{ ToBinary() ([]byte, error) }) []byte {
 	t.Helper()
-	bytes, err := m.ToLite3()
+	binary, err := message.ToBinary()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return bytes
+	return binary
 }

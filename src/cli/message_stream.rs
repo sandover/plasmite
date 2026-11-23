@@ -19,7 +19,9 @@ pub(crate) enum InputFormat {
     Auto,
     Json,
     Yaml,
+    #[value(name = "binary")]
     Lite3,
+    #[value(name = "binary-raw")]
     Lite3Raw,
     Lines,
 }

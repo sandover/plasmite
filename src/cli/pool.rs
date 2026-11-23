@@ -95,7 +95,7 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
             Ok(CommandResult::ok())
         }
         PoolCommand::Migrate {
-            source,
+            from,
             destination,
             size,
         } => {
@@ -105,7 +105,7 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                     .with_message("pool migrate accepts local pool names or paths only")),
             };
             let size = size.as_deref().map(parse_size).transpose()?;
-            let source = resolve_local(&source)?;
+            let source = resolve_local(&from)?;
             let destination = resolve_local(&destination)?;
             plasmite::api::Pool::open(&source)?.migrate_plaintext(&destination, size)?;
             if output_mode.is_structured() {

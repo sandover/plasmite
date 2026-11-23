@@ -85,10 +85,10 @@ class ThreadSafetyTests(unittest.TestCase):
         return result
 
     def test_client_close_waits_for_open_pool(self):
-        original = plasmite._LIB.plsm_pool_open
+        original = plasmite._LIB.pls_pool_open
         opened = self._assert_close_waits(
             self.client, lambda: self.client.open_pool("threads"),
-            "plasmite._LIB.plsm_pool_open", "plsm_client_free", original,
+            "plasmite._LIB.pls_pool_open", "pls_client_free", original,
         )
         try:
             self.assertEqual(opened.feed({"survives": "client close"}).data,
@@ -100,10 +100,10 @@ class ThreadSafetyTests(unittest.TestCase):
 
     def test_pool_close_waits_for_read_open(self):
         message = self.pool.feed({"owned": True})
-        original = plasmite._LIB.plsm_pool_fetch
+        original = plasmite._LIB.pls_pool_fetch
         reader = self._assert_close_waits(
             self.pool, lambda: self.pool.fetch(since=message.seq),
-            "plasmite._LIB.plsm_pool_fetch", "plsm_pool_free", original,
+            "plasmite._LIB.pls_pool_fetch", "pls_pool_free", original,
         )
         with reader:
             self.assertEqual(next(reader).data, {"owned": True})
@@ -126,7 +126,7 @@ class ThreadSafetyTests(unittest.TestCase):
 
         result = self._assert_close_waits(
             native, pull, "plasmite._views.backend.next_message",
-            "plsm_stream_free", cancelled,
+            "pls_reader_free", cancelled,
         )
         self.assertIsNone(result)
         with self.assertRaises(StopIteration):
@@ -138,13 +138,13 @@ class ThreadSafetyTests(unittest.TestCase):
         native = reader._reader._stream
         self.addCleanup(reader.close)
         original = _views.backend.next_message
-        with mock.patch.object(plasmite._LIB, "plsm_stream_cancel"):
+        with mock.patch.object(plasmite._LIB, "pls_reader_cancel"):
             received = self._assert_close_waits(
                 native, lambda: next(reader), "plasmite._views.backend.next_message",
-                "plsm_stream_free", original,
+                "pls_reader_free", original,
             )
         self.assertEqual(received.data, message.data)
-        self.assertEqual(received.to_lite3(), message.to_lite3())
+        self.assertEqual(received.raw, message.raw)
 
     def test_tail_yield_does_not_hold_pool_lock(self):
         first = self.pool.feed({"index": 1})
@@ -164,7 +164,7 @@ class ThreadSafetyTests(unittest.TestCase):
             client.__init__("")
         client.close()
         self.assertIsNone(client._ptr)
-        with mock.patch.object(plasmite._LIB, "plsm_client_new", return_value=-1):
+        with mock.patch.object(plasmite._LIB, "pls_client_new", return_value=-1):
             with self.assertRaises(plasmite.PlasmiteError):
                 client.__init__(self.temp.name)
         client.close()

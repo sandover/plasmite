@@ -36,11 +36,26 @@ impl PoolHandle {
         }
     }
 
+    pub(crate) fn source(&self) -> Option<&str> {
+        match self {
+            Self::Local(pool) => pool.source.as_deref(),
+            Self::Remote(pool) => pool.source.as_deref(),
+        }
+    }
+
     pub(crate) fn append_prepared(
         &mut self,
         bytes: &[u8],
         durability: Durability,
     ) -> Result<FeedReceipt, Error> {
+        let sourced;
+        let bytes = match self.source() {
+            Some(source) => {
+                sourced = MessageView::from_feed_bytes(bytes)?.with_source(source)?;
+                sourced.bytes()
+            }
+            None => bytes,
+        };
         match self {
             Self::Local(pool) => pool.append_prepared(bytes, durability),
             Self::Remote(pool) => {
@@ -83,9 +98,8 @@ impl PoolHandle {
     ) -> Result<MessageView, Error> {
         match self {
             Self::Local(pool) => pool.feed_prepared_json(data, tags, durability),
-            Self::Remote(pool) => {
-                let view = MessageView::from_json(data, tags)?;
-                pool.feed_committed_view(view.to_lite3()?, durability)
+            Self::Remote(_) => {
+                self.feed_prepared_view(MessageView::from_json(data, tags)?, durability)
             }
         }
     }
@@ -95,6 +109,10 @@ impl PoolHandle {
         view: MessageView,
         durability: Durability,
     ) -> Result<MessageView, Error> {
+        let view = match self.source() {
+            Some(source) => view.with_source(source)?,
+            None => view,
+        };
         match self {
             Self::Local(pool) => pool.feed_prepared_view(view, durability),
             Self::Remote(pool) => pool.feed_committed_view(view.to_lite3()?, durability),

@@ -30,12 +30,12 @@ func (s *stream) nextView(wait uint64) (*messageView, int, error) {
 		s.mu.Unlock()
 		return nil, -1, closedError("stream")
 	}
-	result := C.plsm_go_next_view(s.ptr, C.uint64_t(wait))
+	result := C.pls_go_next_view(s.ptr, C.uint64_t(wait))
 	s.mu.Unlock()
 	status := int(result.status)
 	if status < 0 {
 		if result.owner != nil {
-			C.plsm_view_release(result.owner)
+			C.pls_message_release(result.owner)
 		}
 		return nil, status, fromCError(result.error)
 	}

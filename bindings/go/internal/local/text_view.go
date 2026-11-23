@@ -16,10 +16,10 @@ import (
 // messages. View operations use a short-lived native owner.
 type textBody []byte
 
-func (body textBody) view(seq, time uint64) (*C.plsm_message_t, error) {
-	var pointer *C.plsm_message_t
-	var nativeErr *C.plsm_error_t
-	status := C.plsm_go_text_view((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(body))), C.size_t(len(body)),
+func (body textBody) view(seq, time uint64) (*C.pls_message_t, error) {
+	var pointer *C.pls_message_t
+	var nativeErr *C.pls_error_t
+	status := C.pls_go_text_view((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(body))), C.size_t(len(body)),
 		C.uint64_t(seq), C.uint64_t(time), &pointer, &nativeErr)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -27,31 +27,31 @@ func (body textBody) view(seq, time uint64) (*C.plsm_message_t, error) {
 	return pointer, nil
 }
 
-func adoptText(pointer *C.plsm_message_t) *messageView {
-	defer C.plsm_view_release(pointer)
+func adoptText(pointer *C.pls_message_t) *messageView {
+	defer C.pls_message_release(pointer)
 	var length C.size_t
-	body := C.plsm_go_text_body(pointer, &length)
-	root := C.plsm_view_root(pointer)
-	var meta C.plsm_value_ref_t
+	body := C.pls_go_text_body(pointer, &length)
+	root := C.pls_view_root(pointer)
+	var meta C.pls_value_ref_t
 	// Every checked owner has a metadata object.
-	C.plsm_value_get(root, (*C.uint8_t)(unsafe.Pointer(unsafe.StringData("meta"))), 4, &meta, nil)
+	C.pls_value_get(root, (*C.uint8_t)(unsafe.Pointer(unsafe.StringData("meta"))), 4, &meta, nil)
 	return &messageView{
-		seq:           uint64(C.plsm_view_seq(pointer)),
-		timeNS:        uint64(C.plsm_view_time(pointer)),
+		seq:           uint64(C.pls_message_seq(pointer)),
+		timeNS:        uint64(C.pls_message_time(pointer)),
 		valueSnapshot: valueSnapshot{text: textBody(C.GoBytes(unsafe.Pointer(body), C.int(length)))},
-		dataNode:      C.plsm_view_data(pointer).offset,
+		dataNode:      C.pls_message_data(pointer).offset,
 		metaNode:      meta.offset,
 	}
 }
 
-func adoptOwner(pointer *C.plsm_message_t) (*messageView, error) {
-	if bool(C.plsm_internal_view_is_text(pointer)) {
+func adoptOwner(pointer *C.pls_message_t) (*messageView, error) {
+	if bool(C.pls_internal_view_is_text(pointer)) {
 		return adoptText(pointer), nil
 	}
 	return copyBinaryOwner(pointer)
 }
 
-func copyBinaryOwner(pointer *C.plsm_message_t) (*messageView, error) {
+func copyBinaryOwner(pointer *C.pls_message_t) (*messageView, error) {
 	snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(pointer))
 	if err != nil {
 		return nil, err
@@ -67,11 +67,11 @@ func (v *messageView) Lite3Bytes() ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer C.plsm_view_release(owner)
+	defer C.pls_message_release(owner)
 	var bytes *C.uint8_t
 	var size C.size_t
-	var nativeErr *C.plsm_error_t
-	status := C.plsm_message_to_lite3(owner, &bytes, &size, &nativeErr)
+	var nativeErr *C.pls_error_t
+	status := C.pls_message_to_binary(owner, &bytes, &size, &nativeErr)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
@@ -91,18 +91,18 @@ func (s *selector) selectText(v *messageView) ([]viewValue, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer C.plsm_view_release(owner)
-	refs := make([]C.plsm_value_ref_t, s.count)
-	var nativeErr *C.plsm_error_t
-	status := C.plsm_view_select(owner, s.pointer, (*C.plsm_value_ref_t)(unsafe.Pointer(unsafe.SliceData(refs))), C.size_t(len(refs)), &nativeErr)
+	defer C.pls_message_release(owner)
+	refs := make([]C.pls_value_ref_t, s.count)
+	var nativeErr *C.pls_error_t
+	status := C.pls_view_select(owner, s.pointer, (*C.pls_value_ref_t)(unsafe.Pointer(unsafe.SliceData(refs))), C.size_t(len(refs)), &nativeErr)
 	defer runtime.KeepAlive(s)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
 	values := make([]viewValue, len(refs))
 	for i, ref := range refs {
-		var value C.plsm_view_value_t
-		if C.plsm_value_read(ref, &value, &nativeErr) != 0 {
+		var value C.pls_view_value_t
+		if C.pls_value_read(ref, &value, &nativeErr) != 0 {
 			return nil, fromCError(nativeErr)
 		}
 		values[i] = viewValue{
@@ -114,7 +114,7 @@ func (s *selector) selectText(v *messageView) ([]viewValue, error) {
 	return values, nil
 }
 
-func valueLength(value C.plsm_view_value_t) C.size_t {
+func valueLength(value C.pls_view_value_t) C.size_t {
 	if value.bytes == nil {
 		return 0
 	}
@@ -126,19 +126,19 @@ func (p *Pool) forwardText(source *messageView, durability Durability) (*message
 	if err != nil {
 		return nil, err
 	}
-	defer C.plsm_view_release(input)
+	defer C.pls_message_release(input)
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
 		return nil, closedError("pool")
 	}
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
 	}
-	var owner *C.plsm_message_t
-	var nativeErr *C.plsm_error_t
-	status := C.plsm_pool_feed(p.ptr, C.PLSM_FEED_MESSAGE, unsafe.Pointer(input), 0, &options, &owner, &nativeErr)
+	var owner *C.pls_message_t
+	var nativeErr *C.pls_error_t
+	status := C.pls_pool_feed(p.ptr, C.PLS_FEED_MESSAGE, unsafe.Pointer(input), 0, &options, &owner, &nativeErr)
 	p.mu.Unlock()
 	if status != 0 {
 		return nil, fromCError(nativeErr)

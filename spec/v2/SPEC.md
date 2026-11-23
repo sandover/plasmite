@@ -9,7 +9,8 @@ This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The correspondin
 - `pool.info()` and `list_pools()` describe the reference, file size, and first and last retained sequences. Pools can have `about` text and an `example` JSON object that describe their intended use. Each can use up to 1,024 UTF-8 bytes. Plasmite stores both with the pool and treats the example as guidance. Empty pools have no bounds. Each result describes what the inspection saw and can go stale after it returns. Diagnostic fields, such as message counts and utilization, may accompany the shared fields. `delete_pool` waits for an active feed to finish, needs permission to open the pool for locking, and reports `Busy` when it can't remove the pool safely. Releasing a handle leaves the pool on disk.
 - `feed(value, tags, durability)` accepts an object, explicitly identified JSON or Lite3 bytes, or a `Message`. JSON bytes hold an application object. Lite3 bytes and `Message` inputs forward data and tags, and the destination supplies its own metadata. Supplying tags with a forwarded message produces `Usage`.
 - A feed assigns a new sequence and samples system wall time, then returns the committed `Message`. `fast` is the default durability. `flush` waits for storage to flush before a successful return. Writes never retry automatically. An I/O failure can arrive after the message is already in the pool.
-- The envelope has `seq`, `time`, `meta` and `data`. `meta` contains `tags` and, for writes authenticated with a server access key, `sender`. The server sets `sender` to the key name and discards metadata supplied by the caller. Direct file, local listener and UDP writes leave `sender` absent. Sequence starts at 1 and defines identity and order within a pool. Libraries expose one `time` field in Unix nanoseconds on messages, views, and encoded frames. Text uses UTC RFC 3339 with exactly nine fractional digits. Time can repeat or go backward. A forwarded message gets the destination's sequence and time.
+- A new write can carry a self-declared `meta.source` of 1 to 64 UTF-8 bytes without control characters. A pool can supply a default for new messages. The CLI takes `--source` or `PLASMITE_SOURCE`, with the flag taking precedence. A stdio MCP server defaults to the name in the client’s initialization when neither is set. Forwarding preserves `source`, including its absence, while the destination supplies any verified `sender`.
+- The envelope has `seq`, `time`, `meta` and `data`. `meta` contains `tags` and, for writes authenticated with a server access key, `sender`. The server sets `sender` to the key name. A caller cannot supply or preserve `sender` when writing. Direct file, local listener and UDP writes leave `sender` absent. Sequence starts at 1 and defines identity and order within a pool. Libraries expose one `time` field in Unix nanoseconds on messages, views, and encoded frames. Text uses UTC RFC 3339 with exactly nine fractional digits. Time can repeat or go backward. A forwarded message gets the destination's sequence and time.
 
 ## Errors
 
@@ -47,35 +48,30 @@ A checkpoint belongs to one pool. After completing sequence N, resume by opening
 
 | Operation | Python | JavaScript | Rust | Go | C |
 | --- | --- | --- | --- | --- | --- |
-| Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `plsm_pool_create` |
-| Open | `open_pool` | `openPool` | `open_pool` | `OpenPool` | `plsm_pool_open` |
-| Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `plsm_pool_info` |
-| List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `plsm_pool_list` |
-| Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `plsm_pool_delete` |
-| Store | `feed` | `feed` | `feed` | `Feed` | `plsm_pool_feed` |
-| Live read | `follow` | `follow` | `follow` | `Follow` | `plsm_pool_follow` |
-| Finite read | `fetch` | `fetch` | `fetch` | `Fetch` | `plsm_pool_fetch` |
+| Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `pls_pool_create` |
+| Open | `open_pool` | `openPool` | `open_pool` | `Open` | `pls_pool_open` |
+| Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `pls_pool_info` |
+| List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `pls_pool_list` |
+| Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `pls_pool_delete` |
+| Store | `feed` | `feed` | `feed` | `Feed` | `pls_pool_feed` |
+| Live read | `follow` | `follow` | `follow` | `Follow` | `pls_pool_follow` |
+| Finite read | `fetch` | `fetch` | `fetch` | `Fetch` | `pls_pool_fetch` |
 
-Python and JavaScript provide default-directory module functions and explicit clients. Python opens reads synchronously. JavaScript resolves a Promise after the read opens. Python exposes `RetentionGapError.missing` and `next_seq` and cancels through an event or by closing the reader. JavaScript uses `missing` and `nextSeq` and cancels through an `AbortSignal` or the async iterator's `return`. Both use `plasmite.at(t)` to mark a numeric nanosecond instant, because a bare number means a sequence. Rust uses `Read` and `Feed` option builders, a typed instant selection, and an explicit cancellation flag or dropping the reader. Go uses option functions including `Since`, `Last` and `Tags`, with `At` to mark a nanosecond instant and context cancellation. Rust and Go expose the gap fields with their native casing. C uses size-tagged option structs, an explicit discriminator for the kind of `since`, separate gap fields on the error, reader cancel and explicit free.
+Python and JavaScript provide default-directory module functions and explicit clients. Python opens reads synchronously. JavaScript resolves a Promise after the read opens. Python exposes `RetentionGapError.missing` and `next_seq` and cancels through an event or by closing the reader. JavaScript uses `missing` and `nextSeq` and cancels through an `AbortSignal` or the async iterator's `return`. Both use `plasmite.at(t)` to mark a numeric nanosecond instant, because a bare number means a sequence. Rust uses `pool.reader()` and `pool.writer()` option builders, `SystemTime` for an exact instant, and `recv_timeout(Duration)` for bounded reads. Dropping a Rust reader closes it. Go uses option functions including `Since`, `SinceTime`, `Last` and `Tags`, and contexts for deadlines and cancellation. Rust and Go expose the gap fields with their native casing. C uses size-tagged option structs for open, read and feed, a named reader status, separate gap fields on the error, reader cancel and explicit free.
 
 Python applications can also use `plasmite.aio` for local, HTTPS, and UDP pools. An async reader opens when code enters its context or requests its first item. A timeout or task cancellation leaves the reader open. A second concurrent read raises `UsageError` and leaves the first pending. Exit the reader's context or call `aclose()` to close it.
 
-A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot and survives both reader and pool closure. Access to sequence, time, tags, and sender uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
+A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored message and survives both reader and pool closure. Access to sequence, time, tags, sender, and source uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
 
-| Interface | Explicit encoded input | JSON envelope | Lite3 payload |
-| --- | --- | --- | --- |
-| Python | `format="json"` or `format="lite3"` | `message.to_json()` | `message.to_lite3()`, a read-only `memoryview` |
-| JavaScript | `format: "json"` or `format: "lite3"` | `message.toJson()` | `message.toLite3()`, an independent buffer |
-| Rust | `FeedInput::Json(bytes)` or `FeedInput::Lite3(bytes)` | `message.to_json()` | `message.to_lite3()`, a borrowed byte slice |
-| Go | `api.JSON(bytes)` or `api.Lite3(bytes)` | `message.ToJSON()` | `message.ToLite3()`, an independent byte slice |
-| C | `PLSM_FEED_JSON`, `PLSM_FEED_LITE3`, or `PLSM_FEED_MESSAGE` | `plsm_message_to_json` | `plsm_message_to_lite3`, a borrowed byte span |
+| Interface | Explicit encoded input | Raw output |
+| --- | --- | --- |
+| Python | `format="json"` or `format="lite3"` | `message.raw`, a read-only `memoryview` |
+| JavaScript | `format: "json"` or `format: "lite3"` | `message.raw`, an independent byte buffer |
+| Rust | `pool.feed_json(bytes)` or `pool.feed_binary(bytes)` | `message.to_binary()`, a borrowed byte slice |
+| Go | `pool.FeedJSON(ctx, bytes)` or `pool.FeedBinary(ctx, bytes)` | `message.ToBinary()`, an independent byte slice and an error result |
+| C | `PLS_FEED_JSON`, `PLS_FEED_LITE3`, or `PLS_FEED_MESSAGE` | `pls_message_to_binary`, a checked byte span borrowed from the owned message |
 
-A Lite3 export preserves the message's data, tags and sender. The pool format
-determines whether Plasmite can borrow those bytes or must encode them on demand.
-The exported payload carries no sequence or timestamp. The JSON export includes
-both and uses the same values as CLI JSON output.
-
-Use `field` in Python, JavaScript or Rust to read a single field without decoding the rest. Go decodes into a caller-provided value with `Decode`. Use the message itself to forward it as a new feed. If you only need the sequence or an encoded export, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
+Use `field` in Python or JavaScript to read a single field without decoding the rest. Go offers `Select` for individual paths. Rust decodes a message into the requested type with `message.data::<T>()`. Rust uses `pool.forward(&message)` to forward a message. Pass the message itself to `feed` in Python or JavaScript, or `Feed` in Go. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
 ## Native library
 
@@ -87,7 +83,7 @@ The 2.0 C library carries its major version in its file name, so a program built
 | macOS | `libplasmite.dylib` (install name `@rpath/libplasmite.dylib`) | `libplasmite.2.dylib` (install name `@rpath/libplasmite.2.dylib`) |
 | Windows | `plasmite.dll` | `plasmite2.dll`, with import library `plasmite2.lib` |
 
-The header defines `PLSM_ABI_MAJOR 2`, and the library exports `uint32_t plsm_abi_major(void)`, which returns 2. Python and Go load the versioned file. The npm package places that same versioned library next to the Node add-on, which links dynamically against its versioned name. All three check `plsm_abi_major()` at load before using other Plasmite calls. A mismatch fails with a clear error. The versioned filenames allow 1.x and 2.0 libraries to coexist.
+The header defines `PLS_ABI_MAJOR 2`, and the library exports `uint32_t pls_abi_major(void)`, which returns 2. Python and Go load the versioned file. The npm package places that same versioned library next to the Node add-on, which links dynamically against its versioned name. All three check `pls_abi_major()` at load before using other Plasmite calls. A mismatch fails with a clear error. The versioned filenames allow 1.x and 2.0 libraries to coexist.
 
 ## CLI
 
@@ -96,9 +92,9 @@ The header defines `PLSM_ABI_MAJOR 2`, and the library exports `uint32_t plsm_ab
 - `--since` accepts a decimal sequence, `oldest`, RFC 3339 or a relative duration. `follow` and `fetch` also accept `--last N` or `-n N`, and a repeatable `--tag TAG`.
 - `follow --one` exits successfully after writing the first matching message on every platform. With the default start, it waits for a new message. On Linux and macOS, local follow also exits successfully when its downstream command closes the pipe, even while the pool is quiet. Use `--one` for scripts that must work across shells, including PowerShell pipelines that keep the pipe open after taking one message.
 - `fetch POOL SEQ` requests exactly one sequence. It prints that record, reports `RetentionGap` if retention removed the record, reports `NotFound` if SEQ is the next unwritten sequence, and reports `Usage` if SEQ is zero or beyond the next unwritten sequence. With local and HTTP library reads, take the first item of `fetch(since=SEQ)`. An empty reader means SEQ isn't written yet. For UDP, the requested datagram may go missing in transit, and the CLI reports `NotFound` if the subscription completes without receiving it.
-- `feed` accepts a positional object or stdin. Text with exactly `seq`, `time`, `meta` and `data` counts as a forwarded message if `meta` is an object containing `tags`. Plasmite keeps `data` and `tags` when forwarding. Other objects are application data. The source `seq` must be positive and the source `time` may use any valid RFC 3339 form. A malformed reserved envelope fails with `Usage`, and `--tag` with a forwarded message produces `Usage`. By default `feed` recognizes JSON objects, marked YAML documents and framed Lite3 from their syntax; `--input-format` selects `json`, `yaml`, `lite3`, `lite3-raw` or `lines` explicitly.
+- `feed` accepts a positional object or stdin. Text with exactly `seq`, `time`, `meta` and `data` counts as a forwarded message if `meta` is an object containing `tags`. Plasmite keeps `data`, `tags`, and `source` when forwarding. Other objects are application data. The source `seq` must be positive and the source `time` may use any valid RFC 3339 form. A malformed reserved envelope fails with `Usage`, and `--tag` with a forwarded message produces `Usage`. By default `feed` recognizes JSON objects, marked YAML documents and framed Lite3 from their syntax; `--input-format` selects `json`, `yaml`, `binary`, `binary-raw` or `lines` explicitly.
 - `--input-format lines` stores one `{"line":"..."}` object per input line. A line ends at `\n`; a trailing `\r` is removed. A final line without a newline is stored. Input that isn't valid UTF-8 fails with `Usage` at the offending line, after the earlier lines are stored.
-- `follow`, `fetch`, and `duplex` default to `compact` in a terminal. Each line shows the local time, sequence, sender if present, tags, and compact JSON data, trimmed to fit the terminal. To see the complete message in a terminal, select `--format pretty` or `-o pretty`. Output to a pipe or file defaults to one complete JSON message per line. Diagnostics go to stderr. `--format lite3` writes the [binary stream](#binary-stream) without control records. The exit status reports how the read ended.
+- `follow`, `fetch`, and `duplex` default to `compact` in a terminal. Each line shows the local time, sequence, sender if present, tags, and compact JSON data, trimmed to fit the terminal. To see the complete message in a terminal, select `--format pretty` or `-o pretty`. Output to a pipe or file defaults to one complete JSON message per line. Diagnostics go to stderr. `--format binary` writes the [binary stream](#binary-stream) without control records. The exit status reports how the read ended.
 - `duplex` opens its receiver before sending and uses the shared feed and follow options where they apply.
 
 ## HTTP
@@ -144,7 +140,7 @@ A binary stream is a sequence of records, each starting with a one-byte kind and
 | `0x4D` (`M`), message | `[u64be seq][u64be time_ns][payload]`, where the payload is the stored Lite3 message |
 | `0x43` (`C`), control | UTF-8 JSON with the same fields as the JSON control record |
 
-Request the HTTP binary stream with `Accept: application/x-plasmite-lite3-stream`. The response uses the same media type and starts directly with records. CLI binary streams start with the four ASCII bytes `PLS2` and carry message records only. An empty fetch writes the prefix alone. An empty feed or follow that ends before delivering a record can leave stdout empty. `feed --input-format lite3` reads the CLI format and rejects control records.
+Request the HTTP binary stream with `Accept: application/x-plasmite-lite3-stream`. The response uses the same media type and starts directly with records. CLI binary streams start with the four ASCII bytes `PLS2` and carry message records only. An empty fetch writes the prefix alone. An empty feed or follow that ends before delivering a record can leave stdout empty. `feed --input-format binary` reads the CLI format and rejects control records.
 
 ## UDP
 

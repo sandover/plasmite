@@ -1285,75 +1285,6 @@
 {"version":1,"task_id":"ZJQFWJ","kind":"block","at":"2026-11-21T00:27:37.088825Z","text":"The docs and local example checks are complete. Brandon still needs to read the README opening and CLI guide."}
 {"version":1,"task_id":"GUM2S3","kind":"result","at":"2026-11-21T00:27:37.129683Z","text":"Updated the migration map and repeated both Rust workloads. Raw bytes and full JSON still miss the prior timings.","file":{"path":"docs/performance/language-interfaces.md","sha256":"a693d5c5d3f29a7ec58748cb0f8592df7bc919efabff03f8836daf8f6c694fc7","mtime":"2026-11-21T00:27:16.390189125Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
 {"version":1,"task_id":"2AB6D6","kind":"result","at":"2026-11-21T00:27:37.209608Z","text":"The asyncio benchmark and its reproduction instructions now live under the Python benchmarks.","file":{"path":"bindings/python/benchmarks/asyncio.md","sha256":"d769750d11da96ebc7d914e91717e3ab8d67fe9264c68e3fa9aed643693c6fe4","mtime":"2026-11-21T00:17:07.294508932Z","git_commit":"bc37ba642d9fcc618057d5ed3d9c37aeb6a06097"}}
-{"version":1,"task_id":"HLRGBO","kind":"created","at":"2026-11-16T20:40:51.510742Z"}
-{"version":1,"task_id":"NSOGYC","kind":"created","at":"2026-11-16T20:40:51.510759Z"}
-{"version":1,"task_id":"CKDTAF","kind":"created","at":"2026-11-16T20:40:51.510764Z"}
-{"version":1,"task_id":"7DCZ3V","kind":"created","at":"2026-11-16T20:40:51.510767Z"}
-{"version":1,"task_id":"6D6C5N","kind":"created","at":"2026-11-16T20:40:51.510771Z"}
-{"version":1,"task_id":"NSOGYC","kind":"claim","at":"2026-11-16T20:49:19.81773Z","agent":"codex@text-design"}
-{"version":1,"task_id":"CKDTAF","kind":"claim","at":"2026-11-16T20:49:19.856582Z","agent":"codex@text-design"}
-{"version":1,"task_id":"NSOGYC","kind":"result","at":"2026-11-16T21:07:07.256929Z","agent":"codex@text-design","text":"Recommended bounded full-history checkpoints; modeled 63624 seeks; documented OS/cache tradeoffs and limits.","file":{"path":"docs/proposals/text-pool-design/index-research.md","sha256":"842434b6500276dc67984f0cef8a392b666465d2cf6aa448cd5339d25b89f723","mtime":"2026-11-16T20:57:37.737828333Z","git_commit":"37142d22be2bc80f81507c7e20fb93f831a896fb"}}
-{"version":1,"task_id":"NSOGYC","kind":"done","at":"2026-11-16T21:07:07.295765Z","agent":"codex@text-design","text":"Research and geometry checks complete; real cold-cache/target-host comparisons remain adoption gates."}
-{"version":1,"task_id":"CKDTAF","kind":"result","at":"2026-11-16T21:07:07.33195Z","agent":"codex@text-design","text":"Defined five-language local/remote operation paths, JS-to-Go trace and copy/computation ownership ledgers.","file":{"path":"docs/proposals/text-pool-design/end-to-end.md","sha256":"a10f9f4454a04744d6255061335e29c068d6a62ae3772e8a77ba442dcc8271a2","mtime":"2026-11-16T21:07:07.194118383Z","git_commit":"37142d22be2bc80f81507c7e20fb93f831a896fb"}}
-{"version":1,"task_id":"CKDTAF","kind":"done","at":"2026-11-16T21:07:07.370977Z","agent":"codex@text-design","text":"Code-free design covers census, requested results, strict values and binding implementation risks."}
-{"version":1,"task_id":"7DCZ3V","kind":"claim","at":"2026-11-16T21:07:07.40684Z","agent":"codex@text-design"}
-{"version":1,"task_id":"7DCZ3V","kind":"result","at":"2026-11-16T21:19:50.599507Z","agent":"codex@text-design","text":"Specified UTF-8 candidate, value/platform rules, exact fixtures and publication costs; recorded Flush-placement gate.","file":{"path":"docs/proposals/text-pool-design/technical-design.md","sha256":"be7668ca6a90144a7940249b2c3a64ff181a5ab3f57d6f084c5d1c7afe6ceee9","mtime":"2026-11-16T21:09:55.663096481Z","git_commit":"a34e7602625a689d9de5f7382aea5eba96fe2062"}}
-{"version":1,"task_id":"7DCZ3V","kind":"done","at":"2026-11-16T21:19:50.636734Z","agent":"codex@text-design","text":"Candidate specification complete for design review; not an adopted or validated production format."}
-{"version":1,"task_id":"6D6C5N","kind":"claim","at":"2026-11-16T21:19:50.673843Z","agent":"codex@text-design"}
-{"version":1,"task_id":"6D6C5N","kind":"result","at":"2026-11-16T21:19:50.708846Z","agent":"codex@text-design","text":"Designed blind Luna eval and ran pilot: initial 20/24; revised complete input 32/32; truncated runs excluded.","file":{"path":"docs/proposals/text-pool-design/description-eval.md","sha256":"91d98295674abac197414aab0cb20749f73aa340332987db412dea11b1cd96a0","mtime":"2026-11-16T21:17:22.54481595Z","git_commit":"a34e7602625a689d9de5f7382aea5eba96fe2062"}}
-{"version":1,"task_id":"6D6C5N","kind":"done","at":"2026-11-16T21:19:50.744724Z","agent":"codex@text-design","text":"Preserved prompts, independent keys, model answers, scoring and transport failures; no adoption claim."}
-{"version":1,"task_id":"7DCZ3V","kind":"result","at":"2026-11-16T21:43:23.200345Z","text":"Clarified scope: graceful corruption handling; removed power-loss prevention, journal, and extra retirement flushes.","file":{"path":"docs/proposals/text-pool-design/technical-design.md","sha256":"edf7a57c735ff455ed6a10752829345c8d2099e6ab08890e924bf7f2d8a3854c","mtime":"2026-11-16T21:42:27.806958346Z","git_commit":"ee5a6f92b99c4076d2e00c86c3076ca16a0aaed0"}}
-{"version":1,"task_id":"EJKH47","kind":"created","at":"2026-11-16T23:16:15.34922Z"}
-{"version":1,"task_id":"XUDZFV","kind":"created","at":"2026-11-16T23:16:15.349238Z"}
-{"version":1,"task_id":"QA756L","kind":"created","at":"2026-11-16T23:16:15.349241Z"}
-{"version":1,"task_id":"RWNEOC","kind":"created","at":"2026-11-16T23:16:15.349243Z"}
-{"version":1,"task_id":"O64FOD","kind":"created","at":"2026-11-16T23:16:15.349247Z"}
-{"version":1,"task_id":"RNWAVF","kind":"created","at":"2026-11-16T23:16:15.349249Z"}
-{"version":1,"task_id":"Q2J3OO","kind":"created","at":"2026-11-16T23:16:15.349251Z"}
-{"version":1,"task_id":"7BFBME","kind":"created","at":"2026-11-16T23:16:15.349253Z"}
-{"version":1,"task_id":"PE3VMV","kind":"created","at":"2026-11-16T23:16:15.349255Z"}
-{"version":1,"task_id":"6QHVVU","kind":"created","at":"2026-11-16T23:16:15.349257Z"}
-{"version":1,"task_id":"OTHG5F","kind":"created","at":"2026-11-16T23:16:15.349259Z"}
-{"version":1,"task_id":"IPGWW5","kind":"created","at":"2026-11-16T23:16:15.349262Z"}
-{"version":1,"task_id":"7NYDPT","kind":"created","at":"2026-11-16T23:16:15.349264Z"}
-{"version":1,"task_id":"7CN2RR","kind":"created","at":"2026-11-16T23:16:15.349265Z"}
-{"version":1,"task_id":"2ASQN2","kind":"created","at":"2026-11-16T23:16:15.349268Z"}
-{"version":1,"task_id":"24RCZR","kind":"created","at":"2026-11-16T23:16:15.349272Z"}
-{"version":1,"task_id":"3KDHLO","kind":"created","at":"2026-11-16T23:16:15.349274Z"}
-{"version":1,"task_id":"2KYQF4","kind":"created","at":"2026-11-16T23:16:15.349276Z"}
-{"version":1,"task_id":"GIP5XP","kind":"created","at":"2026-11-16T23:16:15.34927Z"}
-{"version":1,"task_id":"ITYAJV","kind":"created","at":"2026-11-16T23:16:15.349282Z"}
-{"version":1,"task_id":"EAATUY","kind":"created","at":"2026-11-16T23:16:15.349284Z"}
-{"version":1,"task_id":"5QW7AH","kind":"created","at":"2026-11-16T23:16:15.349288Z"}
-{"version":1,"task_id":"XAX7TT","kind":"created","at":"2026-11-16T23:16:15.34928Z"}
-{"version":1,"task_id":"XUDZFV","kind":"result","at":"2026-11-16T23:25:26.419911Z","text":"Astra reviewed 22 tasks; incorporated metadata, browser, packaging, guide-order, and shared-build corrections.","file":{"path":"docs/proposals/text-pool-design/implementation-review.md","sha256":"e5cd71b4fe3da9780f644e78be75c6c4c904a0b837865b3690f3634c00a70112","mtime":"2026-11-16T23:25:26.36372159Z","git_commit":"9459b22c4e8280c3d2f017dd49b5a9fa58b8fdd4"}}
-{"version":1,"task_id":"XUDZFV","kind":"open","at":"2026-11-16T23:25:37.849682Z"}
-{"version":1,"task_id":"QA756L","kind":"open","at":"2026-11-16T23:26:20.684876Z"}
-{"version":1,"task_id":"RWNEOC","kind":"open","at":"2026-11-16T23:26:20.725171Z"}
-{"version":1,"task_id":"O64FOD","kind":"open","at":"2026-11-16T23:26:20.762964Z"}
-{"version":1,"task_id":"RNWAVF","kind":"open","at":"2026-11-16T23:26:20.799816Z"}
-{"version":1,"task_id":"Q2J3OO","kind":"open","at":"2026-11-16T23:26:20.83697Z"}
-{"version":1,"task_id":"7BFBME","kind":"open","at":"2026-11-16T23:26:20.87429Z"}
-{"version":1,"task_id":"PE3VMV","kind":"open","at":"2026-11-16T23:26:20.910255Z"}
-{"version":1,"task_id":"6QHVVU","kind":"open","at":"2026-11-16T23:26:20.947528Z"}
-{"version":1,"task_id":"OTHG5F","kind":"open","at":"2026-11-16T23:26:20.986054Z"}
-{"version":1,"task_id":"IPGWW5","kind":"open","at":"2026-11-16T23:26:21.02408Z"}
-{"version":1,"task_id":"7NYDPT","kind":"open","at":"2026-11-16T23:26:21.060731Z"}
-{"version":1,"task_id":"7CN2RR","kind":"open","at":"2026-11-16T23:26:21.097747Z"}
-{"version":1,"task_id":"2ASQN2","kind":"open","at":"2026-11-16T23:26:21.135611Z"}
-{"version":1,"task_id":"GIP5XP","kind":"open","at":"2026-11-16T23:26:21.173257Z"}
-{"version":1,"task_id":"24RCZR","kind":"open","at":"2026-11-16T23:26:21.213405Z"}
-{"version":1,"task_id":"3KDHLO","kind":"open","at":"2026-11-16T23:26:21.250762Z"}
-{"version":1,"task_id":"2KYQF4","kind":"open","at":"2026-11-16T23:26:21.287849Z"}
-{"version":1,"task_id":"XAX7TT","kind":"open","at":"2026-11-16T23:26:21.323798Z"}
-{"version":1,"task_id":"ITYAJV","kind":"open","at":"2026-11-16T23:26:21.360839Z"}
-{"version":1,"task_id":"EAATUY","kind":"open","at":"2026-11-16T23:26:21.396367Z"}
-{"version":1,"task_id":"5QW7AH","kind":"open","at":"2026-11-16T23:26:21.432301Z"}
-{"version":1,"task_id":"X3IMD5","kind":"created","at":"2026-11-17T00:07:24.326833Z"}
-{"version":1,"task_id":"X3IMD5","kind":"open","at":"2026-11-17T00:07:24.443382Z"}
-{"version":1,"task_id":"X3IMD5","kind":"claim","at":"2026-11-17T00:23:47.913518Z","agent":"codex@text-design"}
-{"version":1,"task_id":"X3IMD5","kind":"result","at":"2026-11-17T03:26:02.823953Z","agent":"codex@text-design","text":"Selected paths from focused experiments; Astra confirmed closure. Production validation remains in the backlog.","file":{"path":"docs/proposals/text-pool-design/preflight-results.md","sha256":"9c29979ce3449184306db0f9fda67b89ec869d277bb0f9e40381d9797c37869c","mtime":"2026-11-17T03:21:12.471428444Z","git_commit":"44829ebe7899e8388d0aaf68fc29de3837f36be9"}}
-{"version":1,"task_id":"X3IMD5","kind":"done","at":"2026-11-17T03:26:02.865779Z","agent":"codex@text-design","text":"Ran the focused capsules, resolved initial choices, updated design and 19 task bodies, and incorporated Astra closure feedback. No production implementation or adoption."}
 {"version":1,"task_id":"A6ZYSU","kind":"result","at":"2026-11-21T00:38:46.379613Z","text":"Scratch import of 3ba7f85 passes just check, ABI and checksum checks. Awaiting canonical upstream SHA."}
 {"version":1,"task_id":"2AB6D6","kind":"result","at":"2026-11-21T00:50:19.015333Z","text":"Verified independent reader opens, native result cleanup on loop close, and matching HTTPS overflow errors.","file":{"path":"bindings/python/tests/test_asyncio_api.py","sha256":"ef52484f03f85a9ae55f70219f8c3d77f385465c94610ee27e47f754bc2246f8","mtime":"2026-11-21T00:39:33.232283669Z","git_commit":"7ed6c2f799f9aa968248051c6efe69c7c56a0e59"}}
 {"version":1,"task_id":"AJN6IX","kind":"result","at":"2026-11-21T00:55:31.030002Z","text":"All hosted jobs passed for 5e57c2f, including Windows runtime and wheel smoke and both ARM jobs.","file":{"path":".github/workflows/ci.yml","sha256":"07d193580f1d9c0386e624d0b7b028b2479df69c6c1938dad796b5dc14654ebf","mtime":"2026-11-20T19:12:25.419973724Z","git_commit":"852adb0288ea20b4eee15d2e9e1475be95308f6d"}}
@@ -1365,15 +1296,6 @@
 {"version":1,"task_id":"A6ZYSU","kind":"result","at":"2026-11-21T01:18:17.220865Z","text":"Plasmite 340368d imports green Lite3 PR #24 head 5eb438c. Reproducible import, just check and C ABI pass."}
 {"version":1,"task_id":"A6ZYSU","kind":"result","at":"2026-11-21T01:27:50.44065Z","text":"Upstream merge 5993de8 pinned at local Plasmite 5ea7372. just check and C ABI pass. Paired benchmarks complete."}
 {"version":1,"task_id":"A6ZYSU","kind":"open","at":"2026-11-21T01:27:50.479592Z","text":"Canonical Lite3 merge is verified. Local integration awaits review; no Plasmite push or CI requested."}
-{"version":1,"task_id":"B7HJBU","kind":"created","at":"2026-11-22T02:07:41.785709Z"}
-{"version":1,"task_id":"W5BHJ6","kind":"created","at":"2026-11-22T02:07:41.785722Z"}
-{"version":1,"task_id":"7PBBEN","kind":"created","at":"2026-11-22T02:07:41.785725Z"}
-{"version":1,"task_id":"NT5GTA","kind":"created","at":"2026-11-22T02:07:41.785726Z"}
-{"version":1,"task_id":"VGEZLL","kind":"created","at":"2026-11-22T02:07:41.785728Z"}
-{"version":1,"task_id":"W5BHJ6","kind":"done","at":"2026-11-22T02:40:39.965789Z","text":"Specified checksummed guide and description, frozen record meanings, required capabilities, and degraded recovery rules."}
-{"version":1,"task_id":"7PBBEN","kind":"done","at":"2026-11-22T02:40:40.011949Z","text":"Added the opt-in plaintext file, shared retention and follow behavior, and regressions for wrap, interrupted retirement, and sequence reuse."}
-{"version":1,"task_id":"NT5GTA","kind":"done","at":"2026-11-22T02:40:40.057255Z","text":"Verified the shared operations and matched handoff in Rust, C, Python, Node and Go. Fixed Node native-memory accounting and moved Go retained plaintext to its managed heap."}
-{"version":1,"task_id":"VGEZLL","kind":"done","at":"2026-11-22T02:40:40.099758Z","text":"Passed the macOS release gate. Recovered checksummed wrapped history with stock Python, reproduced truncated recovery after control damage, and measured delivery, throughput, memory, and retention."}
 {"version":1,"task_id":"473WRH","kind":"created","at":"2026-11-22T19:40:59.648723Z"}
 {"version":1,"task_id":"STONEA","kind":"created","at":"2026-11-22T19:40:59.695144Z"}
 {"version":1,"task_id":"N2EEOI","kind":"created","at":"2026-11-22T19:40:59.738262Z"}
@@ -1381,19 +1303,83 @@
 {"version":1,"task_id":"4U67NB","kind":"created","at":"2026-11-22T19:45:35.617773Z"}
 {"version":1,"task_id":"FNXRZC","kind":"created","at":"2026-11-22T19:45:35.617776Z"}
 {"version":1,"task_id":"MWG2L3","kind":"created","at":"2026-11-22T19:45:35.617778Z"}
-{"version":1,"task_id":"VNLKGH","kind":"created","at":"2026-11-22T19:45:35.617782Z"}
 {"version":1,"task_id":"RYVMG6","kind":"created","at":"2026-11-22T19:45:35.61778Z"}
+{"version":1,"task_id":"VNLKGH","kind":"created","at":"2026-11-22T19:45:35.617782Z"}
 {"version":1,"task_id":"5U5WZH","kind":"created","at":"2026-11-22T19:47:03.489366Z"}
 {"version":1,"task_id":"EPEP2B","kind":"created","at":"2026-11-22T19:47:03.489711Z"}
 {"version":1,"task_id":"N2EEOI","kind":"open","at":"2026-11-22T19:47:30.41647Z","text":"Build the full experience now; no wait for raw-view feedback"}
 {"version":1,"task_id":"GIDGAV","kind":"created","at":"2026-11-22T19:52:47.402237Z"}
-{"version":1,"task_id":"4U67NB","kind":"done","at":"2026-11-22T20:00:22.633861Z","text":"Ran the matched Python harness on release builds 04db8c0, 0038ae2, and 8e72329. All 396 Mac result files completed. The benchmark verifies every read and records unsupported native bytes on 1.3."}
-{"version":1,"task_id":"RYVMG6","kind":"result","at":"2026-11-22T20:00:47.551229Z","text":"480-byte frame accounted for. Isolated 48-byte-node trial cuts small-message space, breaks Lite3 compatibility."}
 {"version":1,"task_id":"EPEP2B","kind":"done","at":"2026-11-22T20:06:59.922903Z","text":"Documented plan, step, question, and answer messages. The release gate and tagged CLI round trip passed."}
 {"version":1,"task_id":"N2EEOI","kind":"done","at":"2026-11-22T20:06:59.967919Z","text":"Implemented live checklist, answer cards, linked result stream, copyable commands, and completion. Node tests and real Chrome passed for updates, reply tags, result delivery, and light and dark views."}
 {"version":1,"task_id":"GIDGAV","kind":"result","at":"2026-11-22T20:07:05.525465Z","text":"Mac arm64 local uvx and npx pass with no Plasmite on PATH. Published package checks await 2.x."}
 {"version":1,"task_id":"473WRH","kind":"result","at":"2026-11-22T20:07:05.566685Z","text":"Runner-first guide and live Chrome workflow pass. Fresh-account agent runs await the public 2.x artifacts."}
 {"version":1,"task_id":"STONEA","kind":"result","at":"2026-11-22T20:07:05.608963Z","text":"Setup prompt tests and Claude MCP connection pass. The full Claude-driven setup remains to verify."}
-{"version":1,"task_id":"FNXRZC","kind":"done","at":"2026-11-22T20:16:39.801728Z","text":"Verified 396 samples each for native ARM64 unconstrained, one-core and CPU/memory-limited Debian. Added sustained and ext4 flush trials."}
-{"version":1,"task_id":"MWG2L3","kind":"done","at":"2026-11-22T20:16:39.847998Z","text":"Verified 396 samples for all three Windows release builds under x86-64 emulation on the ARM64 guest."}
-{"version":1,"task_id":"VNLKGH","kind":"result","at":"2026-11-22T20:16:39.895079Z","text":"Results and decision memo written. Keep binary as default, with plaintext as the explicit inspectable option."}
+{"version":1,"task_id":"JPBZ37","kind":"created","at":"2026-11-23T18:53:51.439061Z"}
+{"version":1,"task_id":"WLXN34","kind":"created","at":"2026-11-23T18:53:51.439076Z"}
+{"version":1,"task_id":"RWE6IH","kind":"created","at":"2026-11-23T18:53:51.43908Z"}
+{"version":1,"task_id":"AU5J76","kind":"created","at":"2026-11-23T18:53:51.439085Z"}
+{"version":1,"task_id":"A5S6GC","kind":"created","at":"2026-11-23T18:53:51.439088Z"}
+{"version":1,"task_id":"BGRXMS","kind":"created","at":"2026-11-23T18:53:51.439089Z"}
+{"version":1,"task_id":"ZJNCXR","kind":"created","at":"2026-11-23T18:53:51.439092Z"}
+{"version":1,"task_id":"LKMOXH","kind":"created","at":"2026-11-23T18:53:51.439094Z"}
+{"version":1,"task_id":"DXZ2Q4","kind":"created","at":"2026-11-23T18:53:51.439106Z"}
+{"version":1,"task_id":"SG2MLB","kind":"created","at":"2026-11-23T18:53:51.439108Z"}
+{"version":1,"task_id":"4WFZJ3","kind":"created","at":"2026-11-23T18:53:51.484768Z"}
+{"version":1,"task_id":"KR6FRE","kind":"created","at":"2026-11-23T18:53:51.484785Z"}
+{"version":1,"task_id":"GT3AZR","kind":"created","at":"2026-11-23T18:53:51.484788Z"}
+{"version":1,"task_id":"W7YOJ6","kind":"created","at":"2026-11-23T18:53:51.48479Z"}
+{"version":1,"task_id":"OS37HG","kind":"created","at":"2026-11-23T18:53:51.484793Z"}
+{"version":1,"task_id":"MU5SCR","kind":"created","at":"2026-11-23T18:53:51.484795Z"}
+{"version":1,"task_id":"7VSJGL","kind":"created","at":"2026-11-23T18:53:51.484796Z"}
+{"version":1,"task_id":"7FTIHM","kind":"created","at":"2026-11-23T18:53:51.484798Z"}
+{"version":1,"task_id":"PAV7OI","kind":"created","at":"2026-11-23T18:53:51.4848Z"}
+{"version":1,"task_id":"ICBMNT","kind":"created","at":"2026-11-23T18:53:51.527483Z"}
+{"version":1,"task_id":"4KWGRG","kind":"created","at":"2026-11-23T18:53:51.527506Z"}
+{"version":1,"task_id":"WBBTGT","kind":"created","at":"2026-11-23T18:53:51.527513Z"}
+{"version":1,"task_id":"R3JQDD","kind":"created","at":"2026-11-23T18:53:51.527516Z"}
+{"version":1,"task_id":"HLODXG","kind":"created","at":"2026-11-23T18:53:51.527519Z"}
+{"version":1,"task_id":"KF7SEN","kind":"created","at":"2026-11-23T18:53:51.527521Z"}
+{"version":1,"task_id":"KX63ST","kind":"created","at":"2026-11-23T18:53:51.527524Z"}
+{"version":1,"task_id":"ZPFOPR","kind":"created","at":"2026-11-23T18:53:51.527526Z"}
+{"version":1,"task_id":"4U67NB","kind":"cancel","at":"2026-11-23T18:54:01.618497Z","text":"Superseded by docs/performance/2.0-decision.md, which measured 1.3.0, binary 2.0 and plaintext 2.0 on Mac and Debian. Remaining work moved to epic 4WFZJ3 (plaintext performance, including Windows and Pi runs) now that Brandon wants plaintext pools optimized rather than binary overhead reduced."}
+{"version":1,"task_id":"FNXRZC","kind":"cancel","at":"2026-11-23T18:54:01.664015Z","text":"Superseded by docs/performance/2.0-decision.md, which measured 1.3.0, binary 2.0 and plaintext 2.0 on Mac and Debian. Remaining work moved to epic 4WFZJ3 (plaintext performance, including Windows and Pi runs) now that Brandon wants plaintext pools optimized rather than binary overhead reduced."}
+{"version":1,"task_id":"MWG2L3","kind":"cancel","at":"2026-11-23T18:54:01.705676Z","text":"Superseded by docs/performance/2.0-decision.md, which measured 1.3.0, binary 2.0 and plaintext 2.0 on Mac and Debian. Remaining work moved to epic 4WFZJ3 (plaintext performance, including Windows and Pi runs) now that Brandon wants plaintext pools optimized rather than binary overhead reduced."}
+{"version":1,"task_id":"RYVMG6","kind":"cancel","at":"2026-11-23T18:54:01.796371Z","text":"Superseded by docs/performance/2.0-decision.md, which measured 1.3.0, binary 2.0 and plaintext 2.0 on Mac and Debian. Remaining work moved to epic 4WFZJ3 (plaintext performance, including Windows and Pi runs) now that Brandon wants plaintext pools optimized rather than binary overhead reduced."}
+{"version":1,"task_id":"VNLKGH","kind":"cancel","at":"2026-11-23T18:54:01.838911Z","text":"Superseded by docs/performance/2.0-decision.md, which measured 1.3.0, binary 2.0 and plaintext 2.0 on Mac and Debian. Remaining work moved to epic 4WFZJ3 (plaintext performance, including Windows and Pi runs) now that Brandon wants plaintext pools optimized rather than binary overhead reduced."}
+{"version":1,"task_id":"VIKZVO","kind":"cancel","at":"2026-11-23T19:05:17.738416Z","text":"Folded into WLXN34 (64-bit Pi install through the Linux ARM64 Python and Node packages) and AU5J76 (32-bit Pi install path). Brandon's direction, Nov 23: support ARM Linux properly, with Pi installs matching every other platform."}
+{"version":1,"task_id":"WAJJ7G","kind":"created","at":"2026-11-23T19:07:07.619472Z"}
+{"version":1,"task_id":"JX7LN2","kind":"created","at":"2026-11-23T19:07:07.619487Z"}
+{"version":1,"task_id":"2UPKBC","kind":"created","at":"2026-11-23T19:07:07.619491Z"}
+{"version":1,"task_id":"ALUPDO","kind":"created","at":"2026-11-23T19:07:07.619493Z"}
+{"version":1,"task_id":"AME3HE","kind":"created","at":"2026-11-23T19:07:07.619495Z"}
+{"version":1,"task_id":"GYLVPA","kind":"created","at":"2026-11-23T19:07:07.619496Z"}
+{"version":1,"task_id":"GVCEN2","kind":"created","at":"2026-11-23T19:07:07.619498Z"}
+{"version":1,"task_id":"KEZ6BE","kind":"created","at":"2026-11-23T19:07:07.619499Z"}
+{"version":1,"task_id":"P3LOIT","kind":"created","at":"2026-11-23T19:07:07.619501Z"}
+{"version":1,"task_id":"SCLVMK","kind":"created","at":"2026-11-23T19:07:23.884317Z"}
+{"version":1,"task_id":"TAPEZV","kind":"created","at":"2026-11-23T19:07:23.930975Z"}
+{"version":1,"task_id":"NLP3ZI","kind":"created","at":"2026-11-23T19:12:40.371617Z"}
+{"version":1,"task_id":"Y6JMP2","kind":"created","at":"2026-11-23T19:12:59.169082Z"}
+{"version":1,"task_id":"A6ZYSU","kind":"claim","at":"2026-11-23T19:16:51.516392Z","agent":"codex@mac"}
+{"version":1,"task_id":"A6ZYSU","kind":"done","at":"2026-11-23T19:19:38.702344Z","agent":"codex@mac","text":"Integrated Lite3 upstream 5993de835c6ed987a91f9cb19dd643627d08d3cf at Plasmite 8fa3337, retaining the earlier verified import and paired evidence in this journal. Rebuilt and verified the Node portable artifact at 3df58c3; just check passed after integration."}
+{"version":1,"task_id":"TX5ETI","kind":"created","at":"2026-11-23T19:22:12.406407Z"}
+{"version":1,"task_id":"D5DELO","kind":"created","at":"2026-11-23T19:22:12.456861Z"}
+{"version":1,"task_id":"5VMWJP","kind":"created","at":"2026-11-23T19:22:12.504131Z"}
+{"version":1,"task_id":"DWZP47","kind":"created","at":"2026-11-23T19:22:12.5486Z"}
+{"version":1,"task_id":"2BGDGO","kind":"created","at":"2026-11-23T19:22:12.592653Z"}
+{"version":1,"task_id":"N3KKQ3","kind":"created","at":"2026-11-23T19:22:12.637267Z"}
+{"version":1,"task_id":"YSD3HJ","kind":"created","at":"2026-11-23T19:26:31.582258Z"}
+{"version":1,"task_id":"BTFKTW","kind":"created","at":"2026-11-23T19:26:31.628599Z"}
+{"version":1,"task_id":"2BWRHB","kind":"cancel","at":"2026-11-23T19:35:27.087639Z","text":"Closed by Brandon (Nov 23). Fresh debug and release builds scan clean with Defender enabled; the original September detection stays unexplained and was not submitted to Microsoft."}
+{"version":1,"task_id":"AHJKNW","kind":"created","at":"2026-11-23T19:47:35.891664Z"}
+{"version":1,"task_id":"GDHIMW","kind":"created","at":"2026-11-23T19:47:35.891681Z"}
+{"version":1,"task_id":"4TI7Y6","kind":"created","at":"2026-11-23T19:47:35.891685Z"}
+{"version":1,"task_id":"JR5PLI","kind":"created","at":"2026-11-23T19:47:35.891687Z"}
+{"version":1,"task_id":"5FV7ZG","kind":"created","at":"2026-11-23T19:47:35.891689Z"}
+{"version":1,"task_id":"V4KPLC","kind":"created","at":"2026-11-23T19:47:35.891691Z"}
+{"version":1,"task_id":"RYRAMN","kind":"created","at":"2026-11-23T19:47:35.891693Z"}
+{"version":1,"task_id":"SWGZA7","kind":"created","at":"2026-11-23T19:47:35.891694Z"}
+{"version":1,"task_id":"A5S6GC","kind":"claim","at":"2026-11-23T19:52:40.246699Z","agent":"codex@mac"}
+{"version":1,"task_id":"A5S6GC","kind":"done","at":"2026-11-23T19:52:40.297384Z","agent":"codex@mac","text":"30b5d42 restores engines \u003e=24 and checks the runtime before loading the package or running the CLI. On macOS, Node 24.0.0 passed 141 tests (one skip), type checks and native and remote-only npm package smokes. Node 22.23.5 produced the clear diagnostic via require, import, the CLI shim and npx. CI includes both runtime checks; actionlint passed."}
+{"version":1,"task_id":"4KWGRG","kind":"claim","at":"2026-11-23T19:55:38.804902Z","agent":"codex@mac"}
+{"version":1,"task_id":"4KWGRG","kind":"done","at":"2026-11-23T19:55:38.858708Z","agent":"codex@mac","text":"Brandon approved the vocabulary at 1990ff0 on Nov 23, including language-native read/wait idioms, Node await using, and the C pls_ prefix. JSON pass-through and feed_many require measured benefit. Storage and wire format decisions retain their own gates."}

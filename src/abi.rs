@@ -30,29 +30,29 @@ use std::time::{Duration, Instant};
 mod async_io;
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_abi_major() -> u32 {
+pub extern "C" fn pls_abi_major() -> u32 {
     2
 }
 
 #[repr(C)]
-pub struct plsm_client {
+pub struct pls_client {
     client: LocalClient,
 }
 
 #[repr(C)]
-pub struct plsm_pool {
+pub struct pls_pool {
     pub(crate) pool: PoolHandle,
 }
 
 #[repr(C)]
-pub struct plsm_stream {
+pub struct pls_reader {
     state: Mutex<StreamState>,
     cancel: Arc<CancelSignal>,
     _subscription: Option<crate::api::notify::PoolSubscription>,
 }
 
 #[repr(C)]
-pub struct plsm_lite3_stream {
+pub struct pls_lite3_stream {
     state: Mutex<StreamState>,
     cancel: Arc<CancelSignal>,
 }
@@ -76,17 +76,17 @@ impl StreamState {
 }
 
 #[repr(C)]
-pub struct plsm_udp_client {
+pub struct pls_udp_client {
     client: crate::api::UdpClient,
 }
 
 #[repr(C)]
-pub struct plsm_udp_pool {
+pub struct pls_udp_pool {
     pub(crate) pool: crate::api::UdpPool,
 }
 
 #[repr(C)]
-pub struct plsm_udp_follow {
+pub struct pls_udp_follow {
     follow: Mutex<UdpFollower>,
     cancelled: AtomicBool,
 }
@@ -98,29 +98,29 @@ enum UdpFollower {
 
 #[repr(C)]
 #[derive(Default)]
-pub struct plsm_buf {
+pub struct pls_buf {
     data: *mut u8,
     len: usize,
 }
 
 #[repr(C)]
 #[derive(Default)]
-pub struct plsm_feed_receipt {
+pub struct pls_feed_receipt {
     seq: u64,
     time: u64,
 }
 
 #[repr(C)]
-pub struct plsm_lite3_frame {
+pub struct pls_lite3_frame {
     seq: u64,
     time: u64,
     flags: u32,
-    payload: plsm_buf,
+    payload: pls_buf,
 }
 
 #[repr(C)]
 #[derive(Default)]
-pub struct plsm_udp_event {
+pub struct pls_udp_event {
     kind: u32,
     reason: u32,
     seq: u64,
@@ -133,11 +133,11 @@ pub struct plsm_udp_event {
     has_end: u8,
     terminal: u8,
     reserved: u8,
-    payload: plsm_buf,
+    payload: pls_buf,
 }
 
 #[repr(C)]
-pub struct plsm_error {
+pub struct pls_error {
     kind: i32,
     message: *mut c_char,
     path: *mut c_char,
@@ -150,10 +150,10 @@ pub struct plsm_error {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_client_new(
+pub extern "C" fn pls_client_new(
     pool_dir: *const c_char,
-    out_client: *mut *mut plsm_client,
-    out_err: *mut *mut plsm_error,
+    out_client: *mut *mut pls_client,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_client.is_null() {
         return fail(
@@ -172,7 +172,7 @@ pub extern "C" fn plsm_client_new(
             Err(err) => return fail(out_err, err),
         }
     };
-    let handle = Box::new(plsm_client { client });
+    let handle = Box::new(pls_client { client });
     unsafe {
         *out_client = Box::into_raw(handle);
     }
@@ -180,7 +180,7 @@ pub extern "C" fn plsm_client_new(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_client_free(client: *mut plsm_client) {
+pub extern "C" fn pls_client_free(client: *mut pls_client) {
     if client.is_null() {
         return;
     }
@@ -190,12 +190,12 @@ pub extern "C" fn plsm_client_free(client: *mut plsm_client) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_create(
-    client: *mut plsm_client,
+pub extern "C" fn pls_pool_create(
+    client: *mut pls_client,
     pool_ref: *const c_char,
     size_bytes: u64,
-    out_pool: *mut *mut plsm_pool,
-    out_err: *mut *mut plsm_error,
+    out_pool: *mut *mut pls_pool,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     create_described_pool(
         client,
@@ -223,14 +223,14 @@ fn description_from_json(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_create_described(
-    client: *mut plsm_client,
+pub extern "C" fn pls_pool_create_described(
+    client: *mut pls_client,
     pool_ref: *const c_char,
     size_bytes: u64,
     description: *const u8,
     description_len: usize,
-    out_pool: *mut *mut plsm_pool,
-    out_err: *mut *mut plsm_error,
+    out_pool: *mut *mut pls_pool,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     match description_from_json(description, description_len) {
         Ok(description) => {
@@ -241,12 +241,12 @@ pub extern "C" fn plsm_pool_create_described(
 }
 
 fn create_described_pool(
-    client: *mut plsm_client,
+    client: *mut pls_client,
     pool_ref: *const c_char,
     size_bytes: u64,
     description: crate::api::PoolDescription,
-    out_pool: *mut *mut plsm_pool,
-    out_err: *mut *mut plsm_error,
+    out_pool: *mut *mut pls_pool,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_pool.is_null() {
         return fail(
@@ -281,7 +281,7 @@ fn create_described_pool(
         Ok(pool) => pool,
         Err(err) => return fail(out_err, err),
     };
-    let handle = Box::new(plsm_pool { pool });
+    let handle = Box::new(pls_pool { pool });
     unsafe {
         *out_pool = Box::into_raw(handle);
     }
@@ -289,11 +289,12 @@ fn create_described_pool(
 }
 
 fn open_pool_handle(
-    client: *mut plsm_client,
+    client: *mut pls_client,
     pool_ref: *const c_char,
     create: bool,
-    out_pool: *mut *mut plsm_pool,
-    out_err: *mut *mut plsm_error,
+    source: Option<&str>,
+    out_pool: *mut *mut pls_pool,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     let client = match borrow_client(client, out_err) {
         Ok(client) => client,
@@ -311,18 +312,24 @@ fn open_pool_handle(
     }
     let result = match &pool_ref {
         PoolRef::Uri(uri) => crate::api::RemoteClient::for_pool_uri(uri)
-            .and_then(|client| client.open_pool(&pool_ref, create))
+            .and_then(|client| match source {
+                Some(source) => client.open_pool_with_source(&pool_ref, create, source),
+                None => client.open_pool(&pool_ref, create),
+            })
             .map(PoolHandle::Remote),
-        _ => client
-            .client
-            .open_pool(&pool_ref, create)
-            .map(PoolHandle::from),
+        _ => match source {
+            Some(source) => client
+                .client
+                .open_pool_with_source(&pool_ref, create, source),
+            None => client.client.open_pool(&pool_ref, create),
+        }
+        .map(PoolHandle::from),
     };
     let pool = match result {
         Ok(pool) => pool,
         Err(err) => return fail(out_err, err),
     };
-    let handle = Box::new(plsm_pool { pool });
+    let handle = Box::new(pls_pool { pool });
     unsafe {
         *out_pool = Box::into_raw(handle);
     }
@@ -330,7 +337,7 @@ fn open_pool_handle(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_free(pool: *mut plsm_pool) {
+pub extern "C" fn pls_pool_free(pool: *mut pls_pool) {
     if pool.is_null() {
         return;
     }
@@ -344,7 +351,7 @@ pub(crate) fn stream_wait(timeout_ms: u64) -> Option<Duration> {
 }
 
 pub(crate) fn read_stream<T>(
-    stream: &plsm_stream,
+    stream: &pls_reader,
     wait: Option<Duration>,
     select: impl Fn(crate::api::FrameRef, &[String]) -> Result<Option<T>, Error>,
 ) -> Result<TailOutcome<T>, Error> {
@@ -356,7 +363,7 @@ pub(crate) fn read_stream<T>(
 }
 
 fn read_lite3_stream(
-    stream: &plsm_lite3_stream,
+    stream: &pls_lite3_stream,
     wait: Option<Duration>,
 ) -> Result<TailOutcome<crate::api::FrameRef>, Error> {
     let mut state = stream
@@ -366,12 +373,12 @@ fn read_lite3_stream(
     state.next(wait, crate::api::select_lite3_frame)
 }
 
-#[unsafe(export_name = "plsm_internal_stream_next_wait")]
-pub extern "C" fn plsm_stream_next_wait(
-    stream: *mut plsm_stream,
+#[unsafe(export_name = "pls_internal_stream_next_wait")]
+pub extern "C" fn pls_stream_next_wait(
+    stream: *mut pls_reader,
     timeout_ms: u64,
-    out_message: *mut plsm_buf,
-    out_err: *mut *mut plsm_error,
+    out_message: *mut pls_buf,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_message.is_null() {
         return fail(
@@ -399,12 +406,12 @@ pub extern "C" fn plsm_stream_next_wait(
     }
 }
 
-#[unsafe(export_name = "plsm_internal_lite3_stream_next_wait")]
-pub extern "C" fn plsm_lite3_stream_next_wait(
-    stream: *mut plsm_lite3_stream,
+#[unsafe(export_name = "pls_internal_lite3_stream_next_wait")]
+pub extern "C" fn pls_lite3_stream_next_wait(
+    stream: *mut pls_lite3_stream,
     timeout_ms: u64,
-    out_frame: *mut plsm_lite3_frame,
-    out_err: *mut *mut plsm_error,
+    out_frame: *mut pls_lite3_frame,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_frame.is_null() {
         return fail(
@@ -429,14 +436,14 @@ pub extern "C" fn plsm_lite3_stream_next_wait(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_stream_cancel(stream: *mut plsm_stream) {
+pub extern "C" fn pls_reader_cancel(stream: *mut pls_reader) {
     if let Some(stream) = unsafe { stream.as_ref() } {
         stream.cancel.cancel();
     }
 }
 
-#[unsafe(export_name = "plsm_internal_lite3_stream_cancel")]
-pub extern "C" fn plsm_lite3_stream_cancel(stream: *mut plsm_lite3_stream) {
+#[unsafe(export_name = "pls_internal_lite3_stream_cancel")]
+pub extern "C" fn pls_lite3_stream_cancel(stream: *mut pls_lite3_stream) {
     if let Some(stream) = unsafe { stream.as_ref() } {
         stream.cancel.cancel();
     }
@@ -445,10 +452,10 @@ pub extern "C" fn plsm_lite3_stream_cancel(stream: *mut plsm_lite3_stream) {
 /// Open a UDP client for the explicit server endpoint, such as
 /// `udp://127.0.0.1:9701`.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_client_new(
+pub extern "C" fn pls_udp_client_new(
     endpoint: *const c_char,
-    out_client: *mut *mut plsm_udp_client,
-    out_err: *mut *mut plsm_error,
+    out_client: *mut *mut pls_udp_client,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_client.is_null() {
         return fail(
@@ -465,24 +472,24 @@ pub extern "C" fn plsm_udp_client_new(
         Err(err) => return fail(out_err, err),
     };
     unsafe {
-        *out_client = Box::into_raw(Box::new(plsm_udp_client { client }));
+        *out_client = Box::into_raw(Box::new(pls_udp_client { client }));
     }
     0
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_client_free(client: *mut plsm_udp_client) {
+pub extern "C" fn pls_udp_client_free(client: *mut pls_udp_client) {
     if !client.is_null() {
         unsafe { drop(Box::from_raw(client)) };
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_client_open_pool(
-    client: *mut plsm_udp_client,
+pub extern "C" fn pls_udp_client_open_pool(
+    client: *mut pls_udp_client,
     pool_name: *const c_char,
-    out_pool: *mut *mut plsm_udp_pool,
-    out_err: *mut *mut plsm_error,
+    out_pool: *mut *mut pls_udp_pool,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_pool.is_null() {
         return fail(
@@ -508,25 +515,25 @@ pub extern "C" fn plsm_udp_client_open_pool(
         Err(err) => return fail(out_err, err),
     };
     unsafe {
-        *out_pool = Box::into_raw(Box::new(plsm_udp_pool { pool }));
+        *out_pool = Box::into_raw(Box::new(pls_udp_pool { pool }));
     }
     0
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_pool_free(pool: *mut plsm_udp_pool) {
+pub extern "C" fn pls_udp_pool_free(pool: *mut pls_udp_pool) {
     if !pool.is_null() {
         unsafe { drop(Box::from_raw(pool)) };
     }
 }
 
-#[unsafe(export_name = "plsm_internal_udp_pool_feed_lite3")]
-pub extern "C" fn plsm_udp_pool_feed_lite3(
-    pool: *mut plsm_udp_pool,
+#[unsafe(export_name = "pls_internal_udp_pool_feed_lite3")]
+pub extern "C" fn pls_udp_pool_feed_lite3(
+    pool: *mut pls_udp_pool,
     payload: *const u8,
     payload_len: usize,
-    options: *const plsm_feed_options,
-    out_err: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if pool.is_null() {
         return fail(
@@ -551,12 +558,12 @@ pub extern "C" fn plsm_udp_pool_feed_lite3(
 
 /// Returns 1 for an event, 0 when the wait expires, 2 when the stream ends,
 /// 3 when a concurrent caller cancels the wait, or -1 on error.
-#[unsafe(export_name = "plsm_internal_udp_follow_next")]
-pub extern "C" fn plsm_udp_follow_next(
-    follow: *mut plsm_udp_follow,
+#[unsafe(export_name = "pls_internal_udp_follow_next")]
+pub extern "C" fn pls_udp_follow_next(
+    follow: *mut pls_udp_follow,
     timeout_ms: u64,
-    out_event: *mut plsm_udp_event,
-    out_err: *mut *mut plsm_error,
+    out_event: *mut pls_udp_event,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if out_event.is_null() {
         return fail(
@@ -638,12 +645,12 @@ fn udp_wait<T>(
 
 /// DATA returns an independent view owner; control events return a null owner.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_follow_next_view(
-    follow: *mut plsm_udp_follow,
+pub extern "C" fn pls_udp_follow_next_view(
+    follow: *mut pls_udp_follow,
     timeout_ms: u64,
-    out_event: *mut plsm_udp_event,
-    out_owner: *mut *const crate::abi_views::plsm_message_view,
-    out_err: *mut *mut plsm_error,
+    out_event: *mut pls_udp_event,
+    out_owner: *mut *const crate::abi_views::pls_message_view,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if follow.is_null() || out_event.is_null() || out_owner.is_null() {
         return fail(
@@ -682,7 +689,7 @@ pub extern "C" fn plsm_udp_follow_next_view(
                         return fail(out_err, err);
                     }
                     unsafe {
-                        *out_event = plsm_udp_event {
+                        *out_event = pls_udp_event {
                             kind: 1,
                             seq,
                             time,
@@ -731,7 +738,7 @@ pub extern "C" fn plsm_udp_follow_next_view(
 
 /// Signal an in-progress bounded wait to return with status 3.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_follow_cancel(follow: *mut plsm_udp_follow) {
+pub extern "C" fn pls_udp_follow_cancel(follow: *mut pls_udp_follow) {
     if !follow.is_null() {
         unsafe { &*follow }.cancelled.store(true, Ordering::Release);
     }
@@ -739,7 +746,7 @@ pub extern "C" fn plsm_udp_follow_cancel(follow: *mut plsm_udp_follow) {
 
 /// Close the subscription and free the handle after active calls return.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_follow_close(follow: *mut plsm_udp_follow) {
+pub extern "C" fn pls_udp_follow_free(follow: *mut pls_udp_follow) {
     if follow.is_null() {
         return;
     }
@@ -754,22 +761,22 @@ pub extern "C" fn plsm_udp_follow_close(follow: *mut plsm_udp_follow) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_event_free(event: *mut plsm_udp_event) {
+pub extern "C" fn pls_udp_event_free(event: *mut pls_udp_event) {
     if event.is_null() {
         return;
     }
     unsafe {
         let event = &mut *event;
-        plsm_buf_free(&mut event.payload);
-        *event = plsm_udp_event::default();
+        pls_buf_free(&mut event.payload);
+        *event = pls_udp_event::default();
     }
 }
 
-#[unsafe(export_name = "plsm_internal_udp_event_message")]
-pub extern "C" fn plsm_udp_event_message(
-    event: *const plsm_udp_event,
-    out_message: *mut plsm_buf,
-    out_err: *mut *mut plsm_error,
+#[unsafe(export_name = "pls_internal_udp_event_message")]
+pub extern "C" fn pls_udp_event_message(
+    event: *const pls_udp_event,
+    out_message: *mut pls_buf,
+    out_err: *mut *mut pls_error,
 ) -> i32 {
     if event.is_null() {
         return fail(
@@ -800,7 +807,7 @@ pub extern "C" fn plsm_udp_event_message(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_stream_free(stream: *mut plsm_stream) {
+pub extern "C" fn pls_reader_free(stream: *mut pls_reader) {
     if stream.is_null() {
         return;
     }
@@ -809,8 +816,8 @@ pub extern "C" fn plsm_stream_free(stream: *mut plsm_stream) {
     }
 }
 
-#[unsafe(export_name = "plsm_internal_lite3_stream_free")]
-pub extern "C" fn plsm_lite3_stream_free(stream: *mut plsm_lite3_stream) {
+#[unsafe(export_name = "pls_internal_lite3_stream_free")]
+pub extern "C" fn pls_lite3_stream_free(stream: *mut pls_lite3_stream) {
     if stream.is_null() {
         return;
     }
@@ -820,7 +827,7 @@ pub extern "C" fn plsm_lite3_stream_free(stream: *mut plsm_lite3_stream) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_buf_free(buf: *mut plsm_buf) {
+pub extern "C" fn pls_buf_free(buf: *mut pls_buf) {
     if buf.is_null() {
         return;
     }
@@ -834,14 +841,14 @@ pub extern "C" fn plsm_buf_free(buf: *mut plsm_buf) {
     }
 }
 
-#[unsafe(export_name = "plsm_internal_lite3_frame_free")]
-pub extern "C" fn plsm_lite3_frame_free(frame: *mut plsm_lite3_frame) {
+#[unsafe(export_name = "pls_internal_lite3_frame_free")]
+pub extern "C" fn pls_lite3_frame_free(frame: *mut pls_lite3_frame) {
     if frame.is_null() {
         return;
     }
     unsafe {
         let frame = &mut *frame;
-        plsm_buf_free(&mut frame.payload);
+        pls_buf_free(&mut frame.payload);
         frame.seq = 0;
         frame.time = 0;
         frame.flags = 0;
@@ -849,7 +856,7 @@ pub extern "C" fn plsm_lite3_frame_free(frame: *mut plsm_lite3_frame) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_error_free(err: *mut plsm_error) {
+pub extern "C" fn pls_error_free(err: *mut pls_error) {
     if err.is_null() {
         return;
     }
@@ -865,9 +872,9 @@ pub extern "C" fn plsm_error_free(err: *mut plsm_error) {
 }
 
 fn borrow_client<'a>(
-    client: *mut plsm_client,
-    out_err: *mut *mut plsm_error,
-) -> Result<&'a mut plsm_client, i32> {
+    client: *mut pls_client,
+    out_err: *mut *mut pls_error,
+) -> Result<&'a mut pls_client, i32> {
     if client.is_null() {
         return Err(fail(
             out_err,
@@ -878,9 +885,9 @@ fn borrow_client<'a>(
 }
 
 pub(crate) fn borrow_pool<'a>(
-    pool: *mut plsm_pool,
-    out_err: *mut *mut plsm_error,
-) -> Result<&'a mut plsm_pool, i32> {
+    pool: *mut pls_pool,
+    out_err: *mut *mut pls_error,
+) -> Result<&'a mut pls_pool, i32> {
     if pool.is_null() {
         return Err(fail(
             out_err,
@@ -891,9 +898,9 @@ pub(crate) fn borrow_pool<'a>(
 }
 
 pub(crate) fn borrow_stream<'a>(
-    stream: *mut plsm_stream,
-    out_err: *mut *mut plsm_error,
-) -> Result<&'a plsm_stream, i32> {
+    stream: *mut pls_reader,
+    out_err: *mut *mut pls_error,
+) -> Result<&'a pls_reader, i32> {
     if stream.is_null() {
         return Err(fail(
             out_err,
@@ -904,9 +911,9 @@ pub(crate) fn borrow_stream<'a>(
 }
 
 fn borrow_lite3_stream<'a>(
-    stream: *mut plsm_lite3_stream,
-    out_err: *mut *mut plsm_error,
-) -> Result<&'a plsm_lite3_stream, i32> {
+    stream: *mut pls_lite3_stream,
+    out_err: *mut *mut pls_error,
+) -> Result<&'a pls_lite3_stream, i32> {
     if stream.is_null() {
         return Err(fail(
             out_err,
@@ -916,7 +923,7 @@ fn borrow_lite3_stream<'a>(
     unsafe { Ok(&*stream) }
 }
 
-fn parse_pool_ref(input: *const c_char, out_err: *mut *mut plsm_error) -> Result<PoolRef, i32> {
+fn parse_pool_ref(input: *const c_char, out_err: *mut *mut pls_error) -> Result<PoolRef, i32> {
     if input.is_null() {
         return Err(fail(
             out_err,
@@ -987,12 +994,12 @@ fn parse_utf8_cstr(input: *const c_char, name: &str) -> Result<String, Error> {
         })
 }
 
-fn write_udp_event(out: *mut plsm_udp_event, event: crate::api::UdpRawEvent) -> Result<(), Error> {
+fn write_udp_event(out: *mut pls_udp_event, event: crate::api::UdpRawEvent) -> Result<(), Error> {
     if out.is_null() {
         return Err(Error::new(ErrorKind::Usage).with_message("out_event is null"));
     }
     let out = unsafe { &mut *out };
-    *out = plsm_udp_event::default();
+    *out = pls_udp_event::default();
     match event {
         crate::api::UdpRawEvent::Frame(frame) => {
             out.kind = 1;
@@ -1034,12 +1041,12 @@ fn write_udp_event(out: *mut plsm_udp_event, event: crate::api::UdpRawEvent) -> 
     Ok(())
 }
 
-fn write_udp_payload(payload: Vec<u8>) -> plsm_buf {
+fn write_udp_payload(payload: Vec<u8>) -> pls_buf {
     if payload.is_empty() {
-        return plsm_buf::default();
+        return pls_buf::default();
     }
     let mut data = payload.into_boxed_slice();
-    let out = plsm_buf {
+    let out = pls_buf {
         data: data.as_mut_ptr(),
         len: data.len(),
     };
@@ -1048,7 +1055,7 @@ fn write_udp_payload(payload: Vec<u8>) -> plsm_buf {
 }
 
 fn write_message_buf(
-    out_message: *mut plsm_buf,
+    out_message: *mut pls_buf,
     message: crate::api::MessageEnvelope,
 ) -> Result<(), Error> {
     if out_message.is_null() {
@@ -1060,7 +1067,8 @@ fn write_message_buf(
         message.meta.tags,
         message.data,
     )
-    .with_sender(message.meta.sender);
+    .with_sender(message.meta.sender)
+    .with_source(message.meta.source);
     let json_bytes = serde_json::to_vec(&wire).map_err(|err| {
         Error::new(ErrorKind::Internal)
             .with_message("failed to serialize message")
@@ -1069,7 +1077,7 @@ fn write_message_buf(
     write_json_buf(out_message, json_bytes)
 }
 
-pub(crate) fn write_json_buf(out_message: *mut plsm_buf, json_bytes: Vec<u8>) -> Result<(), Error> {
+pub(crate) fn write_json_buf(out_message: *mut pls_buf, json_bytes: Vec<u8>) -> Result<(), Error> {
     if out_message.is_null() {
         return Err(Error::new(ErrorKind::Usage).with_message("out_message is null"));
     }
@@ -1084,7 +1092,7 @@ pub(crate) fn write_json_buf(out_message: *mut plsm_buf, json_bytes: Vec<u8>) ->
 }
 
 fn write_lite3_frame(
-    out_frame: *mut plsm_lite3_frame,
+    out_frame: *mut pls_lite3_frame,
     frame: crate::api::FrameRef,
 ) -> Result<(), Error> {
     if out_frame.is_null() {
@@ -1103,11 +1111,11 @@ fn write_lite3_frame(
     Ok(())
 }
 
-pub(crate) fn fail(out_err: *mut *mut plsm_error, err: Error) -> i32 {
+pub(crate) fn fail(out_err: *mut *mut pls_error, err: Error) -> i32 {
     if out_err.is_null() {
         return -1;
     }
-    let error = Box::new(plsm_error {
+    let error = Box::new(pls_error {
         kind: error_kind_code(err.kind()),
         message: to_c_string(err.message().unwrap_or("")),
         path: err
@@ -1148,7 +1156,7 @@ fn error_kind_code(kind: ErrorKind) -> i32 {
 }
 
 #[repr(C)]
-pub struct plsm_read_options {
+pub struct pls_read_options {
     struct_size: u32,
     start_kind: u32,
     start_value: u64,
@@ -1157,35 +1165,66 @@ pub struct plsm_read_options {
 }
 
 #[repr(C)]
-pub struct plsm_feed_options {
+pub struct pls_feed_options {
     pub(super) struct_size: u32,
     pub(super) durability: u32,
     pub(super) tags: *const batches::ViewStreamText,
     pub(super) tags_len: usize,
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_open(
-    client: *mut plsm_client,
-    pool_ref: *const c_char,
+#[repr(C)]
+pub struct pls_open_options {
+    struct_size: u32,
     create: u32,
-    out: *mut *mut plsm_pool,
-    error: *mut *mut plsm_error,
+    source: *const c_char,
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_open(
+    client: *mut pls_client,
+    pool_ref: *const c_char,
+    options: *const pls_open_options,
+    out: *mut *mut pls_pool,
+    error: *mut *mut pls_error,
 ) -> i32 {
-    if create > 1 {
+    if options.is_null() {
+        return open_pool_handle(client, pool_ref, false, None, out, error);
+    }
+    let size = unsafe { ptr::addr_of!((*options).struct_size).read() } as usize;
+    if size < std::mem::size_of::<pls_open_options>() {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("open options are too small"),
+        );
+    }
+    let options = unsafe { &*options };
+    if options.create > 1 {
         return fail(
             error,
             Error::new(ErrorKind::Usage).with_message("create must be zero or one"),
         );
     }
-    open_pool_handle(client, pool_ref, create == 1, out, error)
+    let source = if options.source.is_null() {
+        None
+    } else {
+        match unsafe { CStr::from_ptr(options.source) }.to_str() {
+            Ok(source) => Some(source),
+            Err(_) => {
+                return fail(
+                    error,
+                    Error::new(ErrorKind::Usage).with_message("source must be UTF-8"),
+                );
+            }
+        }
+    };
+    open_pool_handle(client, pool_ref, options.create == 1, source, out, error)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_info(
-    pool: *mut plsm_pool,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_pool_info(
+    pool: *mut pls_pool,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let pool = match borrow_pool(pool, error) {
         Ok(pool) => pool,
@@ -1199,11 +1238,11 @@ pub extern "C" fn plsm_pool_info(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_set_description(
-    pool: *mut plsm_pool,
+pub extern "C" fn pls_pool_set_description(
+    pool: *mut pls_pool,
     description: *const u8,
     description_len: usize,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let pool = match borrow_pool(pool, error) {
         Ok(pool) => pool,
@@ -1215,10 +1254,10 @@ pub extern "C" fn plsm_pool_set_description(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_list(
-    client: *mut plsm_client,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_pool_list(
+    client: *mut pls_client,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let client = match borrow_client(client, error) {
         Ok(client) => client,
@@ -1232,10 +1271,10 @@ pub extern "C" fn plsm_pool_list(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_delete(
-    client: *mut plsm_client,
+pub extern "C" fn pls_pool_delete(
+    client: *mut pls_client,
     pool_ref: *const c_char,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let client = match borrow_client(client, error) {
         Ok(client) => client,
@@ -1257,7 +1296,7 @@ fn pool_info_wire(info: &crate::api::PoolInfo) -> crate::interface_wire::PoolInf
     crate::interface_wire::pool_info_wire!(info.path.display(), info)
 }
 
-fn write_wire(out: *mut plsm_buf, value: &impl serde::Serialize) -> Result<(), Error> {
+fn write_wire(out: *mut pls_buf, value: &impl serde::Serialize) -> Result<(), Error> {
     let bytes = serde_json::to_vec(value).map_err(|err| {
         Error::new(ErrorKind::Internal)
             .with_message("failed to serialize response")
@@ -1266,14 +1305,14 @@ fn write_wire(out: *mut plsm_buf, value: &impl serde::Serialize) -> Result<(), E
     write_json_buf(out, bytes)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_feed_json")]
-pub extern "C" fn plsm_pool_feed_json(
-    pool: *mut plsm_pool,
+#[unsafe(export_name = "pls_internal_pool_feed_json")]
+pub extern "C" fn pls_pool_feed_json(
+    pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1298,7 +1337,8 @@ pub extern "C" fn plsm_pool_feed_json(
         let crate::api::FeedReceipt { seq, time } =
             pool.pool.append_prepared(payload.as_slice(), durability)?;
         let wire =
-            crate::interface_wire::MessageWire::new(seq, crate::api::format_ts(time)?, &tags, data);
+            crate::interface_wire::MessageWire::new(seq, crate::api::format_ts(time)?, &tags, data)
+                .with_source(pool.pool.source().map(str::to_owned));
         if len < 4096 {
             return write_wire(out, &wire);
         }
@@ -1314,14 +1354,14 @@ pub extern "C" fn plsm_pool_feed_json(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_feed_lite3")]
-pub extern "C" fn plsm_pool_feed_lite3(
-    pool: *mut plsm_pool,
+#[unsafe(export_name = "pls_internal_pool_feed_lite3")]
+pub extern "C" fn pls_pool_feed_lite3(
+    pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
-    out: *mut plsm_buf,
-    error: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    out: *mut pls_buf,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1343,14 +1383,14 @@ pub extern "C" fn plsm_pool_feed_lite3(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_feed_json_receipt")]
-pub extern "C" fn plsm_pool_feed_json_receipt(
-    pool: *mut plsm_pool,
+#[unsafe(export_name = "pls_internal_pool_feed_json_receipt")]
+pub extern "C" fn pls_pool_feed_json_receipt(
+    pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
-    out: *mut plsm_feed_receipt,
-    error: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1370,20 +1410,20 @@ pub extern "C" fn plsm_pool_feed_json_receipt(
         let payload = parsed.encode_message(&tags.unwrap_or_default())?;
         let crate::api::FeedReceipt { seq, time } =
             pool.pool.append_prepared(payload.as_slice(), durability)?;
-        unsafe { out.write(plsm_feed_receipt { seq, time }) };
+        unsafe { out.write(pls_feed_receipt { seq, time }) };
         Ok(())
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_feed_lite3_receipt")]
-pub extern "C" fn plsm_pool_feed_lite3_receipt(
-    pool: *mut plsm_pool,
+#[unsafe(export_name = "pls_internal_pool_feed_lite3_receipt")]
+pub extern "C" fn pls_pool_feed_lite3_receipt(
+    pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
-    out: *mut plsm_feed_receipt,
-    error: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1401,7 +1441,7 @@ pub extern "C" fn plsm_pool_feed_lite3_receipt(
             |payload| pool.pool.feed_lite3_receipt(payload, parse_feed(options)?),
         )?;
         unsafe {
-            out.write(plsm_feed_receipt {
+            out.write(pls_feed_receipt {
                 seq: receipt.seq,
                 time: receipt.time,
             })
@@ -1411,7 +1451,7 @@ pub extern "C" fn plsm_pool_feed_lite3_receipt(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-pub(crate) fn parse_feed(options: *const plsm_feed_options) -> Result<Feed, Error> {
+pub(crate) fn parse_feed(options: *const pls_feed_options) -> Result<Feed, Error> {
     let (durability, tags) = feed_arguments(options)?;
     let feed = Feed::new().durability(durability);
     Ok(match tags {
@@ -1421,13 +1461,13 @@ pub(crate) fn parse_feed(options: *const plsm_feed_options) -> Result<Feed, Erro
 }
 
 pub(crate) fn feed_arguments<'a>(
-    options: *const plsm_feed_options,
+    options: *const pls_feed_options,
 ) -> Result<(Durability, Option<Vec<&'a str>>), Error> {
     if options.is_null() {
         return Ok((Durability::Fast, None));
     }
     let size = unsafe { ptr::addr_of!((*options).struct_size).read() } as usize;
-    if size < std::mem::size_of::<plsm_feed_options>() {
+    if size < std::mem::size_of::<pls_feed_options>() {
         return Err(Error::new(ErrorKind::Usage).with_message("feed options are too small"));
     }
     let options = unsafe { &*options };
@@ -1448,12 +1488,12 @@ pub(crate) fn feed_arguments<'a>(
     Ok((durability, tags))
 }
 
-fn parse_read(options: *const plsm_read_options) -> Result<Read, Error> {
+fn parse_read(options: *const pls_read_options) -> Result<Read, Error> {
     if options.is_null() {
         return Ok(Read::new());
     }
     let size = unsafe { ptr::addr_of!((*options).struct_size).read() } as usize;
-    if size < std::mem::size_of::<plsm_read_options>() {
+    if size < std::mem::size_of::<pls_read_options>() {
         return Err(Error::new(ErrorKind::Usage).with_message("read options are too small"));
     }
     let options = unsafe { &*options };
@@ -1470,10 +1510,10 @@ fn parse_read(options: *const plsm_read_options) -> Result<Read, Error> {
 }
 
 fn read_state(
-    handle: *mut plsm_pool,
-    options: *const plsm_read_options,
+    handle: *mut pls_pool,
+    options: *const pls_read_options,
     live: bool,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> Result<(StreamState, Arc<CancelSignal>), i32> {
     let handle = borrow_pool(handle, error)?;
     let cancel = Arc::new(CancelSignal::default());
@@ -1503,11 +1543,11 @@ fn read_state(
 }
 
 fn open_text(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
     live: bool,
-    out: *mut *mut plsm_stream,
-    error: *mut *mut plsm_error,
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1519,7 +1559,7 @@ fn open_text(
         Ok(values) => values,
         Err(code) => return code,
     };
-    let stream = Box::new(plsm_stream {
+    let stream = Box::new(pls_reader {
         state: Mutex::new(state),
         cancel,
         _subscription: None,
@@ -1531,14 +1571,14 @@ fn open_text(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_local_async_read(
-    handle: *mut plsm_pool,
-    options: *const plsm_read_options,
+pub extern "C" fn pls_internal_local_async_read(
+    handle: *mut pls_pool,
+    options: *const pls_read_options,
     live: bool,
     wake: extern "C" fn(u64, bool),
     token: u64,
-    out: *mut *mut plsm_stream,
-    error: *mut *mut plsm_error,
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
 ) -> i32 {
     use crate::api::notify::SharedPoolWaiters;
     use std::sync::OnceLock;
@@ -1571,7 +1611,7 @@ pub extern "C" fn plsm_internal_local_async_read(
         };
         let cancel = Arc::new(CancelSignal::default());
         let state = pool.shared_read_state(read.cancel(cancel.flag()), live)?;
-        Ok(Box::new(plsm_stream {
+        Ok(Box::new(pls_reader {
             state: Mutex::new(StreamState::Local { pool, state }),
             cancel,
             _subscription: subscription,
@@ -1587,16 +1627,16 @@ pub extern "C" fn plsm_internal_local_async_read(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_pool_is_remote(pool: *const plsm_pool) -> bool {
+pub extern "C" fn pls_internal_pool_is_remote(pool: *const pls_pool) -> bool {
     unsafe { pool.as_ref() }.is_some_and(|pool| matches!(pool.pool, PoolHandle::Remote(_)))
 }
 
 fn open_binary(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
     live: bool,
-    out: *mut *mut plsm_lite3_stream,
-    error: *mut *mut plsm_error,
+    out: *mut *mut pls_lite3_stream,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(
@@ -1608,7 +1648,7 @@ fn open_binary(
         Ok(values) => values,
         Err(code) => return code,
     };
-    let stream = Box::new(plsm_lite3_stream {
+    let stream = Box::new(pls_lite3_stream {
         state: Mutex::new(state),
         cancel,
     });
@@ -1619,53 +1659,53 @@ fn open_binary(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_follow(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_stream,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_pool_follow(
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
 ) -> i32 {
     open_text(pool, options, true, out, error)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_pool_fetch(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_stream,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_pool_fetch(
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
 ) -> i32 {
     open_text(pool, options, false, out, error)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_follow_lite3")]
-pub extern "C" fn plsm_pool_follow_lite3(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_lite3_stream,
-    error: *mut *mut plsm_error,
+#[unsafe(export_name = "pls_internal_pool_follow_lite3")]
+pub extern "C" fn pls_pool_follow_lite3(
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_lite3_stream,
+    error: *mut *mut pls_error,
 ) -> i32 {
     open_binary(pool, options, true, out, error)
 }
 
-#[unsafe(export_name = "plsm_internal_pool_fetch_lite3")]
-pub extern "C" fn plsm_pool_fetch_lite3(
-    pool: *mut plsm_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_lite3_stream,
-    error: *mut *mut plsm_error,
+#[unsafe(export_name = "pls_internal_pool_fetch_lite3")]
+pub extern "C" fn pls_pool_fetch_lite3(
+    pool: *mut pls_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_lite3_stream,
+    error: *mut *mut pls_error,
 ) -> i32 {
     open_binary(pool, options, false, out, error)
 }
 
 // A successful UDP feed only confirms local socket admission.
-#[unsafe(export_name = "plsm_internal_udp_pool_feed_json")]
-pub extern "C" fn plsm_udp_pool_feed_json(
-    pool: *mut plsm_udp_pool,
+#[unsafe(export_name = "pls_internal_udp_pool_feed_json")]
+pub extern "C" fn pls_udp_pool_feed_json(
+    pool: *mut pls_udp_pool,
     bytes: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
-    error: *mut *mut plsm_error,
+    options: *const pls_feed_options,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let result = (|| {
         let pool = unsafe { pool.as_ref() }
@@ -1683,33 +1723,33 @@ pub extern "C" fn plsm_udp_pool_feed_json(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_pool_follow(
-    pool: *mut plsm_udp_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_udp_follow,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_udp_pool_follow(
+    pool: *mut pls_udp_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_udp_follow,
+    error: *mut *mut pls_error,
 ) -> i32 {
-    plsm_udp_pool_read(pool, options, 1, 1, out, error)
+    pls_udp_pool_read(pool, options, 1, 1, out, error)
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_udp_pool_fetch(
-    pool: *mut plsm_udp_pool,
-    options: *const plsm_read_options,
-    out: *mut *mut plsm_udp_follow,
-    error: *mut *mut plsm_error,
+pub extern "C" fn pls_udp_pool_fetch(
+    pool: *mut pls_udp_pool,
+    options: *const pls_read_options,
+    out: *mut *mut pls_udp_follow,
+    error: *mut *mut pls_error,
 ) -> i32 {
-    plsm_udp_pool_read(pool, options, 0, 1, out, error)
+    pls_udp_pool_read(pool, options, 0, 1, out, error)
 }
 
-#[unsafe(export_name = "plsm_internal_udp_pool_read")]
-pub extern "C" fn plsm_udp_pool_read(
-    pool: *mut plsm_udp_pool,
-    options: *const plsm_read_options,
+#[unsafe(export_name = "pls_internal_udp_pool_read")]
+pub extern "C" fn pls_udp_pool_read(
+    pool: *mut pls_udp_pool,
+    options: *const pls_read_options,
     live: u32,
     views: u32,
-    out: *mut *mut plsm_udp_follow,
-    error: *mut *mut plsm_error,
+    out: *mut *mut pls_udp_follow,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() || live > 1 || views > 1 {
         return fail(
@@ -1728,7 +1768,7 @@ pub extern "C" fn plsm_udp_pool_read(
             (false, true) => UdpFollower::Views(handle.pool.fetch_view(read)?),
         };
         unsafe {
-            *out = Box::into_raw(Box::new(plsm_udp_follow {
+            *out = Box::into_raw(Box::new(pls_udp_follow {
                 follow: Mutex::new(follow),
                 cancelled: AtomicBool::new(false),
             }));
@@ -1743,7 +1783,7 @@ mod tests {
     use super::*;
     use std::ffi::{CStr, CString};
 
-    fn parse_buf(buf: &plsm_buf) -> Value {
+    fn parse_buf(buf: &pls_buf) -> Value {
         let slice = unsafe { std::slice::from_raw_parts(buf.data, buf.len) };
         serde_json::from_slice(slice).expect("valid json")
     }
@@ -1751,23 +1791,19 @@ mod tests {
     #[test]
     fn abi_live_text_read_keeps_its_json_snapshot() {
         use crate::abi_views::{
-            plsm_internal_view_is_text, plsm_message_to_lite3, plsm_stream_next_message,
-            plsm_view_release,
+            pls_internal_view_is_text, pls_message_release, pls_message_to_binary, pls_reader_next,
         };
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("sensor.plasmite");
         let mut writer = Pool::create(&path, PoolOptions::new(65536).with_plaintext()).unwrap();
-        let pool = Box::into_raw(Box::new(plsm_pool {
+        let pool = Box::into_raw(Box::new(pls_pool {
             pool: Pool::open(&path).unwrap().into(),
         }));
         let mut reader = ptr::null_mut();
         let mut err = ptr::null_mut();
-        assert_eq!(
-            plsm_pool_follow(pool, ptr::null(), &mut reader, &mut err),
-            0
-        );
-        plsm_pool_free(pool);
+        assert_eq!(pls_pool_follow(pool, ptr::null(), &mut reader, &mut err), 0);
+        pls_pool_free(pool);
         writer
             .feed(
                 crate::api::FeedInput::Json(br#"{"temperature":21.5}"#),
@@ -1776,20 +1812,17 @@ mod tests {
             .unwrap();
 
         let mut owner = ptr::null();
-        assert_eq!(
-            plsm_stream_next_message(reader, 1000, &mut owner, &mut err),
-            1
-        );
-        assert!(unsafe { plsm_internal_view_is_text(owner) });
-        plsm_stream_free(reader);
+        assert_eq!(pls_reader_next(reader, 1000, &mut owner, &mut err), 1);
+        assert!(unsafe { pls_internal_view_is_text(owner) });
+        pls_reader_free(reader);
         let mut bytes = ptr::null();
         let mut len = 0;
         assert_eq!(
-            plsm_message_to_lite3(owner, &mut bytes, &mut len, &mut err),
+            pls_message_to_binary(owner, &mut bytes, &mut len, &mut err),
             0
         );
         assert!(len > 0);
-        unsafe { plsm_view_release(owner) };
+        unsafe { pls_message_release(owner) };
     }
 
     #[test]
@@ -1797,57 +1830,57 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("wait.plasmite");
         let mut writer = Pool::create(&path, PoolOptions::new(65536)).unwrap();
-        let pool = Box::into_raw(Box::new(plsm_pool {
+        let pool = Box::into_raw(Box::new(pls_pool {
             pool: Pool::open(&path).unwrap().into(),
         }));
         let mut json = ptr::null_mut();
         let mut raw = ptr::null_mut();
         let mut err = ptr::null_mut();
-        assert_eq!(plsm_pool_follow(pool, ptr::null(), &mut json, &mut err), 0);
+        assert_eq!(pls_pool_follow(pool, ptr::null(), &mut json, &mut err), 0);
         assert_eq!(
-            plsm_pool_follow_lite3(pool, ptr::null(), &mut raw, &mut err),
+            pls_pool_follow_lite3(pool, ptr::null(), &mut raw, &mut err),
             0
         );
-        plsm_pool_free(pool);
-        let mut buf = plsm_buf::default();
-        let mut frame = plsm_lite3_frame {
+        pls_pool_free(pool);
+        let mut buf = pls_buf::default();
+        let mut frame = pls_lite3_frame {
             seq: 0,
             time: 0,
             flags: 0,
-            payload: plsm_buf::default(),
+            payload: pls_buf::default(),
         };
-        assert_eq!(plsm_stream_next_wait(json, 0, &mut buf, &mut err), 0);
-        assert_eq!(plsm_lite3_stream_next_wait(raw, 1, &mut frame, &mut err), 0);
+        assert_eq!(pls_stream_next_wait(json, 0, &mut buf, &mut err), 0);
+        assert_eq!(pls_lite3_stream_next_wait(raw, 1, &mut frame, &mut err), 0);
         writer
             .feed(&serde_json::json!({"ready":true}), Default::default())
             .unwrap();
-        assert_eq!(plsm_stream_next_wait(json, u64::MAX, &mut buf, &mut err), 1);
+        assert_eq!(pls_stream_next_wait(json, u64::MAX, &mut buf, &mut err), 1);
         assert_eq!(parse_buf(&buf)["seq"], 1);
-        plsm_buf_free(&mut buf);
+        pls_buf_free(&mut buf);
         assert_eq!(
-            plsm_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
+            pls_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
             1
         );
         assert_eq!(frame.seq, 1);
-        plsm_lite3_frame_free(&mut frame);
+        pls_lite3_frame_free(&mut frame);
         let address = json as usize;
         let reader = std::thread::spawn(move || {
-            let mut buf = plsm_buf::default();
+            let mut buf = pls_buf::default();
             let mut err = ptr::null_mut();
             let status =
-                plsm_stream_next_wait(address as *mut plsm_stream, u64::MAX, &mut buf, &mut err);
+                pls_stream_next_wait(address as *mut pls_reader, u64::MAX, &mut buf, &mut err);
             assert!(err.is_null());
             status
         });
-        plsm_stream_cancel(json);
+        pls_reader_cancel(json);
         assert_eq!(reader.join().unwrap(), 3);
-        plsm_lite3_stream_cancel(raw);
+        pls_lite3_stream_cancel(raw);
         assert_eq!(
-            plsm_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
+            pls_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
             3
         );
-        plsm_stream_free(json);
-        plsm_lite3_stream_free(raw);
+        pls_reader_free(json);
+        pls_lite3_stream_free(raw);
     }
 
     #[test]
@@ -1928,15 +1961,15 @@ mod tests {
         let mut error = ptr::null_mut();
         let name = CString::new("sensors").unwrap();
         assert_eq!(
-            plsm_udp_client_new(endpoint.as_ptr(), &mut client, &mut error),
+            pls_udp_client_new(endpoint.as_ptr(), &mut client, &mut error),
             0
         );
         assert_eq!(
-            plsm_udp_client_open_pool(client, name.as_ptr(), &mut pool, &mut error),
+            pls_udp_client_open_pool(client, name.as_ptr(), &mut pool, &mut error),
             0
         );
         assert_eq!(
-            plsm_udp_pool_read(
+            pls_udp_pool_read(
                 pool,
                 ptr::null(),
                 0,
@@ -1950,12 +1983,12 @@ mod tests {
         let mut skips = Vec::new();
         let mut retained = Vec::new();
         loop {
-            let mut event = plsm_udp_event::default();
+            let mut event = pls_udp_event::default();
             let mut owner = ptr::null();
             let status = if views {
-                plsm_udp_follow_next_view(follow, 1000, &mut event, &mut owner, &mut error)
+                pls_udp_follow_next_view(follow, 1000, &mut event, &mut owner, &mut error)
             } else {
-                plsm_udp_follow_next(follow, 1000, &mut event, &mut error)
+                pls_udp_follow_next(follow, 1000, &mut event, &mut error)
             };
             if status == 2 {
                 break;
@@ -1968,9 +2001,12 @@ mod tests {
                     if views {
                         assert!(event.payload.data.is_null());
                         assert_eq!(event.payload.len, 0);
-                        assert_eq!(unsafe { crate::abi_views::plsm_view_seq(owner) }, event.seq);
+                        assert_eq!(
+                            unsafe { crate::abi_views::pls_message_seq(owner) },
+                            event.seq
+                        );
                         retained.push(owner);
-                        plsm_udp_event_free(&mut event);
+                        pls_udp_event_free(&mut event);
                         continue;
                     }
                     assert_eq!(
@@ -1979,10 +2015,10 @@ mod tests {
                         },
                         expected
                     );
-                    let mut message = plsm_buf::default();
-                    assert_eq!(plsm_udp_event_message(&event, &mut message, &mut error), 0);
+                    let mut message = pls_buf::default();
+                    assert_eq!(pls_udp_event_message(&event, &mut message, &mut error), 0);
                     assert_eq!(parse_buf(&message)["seq"], event.seq);
-                    plsm_buf_free(&mut message);
+                    pls_buf_free(&mut message);
                 }
                 2 => {
                     assert!(owner.is_null());
@@ -1994,25 +2030,25 @@ mod tests {
                 }
                 _ => panic!("unexpected UDP event"),
             }
-            plsm_udp_event_free(&mut event);
+            pls_udp_event_free(&mut event);
         }
         assert!(error.is_null());
         assert_eq!(sequences, [base + 10, base + 12, base + 11, base + 12]);
         assert_eq!(skips, [(base + 11, base + 11, 3)]);
-        plsm_udp_follow_close(follow);
-        plsm_udp_pool_free(pool);
-        plsm_udp_client_free(client);
+        pls_udp_follow_free(follow);
+        pls_udp_pool_free(pool);
+        pls_udp_client_free(client);
         worker.join().unwrap();
         for owner in retained {
             let mut len = 0;
-            let bytes = unsafe { crate::abi_views::plsm_view_bytes(owner, &mut len) };
+            let bytes = unsafe { crate::abi_views::pls_message_raw(owner, &mut len) };
             assert_eq!(unsafe { std::slice::from_raw_parts(bytes, len) }, expected);
             assert_eq!(
-                unsafe { crate::abi_views::plsm_view_time(owner) },
+                unsafe { crate::abi_views::pls_message_time(owner) },
                 timestamp
             );
             unsafe {
-                crate::abi_views::plsm_view_release(owner);
+                crate::abi_views::pls_message_release(owner);
             }
         }
     }
@@ -2025,32 +2061,32 @@ mod tests {
         let offset = usize::from((bytes.as_ptr() as usize).is_multiple_of(4));
         let payload = &mut bytes[offset..offset + document.len()];
         payload.copy_from_slice(document.as_slice());
-        let event = plsm_udp_event {
+        let event = pls_udp_event {
             kind: 1,
             seq: 42,
-            payload: plsm_buf {
+            payload: pls_buf {
                 data: payload.as_mut_ptr(),
                 len: payload.len(),
             },
             ..Default::default()
         };
-        let mut message = plsm_buf::default();
+        let mut message = pls_buf::default();
         let mut error = std::ptr::null_mut();
-        assert_eq!(plsm_udp_event_message(&event, &mut message, &mut error), 0);
+        assert_eq!(pls_udp_event_message(&event, &mut message, &mut error), 0);
         let json = parse_buf(&message);
-        plsm_buf_free(&mut message);
+        pls_buf_free(&mut message);
         assert_eq!(json["seq"], 42);
         assert_eq!(json["meta"]["tags"], serde_json::json!(["tag"]));
         assert_eq!(json["data"], data);
         assert_eq!(payload, document.as_slice());
     }
 
-    fn take_lite3_payload(frame: &plsm_lite3_frame) -> Vec<u8> {
+    fn take_lite3_payload(frame: &pls_lite3_frame) -> Vec<u8> {
         let slice = unsafe { std::slice::from_raw_parts(frame.payload.data, frame.payload.len) };
         slice.to_vec()
     }
 
-    fn take_error(err: *mut plsm_error) -> (i32, String, Option<String>, Option<u64>, Option<u64>) {
+    fn take_error(err: *mut pls_error) -> (i32, String, Option<String>, Option<u64>, Option<u64>) {
         assert!(!err.is_null(), "expected error");
         let owned = unsafe { &*err };
         let message = unsafe { CStr::from_ptr(owned.message) }
@@ -2078,33 +2114,33 @@ mod tests {
             None
         };
         let kind = owned.kind;
-        plsm_error_free(err);
+        pls_error_free(err);
         (kind, message, path, seq, offset)
     }
 
     #[test]
     fn numeric_receipts_preserve_output_and_sequence_on_rejected_input() {
         let dir = tempfile::tempdir().unwrap();
-        let mut owner = plsm_pool {
+        let mut owner = pls_pool {
             pool: Pool::create(dir.path().join("identities"), PoolOptions::new(64 * 1024))
                 .unwrap()
                 .into(),
         };
-        let pool = &mut owner as *mut plsm_pool;
+        let pool = &mut owner as *mut pls_pool;
         let mut error = ptr::null_mut();
-        let mut identity = plsm_feed_receipt {
+        let mut identity = pls_feed_receipt {
             seq: 999,
             time: 888,
         };
         let json = br#"{"x":1}"#;
-        let options = |durability| plsm_feed_options {
-            struct_size: std::mem::size_of::<plsm_feed_options>() as u32,
+        let options = |durability| pls_feed_options {
+            struct_size: std::mem::size_of::<pls_feed_options>() as u32,
             durability,
             tags: ptr::null(),
             tags_len: 0,
         };
         assert_eq!(
-            plsm_pool_feed_json_receipt(
+            pls_pool_feed_json_receipt(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2114,11 +2150,11 @@ mod tests {
             ),
             -1
         );
-        plsm_error_free(error);
+        pls_error_free(error);
         error = ptr::null_mut();
         for (input, durability) in [(b"bad".as_slice(), 0), (json.as_slice(), 42)] {
             assert_ne!(
-                plsm_pool_feed_json_receipt(
+                pls_pool_feed_json_receipt(
                     pool,
                     input.as_ptr(),
                     input.len(),
@@ -2129,11 +2165,11 @@ mod tests {
                 0
             );
             assert_eq!((identity.seq, identity.time), (999, 888));
-            plsm_error_free(error);
+            pls_error_free(error);
             error = ptr::null_mut();
         }
         assert_ne!(
-            plsm_pool_feed_lite3_receipt(
+            pls_pool_feed_lite3_receipt(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2144,10 +2180,10 @@ mod tests {
             0
         );
         assert_eq!((identity.seq, identity.time), (999, 888));
-        plsm_error_free(error);
+        pls_error_free(error);
         error = ptr::null_mut();
         assert_eq!(
-            plsm_pool_feed_json_receipt(
+            pls_pool_feed_json_receipt(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2165,7 +2201,7 @@ mod tests {
         assert_eq!(identity.time, frame.time);
         assert!(identity.time > (1_u64 << 53));
         assert_eq!(
-            plsm_pool_feed_lite3_receipt(
+            pls_pool_feed_lite3_receipt(
                 pool,
                 frame.payload.as_ptr(),
                 frame.payload.len(),
@@ -2185,20 +2221,20 @@ mod tests {
     #[test]
     fn abi_json_feed_returns_stored_value_and_accepts_unaligned_lite3() {
         let dir = tempfile::tempdir().unwrap();
-        let mut owner = plsm_pool {
+        let mut owner = pls_pool {
             pool: Pool::create(dir.path().join("feed"), PoolOptions::new(65536))
                 .unwrap()
                 .into(),
         };
-        let pool = &mut owner as *mut plsm_pool;
+        let pool = &mut owner as *mut pls_pool;
         let mut error = ptr::null_mut();
-        let mut out = plsm_buf {
+        let mut out = pls_buf {
             data: ptr::null_mut(),
             len: 0,
         };
         let json = br#"{"n":18446744073709551615}"#;
         assert_eq!(
-            plsm_pool_feed_json(
+            pls_pool_feed_json(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2209,7 +2245,7 @@ mod tests {
             0
         );
         let receipt = parse_buf(&out);
-        plsm_buf_free(&mut out);
+        pls_buf_free(&mut out);
 
         let PoolHandle::Local(storage) = &owner.pool else {
             unreachable!()
@@ -2225,7 +2261,7 @@ mod tests {
             ptr::copy_nonoverlapping(frame.payload.as_ptr(), unaligned, frame.payload.len());
         }
         assert_eq!(
-            plsm_pool_feed_lite3(
+            pls_pool_feed_lite3(
                 pool,
                 unaligned,
                 frame.payload.len(),
@@ -2236,11 +2272,11 @@ mod tests {
             0
         );
         assert_eq!(parse_buf(&out)["data"], stored["data"]);
-        plsm_buf_free(&mut out);
+        pls_buf_free(&mut out);
 
-        let mut identity = plsm_feed_receipt { seq: 0, time: 0 };
+        let mut identity = pls_feed_receipt { seq: 0, time: 0 };
         assert_eq!(
-            plsm_pool_feed_lite3_receipt(
+            pls_pool_feed_lite3_receipt(
                 pool,
                 unaligned,
                 frame.payload.len(),
@@ -2261,15 +2297,15 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
 
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
         assert!(!client.is_null());
 
         let pool_name = CString::new("abi-pool").expect("cstr");
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
         assert_eq!(rc, 0, "pool_create failed");
         assert!(!pool.is_null());
 
@@ -2278,16 +2314,16 @@ mod tests {
             data: b"tag".as_ptr(),
             len: 3,
         }];
-        let mut out = plsm_buf {
+        let mut out = pls_buf {
             data: std::ptr::null_mut(),
             len: 0,
         };
-        let rc = plsm_pool_feed_json(
+        let rc = pls_pool_feed_json(
             pool,
             payload.as_bytes().as_ptr(),
             payload.as_bytes().len(),
-            &plsm_feed_options {
-                struct_size: std::mem::size_of::<plsm_feed_options>() as u32,
+            &pls_feed_options {
+                struct_size: std::mem::size_of::<pls_feed_options>() as u32,
                 durability: 0,
                 tags: tags.as_ptr(),
                 tags_len: tags.len(),
@@ -2297,25 +2333,25 @@ mod tests {
         );
         assert_eq!(rc, 0, "append failed");
         let message = parse_buf(&out);
-        plsm_buf_free(&mut out);
+        pls_buf_free(&mut out);
         assert_eq!(message.get("data").unwrap()["x"], 1);
 
-        let mut out = plsm_buf {
+        let mut out = pls_buf {
             data: std::ptr::null_mut(),
             len: 0,
         };
         let mut stream = ptr::null_mut();
-        assert_eq!(plsm_pool_fetch(pool, ptr::null(), &mut stream, &mut err), 0);
-        assert_eq!(plsm_stream_next_wait(stream, 0, &mut out, &mut err), 1);
-        plsm_stream_free(stream);
+        assert_eq!(pls_pool_fetch(pool, ptr::null(), &mut stream, &mut err), 0);
+        assert_eq!(pls_stream_next_wait(stream, 0, &mut out, &mut err), 1);
+        pls_reader_free(stream);
         let message = parse_buf(&out);
-        plsm_buf_free(&mut out);
+        pls_buf_free(&mut out);
         assert_eq!(message.get("seq").and_then(|v| v.as_u64()), Some(1));
 
-        plsm_pool_free(pool);
-        plsm_client_free(client);
+        pls_pool_free(pool);
+        pls_client_free(client);
         if !err.is_null() {
-            plsm_error_free(err);
+            pls_error_free(err);
         }
     }
 
@@ -2326,21 +2362,21 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
 
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
 
         let pool_name = CString::new("abi-lite3").expect("cstr");
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
         assert_eq!(rc, 0, "pool_create failed");
 
         let payload =
             crate::core::lite3::encode_message(&["tag".to_string()], &serde_json::json!({"x": 1}))
                 .expect("payload");
-        let mut receipt = plsm_feed_receipt { seq: 0, time: 0 };
-        let rc = plsm_pool_feed_lite3_receipt(
+        let mut receipt = pls_feed_receipt { seq: 0, time: 0 };
+        let rc = pls_pool_feed_lite3_receipt(
             pool,
             payload.as_slice().as_ptr(),
             payload.len(),
@@ -2351,38 +2387,38 @@ mod tests {
         assert_eq!(rc, 0, "append lite3 failed");
         assert_eq!(receipt.seq, 1);
 
-        let mut stream: *mut plsm_lite3_stream = std::ptr::null_mut();
-        let rc = plsm_pool_fetch_lite3(pool, ptr::null(), &mut stream, &mut err);
+        let mut stream: *mut pls_lite3_stream = std::ptr::null_mut();
+        let rc = pls_pool_fetch_lite3(pool, ptr::null(), &mut stream, &mut err);
         assert_eq!(rc, 0, "lite3 stream open failed");
         assert!(!stream.is_null());
 
-        let mut frame = plsm_lite3_frame {
+        let mut frame = pls_lite3_frame {
             seq: 0,
             time: 0,
             flags: 0,
-            payload: plsm_buf {
+            payload: pls_buf {
                 data: std::ptr::null_mut(),
                 len: 0,
             },
         };
-        let rc = plsm_lite3_stream_next_wait(stream, 0, &mut frame, &mut err);
+        let rc = pls_lite3_stream_next_wait(stream, 0, &mut frame, &mut err);
         assert_eq!(rc, 1, "lite3 stream next failed");
         assert_eq!(frame.seq, 1);
         assert_eq!(take_lite3_payload(&frame), payload.as_slice());
-        plsm_lite3_frame_free(&mut frame);
-        plsm_lite3_stream_free(stream);
+        pls_lite3_frame_free(&mut frame);
+        pls_lite3_stream_free(stream);
 
-        plsm_pool_free(pool);
-        plsm_client_free(client);
+        pls_pool_free(pool);
+        pls_client_free(client);
         if !err.is_null() {
-            plsm_error_free(err);
+            pls_error_free(err);
         }
     }
 
     #[test]
     fn abi_errors_report_usage_on_null_pointers() {
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(std::ptr::null(), std::ptr::null_mut(), &mut err);
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(std::ptr::null(), std::ptr::null_mut(), &mut err);
         assert_eq!(rc, -1);
         let (kind, message, _path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
@@ -2444,26 +2480,26 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
 
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
 
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_open(client, std::ptr::null(), 0, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_open(client, std::ptr::null(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, message, _path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
         assert_eq!(message, "pool_ref is null");
 
         let remote = CString::new("http://example.com/pool").expect("cstr");
-        let rc = plsm_pool_open(client, remote.as_ptr(), 0, &mut pool, &mut err);
+        let rc = pls_pool_open(client, remote.as_ptr(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, message, _path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
         assert_eq!(message, "remote HTTP is allowed only for the local machine");
 
-        plsm_client_free(client);
+        pls_client_free(client);
     }
 
     #[test]
@@ -2473,21 +2509,21 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
 
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
 
         let pool_name = CString::new("missing").expect("cstr");
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_open(client, pool_name.as_ptr(), 0, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_open(client, pool_name.as_ptr(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, _message, path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::NotFound));
         let path = path.expect("path");
         assert!(path.ends_with("missing.plasmite"));
 
-        plsm_client_free(client);
+        pls_client_free(client);
     }
 
     #[test]
@@ -2497,21 +2533,21 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
 
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
 
         let pool_name = CString::new("json").expect("cstr");
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
         assert_eq!(rc, 0, "pool_create failed");
 
-        let mut out = plsm_buf {
+        let mut out = pls_buf {
             data: std::ptr::null_mut(),
             len: 0,
         };
-        let rc = plsm_pool_feed_json(
+        let rc = pls_pool_feed_json(
             pool,
             std::ptr::null(),
             0,
@@ -2524,8 +2560,8 @@ mod tests {
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
         assert_eq!(message, "json_bytes is null");
 
-        plsm_pool_free(pool);
-        plsm_client_free(client);
+        pls_pool_free(pool);
+        pls_client_free(client);
     }
 
     #[test]
@@ -2535,18 +2571,18 @@ mod tests {
         std::fs::create_dir_all(&pool_dir).expect("mkdir");
         let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
 
-        let mut client: *mut plsm_client = std::ptr::null_mut();
-        let mut err: *mut plsm_error = std::ptr::null_mut();
-        let rc = plsm_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
+        let mut client: *mut pls_client = std::ptr::null_mut();
+        let mut err: *mut pls_error = std::ptr::null_mut();
+        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
         assert_eq!(rc, 0, "client_new failed");
 
         let pool_name = CString::new("lite3-invalid").expect("cstr");
-        let mut pool: *mut plsm_pool = std::ptr::null_mut();
-        let rc = plsm_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
+        let mut pool: *mut pls_pool = std::ptr::null_mut();
+        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
         assert_eq!(rc, 0, "pool_create failed");
 
-        let mut receipt = plsm_feed_receipt { seq: 0, time: 0 };
-        let rc = plsm_pool_feed_lite3_receipt(
+        let mut receipt = pls_feed_receipt { seq: 0, time: 0 };
+        let rc = pls_pool_feed_lite3_receipt(
             pool,
             std::ptr::null(),
             0,
@@ -2560,7 +2596,7 @@ mod tests {
         assert_eq!(message, "lite3_bytes is null");
 
         let payload = [0u8; 8];
-        let rc = plsm_pool_feed_lite3_receipt(
+        let rc = pls_pool_feed_lite3_receipt(
             pool,
             payload.as_ptr(),
             payload.len(),
@@ -2577,7 +2613,7 @@ mod tests {
                 .unwrap();
         let bytes = scalar.as_slice();
         assert_eq!(
-            plsm_pool_feed_lite3_receipt(
+            pls_pool_feed_lite3_receipt(
                 pool,
                 bytes.as_ptr(),
                 bytes.len(),
@@ -2596,7 +2632,7 @@ mod tests {
         let data = valid.as_doc().key_offset("data").expect("data");
         let mut malformed = valid.as_slice().to_vec();
         malformed[data + 64..data + 68].copy_from_slice(&1u32.to_le_bytes());
-        let rc = plsm_pool_feed_lite3_receipt(
+        let rc = pls_pool_feed_lite3_receipt(
             pool,
             malformed.as_ptr(),
             malformed.len(),
@@ -2611,7 +2647,7 @@ mod tests {
         );
         let (kind, ..) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Corrupt));
-        let rc = plsm_pool_feed_lite3_receipt(
+        let rc = pls_pool_feed_lite3_receipt(
             pool,
             valid.as_slice().as_ptr(),
             valid.len(),
@@ -2622,8 +2658,8 @@ mod tests {
         assert_eq!(rc, 0, "valid append after rejection");
         assert_eq!(receipt.seq, 1, "rejection consumes no sequence");
 
-        plsm_pool_free(pool);
-        plsm_client_free(client);
+        pls_pool_free(pool);
+        pls_client_free(client);
     }
 }
 

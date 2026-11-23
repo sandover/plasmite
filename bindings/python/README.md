@@ -126,7 +126,7 @@ print(message.seq, message.field("temp_c"))
 archive.feed(message)                       # forward data and tags
 archive.feed(message.data, tags=["review"]) # write the object with new tags
 archive.feed(b'{"temp_c":21.4}', format="json")
-archive.feed(message.to_lite3(), format="lite3")  # For tools that take Lite3 bytes.
+archive.feed(message.raw, format="lite3")  # For tools that take Lite3 bytes.
 ```
 
 `raw` is a read-only `memoryview` of the stored Lite3 payload. Pass `format="json"` or `format="lite3"` when feeding bytes. Forwarding a `Message` or Lite3 gives it a new sequence and time and uses the tags it already carries. Changes to the cached dict leave the stored bytes intact. Use `feed(message.data, tags=...)` to write the current contents of the dict.

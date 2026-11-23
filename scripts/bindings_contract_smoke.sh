@@ -50,7 +50,7 @@ with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "py
         first = created.feed({"from": "python"}, tags=["test"])
         received = live.next(3)
         assert type(received) is type(first) is plasmite.Message
-        assert received.seq == first.seq and received.to_lite3() == first.to_lite3()
+        assert received.seq == first.seq and received.raw == first.raw
         assert received.sender == first.sender == "binding-test"
         assert received.field("from") == "python"
     with pool.fetch(last=1) as reader:
@@ -67,21 +67,21 @@ const { Message, openPool, createPool } = require(process.argv[2]);
 (async () => {
   const ref = process.env.PLASMITE_TEST_HTTPS_ORIGIN + "/node";
   const created = createPool(ref, { sizeBytes: 65536, about: "Node smoke", example: { from: "node" } });
-  const pool = openPool(ref);
+  const pool = await openPool(ref);
   try {
     assert.equal(pool.info().about, "Node smoke");
     assert.deepEqual(pool.info().example, { from: "node" });
     const live = await pool.follow({ tags: ["test"] });
     try {
-      assert.equal((await live.next(0.01)).value, undefined);
+      assert.equal(await live.read({ timeoutMs: 10 }), null);
       const first = await created.feed({ from: "node" }, { tags: ["test"] });
-      const received = (await live.next(3)).value;
+      const received = await live.read({ timeoutMs: 3000 });
       assert.ok(first instanceof Message);
       assert.ok(received instanceof Message);
       assert.equal(received.seq, first.seq);
       assert.equal(received.sender, "binding-test");
       assert.equal(received.field("from"), "node");
-      assert.deepEqual(received.toLite3(), first.toLite3());
+      assert.deepEqual(received.raw, first.raw);
     } finally { live.close(); }
     const reader = await pool.fetch({ last: 1 });
     const messages = [];
@@ -105,10 +105,10 @@ esac
 export PLASMITE_WRONG_ABI="$work/wrong"
 mkdir -p "$PLASMITE_WRONG_ABI"
 {
-  printf 'unsigned int plsm_abi_major(void) { return 1; }\n'
-  nm -g "$lib/$name" | awk '$2 == "T" && $3 ~ /^_?plsm_/ {
+  printf 'unsigned int pls_abi_major(void) { return 1; }\n'
+  nm -g "$lib/$name" | awk '$2 == "T" && $3 ~ /^_?pls_/ {
     sub(/^_/, "", $3)
-    if ($3 != "plsm_abi_major") print "void " $3 "(void) {}"
+    if ($3 != "pls_abi_major") print "void " $3 "(void) {}"
   }'
 } >"$work/wrong.c"
 "${CC:-cc}" "${flags[@]}" "$work/wrong.c" -o "$PLASMITE_WRONG_ABI/$name"
@@ -121,8 +121,8 @@ export DYLD_LIBRARY_PATH="$lib"
 export LD_LIBRARY_PATH="$lib"
 (
   cd "$root/bindings/go"
-  go test ./local -run '^TestHTTPSPoolReference$' -count=1
-  go test -c ./local -o "$work/go-test"
+  go test ./internal/local -run '^TestHTTPSPoolReference$' -count=1
+  go test -c ./internal/local -o "$work/go-test"
 )
 (
   export DYLD_LIBRARY_PATH="$PLASMITE_WRONG_ABI" LD_LIBRARY_PATH="$PLASMITE_WRONG_ABI"

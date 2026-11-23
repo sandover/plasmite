@@ -222,7 +222,10 @@ fn migration_preserves_wrapped_sequences_times_and_bytes() {
         PoolOptions::new(32768).with_description(description.clone()),
     )
     .unwrap();
-    let payload = MessageView::encode(&Native, &["camera", "roof"]).unwrap();
+    let payload = MessageView::encode(&Native, &["camera", "roof"])
+        .unwrap()
+        .with_source("roof-camera")
+        .unwrap();
     for seq in 1..=220 {
         // Alternate forward and backward clock steps within the retained range.
         let time = 1_000_000_000 + seq % 11;
@@ -266,6 +269,10 @@ fn migration_preserves_wrapped_sequences_times_and_bytes() {
             assert_eq!(actual.seq, seq);
             assert_eq!(actual.time, original.time);
             assert_eq!(actual.tags().unwrap(), original.tags().unwrap());
+            assert_eq!(actual.source(), Some("roof-camera"));
+            let exported =
+                MessageView::from_bytes(actual.to_lite3().unwrap(), seq, actual.time).unwrap();
+            assert_eq!(exported.source(), Some("roof-camera"));
             assert_eq!(actual.data().unwrap(), original.data().unwrap());
             assert_eq!(
                 actual.field("bytes").unwrap().unwrap().span(),
@@ -345,4 +352,27 @@ fn migration_reads_a_wrapped_v1_3_0_pool_file() {
             .collect::<Vec<_>>(),
         [56, 57, 58, 59, 60]
     );
+}
+
+#[test]
+fn plaintext_source_survives_json_feed_forward_and_lite3_export() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("source.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap());
+    let writer = plasmite::OpenOptions::new()
+        .source("camera-west")
+        .open(path)
+        .unwrap();
+    let first = writer
+        .feed_json(br#"{"image":"preview"}"#)
+        .unwrap()
+        .unwrap();
+    let second = writer.forward(&first).unwrap().unwrap();
+    assert_eq!(first.source(), Some("camera-west"));
+    assert_eq!(second.source(), first.source());
+    assert_ne!(first.seq(), second.seq());
+    let restored =
+        plasmite::view::MessageView::from_bytes(second.to_binary().unwrap(), second.seq(), 0)
+            .unwrap();
+    assert_eq!(restored.source(), first.source());
 }

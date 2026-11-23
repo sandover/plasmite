@@ -1,18 +1,18 @@
 //! Native runtime walkers construct one checked encoding through narrow C calls.
 #![allow(clippy::result_large_err)] // Keep the shared structured Error ABI.
 #[cfg(not(target_arch = "wasm32"))]
-use crate::abi::{borrow_pool, plsm_pool};
-use crate::abi::{fail, plsm_error};
+use crate::abi::{borrow_pool, pls_pool};
+use crate::abi::{fail, pls_error};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::abi_views::{plsm_message_view, publish};
+use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{builder::Builder, sys};
 
 #[allow(non_camel_case_types)]
-pub struct plsm_builder {
+pub struct pls_builder {
     value: Option<Builder>,
 }
-impl plsm_builder {
+impl pls_builder {
     pub(crate) fn take_view(&mut self) -> Result<crate::view::MessageView, Error> {
         let builder = self
             .value
@@ -69,19 +69,19 @@ unsafe fn span<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
 fn text(bytes: &[u8]) -> Result<&str, Error> {
     std::str::from_utf8(bytes).map_err(|_| usage("input is not UTF-8"))
 }
-fn finish(result: Result<(), Error>, err: *mut *mut plsm_error) -> i32 {
+fn finish(result: Result<(), Error>, err: *mut *mut pls_error) -> i32 {
     match result {
         Ok(()) => 0,
         Err(e) => fail(err, e),
     }
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_builder_new(
+pub extern "C" fn pls_builder_new(
     tags: *const Text,
     count: usize,
-    out: *mut *mut plsm_builder,
+    out: *mut *mut pls_builder,
     data_node: *mut usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -100,7 +100,7 @@ pub extern "C" fn plsm_builder_new(
             let builder = Builder::new(&tags)?;
             unsafe {
                 *data_node = encode_node(builder.data, 1);
-                *out = Box::into_raw(Box::new(plsm_builder {
+                *out = Box::into_raw(Box::new(pls_builder {
                     value: Some(builder),
                 }));
             }
@@ -110,14 +110,14 @@ pub extern "C" fn plsm_builder_new(
     )
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_builder_put(
-    builder: *mut plsm_builder,
+pub extern "C" fn pls_builder_put(
+    builder: *mut pls_builder,
     parent: usize,
     key: *const u8,
     key_len: usize,
     value: *const Input,
     child: *mut usize,
-    err: *mut *mut plsm_error,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -187,13 +187,13 @@ pub extern "C" fn plsm_builder_put(
 }
 /// Copy one checked subtree without converting its scalars in the host runtime.
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_builder_copy_value(
-    builder: *mut plsm_builder,
+pub extern "C" fn pls_builder_copy_value(
+    builder: *mut pls_builder,
     parent: usize,
     key: *const u8,
     key_len: usize,
-    source: crate::abi_views::plsm_value_ref,
-    err: *mut *mut plsm_error,
+    source: crate::abi_views::pls_value_ref,
+    err: *mut *mut pls_error,
 ) -> i32 {
     finish(
         (|| {
@@ -232,13 +232,13 @@ pub extern "C" fn plsm_builder_copy_value(
     )
 }
 #[cfg(not(target_arch = "wasm32"))]
-#[unsafe(export_name = "plsm_internal_pool_feed_builder_view")]
-pub extern "C" fn plsm_pool_feed_builder_view(
-    pool: *mut plsm_pool,
-    builder: *mut plsm_builder,
-    options: *const crate::abi::plsm_feed_options,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+#[unsafe(export_name = "pls_internal_pool_feed_builder_view")]
+pub extern "C" fn pls_pool_feed_builder_view(
+    pool: *mut pls_pool,
+    builder: *mut pls_builder,
+    options: *const crate::abi::pls_feed_options,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() || builder.is_null() {
         return fail(err, usage("null append argument"));
@@ -259,10 +259,10 @@ pub extern "C" fn plsm_pool_feed_builder_view(
 }
 #[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_builder_finish(
-    builder: *mut plsm_builder,
-    out: *mut *const plsm_message_view,
-    err: *mut *mut plsm_error,
+pub extern "C" fn pls_internal_builder_finish(
+    builder: *mut pls_builder,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() || builder.is_null() {
         return fail(err, usage("null builder finish argument"));
@@ -276,7 +276,7 @@ pub extern "C" fn plsm_internal_builder_finish(
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_builder_free(builder: *mut plsm_builder) {
+pub unsafe extern "C" fn pls_builder_free(builder: *mut pls_builder) {
     if !builder.is_null() {
         drop(unsafe { Box::from_raw(builder) });
     }
@@ -285,7 +285,7 @@ pub unsafe extern "C" fn plsm_builder_free(builder: *mut plsm_builder) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abi_views::{plsm_view_bytes, plsm_view_release, plsm_view_seq};
+    use crate::abi_views::{pls_message_raw, pls_message_release, pls_message_seq};
     use crate::core::pool::{Pool, PoolOptions};
     #[test]
     fn copy_checked_subtrees_keeps_exact_values_without_source_owner() {
@@ -296,16 +296,16 @@ mod tests {
         .unwrap();
         let mut owner = std::ptr::null();
         publish(source, &mut owner).unwrap();
-        let reference = unsafe { crate::abi_views::plsm_view_data(owner) };
+        let reference = unsafe { crate::abi_views::pls_message_data(owner) };
         let mut builder = std::ptr::null_mut();
         let mut data = 0;
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
+            pls_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
             0
         );
         assert_eq!(
-            plsm_builder_copy_value(
+            pls_builder_copy_value(
                 builder,
                 usize::MAX,
                 std::ptr::null(),
@@ -316,7 +316,7 @@ mod tests {
             0
         );
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 data,
                 b"extra".as_ptr(),
@@ -332,7 +332,7 @@ mod tests {
             0
         );
         unsafe {
-            plsm_view_release(owner);
+            pls_message_release(owner);
         }
         let encoded = unsafe { &mut *builder }
             .value
@@ -341,7 +341,7 @@ mod tests {
             .finish()
             .unwrap();
         unsafe {
-            plsm_builder_free(builder);
+            pls_builder_free(builder);
         }
         assert_eq!(
             encoded.data().get("n").unwrap().unwrap().integer(),
@@ -374,13 +374,13 @@ mod tests {
         let mut parent = 0;
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(std::ptr::null(), 0, &mut builder, &mut parent, &mut err),
+            pls_builder_new(std::ptr::null(), 0, &mut builder, &mut parent, &mut err),
             0
         );
         for _ in 2..=31 {
             let mut child = 0;
             assert_eq!(
-                plsm_builder_put(
+                pls_builder_put(
                     builder,
                     parent,
                     b"next".as_ptr(),
@@ -394,7 +394,7 @@ mod tests {
             parent = child;
         }
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 parent,
                 b"bad".as_ptr(),
@@ -405,14 +405,14 @@ mod tests {
             ),
             -1
         );
-        crate::abi::plsm_error_free(err);
+        crate::abi::pls_error_free(err);
         err = std::ptr::null_mut();
         let number = Input {
             integer: 7,
             ..input(3)
         };
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 parent,
                 b"leaf".as_ptr(),
@@ -425,7 +425,7 @@ mod tests {
         );
         let encoded = unsafe { (&mut *builder).value.take().unwrap().finish_proven() }.unwrap();
         unsafe {
-            plsm_builder_free(builder);
+            pls_builder_free(builder);
         }
         crate::view::MessageView::from_bytes(encoded.bytes(), 0, 0).unwrap();
     }
@@ -438,36 +438,36 @@ mod tests {
         let source = crate::view::MessageView::encode(&source, &[]).unwrap();
         let mut owner = std::ptr::null();
         publish(source, &mut owner).unwrap();
-        let source = unsafe { crate::abi_views::plsm_view_data(owner) };
+        let source = unsafe { crate::abi_views::pls_message_data(owner) };
         let mut builder = std::ptr::null_mut();
         let mut data = 0;
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
+            pls_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
             0
         );
         assert_eq!(
-            plsm_builder_copy_value(builder, data, b"nested".as_ptr(), 6, source, &mut err),
+            pls_builder_copy_value(builder, data, b"nested".as_ptr(), 6, source, &mut err),
             -1
         );
-        crate::abi::plsm_error_free(err);
+        crate::abi::pls_error_free(err);
         unsafe {
-            plsm_builder_free(builder);
+            pls_builder_free(builder);
         }
         err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
+            pls_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
             0
         );
         assert_eq!(
-            plsm_builder_copy_value(builder, usize::MAX, std::ptr::null(), 0, source, &mut err),
+            pls_builder_copy_value(builder, usize::MAX, std::ptr::null(), 0, source, &mut err),
             0
         );
         let copied = unsafe { (&mut *builder).value.take().unwrap().finish_proven() }.unwrap();
         crate::view::MessageView::from_bytes(copied.bytes(), 0, 0).unwrap();
         unsafe {
-            plsm_builder_free(builder);
-            plsm_view_release(owner);
+            pls_builder_free(builder);
+            pls_message_release(owner);
         }
     }
     #[test]
@@ -491,7 +491,7 @@ mod tests {
     #[test]
     fn native_builder_copies_inputs_and_returns_retained_committed_view() {
         let temp = tempfile::tempdir().unwrap();
-        let pool = Box::into_raw(Box::new(plsm_pool {
+        let pool = Box::into_raw(Box::new(pls_pool {
             pool: Pool::create(
                 temp.path().join("native.plasmite"),
                 PoolOptions::new(1024 * 1024),
@@ -508,14 +508,14 @@ mod tests {
         let mut data = 0;
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(&tags, 1, &mut builder, &mut data, &mut err),
+            pls_builder_new(&tags, 1, &mut builder, &mut data, &mut err),
             0
         );
         tag[0] = b'X';
         let mut number = input(3);
         number.integer = 7;
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 data,
                 b"count".as_ptr(),
@@ -528,7 +528,7 @@ mod tests {
         );
         let mut array = 0;
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 data,
                 b"samples".as_ptr(),
@@ -544,7 +544,7 @@ mod tests {
         string.bytes = bytes.as_ptr();
         string.len = bytes.len();
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 array,
                 std::ptr::null(),
@@ -558,16 +558,16 @@ mod tests {
         bytes[0] = b'X';
         let mut view = std::ptr::null();
         assert_eq!(
-            plsm_pool_feed_builder_view(pool, builder, std::ptr::null(), &mut view, &mut err),
+            pls_pool_feed_builder_view(pool, builder, std::ptr::null(), &mut view, &mut err),
             0
         );
-        assert_eq!(unsafe { plsm_view_seq(view) }, 1);
+        assert_eq!(unsafe { pls_message_seq(view) }, 1);
         unsafe {
-            plsm_builder_free(builder);
+            pls_builder_free(builder);
         }
-        crate::abi::plsm_pool_free(pool);
+        crate::abi::pls_pool_free(pool);
         let mut len = 0;
-        let ptr = unsafe { plsm_view_bytes(view, &mut len) };
+        let ptr = unsafe { pls_message_raw(view, &mut len) };
         let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
         let json = crate::core::lite3::Lite3DocRef::new(bytes)
             .to_json(false)
@@ -577,7 +577,7 @@ mod tests {
         assert_eq!(value["data"]["count"], 7);
         assert_eq!(value["data"]["samples"][0], "a\0b");
         unsafe {
-            plsm_view_release(view);
+            pls_message_release(view);
         }
     }
     #[test]
@@ -586,13 +586,13 @@ mod tests {
         let mut data = 0;
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
+            pls_builder_new(std::ptr::null(), 0, &mut builder, &mut data, &mut err),
             0
         );
         let mut number = input(4);
         number.real = f64::NAN;
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 data,
                 b"x".as_ptr(),
@@ -603,10 +603,10 @@ mod tests {
             ),
             -1
         );
-        crate::abi::plsm_error_free(err);
+        crate::abi::pls_error_free(err);
         err = std::ptr::null_mut();
         assert_eq!(
-            plsm_builder_put(
+            pls_builder_put(
                 builder,
                 data,
                 b"bad\0key".as_ptr(),
@@ -617,9 +617,9 @@ mod tests {
             ),
             -1
         );
-        crate::abi::plsm_error_free(err);
+        crate::abi::pls_error_free(err);
         unsafe {
-            plsm_builder_free(builder);
+            pls_builder_free(builder);
         }
     }
 }

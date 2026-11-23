@@ -1367,6 +1367,7 @@ struct CreatePoolRequest {
 #[derive(Debug, Deserialize)]
 struct AppendRequest {
     data: serde_json::Value,
+    source: Option<String>,
     tags: Option<Vec<String>>,
     durability: Option<String>,
 }
@@ -1374,6 +1375,7 @@ struct AppendRequest {
 #[derive(Debug, Deserialize)]
 struct AppendLite3Query {
     durability: Option<String>,
+    source: Option<String>,
 }
 
 async fn healthz() -> Response {
@@ -2350,7 +2352,13 @@ async fn append_message(
         .storage_executor
         .run_authorized(grant, move || {
             let mut pool = client.open_pool(&pool_ref, false)?;
-            pool.feed_received_data(&payload.data, tags, durability, sender.as_deref())
+            pool.feed_received_data(
+                &payload.data,
+                tags,
+                durability,
+                sender.as_deref(),
+                payload.source.as_deref(),
+            )
         })
         .await?;
     Ok(json_response(Value::from_iter([(
@@ -2380,6 +2388,10 @@ async fn append_lite3(
         .storage_executor
         .run_authorized(grant, move || {
             let view = plasmite::view::MessageView::from_feed_bytes(&payload)?;
+            let view = match (view.source(), query.source) {
+                (None, Some(source)) => view.with_source(&source)?,
+                _ => view,
+            };
             let mut pool = client.open_pool(&pool_ref, false)?;
             pool.feed_received_view(&view, Feed::new().durability(durability), sender.as_deref())
         })
@@ -2482,6 +2494,7 @@ fn message_json(message: plasmite::api::MessageEnvelope) -> Value {
         message.data,
     )
     .with_sender(message.meta.sender)
+    .with_source(message.meta.source)
     .into_json()
 }
 
@@ -2624,7 +2637,10 @@ mod tests {
                 headers,
                 None,
                 "receipts".into(),
-                super::AppendLite3Query { durability: None },
+                super::AppendLite3Query {
+                    durability: None,
+                    source: None,
+                },
                 payload,
             )
             .await
@@ -2686,7 +2702,10 @@ mod tests {
             headers,
             None,
             "receipts".into(),
-            super::AppendLite3Query { durability: None },
+            super::AppendLite3Query {
+                durability: None,
+                source: None,
+            },
             bytes::Bytes::from(bytes),
         )
         .await

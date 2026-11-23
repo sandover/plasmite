@@ -82,7 +82,7 @@ impl RemotePool {
         input: impl Into<crate::api::FeedInput<'a>>,
         options: crate::api::Feed,
     ) -> ApiResult<Message> {
-        let (view, durability) = options.prepare(input.into())?;
+        let (view, durability) = options.prepare(input.into(), self.source.as_deref())?;
         self.feed_committed_view(view.to_lite3()?, durability)
             .map(Message::from_view)
     }
@@ -104,8 +104,12 @@ impl RemoteRead {
                     .map(String::as_str)
                     .collect::<Vec<_>>();
                 let view = crate::view::MessageView::encode_legacy_value(&message.data, &tags)?
-                    .for_feed(message.meta.sender.as_deref())?
-                    .with_identity(message.seq, message.time, 0);
+                    .for_feed(message.meta.sender.as_deref())?;
+                let view = match message.meta.source {
+                    Some(source) => view.with_source(&source)?,
+                    None => view,
+                }
+                .with_identity(message.seq, message.time, 0);
                 Ok(Some(Message::from_view(view)))
             }
             None => Ok(None),
@@ -583,6 +587,7 @@ mod tests {
         .expect("loopback URL");
         let client = RemoteClient::new(base_url.to_string()).expect("remote client");
         let pool = RemotePool {
+            source: None,
             client,
             base_url,
             pool: "events".into(),
@@ -755,6 +760,7 @@ mod tests {
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let client = RemoteClient::new(&origin).unwrap();
         let pool = RemotePool {
+            source: None,
             client,
             base_url: Url::parse(&origin).unwrap(),
             pool: "events".into(),

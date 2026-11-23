@@ -27,11 +27,11 @@ mod api {
 mod abi {
     use crate::Error;
     #[allow(non_camel_case_types)]
-    pub struct plsm_error(pub Error);
-    pub fn fail(out: *mut *mut plsm_error, error: Error) -> i32 {
+    pub struct pls_error(pub Error);
+    pub fn fail(out: *mut *mut pls_error, error: Error) -> i32 {
         if !out.is_null() {
             unsafe {
-                *out = Box::into_raw(Box::new(plsm_error(error)));
+                *out = Box::into_raw(Box::new(pls_error(error)));
             }
         }
         -1
@@ -43,16 +43,16 @@ mod abi_views {
         view::{MessageView, ValueRef},
     };
     #[allow(non_camel_case_types)]
-    pub struct plsm_message_view {
+    pub struct pls_message_view {
         pub view: MessageView,
     }
     #[allow(non_camel_case_types)]
     #[repr(C)]
-    pub struct plsm_value_ref {
-        pub owner: *const plsm_message_view,
+    pub struct pls_value_ref {
+        pub owner: *const pls_message_view,
         pub offset: usize,
     }
-    pub unsafe fn value<'a>(reference: plsm_value_ref) -> Result<ValueRef<'a>, Error> {
+    pub unsafe fn value<'a>(reference: pls_value_ref) -> Result<ValueRef<'a>, Error> {
         Ok(unsafe { (*reference.owner).view.value_at(reference.offset) })
     }
 }
@@ -121,8 +121,8 @@ pub extern "C" fn portable_version() -> u32 {
     1
 }
 
-use abi_builder::{Input, Text, plsm_builder};
-use abi_views::{plsm_message_view as Owner, plsm_value_ref as Ref};
+use abi_builder::{Input, Text, pls_builder};
+use abi_views::{pls_message_view as Owner, pls_value_ref as Ref};
 use core::lite3::sys;
 use std::sync::{
     Mutex,
@@ -149,7 +149,7 @@ fn result<T>(value: Result<T, Error>, fallback: T) -> T {
         }
     }
 }
-fn checked(code: i32, error: *mut abi::plsm_error) -> bool {
+fn checked(code: i32, error: *mut abi::pls_error) -> bool {
     if code == 0 {
         true
     } else {
@@ -397,9 +397,9 @@ pub(crate) unsafe extern "C" fn cursor_free(cursor: *mut Cursor) {
 }
 static LAST_NODE: AtomicUsize = AtomicUsize::new(0);
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn builder_new(tags: *const Text, count: usize) -> *mut plsm_builder {
+pub(crate) unsafe extern "C" fn builder_new(tags: *const Text, count: usize) -> *mut pls_builder {
     let (mut builder, mut node, mut error) = (std::ptr::null_mut(), 0, std::ptr::null_mut());
-    let status = abi_builder::plsm_builder_new(tags, count, &mut builder, &mut node, &mut error);
+    let status = abi_builder::pls_builder_new(tags, count, &mut builder, &mut node, &mut error);
     if checked(status, error) {
         LAST_NODE.store(node, Ordering::Relaxed);
         builder
@@ -413,7 +413,7 @@ pub extern "C" fn builder_data() -> usize {
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn builder_put(
-    builder: *mut plsm_builder,
+    builder: *mut pls_builder,
     parent: usize,
     key: *const u8,
     key_len: usize,
@@ -433,7 +433,7 @@ pub(crate) unsafe extern "C" fn builder_put(
         bytes,
         len,
     };
-    let status = abi_builder::plsm_builder_put(
+    let status = abi_builder::pls_builder_put(
         builder, parent, key, key_len, &input, &mut child, &mut error,
     );
     if checked(status, error) {
@@ -444,7 +444,7 @@ pub(crate) unsafe extern "C" fn builder_put(
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn builder_copy(
-    builder: *mut plsm_builder,
+    builder: *mut pls_builder,
     parent: usize,
     key: *const u8,
     key_len: usize,
@@ -452,7 +452,7 @@ pub(crate) unsafe extern "C" fn builder_copy(
     node: usize,
 ) -> i32 {
     let mut error = std::ptr::null_mut();
-    let status = abi_builder::plsm_builder_copy_value(
+    let status = abi_builder::pls_builder_copy_value(
         builder,
         parent,
         key,
@@ -466,7 +466,7 @@ pub(crate) unsafe extern "C" fn builder_copy(
     if checked(status, error) { 0 } else { -1 }
 }
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn builder_finish(builder: *mut plsm_builder) -> *mut Owner {
+pub(crate) unsafe extern "C" fn builder_finish(builder: *mut pls_builder) -> *mut Owner {
     result(
         unsafe { &mut *builder }.take_view().map(own),
         std::ptr::null_mut(),

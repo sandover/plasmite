@@ -13,6 +13,7 @@ import {
   Message,
   RemoteClient,
   RemoteError,
+  openPool,
 } from ".";
 
 const client = new Client("./data");
@@ -43,6 +44,14 @@ async function smokeRemote() {
   }
 }
 
+async function openAndRead() {
+  await using opened = await openPool("events", { create: true });
+  await using reader = await opened.follow();
+  await opened.feed({ hello: "world" });
+  console.log((await reader.read())?.data);
+}
+void openAndRead;
+
 async function smokeLocalStreams() {
   const parsed: Message = await appended;
   // @ts-expect-error Message tags are immutable.
@@ -66,7 +75,7 @@ async function smokeLocalStreams() {
   const binary = await pool.fetch({ since: 1n });
   const frame = await binary.next();
   if (frame.value) {
-    const payload: Buffer = frame.value.toLite3();
+    const payload: Buffer = frame.value.raw;
     void payload;
   }
   await binary.return();

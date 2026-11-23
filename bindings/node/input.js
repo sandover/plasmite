@@ -190,6 +190,16 @@ module.exports.InputShapeError = InputShapeError;
 module.exports.bytesOf = bytesOf;
 module.exports.feedBytes = feedBytes;
 
+function validateSource(source) {
+  if (source === undefined) return;
+  if (typeof source !== "string" || !isWellFormed(source)
+      || Buffer.byteLength(source) < 1 || Buffer.byteLength(source) > 64
+      || /\p{Control}/u.test(source)) {
+    throw new InputShapeError("source must contain 1 to 64 UTF-8 bytes without control characters");
+  }
+}
+module.exports.validateSource = validateSource;
+
 // Private bounded marshalling storage, not a serialized message format. Native
 // writes consume it synchronously; reentrant captures get separate storage.
 const COMMANDS = 512;

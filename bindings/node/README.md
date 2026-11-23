@@ -18,7 +18,7 @@ Record a temperature reading, watch for it, then read recent history. Save this 
 import { Client } from "plasmite";
 
 const client = new Client("./data");
-const pool = client.openPool("sensors", { create: true });
+const pool = await client.openPool("sensors", { create: true });
 
 const live = await pool.follow({ tags: ["kitchen"] });
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
@@ -33,6 +33,8 @@ client.close();
 ```
 
 `follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` and `time` are `bigint`s; `time` counts Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
+
+Open a pool with `{ source: "sensor-a" }` to label new messages on that handle. Readers see the label in `message.meta.source`. Forwarded messages keep their original source. Source defaults work with local and HTTP pools.
 
 ## Reading
 
@@ -77,7 +79,7 @@ for (;;) {
 
 `err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained. Saving `nextSeq` accepts the loss and moves on.
 
-To wait for a bounded time, call `await reader.next(seconds)`. It resolves to `{ done: false, value: undefined }` when the wait expires and leaves the reader open; `reader.next(0)` polls. To stop a reader, leave the loop, call `reader.return()`, or pass `signal` from an `AbortController` when you open it.
+Use `await reader.read()` to get one message. Pass `{ timeoutMs: 2000 }` to bound the wait. A timeout returns `null` and leaves the reader open. `reader.read({ timeoutMs: 0 })` polls. Declare pools and readers with `await using` to close them at scope exit. You can also close them explicitly or pass `signal` from an `AbortController` when you open a reader.
 
 ## HTTPS pools and UDP
 
@@ -86,7 +88,7 @@ To use a pool on a shared server, connect once with `plasmite access connect htt
 ```js
 import { openPool } from "plasmite";
 
-const pool = openPool("https://pools.example.net:9743/sensors", { create: true });
+const pool = await openPool("https://pools.example.net:9743/sensors", { create: true });
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 pool.close();
 ```
@@ -99,14 +101,14 @@ UDP trades delivery guarantees for low overhead. A send resolves once the operat
 import { UdpClient } from "plasmite";
 
 const client = new UdpClient("udp://127.0.0.1:9701");
-const pool = client.openPool("sensors");
+const pool = await client.openPool("sensors");
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 for await (const message of await pool.follow({ since: "oldest" })) {
   console.log(message.seq, message.data.temp_c);
 }
 ```
 
-Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.next(seconds)` yields messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
+Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.read({ timeoutMs })` reads messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
 
 ## Errors and concurrency
 
@@ -131,11 +133,11 @@ console.log(message.seq, message.field("temp_c"));
 const editable = toNative(message.data);
 console.log(toJson(message));
 await pool.feed(message);
-await pool.feed(message.toLite3(), { format: "lite3" });
+await pool.feed(message.raw, { format: "lite3" });
 await pool.feed(Buffer.from('{"temp_c":21.4}'), { format: "json", tags: ["kitchen"] });
 ```
 
-Forwarding a `Message` or its Lite3 bytes keeps the data and tags and assigns a fresh sequence and time. To change the tags, feed `message.data` with the new tags. Each access to `message.toLite3()` returns an independent Lite3 buffer into a Buffer you can edit.
+Forwarding a `Message` or its Lite3 bytes keeps the data and tags and assigns a fresh sequence and time. To change the tags, feed `message.data` with the new tags. Each access to `message.raw` returns an independent Lite3 buffer you can edit.
 
 `message.data` decodes the payload once and caches an ordinary JavaScript object. Edits to that object leave the stored message, forwarded bytes and fields from `message.field` intact. Objects and arrays from `message.field` are read-only. `toNative` copies a message or field into ordinary mutable containers. Use `toJson` to format a message with exact integer digits. Plasmite reads larger stored integers as `bigint` and accepts `Buffer` or `Uint8Array` byte values inside input objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape.
 

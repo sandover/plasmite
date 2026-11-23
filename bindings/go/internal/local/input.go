@@ -58,7 +58,7 @@ func (p *Pool) feedLite3View(raw []byte, tags []string, options ...FeedOption) (
 		return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 	}
 	// The caller may supply a borrowed immutable snapshot or caller-owned bytes.
-	return p.feedEncodedView(C.PLSM_FEED_LITE3, raw, nil, options...)
+	return p.feedEncodedView(C.PLS_FEED_LITE3, raw, nil, options...)
 }
 
 func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOption) (*messageView, error) {
@@ -81,12 +81,16 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 		p.mu.Unlock()
 		return nil, closedError("pool")
 	}
-	result := C.plsm_go_forward_checked_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), source.metaNode, C.uint32_t(durability))
+	if bool(C.pls_internal_pool_is_text(p.ptr)) {
+		p.mu.Unlock()
+		return p.feedEncodedWithDurability(C.PLS_FEED_LITE3, source.bytes(), nil, durability)
+	}
+	result := C.pls_go_forward_checked_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), source.metaNode, C.uint32_t(durability))
 	p.mu.Unlock()
 	runtime.KeepAlive(source)
 	switch result.status {
 	case 1:
-		return p.feedEncodedWithDurability(C.PLSM_FEED_LITE3, source.bytes(), nil, durability)
+		return p.feedEncodedWithDurability(C.PLS_FEED_LITE3, source.bytes(), nil, durability)
 	case 0:
 		forwarded := *source
 		forwarded.seq, forwarded.timeNS = uint64(result.seq), uint64(result.timestamp)
@@ -96,7 +100,7 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 	}
 }
 
-func (p *Pool) feedEncodedView(kind C.uint32_t, raw []byte, tags []string, opts ...FeedOption) (*messageView, error) {
+func (p *Pool) feedEncodedView(kind C.pls_feed_input_kind_t, raw []byte, tags []string, opts ...FeedOption) (*messageView, error) {
 	if p == nil {
 		return nil, closedError("pool")
 	}
@@ -110,23 +114,23 @@ func (p *Pool) feedEncodedView(kind C.uint32_t, raw []byte, tags []string, opts 
 	return p.feedEncodedWithDurability(kind, raw, tags, api.ApplyFeedOptions(opts...).Durability)
 }
 
-func (p *Pool) feedEncodedWithDurability(kind C.uint32_t, raw []byte, tags []string, durability Durability) (*messageView, error) {
+func (p *Pool) feedEncodedWithDurability(kind C.pls_feed_input_kind_t, raw []byte, tags []string, durability Durability) (*messageView, error) {
 	cTags, free := nativeview.TagSpans(tags)
 	defer free()
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
-		tags:        (*C.plsm_text_t)(cTags),
+		tags:        (*C.pls_text_t)(cTags),
 		tags_len:    C.size_t(len(tags)),
 	}
-	var owner *C.plsm_message_t
-	var nativeErr *C.plsm_error_t
+	var owner *C.pls_message_t
+	var nativeErr *C.pls_error_t
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
 		return nil, closedError("pool")
 	}
-	status := C.plsm_pool_feed(p.ptr, kind, unsafe.Pointer(unsafe.SliceData(raw)), C.size_t(len(raw)), &options, &owner, &nativeErr)
+	status := C.pls_pool_feed(p.ptr, kind, unsafe.Pointer(unsafe.SliceData(raw)), C.size_t(len(raw)), &options, &owner, &nativeErr)
 	p.mu.Unlock()
 	runtime.KeepAlive(raw)
 	if status != 0 {
@@ -158,17 +162,17 @@ func (p *Pool) feedJSONView(raw []byte, tags []string, options ...FeedOption) (*
 	}
 	return adoptNativeInput(result), nil
 }
-func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.plsm_go_input_result_t, error) {
+func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.pls_go_input_result_t, error) {
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
-		return C.plsm_go_input_result_t{}, closedError("pool")
+		return C.pls_go_input_result_t{}, closedError("pool")
 	}
-	var tags *C.plsm_go_input_span_t
+	var tags *C.pls_go_input_span_t
 	if len(input.tags) > 0 {
 		tags = &input.tags[0]
 	}
-	result := C.plsm_go_append_input(p.ptr, &input.nodes[0], C.size_t(len(input.nodes)), tags, C.size_t(len(input.tags)), C.uint32_t(durability))
+	result := C.pls_go_append_input(p.ptr, &input.nodes[0], C.size_t(len(input.nodes)), tags, C.size_t(len(input.tags)), C.uint32_t(durability))
 	p.mu.Unlock() // result owns its bytes independently of the pool
 	runtime.KeepAlive(input)
 	if result.status != 0 {
@@ -176,11 +180,11 @@ func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.plsm_g
 	}
 	return result, nil
 }
-func adoptNativeInput(result C.plsm_go_input_result_t) *messageView {
-	if bool(C.plsm_internal_view_is_text(result.owner)) {
+func adoptNativeInput(result C.pls_go_input_result_t) *messageView {
+	if bool(C.pls_internal_view_is_text(result.owner)) {
 		return adoptText(result.owner)
 	}
-	defer C.plsm_view_release(result.owner)
+	defer C.pls_message_release(result.owner)
 	words := make([]uint32, (int(result.len)+3)/4)
 	encoded := unsafe.Slice((*byte)(unsafe.Pointer(&words[0])), int(result.len))
 	copy(encoded, unsafe.Slice((*byte)(unsafe.Pointer(result.bytes)), int(result.len)))

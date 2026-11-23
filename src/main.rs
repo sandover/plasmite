@@ -171,7 +171,9 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
         ));
     }
     let pool_dir = cli.dir.into_iter().next().or_else(default_pool_dir);
-    let result = cli::dispatch(command, CliContext::new(pool_dir, color_mode, output_mode));
+    let mut context = CliContext::new(pool_dir, color_mode, output_mode);
+    context.source = cli.source.or_else(|| std::env::var("PLASMITE_SOURCE").ok());
+    let result = cli::dispatch(command, context);
     if overview && output_mode == OutputMode::Human && result.is_ok() {
         use std::io::Write;
         let _ = writeln!(
@@ -233,7 +235,7 @@ fn requests_output(args: &[OsString]) -> OutputMode {
         match value {
             Some("yaml") => return OutputMode::Yaml,
             Some("json") => return OutputMode::Json,
-            Some("compact" | "pretty" | "lite3" | "lite3-raw") => return OutputMode::Human,
+            Some("compact" | "pretty" | "binary" | "binary-raw") => return OutputMode::Human,
             _ => {}
         }
     }
@@ -325,7 +327,7 @@ mod tests {
         let expected = vec![
             (
                 "plasmite",
-                vec!["color", "dir", "format", "help", "version"],
+                vec!["color", "dir", "format", "help", "source", "version"],
             ),
             ("plasmite access", vec!["format", "help"]),
             ("plasmite access connect", vec!["format", "help"]),
@@ -388,6 +390,7 @@ mod tests {
             ),
             ("plasmite pool info", vec!["format", "help"]),
             ("plasmite pool list", vec!["format", "help"]),
+            ("plasmite pool migrate", vec!["format", "help", "size"]),
             (
                 "plasmite serve",
                 vec![
@@ -472,7 +475,7 @@ mod tests {
         path: &str,
         inventory: &mut Vec<(String, Vec<String>)>,
     ) {
-        for global in ["dir", "color", "help", "version"] {
+        for global in ["dir", "color", "help", "source", "version"] {
             assert!(
                 command
                     .get_arguments()
@@ -484,7 +487,8 @@ mod tests {
             .get_arguments()
             .filter(|arg| !arg.is_hide_set())
             .filter(|arg| {
-                path == "plasmite" || !matches!(arg.get_long(), Some("dir" | "color" | "version"))
+                path == "plasmite"
+                    || !matches!(arg.get_long(), Some("dir" | "color" | "source" | "version"))
             })
             .filter_map(|arg| arg.get_long())
             .map(str::to_string)

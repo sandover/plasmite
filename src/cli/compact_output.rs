@@ -17,7 +17,12 @@ pub(super) fn render(
     let stamp = local_timestamp(stamp, now);
     let seq = format!("#{}", message["seq"]);
     let meta = &message["meta"];
+    let source = meta["source"].as_str().map(human_literal);
     let sender = meta["sender"].as_str().map(human_literal);
+    let author = match (source, sender) {
+        (Some(source), Some(sender)) => Some(format!("{source} via {sender}")),
+        (source, sender) => source.or(sender),
+    };
     let tags = meta["tags"]
         .as_array()
         .into_iter()
@@ -30,7 +35,7 @@ pub(super) fn render(
     let fields = [
         (stamp.as_str(), ""),
         (seq.as_str(), "\x1b[2m"),
-        (sender.as_deref().unwrap_or_default(), ""),
+        (author.as_deref().unwrap_or_default(), ""),
         (tags.as_str(), "\x1b[36m"),
         (data.as_str(), ""),
     ];

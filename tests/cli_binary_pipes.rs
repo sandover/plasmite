@@ -26,7 +26,7 @@ fn pipe(directory: &Path, source: &str, destination: &str, format: &str) -> std:
                 "--last",
                 "2",
                 "--format",
-                "lite3",
+                "binary",
             ])
             .stdout(Stdio::piped())
             .spawn()
@@ -121,7 +121,7 @@ fn binary_feed_receipts_report_the_committed_identity_and_original_payload() {
         )
         .unwrap();
         append(&mut pool, json!({"existing":true}), &[]);
-        let output = pipe(directory, "source", &target, "lite3");
+        let output = pipe(directory, "source", &target, "binary");
         let mut expected = b"PLS2".to_vec();
         for (seq, payload) in (2..).zip(&payloads) {
             let stored = pool.get(seq).unwrap();
@@ -161,7 +161,7 @@ fn framed_fetch_matches_local_and_http_and_truncation_keeps_prior_appends() {
             "source",
             "1",
             "--format",
-            "lite3",
+            "binary",
         ])
         .output()
         .unwrap();
@@ -171,7 +171,7 @@ fn framed_fetch_matches_local_and_http_and_truncation_keeps_prior_appends() {
             &format!("{}/source", server.local_url),
             "1",
             "--format",
-            "lite3",
+            "binary",
         ])
         .output()
         .unwrap();
@@ -216,7 +216,7 @@ fn empty_lite3_fetch_writes_stream_header() {
             "fetch",
             "empty",
             "--format",
-            "lite3",
+            "binary",
         ])
         .output()
         .unwrap();

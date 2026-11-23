@@ -12,7 +12,7 @@ import (
 	"runtime"
 	"time"
 
-	"github.com/sandover/plasmite/bindings/go/v2/local"
+	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
 type request struct {
@@ -26,12 +26,12 @@ func run() error {
 	if len(os.Args) != 3 {
 		return fmt.Errorf("usage: bench_boundary_go DIRECTORY POOL")
 	}
-	client, err := local.NewClient(os.Args[1])
+	client, err := plasmite.NewClient(os.Args[1])
 	if err != nil {
 		return err
 	}
 	defer client.Close()
-	pool, err := client.OpenPool(local.PoolRefName(os.Args[2]))
+	pool, err := client.Open(context.Background(), os.Args[2])
 	if err != nil {
 		return err
 	}
@@ -64,14 +64,14 @@ func run() error {
 		for i := 0; i < count; i++ {
 			call := time.Now()
 			if req.Op == "append" {
-				message, err := pool.Feed(req.Items[i], nil)
+				message, err := pool.Feed(context.Background(), req.Items[i])
 				if err != nil {
 					return err
 				}
 				timings = append(timings, time.Since(call).Nanoseconds())
 				sequences = append(sequences, message.Seq())
 			} else {
-				reader, err := pool.Fetch(local.Since(req.Sequences[i]))
+				reader, err := pool.Fetch(context.Background(), plasmite.Since(req.Sequences[i]))
 				if err != nil {
 					return err
 				}

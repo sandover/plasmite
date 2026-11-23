@@ -23,7 +23,7 @@ case "$(uname -s)" in
 esac
 
 go mod init example.com/plasmite-go-smoke
-go get "$module/local@$version"
+go get "$module@$version"
 test "$(go list -m -f '{{.Version}}' "$module")" = "$version"
 
 cat > main.go <<'GO'
@@ -36,8 +36,7 @@ import (
 	"log"
 	"time"
 
-	"github.com/sandover/plasmite/bindings/go/v2/local"
-	_ "github.com/sandover/plasmite/bindings/go/v2/udp"
+	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
 func must[T any](value T, err error) T {
@@ -48,16 +47,17 @@ func must[T any](value T, err error) T {
 }
 
 func main() {
-	client := must(local.NewClient("pools"))
-	defer client.Close()
-	pool := must(client.OpenPool("events", local.Create(true)))
-	defer pool.Close()
-	sent := must(pool.Feed(map[string]bool{"ok": true}, []string{"smoke"}))
-
-	reader := must(pool.Fetch(local.Since(sent.Seq()), local.Tags("smoke")))
-	defer reader.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+
+	client := must(plasmite.NewClient("pools"))
+	defer client.Close()
+	pool := must(client.Open(ctx, "events", plasmite.Create()))
+	defer pool.Close()
+	sent := must(pool.Feed(ctx, map[string]bool{"ok": true}, plasmite.Tags("smoke")))
+
+	reader := must(pool.Fetch(ctx, plasmite.Since(sent.Seq()), plasmite.Tags("smoke")))
+	defer reader.Close()
 	got := must(reader.Next(ctx))
 	if got.Seq() != sent.Seq() || string(got.Data()) != `{"ok":true}` {
 		log.Fatalf("unexpected record: %+v", got)

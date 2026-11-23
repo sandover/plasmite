@@ -4,7 +4,7 @@ package udp
 
 /*
 #cgo pkg-config: plasmite
-#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo CFLAGS: -I${SRCDIR}/../../../../include
 #cgo darwin LDFLAGS: -lplasmite.2
 #cgo linux LDFLAGS: -l:libplasmite.so.2
 #cgo windows LDFLAGS: -lplasmite2
@@ -25,9 +25,9 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/local"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
-	"github.com/sandover/plasmite/bindings/go/v2/local"
 )
 
 type Error = api.Error
@@ -49,23 +49,23 @@ func Tags(tags ...string) api.ReadOption { return api.Tags(tags...) }
 
 type Client struct {
 	mu  sync.Mutex
-	ptr *C.plsm_udp_client_t
+	ptr *C.pls_udp_client_t
 }
 
 type Pool struct {
 	mu  sync.Mutex
-	ptr *C.plsm_udp_pool_t
+	ptr *C.pls_udp_pool_t
 }
 
 type Follow struct {
 	stateMu sync.Mutex
 	reading chan struct{}
-	ptr     *C.plsm_udp_follow_t
+	ptr     *C.pls_udp_follow_t
 	closing bool
 }
 
 func NewClient(endpoint string) (*Client, error) {
-	if major := C.plsm_abi_major(); major != 2 {
+	if major := C.pls_abi_major(); major != 2 {
 		return nil, &Error{Kind: api.ErrorUsage, Message: fmt.Sprintf("Plasmite requires ABI major 2; found %d", major)}
 	}
 	if endpoint == "" || strings.ContainsRune(endpoint, '\x00') {
@@ -73,9 +73,9 @@ func NewClient(endpoint string) (*Client, error) {
 	}
 	cEndpoint := C.CString(endpoint)
 	defer C.free(unsafe.Pointer(cEndpoint))
-	var out *C.plsm_udp_client_t
-	var cErr *C.plsm_error_t
-	if rc := C.plsm_udp_client_new(cEndpoint, &out, &cErr); rc != 0 {
+	var out *C.pls_udp_client_t
+	var cErr *C.pls_error_t
+	if rc := C.pls_udp_client_new(cEndpoint, &out, &cErr); rc != 0 {
 		return nil, fromCError(cErr)
 	}
 	return &Client{ptr: out}, nil
@@ -95,9 +95,9 @@ func (c *Client) OpenPool(name string) (*Pool, error) {
 	}
 	cName := C.CString(name)
 	defer C.free(unsafe.Pointer(cName))
-	var out *C.plsm_udp_pool_t
-	var cErr *C.plsm_error_t
-	if rc := C.plsm_udp_client_open_pool(c.ptr, cName, &out, &cErr); rc != 0 {
+	var out *C.pls_udp_pool_t
+	var cErr *C.pls_error_t
+	if rc := C.pls_udp_client_open_pool(c.ptr, cName, &out, &cErr); rc != 0 {
 		return nil, fromCError(cErr)
 	}
 	return &Pool{ptr: out}, nil
@@ -110,7 +110,7 @@ func (c *Client) Close() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.ptr != nil {
-		C.plsm_udp_client_free(c.ptr)
+		C.pls_udp_client_free(c.ptr)
 		c.ptr = nil
 	}
 }
@@ -128,12 +128,12 @@ func (p *Pool) feedLite3(payload []byte, opts ...api.FeedOption) error {
 	if len(payload) == 0 {
 		return invalidArgument("Lite3 payload is required")
 	}
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
 	}
-	var cErr *C.plsm_error_t
-	rc := C.plsm_udp_pool_feed_lite3(
+	var cErr *C.pls_error_t
+	rc := C.pls_udp_pool_feed_lite3(
 		p.ptr,
 		(*C.uint8_t)(unsafe.Pointer(&payload[0])),
 		C.size_t(len(payload)),
@@ -160,7 +160,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 		if bytes := message.Bytes(input); bytes != nil {
 			return p.feedLite3(bytes, opts...)
 		}
-		bytes, err := input.ToLite3()
+		bytes, err := input.ToBinary()
 		if err != nil {
 			return err
 		}
@@ -196,14 +196,14 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 	}
 	cTags, free := nativeview.TagSpans(tags)
 	defer free()
-	options := C.plsm_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_feed_options_t),
+	options := C.pls_feed_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
 		durability:  C.uint32_t(durability),
-		tags:        (*C.plsm_text_t)(cTags),
+		tags:        (*C.pls_text_t)(cTags),
 		tags_len:    C.size_t(len(tags)),
 	}
-	var nativeErr *C.plsm_error_t
-	if C.plsm_udp_pool_feed_json(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload))),
+	var nativeErr *C.pls_error_t
+	if C.pls_udp_pool_feed_json(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload))),
 		C.size_t(len(payload)), &options, &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
@@ -235,16 +235,16 @@ func (p *Pool) read(live bool, opts []api.ReadOption) (*Follow, error) {
 	}
 	tags, free := nativeview.TagSpans(cfg.Tags)
 	defer free()
-	options := C.plsm_read_options_t{
-		struct_size: C.uint32_t(C.sizeof_plsm_read_options_t),
+	options := C.pls_read_options_t{
+		struct_size: C.uint32_t(C.sizeof_pls_read_options_t),
 		start_kind:  C.uint32_t(cfg.Kind),
 		start_value: C.uint64_t(cfg.Value),
-		tags:        (*C.plsm_text_t)(tags),
+		tags:        (*C.pls_text_t)(tags),
 		tags_len:    C.size_t(len(cfg.Tags)),
 	}
-	var out *C.plsm_udp_follow_t
-	var nativeErr *C.plsm_error_t
-	if C.plsm_udp_pool_read(p.ptr, &options, boolToUint32(live), 1, &out, &nativeErr) != 0 {
+	var out *C.pls_udp_follow_t
+	var nativeErr *C.pls_error_t
+	if C.pls_udp_pool_read(p.ptr, &options, boolToUint32(live), 1, &out, &nativeErr) != 0 {
 		return nil, fromCError(nativeErr)
 	}
 	return &Follow{ptr: out, reading: make(chan struct{}, 1)}, nil
@@ -257,7 +257,7 @@ func (p *Pool) Close() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ptr != nil {
-		C.plsm_udp_pool_free(p.ptr)
+		C.pls_udp_pool_free(p.ptr)
 		p.ptr = nil
 	}
 }
@@ -306,7 +306,7 @@ func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 				wait = remaining
 			}
 		}
-		result := C.plsm_go_udp_next(ptr, C.uint64_t(durationMillisCeil(wait)))
+		result := C.pls_go_udp_next(ptr, C.uint64_t(durationMillisCeil(wait)))
 		event := result.event
 		owner := result.owner
 		rc := result.status
@@ -316,9 +316,9 @@ func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 		case 0:
 			continue
 		case 1:
-			if event.kind == C.PLSM_UDP_EVENT_FRAME {
+			if event.kind == C.PLS_UDP_EVENT_FRAME {
 				snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(owner))
-				C.plsm_go_udp_event_destroy(event)
+				C.pls_go_udp_event_destroy(event)
 				if err != nil {
 					return nil, err
 				}
@@ -345,7 +345,7 @@ func (f *Follow) Cancel() {
 	f.stateMu.Lock()
 	defer f.stateMu.Unlock()
 	if f.ptr != nil {
-		C.plsm_udp_follow_cancel(f.ptr)
+		C.pls_udp_follow_cancel(f.ptr)
 	}
 }
 
@@ -360,29 +360,29 @@ func (f *Follow) Close() {
 		return
 	}
 	f.closing = true
-	C.plsm_udp_follow_cancel(ptr)
+	C.pls_udp_follow_cancel(ptr)
 	f.stateMu.Unlock()
 	f.reading <- struct{}{}
 	defer func() { <-f.reading }()
 	f.stateMu.Lock()
 	defer f.stateMu.Unlock()
 	if f.ptr != nil {
-		C.plsm_udp_follow_close(f.ptr)
+		C.pls_udp_follow_free(f.ptr)
 		f.ptr = nil
 	}
 }
 
-func eventFromC(event C.plsm_udp_event_t) (api.UDPEvent, error) {
-	defer C.plsm_go_udp_event_destroy(event)
+func eventFromC(event C.pls_udp_event_t) (api.UDPEvent, error) {
+	defer C.pls_go_udp_event_destroy(event)
 	switch event.kind {
-	case C.PLSM_UDP_EVENT_SKIP:
+	case C.PLS_UDP_EVENT_SKIP:
 		reasons := [...]string{"unknown", "oversized", "retention", "pressure"}
 		reason := "unknown"
 		if event.reason < C.uint32_t(len(reasons)) {
 			reason = reasons[int(event.reason)]
 		}
 		return &api.UDPSkip{First: uint64(event.first), Last: uint64(event.last), Reason: reason}, nil
-	case C.PLSM_UDP_EVENT_PROGRESS:
+	case C.PLS_UDP_EVENT_PROGRESS:
 		progress := &api.UDPProgress{
 			StartSeq: uint64(event.start_seq),
 			NextSeq:  uint64(event.next_seq),
@@ -398,11 +398,11 @@ func eventFromC(event C.plsm_udp_event_t) (api.UDPEvent, error) {
 	}
 }
 
-func fromCError(cErr *C.plsm_error_t) *api.Error {
+func fromCError(cErr *C.pls_error_t) *api.Error {
 	if cErr == nil {
 		return &api.Error{Kind: api.ErrorInternal, Message: "unknown error"}
 	}
-	defer C.plsm_error_free(cErr)
+	defer C.pls_error_free(cErr)
 	out := &api.Error{Kind: api.ErrorKind(cErr.kind), Missing: uint64(cErr.missing), NextSeq: uint64(cErr.next_seq)}
 	if cErr.message != nil {
 		out.Message = C.GoString(cErr.message)

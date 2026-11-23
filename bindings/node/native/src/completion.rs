@@ -4,15 +4,13 @@ use napi::bindgen_prelude::ToNapiValue;
 use napi::{Env, JsObject, NapiRaw, NapiValue, Result, sys};
 use std::ffi::c_void;
 use std::ptr;
-use std::sync::{
-    Arc,
-    atomic::{AtomicBool, Ordering},
-};
+use std::sync::{Arc, Mutex};
 
 type Resolver = Box<dyn FnOnce(Env) -> Result<sys::napi_value> + Send>;
 type Cancel = Box<dyn FnOnce() + Send>;
 struct Context {
     cancel: Option<Cancel>,
+    closed: Arc<Mutex<bool>>,
     function: usize,
 }
 struct Pending {
@@ -22,7 +20,7 @@ struct Pending {
 
 pub(super) struct Channel {
     function: usize,
-    closed: AtomicBool,
+    closed: Arc<Mutex<bool>>,
 }
 pub(super) struct Completion {
     channel: Arc<Channel>,
@@ -31,6 +29,7 @@ pub(super) struct Completion {
 
 unsafe extern "C" fn cancel(data: *mut c_void) {
     let context = unsafe { &mut *data.cast::<Context>() };
+    *context.closed.lock().unwrap() = true;
     if let Some(cancel) = context.cancel.take() {
         cancel();
     }
@@ -45,16 +44,13 @@ unsafe extern "C" fn finalize(env: sys::napi_env, data: *mut c_void, _: *mut c_v
 impl Channel {
     pub(super) fn new(env: Env, on_cleanup: impl FnOnce() + Send + 'static) -> Result<Arc<Self>> {
         let name = env.create_string("plasmite:stream")?;
+        let closed = Arc::new(Mutex::new(false));
         let context = Box::into_raw(Box::new(Context {
             cancel: Some(Box::new(on_cleanup)),
+            closed: Arc::clone(&closed),
             function: 0,
         }))
         .cast();
-        let status = unsafe { sys::napi_add_env_cleanup_hook(env.raw(), Some(cancel), context) };
-        if status != sys::Status::napi_ok {
-            drop(unsafe { Box::<Context>::from_raw(context.cast()) });
-            napi::check_status!(status)?;
-        }
         let mut function = ptr::null_mut();
         let status = unsafe {
             sys::napi_create_threadsafe_function(
@@ -72,18 +68,31 @@ impl Channel {
             )
         };
         if status != sys::Status::napi_ok {
-            unsafe { sys::napi_remove_env_cleanup_hook(env.raw(), Some(cancel), context) };
             drop(unsafe { Box::<Context>::from_raw(context.cast()) });
             napi::check_status!(status)?;
         }
         unsafe {
             (*context.cast::<Context>()).function = function as usize;
         }
-        napi::check_status!(unsafe { sys::napi_unref_threadsafe_function(env.raw(), function) })?;
-        Ok(Arc::new(Self {
+        // Cleanup hooks run in reverse registration order. Close our gate
+        // before Node tears down its underlying completion handle.
+        let status = unsafe { sys::napi_add_env_cleanup_hook(env.raw(), Some(cancel), context) };
+        if status != sys::Status::napi_ok {
+            unsafe {
+                (*context.cast::<Context>()).cancel.take();
+                sys::napi_release_threadsafe_function(
+                    function,
+                    sys::ThreadsafeFunctionReleaseMode::release,
+                );
+            }
+            napi::check_status!(status)?;
+        }
+        let channel = Arc::new(Self {
             function: function as usize,
-            closed: AtomicBool::new(false),
-        }))
+            closed,
+        });
+        napi::check_status!(unsafe { sys::napi_unref_threadsafe_function(env.raw(), function) })?;
+        Ok(channel)
     }
     pub(super) fn promise(self: &Arc<Self>, env: Env) -> Result<(Completion, JsObject)> {
         let mut promise = ptr::null_mut();
@@ -110,7 +119,7 @@ impl Drop for Channel {
     fn drop(&mut self) {
         // napi_closing already removes the producer's participation; another
         // release could access a destroyed handle during Worker termination.
-        if !self.closed.load(Ordering::Acquire) {
+        if !*self.closed.lock().unwrap() {
             unsafe {
                 sys::napi_release_threadsafe_function(
                     self.function as sys::napi_threadsafe_function,
@@ -125,6 +134,10 @@ impl Completion {
         self,
         resolver: impl FnOnce(Env) -> Result<T> + Send + 'static,
     ) {
+        let mut closed = self.channel.closed.lock().unwrap();
+        if *closed {
+            return;
+        }
         let data = Box::into_raw(Box::new(Pending {
             deferred: self.deferred,
             resolver: Box::new(move |env| {
@@ -144,7 +157,7 @@ impl Completion {
             drop(unsafe { Box::<Pending>::from_raw(data.cast()) });
         }
         if status == sys::Status::napi_closing {
-            self.channel.closed.store(true, Ordering::Release);
+            *closed = true;
         }
     }
 }

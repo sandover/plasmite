@@ -1,8 +1,8 @@
 //! Pinned Go inputs borrow text and sealed source snapshots for one native call.
 //! Mutable byte and JSON results must be private value-at-visit snapshots.
 use super::{Reader, corrupt};
-use crate::abi::{borrow_pool, fail, plsm_error, plsm_pool};
-use crate::abi_views::{plsm_message_view, publish};
+use crate::abi::{borrow_pool, fail, pls_error, pls_pool};
+use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{Lite3DocRef, ParsedJson, builder::Builder, sys};
 use crate::view::MessageView;
@@ -291,15 +291,15 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
     unsafe { builder.finish_proven() }
 }
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn plsm_go_append_nodes(
-    pool: *mut plsm_pool,
+pub unsafe extern "C" fn pls_go_append_nodes(
+    pool: *mut pls_pool,
     nodes: *const Node,
     count: usize,
     tag_spans: *const Span,
     tag_count: usize,
     durability: u32,
-    out: *mut *const plsm_message_view,
-    error: *mut *mut plsm_error,
+    out: *mut *const pls_message_view,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if out.is_null() {
         return fail(error, usage("null append result"));

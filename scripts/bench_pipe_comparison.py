@@ -66,10 +66,10 @@ def worker(args):
         if args.native_counts:
             import ctypes
             probe = ctypes.CDLL(str(args.native_counts))
-            probe.plsm_bench_probe_begin.argtypes = []
-            probe.plsm_bench_probe_begin.restype = None
-            probe.plsm_bench_probe_end.argtypes = []
-            probe.plsm_bench_probe_end.restype = ctypes.c_char_p
+            probe.pls_bench_probe_begin.argtypes = []
+            probe.pls_bench_probe_begin.restype = None
+            probe.pls_bench_probe_end.argtypes = []
+            probe.pls_bench_probe_end.restype = ctypes.c_char_p
         value = record()
         fixture = (Path(args.directory) / "fixture.lite3").read_bytes() if args.binary else None
         if args.role == "writer" and args.receipt == "native-view":
@@ -85,7 +85,7 @@ def worker(args):
             views = ViewABI(plasmite)
             if args.forward_view:
                 source_view = views.from_bytes(fixture)
-                stack.callback(views.lib.plsm_view_release, source_view)
+                stack.callback(views.lib.pls_message_release, source_view)
         if pool is not None and args.role == "writer" and not args.binary:
             if args.receipt == "view":
                 store = lambda item: views.append(pool, item)
@@ -109,7 +109,7 @@ def worker(args):
         if profile:
             profile.enable()
         if probe:
-            probe.plsm_bench_probe_begin()
+            probe.pls_bench_probe_begin()
         checksum = 0
         latencies = []
         if args.role == "writer":
@@ -186,7 +186,7 @@ def worker(args):
                     latencies.append(received - item.pop("sent_ns"))
                 if args.binary:
                     timestamp = item.time if current else item.timestamp_ns
-                    payload = item.to_lite3() if single_message else item.payload
+                    payload = item.raw if single_message else item.payload
                     if item.seq != count + 1 or payload != fixture or timestamp <= 0:
                         raise RuntimeError(f"binary frame mismatch at {count}")
                     checksum += count * 3
@@ -212,7 +212,7 @@ def worker(args):
                   "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
                       * (1 if sys.platform == "darwin" else 1024)}
         if probe:
-            result["native_operations"] = json.loads(probe.plsm_bench_probe_end())
+            result["native_operations"] = json.loads(probe.pls_bench_probe_end())
         if args.binary:
             result["fixture_sha256"] = hashlib.sha256(fixture).hexdigest()
         print(json.dumps(result), file=sys.stderr, flush=True)
@@ -261,7 +261,7 @@ def trial(args, lane, directory, profile=False):
                             if hasattr(seed, 'feed'):
                                 message = seed.feed(value, ['sensor'])
                                 if hasattr(message, 'field'):
-                                    payload = message.to_lite3()
+                                    payload = message.raw
                                 else:
                                     with seed.fetch_lite3(since=message.seq) as reader:
                                         payload = next(reader).payload

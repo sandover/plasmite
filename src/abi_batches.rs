@@ -1,6 +1,6 @@
 //! Explicit bounded acquisition of independent message owners.
 use super::*;
-use crate::abi_views::{plsm_message_view, publish};
+use crate::abi_views::{pls_message_view, publish};
 
 #[repr(C)]
 pub struct ViewStreamText {
@@ -33,15 +33,15 @@ pub(super) unsafe fn tag_spans<'a>(
         .collect()
 }
 
-#[unsafe(export_name = "plsm_internal_view_stream_next")]
-pub extern "C" fn plsm_view_stream_next(
-    stream: *mut plsm_stream,
+#[unsafe(export_name = "pls_internal_view_stream_next")]
+pub extern "C" fn pls_view_stream_next(
+    stream: *mut pls_reader,
     timeout_ms: u64,
     max_count: usize,
     max_bytes: usize,
-    out: *mut *const plsm_message_view,
+    out: *mut *const pls_message_view,
     count: *mut usize,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     if !count.is_null() {
         unsafe { *count = 0 };

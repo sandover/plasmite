@@ -36,8 +36,8 @@ the command to fail.
 | `--yaml` | `--format yaml` |
 | `--data-only` | `jq -c '.data'` |
 | `feed --in jsonl`, `feed --in jq` | Omit the flag. Feed detects JSON objects from the input. |
-| `feed --in lite3` | `feed --input-format lite3-raw` for a single attachment |
-| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Add `-raw` to keep writing a single raw attachment. In 2.0, `--format lite3` writes a stream. |
+| `feed --in lite3` | `feed --input-format binary-raw` for a single attachment |
+| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Use `--format binary-raw` to write a single attachment. Use `--format binary` for a stream. |
 | `feed --data OBJECT` | `feed OBJECT`; ordinary objects are application data |
 | `--errors skip` | Removed; bad input stops the command and earlier messages stay stored |
 | `--timeout` (including on `duplex`) | Stop the process from outside: `timeout 30 plasmite follow chat` on Linux, `gtimeout` from GNU coreutils on macOS, or your process manager |
@@ -54,7 +54,7 @@ the command to fail.
 
 `fetch POOL SEQ` and `follow --one` work as before. In Bash, use `set -o pipefail` when a captured command's failure should fail the pipeline.
 
-Framed Lite3 streams (`--format lite3` and `feed --input-format lite3`) start with `PLS2`. To import a saved `PLS1` stream, use a 1.2 or 1.3 executable to `feed` it into a scratch pool with `--input-format lite3 --format json`. Feed those JSON receipts into your 2.0 destination. The destination assigns new sequences and times.
+Framed Lite3 streams (`--format binary` and `feed --input-format binary`) start with `PLS2`. To import a saved `PLS1` stream, use a 1.2 or 1.3 executable to `feed` it into a scratch pool with `--input-format lite3 --format json`. Feed those JSON receipts into your 2.0 destination. The destination assigns new sequences and times.
 
 ## Library calls
 
@@ -71,7 +71,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | 1.x | 2.0 |
 | --- | --- |
 | `append`, `append_json`, `append_lite3` | `feed`, with `format="json"` or `format="lite3"` for bytes |
-| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.to_lite3()` to export Lite3. |
+| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.raw` to export Lite3. |
 | `tail(...)`, `open_stream`, `open_lite3_stream` | `follow(...)` or `fetch(...)` |
 | `replay(speed=...)` | `fetch()` and your own timer |
 | `since_seq=N`, `max_messages`, `timeout_ms`, `error_on_gap` | Use `since=N`, count results yourself and use `reader.next(wait=seconds)` for a bounded wait. Retention gaps always raise an error. |
@@ -87,7 +87,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `append`, `appendJson`, `appendLite3` | `feed`, with `format: "json"` or `format: "lite3"` for bytes |
 | `get(seq)`, `getJson` | The first message of `await pool.fetch({ since: seq })` |
 | `tail(options)`, `replay(options)`, `openStream` | `follow(options)` or `fetch(options)` |
-| `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.next(waitSeconds)`. Retention gaps always raise an error. |
+| `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.read({ timeoutMs })`. Retention gaps always raise an error. |
 | `client.pool(ref, size)` | `client.openPool(ref, { create: true })` |
 | `message.time` (`Date`), `timeRfc3339`, `Lite3Frame.timestampNs` | `time` (`bigint` nanoseconds) |
 | `RemotePool.append`, `get`, `tail` | `RemotePool.feed`, `fetch`, `follow` |
@@ -98,19 +98,19 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | Earlier call or field | 2.0 |
 | --- | --- |
 | `Append`, `AppendOption` | `Feed`, `FeedOption` |
-| `AppendJSON`, `FeedJSON`, `FeedJSONView` | `Feed(plasmite.JSON(payload), tags)` |
-| `AppendLite3`, `FeedLite3` | `Feed(plasmite.Lite3(payload), nil)` |
+| `AppendJSON`, `FeedJSON`, `FeedJSONView` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` |
+| `AppendLite3`, `FeedLite3` | `FeedBinary(ctx, payload)` |
 | `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Call `Seq()` and `Time()` on the message from `Feed` |
-| `FeedView` | `Feed(value, tags)` for new data or `Feed(message, nil)` for a forward |
-| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(api.Since(seq))`. Use `json.Marshal(message)` for the JSON envelope or `message.ToLite3()` for Lite3. |
+| `FeedView` | `Feed(ctx, value, plasmite.Tags(tags...))` for new data or `Feed(ctx, message)` for a forward |
+| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(ctx, plasmite.Since(seq))`. Use `message.JSON()` for the JSON envelope or `message.ToBinary()` for Lite3. |
 | `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream`, `FollowLite3`, `FollowView`, `FetchLite3`, `FetchView` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
-| `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `api.Since`, count results yourself and pass a context deadline to `Next`. |
-| `Client.Pool(ref, size)` | `Client.OpenPool(ref, api.Create(true))` |
-| `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`uint64` nanoseconds), `message.Data()`, `message.Tags()` |
-| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `json.Marshal(message)` for the RFC 3339 envelope or `message.ToLite3()` for Lite3 |
+| `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `plasmite.Since`, count results yourself and pass a context deadline to `Next`. |
+| `Client.Pool(ref, size)` | `Client.Open(ctx, ref, plasmite.Create())` |
+| `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`time.Time` with nanosecond precision), `message.Data()`, `message.Tags()` |
+| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `message.JSON()` for the RFC 3339 envelope or `message.ToBinary()` for Lite3 |
 | `Prepare` and `selector.Read` | Decode selected fields with `message.Decode(&target)` where `target` is a struct |
-| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `Feed(plasmite.JSON(payload), tags)` or `Feed(plasmite.Lite3(payload), nil)` |
-| `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(opts...)` or `Fetch(opts...)`. Each `*udp.Frame` carries the record in `frame.Message`. |
+| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` or `FeedBinary(ctx, payload)` |
+| `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(ctx, opts...)` or `Fetch(ctx, opts...)`. Each `*plasmite.UDPFrame` from `NextEvent` carries the record in `frame.Message`. |
 
 **Rust**
 
@@ -134,8 +134,8 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `follow_view` / `followView` and `fetch_view` / `fetchView` | `follow` and `fetch` return immutable messages |
 | `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the stored bytes from the message |
 | Python `next_batch` | Iterate the reader or call `reader.next(wait=...)`. Collect messages in your own batch when the next operation takes several at once. |
-| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.to_lite3()` in Python or `message.toLite3()` in JavaScript to export Lite3. |
-| Rust `MessageView` reads | `Message::field` reads a field, `Message::decode` reads into a Rust type, and `Message::data` reads the full JSON value. |
+| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.raw` for stored bytes. |
+| Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for JSON and `message.to_binary()` for Lite3. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
 
@@ -204,23 +204,24 @@ An open read that reaches a server ending carries one control record when the co
 
 ## Rebuild C callers
 
-Rebuild C programs against the 2.0 header.
+Rebuild C programs against the 2.0 header. The function and type prefix changes from `plsm_` to `pls_`. Constants now start with `PLS_`.
 
 | 1.x C call | 2.0 C call |
 | --- | --- |
-| `plsm_pool_append_json`, `plsm_pool_append_lite3` | `plsm_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` and `plsm_feed_options_t` |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `plsm_pool_fetch` at the sequence and take the first message. Use `plsm_message_to_lite3` to export Lite3. |
-| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `plsm_pool_follow` or `plsm_pool_fetch`, with `plsm_read_options_t` |
-| `plsm_stream_next`, `plsm_lite3_stream_next` | `plsm_stream_next_message`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `plsm_stream_next_message` for one message. Export Lite3 with `plsm_message_to_lite3` or use `plsm_message_to_json` for the envelope. |
-| Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `plsm_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `plsm_message_release`. |
-| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLSM_ERROR_RETENTION_GAP` |
-| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `plsm_udp_pool_feed` with `PLSM_FEED_JSON` or `PLSM_FEED_LITE3` |
-| `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `plsm_udp_pool_follow` or `plsm_udp_pool_fetch`. Read messages and control events with `plsm_udp_follow_next_view`. |
+| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass `NULL` to open an existing pool or set `create` for a missing pool. |
+| `plsm_pool_append_json`, `plsm_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_raw` for stored bytes. |
+| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
+| `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
+| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Read its bytes with `pls_message_raw` or use `pls_message_to_json` for the envelope. |
+| Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
+| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
+| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
+| `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
 ## Upgrade Go imports
 
-Add `/v2` after `bindings/go` in each Plasmite import. For example, change the local package to `github.com/sandover/plasmite/bindings/go/v2/local`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
+Replace the old local and UDP imports with `github.com/sandover/plasmite/bindings/go/v2`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
 
 ## Duplex sends and receives ordinary messages
 
@@ -238,7 +239,7 @@ The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Window
 
 Pools already in the home directory need no migration. Some 1.x clients chose other places when home resolution failed: Rust clients with no `HOME` created `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Inspect those places before you upgrade. Select an old location explicitly, or stop its writers and move the pool files to your chosen directory; Plasmite never moves files or searches other locations.
 
-Rust's `LocalClient::pool_dir()` returns `Result<&Path, Error>`, and Go's `local.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
+Rust's `open_pool` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
 
 ## Node error fields use bigint
 
@@ -252,7 +253,7 @@ if (error.seq !== undefined) {
 
 ## Name local paths explicitly
 
-C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go's `PoolRefPath("work.plasmite")` adds the `./` prefix for you.
+C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go accepts the same name and path forms through `plasmite.Open`.
 
 ## New in 2.0
 

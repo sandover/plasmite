@@ -1,4 +1,7 @@
-const { at, readStart, normalizeWait } = require("./follow");
+const unsupportedNode = require("./node-version");
+if (unsupportedNode) throw new Error(unsupportedNode);
+
+const { at, readStart, timeoutMillis } = require("./follow");
 /*
 Purpose: JavaScript entry point for the Plasmite Node binding.
 Key Exports: Client, Pool, Message, Durability, ErrorKind.
@@ -12,7 +15,7 @@ const { parsePoolInfo } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind } = require("./mappings");
 
 const { Message, createNativeMessage: ownedMessage, toNative, toJson, messageReference, valueReference } = require("./views");
-const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError } = require("./input");
+const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError, validateSource } = require("./input");
 
 const path = require("node:path");
 const os = require("node:os");
@@ -163,9 +166,15 @@ class Client {
    * @param {string} poolRef
    * @returns {Pool}
    */
-  openPool(poolRef, { create = false } = {}) {
+  async openPool(poolRef, options) {
+    return openRemotePool(poolRef, options) ?? this._openNative(poolRef, options);
+  }
+
+  async _openNative(poolRef, { create = false, source } = {}) {
+    try { validateSource(source); }
+    catch (err) { throw usageError(err.message); }
     try {
-      return new Pool(this._inner.openPool(poolRef, create));
+      return new Pool(await this._inner.openPool(poolRef, create, source));
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -350,7 +359,7 @@ class Pool {
     this._inner.close();
   }
 
-  [Symbol.dispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -378,19 +387,27 @@ class Reader {
     else signal?.addEventListener("abort", this._abort, { once: true });
   }
 
-  async next(wait) {
+  next() {
+    return this._next();
+  }
+
+  async read({ timeoutMs } = {}) {
+    return (await this._next(timeoutMs)).value ?? null;
+  }
+
+  async _next(timeoutMs) {
     const stream = this._stream;
     if (!stream) return { done: true, value: undefined };
     let waitMs;
-    if (wait !== undefined) {
-      try { waitMs = normalizeWait(wait); } catch (err) { throw usageError(err.message); }
+    if (timeoutMs !== undefined) {
+      try { waitMs = timeoutMillis(timeoutMs); } catch (err) { throw usageError(err.message); }
     }
     if (this._reading) {
       throw new PlasmiteNativeError("stream already has an active reader", { kind: ErrorKind.Busy });
     }
     this._reading = true;
     try {
-      if (wait !== undefined) {
+      if (timeoutMs !== undefined) {
         const result = await stream.nextJsonWait(BigInt(waitMs));
         if (result.status === 0 && this._stream) return { done: false, value: undefined };
         if (result.status === 1 && this._stream) {
@@ -422,6 +439,10 @@ class Reader {
   async return() {
     this.close();
     return { done: true, value: undefined };
+  }
+
+  async [Symbol.asyncDispose]() {
+    this.close();
   }
 
   [Symbol.asyncIterator]() {
@@ -483,7 +504,7 @@ class UdpPool {
     try {
       if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), durability);
       else if (format === "lite3") this._inner.feedLite3(bytes);
-      else if (forwarded) this._inner.feedLite3(value.toLite3());
+      else if (forwarded) this._inner.feedLite3(value.raw);
       else this._inner.feedLite3(require("./portable").encodeMessage(value, tags));
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
@@ -518,7 +539,7 @@ class UdpPool {
     this._inner.close();
   }
 
-  [Symbol.dispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -553,7 +574,7 @@ class UdpFollow {
       if (result.view) {
         const message = ownedMessage(result.view);
         return Object.freeze({ kind: "frame", seq: message.seq, time: message.time,
-          message, get payload() { return message.toLite3(); } });
+          message, get payload() { return message.raw; } });
       }
       return decorateUdpEvent(result.event);
     } catch (err) {
@@ -568,9 +589,17 @@ class UdpFollow {
     return this._closed || this._inner.isFinished;
   }
 
-  async next(wait) {
+  next() {
+    return this._next();
+  }
+
+  async read({ timeoutMs } = {}) {
+    return (await this._next(timeoutMs)).value ?? null;
+  }
+
+  async _next(timeoutMs) {
     let waitMs;
-    try { waitMs = wait === undefined ? undefined : normalizeWait(wait); }
+    try { waitMs = timeoutMs === undefined ? undefined : timeoutMillis(timeoutMs); }
     catch (err) { throw usageError(err.message); }
     const deadline = waitMs === undefined ? undefined : performance.now() + waitMs;
     for (;;) {
@@ -629,7 +658,7 @@ class UdpFollow {
     }
   }
 
-  [Symbol.dispose]() {
+  async [Symbol.asyncDispose]() {
     this.close();
   }
 }
@@ -696,8 +725,43 @@ function withClient(action) {
   }
 }
 
+function openRemotePool(ref, { create = false, token, source } = {}) {
+  if (typeof ref !== "string") throw usageError("pool reference must be a string");
+  if (!ref.includes("://")) return null;
+  let url;
+  let pool;
+  try {
+    url = new URL(ref);
+    const segments = url.pathname.slice(1).split("/");
+    if (url.protocol === "udp:" && segments.length !== 1) throw new Error();
+    if (segments.length === 3 && segments[0] === "v0" && segments[1] === "pools") segments.splice(0, 2);
+    if (segments.length === 2 && ["pool", "pools"].includes(segments[0])) segments.shift();
+    if (segments.length !== 1) throw new Error();
+    pool = decodeURIComponent(segments[0]);
+  } catch {
+    throw usageError("invalid pool URL");
+  }
+  if (url.username || url.password || ref.includes("?") || ref.includes("#")
+      || !pool || /[\\/\0]/.test(pool)) throw usageError("invalid pool URL");
+  if (url.protocol === "http:" || url.protocol === "https:") {
+    if (native && token === undefined) return null;
+    return new RemoteClient(url.origin, { token }).openPool(pool, { create, source });
+  }
+  if (url.protocol !== "udp:" || !url.port || url.port === "0") {
+    throw usageError("pool URL must use HTTP, HTTPS, or UDP with an explicit port");
+  }
+  if (create) throw usageError("UDP does not create pools");
+  if (token !== undefined) throw usageError("UDP does not use access tokens");
+  if (source !== undefined) throw usageError("pool source defaults require local or HTTP access");
+  const client = new UdpClient(`udp://${url.host}`);
+  try { return client.openPool(pool); }
+  finally { client.close(); }
+}
+
 const createPool = (ref, size) => withClient(c => c.createPool(ref, size));
-const openPool = (ref, opts) => withClient(c => c.openPool(ref, opts));
+async function openPool(ref, options) {
+  return openRemotePool(ref, options) ?? withClient(c => c._openNative(ref, options));
+}
 const listPools = () => withClient(c => c.listPools());
 const deletePool = ref => withClient(c => c.deletePool(ref));
 

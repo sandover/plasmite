@@ -50,7 +50,7 @@ async function main() {
   try {
     for (const [fixture, data] of Object.entries(fixtures)) {
       const prepared = await source.feed(data), frame = await first(source.fetch({ since: prepared.seq }));
-      const payload = frame.toLite3();
+      const payload = frame.raw;
       const url = new URL(`/pools/${poolName}/feed`, baseUrl);
       async function appendReceipt(identity) {
         const response = await fetch(url, { method: 'POST', body: payload, headers: {

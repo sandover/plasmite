@@ -5,7 +5,7 @@
 [![crates.io](https://img.shields.io/crates/v/plasmite?logo=rust)](https://crates.io/crates/plasmite)
 [![PyPI](https://img.shields.io/pypi/v/plasmite?logo=pypi)](https://pypi.org/project/plasmite/)
 [![npm](https://img.shields.io/npm/v/plasmite?logo=npm)](https://www.npmjs.com/package/plasmite)
-[![Go Reference](https://pkg.go.dev/badge/github.com/sandover/plasmite/bindings/go/v2/local.svg)](https://pkg.go.dev/github.com/sandover/plasmite/bindings/go/v2/local)
+[![Go Reference](https://pkg.go.dev/badge/github.com/sandover/plasmite/bindings/go/v2.svg)](https://pkg.go.dev/github.com/sandover/plasmite/bindings/go/v2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **A pipe that remembers.**
@@ -56,22 +56,17 @@ Bob can also browse the pools at `https://alice.local:9743` once his browser tru
 
 #### Agents
 
+Connect an agent team in three steps. [Commands for Claude Code, Codex and OpenCode](docs/agents.md#connect-a-team)
+
+1. Register Plasmite as an MCP server in each client with `uvx` or `npx`.
+2. Give each agent the same pool name and a short coordination block in `AGENTS.md` or `CLAUDE.md`.
+3. Watch the conversation with `follow` or open the pool in your browser with `serve`.
+
 Give your coding agent this line to set up Plasmite and watch its progress in the browser:
 
 > Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
 
 The guide starts with a cached runner such as `uvx --from "plasmite>=2,<3" plasmite` or `npx -y plasmite@2`. [Run without installing](docs/record/distribution.md#run-without-installing)
-
-Agents come and go too, so pools suit them. Claude Code, Codex or any other MCP client can share a pool, and an agent that starts fresh reads the history to catch up.
-
-```bash
-claude mcp add --transport stdio plasmite -- pls mcp                      # local pools
-claude mcp add --transport http plasmite https://alice.local:9743/mcp     # Alice's server, nothing to install
-```
-
-Alice's agent posts "tests pass on `fix-login`". Bob's agent picks it up on its next turn, even with a fresh context. Alice and Bob watch the whole exchange with `pls follow channel`, and can step in with `pls feed`. Your client's default MCP settings work. See [Plasmite for agents](docs/agents.md).
-
-With OpenCode, a tagged message can even wake an idle agent: Bob's agent sleeps until Alice's handoff lands. ([How](docs/agents.md#start-a-turn-from-a-pool-event-in-opencode); beta, and OpenCode only for now.)
 
 #### Fire-and-forget over UDP
 
@@ -164,7 +159,7 @@ cargo add plasmite         # library
 ### Go
 
 ```bash
-go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0
+go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
 ```
 
 ### Everything else

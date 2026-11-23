@@ -23,6 +23,8 @@ can cost more for another.
 
 | Question | Read |
 | --- | --- |
+| What workloads, platforms and load levels should we measure? | [Performance strategy](strategy.md) |
+| How does local delivery change as writers and readers share a pool? | [Local Rust load sweep](local-load.md) |
 | How does current 2.0 compare with 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
 | How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
@@ -90,3 +92,54 @@ These reports explain individual costs when changing the implementation:
 - [Native and MCP transports](transport-comparison.md) includes the remote stdio bridge that Plasmite removed.
 - [Plasmite 1.0 release measurements](1.0-release.md) compares 1.0 with 0.8.0 on macOS.
 - [Plasmite 1.0 on Windows](windows-access-1.0.md) compares local and remote access in a Windows VM.
+
+## Local live-load workload
+
+The [local Rust workload](../../scripts/performance/local-rust.json) exercises
+one and four writers and one and four readers in separate processes. It names
+the fixture, pool size, access path, durability, offered rates and duration.
+The pilot verifies the entire small JSON object at each reader. Build
+selection is a run input so the same workload file applies to each release.
+
+The driver schedules arrivals on a timer thread while a separate thread
+writes. It records late enqueue times and counts scheduled writes that found
+the bounded queue full. An admission failure stays in the offered work
+count. Readers keep a record of the payload identity, stored sequence and time
+they finished checking the object. A sentinel ends the follow after the
+writers have drained their queues. It stays outside the measured messages.
+
+Build the CLI and driver with
+`cargo build --locked --release --bin plasmite --example performance_driver`.
+For both 2.0 formats, copy `examples/performance_driver.rs` and its adjacent
+`performance_driver/` directory to a scratch checkout of the build under
+test. For 1.3.0, copy the same files, then replace the scratch checkout's
+`performance_driver/local.rs` with `performance_driver/v1_3.rs`. The adapter
+uses that release's public append and tail methods. To repeat a historical 2.0
+sweep from before the current Rust surface, use the exact measured driver
+source in its catalog archive.
+
+```sh
+python3 scripts/bench_local_load.py \
+  --build old 04db8c0 /tmp/old/target/release binary \
+  --build candidate REV /tmp/current/target/release plaintext \
+  --host 'Physical Mac ARM64, APFS' --output /tmp/local-load.jsonl.gz
+```
+
+The first JSONL record records the workload, host label, release revisions,
+artifact hashes and the driver's supported path. A record for each trial
+follows. Its `pools` field holds the summary. `write_events` lists scheduled
+`[id, due, enqueued, admitted]` and completed
+`[id, sequence, started, returned]` writes. The time of return is the first
+point when the producer can observe the stored result. `read_events` lists
+each reader's verified `[id, sequence, checked]` tuples and any read error.
+Time fields use same-host nanoseconds. Each worker anchors its monotonic
+clock to the system clock once. The pilot records enqueue lateness alongside
+writer start lateness and queue rejections so the report can separate
+scheduler delay from a writer's backlog when the control supports it.
+
+Use `--layout neighbor` to add a low-rate second pool and
+`--layout split` to split the offered writes across independent pools.
+Split readers attach to each active pool. Keep the reader count per pool in
+the trial record when comparing these layouts. Use `--layout quiet` for the
+quiet pool on its own. Run only comparable access paths on the same host,
+with a quiet system and the same fixtures and pool settings.

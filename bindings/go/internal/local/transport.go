@@ -38,12 +38,12 @@ func (p *Pool) forwardView(source *messageView, durability Durability) (*message
 		p.mu.Unlock()
 		return nil, closedError("pool")
 	}
-	if bool(C.plsm_internal_pool_is_text(p.ptr)) {
+	if bool(C.pls_internal_pool_is_text(p.ptr)) {
 		p.mu.Unlock()
-		return p.feedEncodedWithDurability(C.PLSM_FEED_LITE3, source.bytes(), nil, durability)
+		return p.feedEncodedWithDurability(C.PLS_FEED_LITE3, source.bytes(), nil, durability)
 	}
 	defer p.mu.Unlock()
-	result := C.plsm_go_forward_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), C.uint32_t(durability))
+	result := C.pls_go_forward_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), C.uint32_t(durability))
 	runtime.KeepAlive(source)
 	if result.status != 0 {
 		return nil, fromCError(result.error)

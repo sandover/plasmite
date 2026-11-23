@@ -1,13 +1,13 @@
 //! Start remote operations and report results without blocking a binding thread.
 use super::*;
-use crate::abi_views::{plsm_message_view, publish};
+use crate::abi_views::{pls_message_view, publish};
 use crate::api::{AsyncHttpRead, AsyncUdpRead, FeedInput, stream_runtime};
 use crate::view::MessageView;
 use std::ffi::c_void;
 use std::future::Future;
 use tokio::sync::{Mutex as AsyncMutex, oneshot};
 
-type Report = extern "C" fn(u64, i32, *const c_void, *mut plsm_error);
+type Report = extern "C" fn(u64, i32, *const c_void, *mut pls_error);
 
 pub struct Job {
     _stop: oneshot::Sender<()>,
@@ -35,7 +35,7 @@ fn start(
     token: u64,
     report: Report,
     out: *mut *mut Job,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
     run: impl Future<Output = Result<Option<Item>, Error>> + Send + 'static,
 ) -> i32 {
     if out.is_null() {
@@ -65,7 +65,7 @@ fn start(
                 report(token, 4, Box::into_raw(reader).cast(), ptr::null_mut());
             }
             Ok(Some(Item::Message(message))) => {
-                let mut owner = ptr::null::<plsm_message_view>();
+                let mut owner = ptr::null::<pls_message_view>();
                 match publish(message, &mut owner) {
                     Ok(()) => report(token, 1, owner.cast(), ptr::null_mut()),
                     Err(err) => report_error(token, report, err),
@@ -86,29 +86,29 @@ fn report_error(token: u64, report: Report, err: Error) {
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_async_job_free(job: *mut Job) {
+pub extern "C" fn pls_internal_async_job_free(job: *mut Job) {
     if !job.is_null() {
         unsafe { drop(Box::from_raw(job)) };
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_async_network_close(reader: *mut NetworkRead) {
+pub extern "C" fn pls_internal_async_network_close(reader: *mut NetworkRead) {
     if !reader.is_null() {
         unsafe { drop(Box::from_raw(reader)) };
     }
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_async_network_read(
-    http: *const plsm_pool,
-    udp: *const plsm_udp_pool,
-    options: *const plsm_read_options,
+pub extern "C" fn pls_internal_async_network_read(
+    http: *const pls_pool,
+    udp: *const pls_udp_pool,
+    options: *const pls_read_options,
     live: bool,
     token: u64,
     report: Report,
     out: *mut *mut Job,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let read = match parse_read(options) {
         Ok(read) => read,
@@ -137,12 +137,12 @@ pub extern "C" fn plsm_internal_async_network_read(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_async_network_next(
+pub extern "C" fn pls_internal_async_network_next(
     reader: *const NetworkRead,
     token: u64,
     report: Report,
     out: *mut *mut Job,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let Some(reader) = (unsafe { reader.as_ref() }) else {
         return fail(
@@ -161,16 +161,16 @@ pub extern "C" fn plsm_internal_async_network_next(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn plsm_internal_async_http_feed(
-    pool: *const plsm_pool,
+pub extern "C" fn pls_internal_async_http_feed(
+    pool: *const pls_pool,
     kind: u32,
     input: *const u8,
     len: usize,
-    options: *const plsm_feed_options,
+    options: *const pls_feed_options,
     token: u64,
     report: Report,
     out: *mut *mut Job,
-    error: *mut *mut plsm_error,
+    error: *mut *mut pls_error,
 ) -> i32 {
     let Some(PoolHandle::Remote(pool)) = unsafe { pool.as_ref() }.map(|pool| &pool.pool) else {
         return fail(
@@ -186,7 +186,7 @@ pub extern "C" fn plsm_internal_async_http_feed(
             2 => FeedInput::Lite3(bytes),
             _ => return Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
         };
-        parse_feed(options)?.prepare(input)
+        parse_feed(options)?.prepare(input, pool.source.as_deref())
     })();
     let (view, durability) = match prepared {
         Ok(prepared) => prepared,

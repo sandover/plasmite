@@ -59,7 +59,7 @@ test('terminating a worker cancels pending native waits without entering its dea
       const client=new Client(workerData.dir), pool=client.createPool('waiting',1048576n);
       (async () => {
         const reader = await pool.follow();
-        reader.next(1000);
+        reader.read({ timeoutMs: 1000 });
         parentPort.postMessage('waiting');
       })();
     `, { eval: true, workerData: { addon, dir } });
@@ -209,7 +209,7 @@ test('owned tail progress extends past a single per-read timeout interval', asyn
       const values = [];
       const reader = await pool.follow();
       try {
-        for (let i = 0; i < 2; i++) values.push((await reader.next(0.12)).value.data.number);
+        for (let i = 0; i < 2; i++) values.push((await reader.read({ timeoutMs: 120 })).data.number);
       } finally { reader.close(); }
       assert.deepEqual(values, [1, 2]);
     } finally { clearTimeout(first); clearTimeout(second); }
@@ -220,7 +220,7 @@ test('an owned follow keeps the reader open after a per-read timeout', async () 
   await fixture(async pool => {
     const reader = await pool.follow();
     try {
-      assert.deepEqual(await within(reader.next(0.01), 500), { done: false, value: undefined });
+      assert.deepEqual(await within(reader.read({ timeoutMs: 10 }), 500), null);
       await pool.feed({ n: 1 });
       assert.equal((await reader.next()).value.data.n, 1);
     } finally { reader.close(); }
@@ -252,7 +252,7 @@ test('an overlapping local next leaves the active read open', async () => {
     const reader = await pool.follow();
     const pending = reader.next();
     try {
-      await assert.rejects(reader.next(0), { kind: ErrorKind.Busy });
+      await assert.rejects(reader.read({ timeoutMs: 0 }), { kind: ErrorKind.Busy });
       const written = await pool.feed({ value: 1 });
       assert.equal((await within(pending, 500)).value.seq, written.seq);
     } finally {
@@ -262,7 +262,7 @@ test('an overlapping local next leaves the active read open', async () => {
   });
 });
 
-test('UDP nextEvent takes milliseconds while iterator next takes seconds', async () => {
+test('UDP event and message waits take milliseconds', async () => {
   const { UdpFollow } = require('../index');
   const timeouts = [];
   const follow = new UdpFollow({
@@ -275,7 +275,7 @@ test('UDP nextEvent takes milliseconds while iterator next takes seconds', async
   });
   try {
     assert.equal(await follow.nextEvent(500), null);
-    assert.deepEqual(await follow.next(0.5), { done: false, value: undefined });
+    assert.deepEqual(await follow.read({ timeoutMs: 500 }), null);
     assert.deepEqual(timeouts, [500n, 500n]);
   } finally {
     follow.close();
