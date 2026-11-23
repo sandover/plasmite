@@ -834,6 +834,40 @@
           "sha256": "0251c81e8656ea364fef095be82ef9c45dc97becd93e3061527d86fac7f92494"
         }
       ]
+    },
+    {
+      "id": "retained-reads",
+      "description": "Matched sequence and timestamp fetch, lookback, and the next live message through the CLI, Python, and Rust.",
+      "labels": [
+        "Mac",
+        "Debian",
+        "ARM64",
+        "CLI",
+        "Python",
+        "Rust",
+        "Local",
+        "Retained",
+        "Binary",
+        "Plaintext",
+        "1.3.0",
+        "2.0"
+      ],
+      "report": "docs/performance/retained-reads.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/retained-reads-2026-11-23.tar.gz",
+          "prefix": "mac-retained",
+          "sha256": "ee1b35d3cc27581a00e99defaf9a3777a9f35f3b677628f999994f74e765fc06"
+        },
+        {
+          "id": "debian-arm64",
+          "archive": "docs/performance/results/retained-reads-2026-11-23.tar.gz",
+          "prefix": "debian-retained",
+          "sha256": "ee1b35d3cc27581a00e99defaf9a3777a9f35f3b677628f999994f74e765fc06"
+        }
+      ]
     }
   ]
 }
