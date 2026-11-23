@@ -923,9 +923,13 @@ impl PlasmiteMcpHandler {
     }
 
     fn tool_feed(&self, args: &Map<String, Value>) -> ToolCallResult {
-        if let Some(result) =
-            reject_unknown_args("plasmite_feed", args, &["pool", "data", "tags", "create"])
-        {
+        // Accept a supplied sender without using it. Only the access grant
+        // can set the stored sender.
+        if let Some(result) = reject_unknown_args(
+            "plasmite_feed",
+            args,
+            &["pool", "data", "tags", "create", "sender"],
+        ) {
             return result;
         }
         let pool = match required_string_arg(args, "pool") {
@@ -1326,7 +1330,8 @@ impl PlasmiteMcpHandler {
                         "pool": {"type":"string","description":"Destination pool name"},
                         "data": {"type":"object","description":"Application data"},
                         "tags": {"type":"array","items":{"type":"string"},"description":"Optional labels readers can match exactly"},
-                        "create": {"type":"boolean","description":"Create a missing pool with the default fixed capacity (default: false)"}
+                        "create": {"type":"boolean","description":"Create a missing pool with the default fixed capacity (default: false)"},
+                        "sender": {"description":"Ignored. For signed-in writes, the server records the access key name."}
                     },
                     "required": ["pool", "data"],
                     "additionalProperties": false

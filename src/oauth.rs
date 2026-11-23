@@ -1084,7 +1084,7 @@ mod tests {
                 }
                 request.send_json(json!({"jsonrpc":"2.0","id":1,"method":method,"params":params}))
             };
-            let feed = json!({"name":"plasmite_feed","arguments":{"pool":"fixture","create":true,"data":{"fixture":1}}});
+            let feed = json!({"name":"plasmite_feed","arguments":{"pool":"fixture","create":true,"sender":"pretend","data":{"fixture":1}}});
             for token in [None, Some("invalid fixture bearer")] {
                 assert!(matches!(call(token, "tools/call", Some("plasmite_feed"), feed.clone()), Err(ureq::Error::Status(401, _))));
             }
@@ -1131,7 +1131,7 @@ mod tests {
                 .set("Authorization", &format!("Bearer {bearer}"))
                 .send_json(json!({
                     "jsonrpc":"2.0", "id":4, "method":"tools/call",
-                    "params":{"name":"plasmite_feed","arguments":{"pool":"fixture","data":{"legacy":true}}}
+                    "params":{"name":"plasmite_feed","arguments":{"pool":"fixture","sender":"pretend","data":{"legacy":true}}}
                 })).unwrap().into_json().unwrap();
             assert!(written["result"]["structuredContent"]["seq"].is_u64(), "{written}");
             let read: Value = legacy_request()
@@ -1140,6 +1140,7 @@ mod tests {
                     "jsonrpc":"2.0", "id":5, "method":"tools/call",
                     "params":{"name":"plasmite_fetch","arguments":{"pool":"fixture","last":1}}
                 })).unwrap().into_json().unwrap();
+            assert_eq!(read["result"]["structuredContent"]["messages"][0]["data"]["legacy"], true);
             assert_eq!(read["result"]["structuredContent"]["messages"][0]["meta"]["sender"], "fixture A");
 
             for modern in [true, false] {
