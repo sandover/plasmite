@@ -1,4 +1,4 @@
-# Stored JSON in Python and Node
+# Stored JSON in plaintext pools
 
 Python and Node catch up on structured 1 KiB messages faster when they can parse the JSON the pool already holds. Normal feed-and-read handoffs also speed up. Tiny messages and payloads that consist mainly of one large string use the existing decoder.
 
@@ -20,10 +20,44 @@ Parsing every stored JSON payload reduced 16 KiB catch-up throughput by about 53
 
 The conformance fixture used the same stored messages for both builds. Python and Node emitted the same complete JSON bytes, including sequence, timestamp and metadata. Both preserved negative zero, signed 64-bit integers, escaped Unicode, a property called `__proto__` and the distinction between binary bytes and an ordinary Base64 string.
 
-## Other interfaces
+## Rust and Go
 
-The C message JSON formatter, which Rust and Python also call, now reuses the stored data span. Rust’s typed decoder already reads the checked value tree and can borrow decoded strings. Switching it to a second JSON parser could change borrowing for escaped strings. Go already reads typed fields from the native checked view and owns the retained records in its heap. A generic JSON decode can change large integer types. Keep those typed paths until a matched benchmark supports a change. The experiment measured neither runtime, nor remote or platform-specific performance.
+Rust now keeps the checked plaintext snapshot through the local reader. The
+previous path translated each record to Lite3, copied those bytes, and
+validated the result before returning the message. The reader still checks
+the frame and its typed byte fields before handing it to the application.
+It exports Lite3 on request.
+
+Go makes one native call for the offsets and text span it needs to take
+ownership of the checked message. It keeps one copy of the record in the Go
+heap. Both languages keep their typed decoders, which preserve signed
+integers and native bytes. Rust can also borrow decoded strings directly
+from the checked snapshot.
+
+| Checked local workflow | Small (40 B) | Structured (790 B) | Text (17.2 KiB) |
+| --- | ---: | ---: | ---: |
+| Rust typed catch-up | 608k → 965k | 197k → 505k | 73k → 123k |
+| Rust JSON export catch-up | 521k → 776k | 131k → 441k | 56k → 114k |
+| Rust typed handoff | 183k → 209k | 86k → 121k | 35k → 45k |
+| Go typed catch-up | 551k → 577k | 267k → 279k | 68k → 69k |
+| Go typed handoff | 158k → 164k | 90k → 92k | 33k → 34k |
+
+The table shows median messages per second on the same Mac. Each of nine
+Rust pairs and eleven Go pairs read 2,400 messages through the public
+bindings. All lanes checked the complete sequence. Rust's JSON lanes also
+compared the exact data bytes. The typed lanes checked selected fields
+including the maximum signed 64-bit integer, and Rust also ran full-data
+decoding and equality checks. Separate integration coverage checks retained
+and live reads with escaped borrowed text, native bytes, negative zero,
+and CRC failure. Go's clearest gain came on small messages, which crossed
+the binding more frequently. The large Go changes stayed within the spread
+across runs. C already uses the same checked snapshot to export JSON without
+reserializing the stored data. The Rust and Go measurements add no C-only path.
 
 ## Reproduce
 
 Restore the two-language driver and raw samples from the [benchmark catalog](../README.md). Prepare two worktrees with an optimized staged SDK, the release Node add-on and the installed native Python wheel inside `.venv`. Place the SDK CLI at `sdk/bin/plasmite` and the prepared Node package at `bindings/node`. Run `bash run.sh BASE CANDIDATE` with Node 24. The archived `accepted.jsonl` holds the shape-gated runs, and `ungated.jsonl` holds the initial experiment that parsed eligible objects of every shape.
+
+Restore the Rust and Go drivers, hashes and paired results with
+`python3 scripts/benchmark_catalog.py restore plaintext-stored-json rust-go-mac /tmp/stored-json-rust-go`.
+The archive describes how to apply each timed change to the baseline.
