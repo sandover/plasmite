@@ -14,6 +14,7 @@ import os
 from pathlib import Path
 import platform
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -33,7 +34,8 @@ class Driver:
     files: tuple
     environment: dict
     language: str
-    transports: tuple = ("local",)
+    write_transports: tuple = ("local",)
+    read_transports: tuple = ("local",)
 
     def evidence(self):
         version = None
@@ -43,7 +45,7 @@ class Driver:
             ).strip()
         return {
             "language": self.language,
-            "transports": self.transports,
+            "transports": {"writer": self.write_transports, "reader": self.read_transports},
             "roles": ["writer", "reader"],
             "operation": "live",
             "consumption": "full",
@@ -77,7 +79,8 @@ class Build:
         worker = DEFAULT_WORKLOAD.with_name("cli_driver.py")
         drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
                                 (worker, worker.with_name("load_schedule.py"), cli), {}, "cli",
-                                ("local", "https"))
+                                ("local", "https", "udp"),
+                                ("local", "https") if release == "legacy" else ("local", "https", "udp"))
         return cls(name, revision, cli, drivers, pool_format)
 
     def evidence(self):
@@ -148,8 +151,8 @@ def validate(workload):
         spec = workload[role]
         if spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
             raise ValueError("choose a Rust, C, Node, Python, Go or CLI participant")
-        if spec["transport"] not in {"local", "https"}:
-            raise ValueError("choose a local or HTTPS transport")
+        if spec["transport"] not in {"local", "https", "udp"}:
+            raise ValueError("choose a local, HTTPS or UDP transport")
         if not spec["counts"] or any(type(x) is not int or x <= 0 for x in spec["counts"]):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
@@ -162,6 +165,8 @@ def validate(workload):
         raise ValueError("duration must be a positive whole second with at most 10 million arrivals")
     if workload["durability"] not in {"fast", "flush"}:
         raise ValueError("the pilot supports fast and flush durability")
+    if workload["writers"]["transport"] == "udp" and workload["durability"] != "fast":
+        raise ValueError("UDP sending does not support flush durability")
     quiet = workload["quiet_rate"]
     if type(quiet) is not int or not 0 < quiet < min(rates):
         raise ValueError("quiet rate must be positive and below all measured rates")
@@ -194,13 +199,13 @@ def reap(process):
             process.wait()
 
 
-def start_worker(stack, driver, role, pool, label, *args, target=None):
+def start_worker(stack, driver, role, pool, label, *args, target=None, stop_by_pipe=False):
     ready = pool.with_name(f"{label}.ready")
     output = pool.with_name(f"{label}.json")
     process = subprocess.Popen(
         [*driver.command, role, target or pool, ready, output, *map(str, args)],
         env=driver.env(),
-        stdin=subprocess.PIPE if role == "write" else subprocess.DEVNULL,
+        stdin=subprocess.PIPE if role == "write" or stop_by_pipe else subprocess.DEVNULL,
         text=True,
     )
     stack.callback(reap, process)
@@ -217,37 +222,52 @@ def await_ready(workers):
         time.sleep(0.005)
 
 
-def start_https(stack, cli, scratch):
+def start_network(stack, cli, scratch, *, https, udp, udp_follow):
     access = {"PLASMITE_ACCESS_HOME": str(scratch / "access")}
     environment = {**os.environ, **access}
-    ready = scratch / "https-ready"
+    ready = scratch / "server-ready"
+    log_path = scratch / "server.log"
     pool_directory = scratch / "pools"
     pool_directory.mkdir()
     command = [cli, "--dir", pool_directory]
-    with (scratch / "https.log").open("w") as log:
+    server_args = ["serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0"]
+    if https:
+        server_args += ["--shared-address", "https://localhost:9743"]
+    if udp:
+        server_args += ["--udp=127.0.0.1:0"]
+    if udp_follow:
+        server_args += ["--udp-follow"]
+    with log_path.open("w") as log:
         server = subprocess.Popen(
-            [*command, "serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0",
-             "--shared-address", "https://localhost:9743"],
+            [*command, *server_args],
             env={**environment, "PLASMITE_SERVE_READY_FILE": str(ready)}, stdout=log, stderr=log,
         )
     stack.callback(reap, server)
     deadline = time.monotonic() + 10
     while not ready.is_file():
         if server.poll() is not None or time.monotonic() >= deadline:
-            raise RuntimeError("loopback HTTPS server did not become ready")
+            raise RuntimeError("loopback server did not become ready")
         time.sleep(0.01)
-    port = int(ready.read_text().strip().rsplit(":", 1)[1])
-    origin = f"https://localhost:{port}"
-    invite = subprocess.check_output(
-        [*command, "access", "invite", "load-runner", "--format", "json"],
-        env=environment, text=True, timeout=10,
-    )
-    key = json.loads(invite)["access_key"]
-    subprocess.run(
-        [cli, "access", "connect", origin], env=environment, input=key + "\n", text=True,
-        stdout=subprocess.DEVNULL, check=True, timeout=10,
-    )
-    return origin, access, pool_directory
+    origins = {}
+    if udp:
+        match = re.search(r"^UDP input: (127[.]0[.]0[.]1:[1-9][0-9]*) ", log_path.read_text(), re.MULTILINE)
+        if not match:
+            raise RuntimeError("loopback server did not report its UDP port")
+        origins["udp"] = f"udp://{match[1]}"
+    if https:
+        port = int(ready.read_text().strip().rsplit(":", 1)[1])
+        origin = f"https://localhost:{port}"
+        invite = subprocess.check_output(
+            [*command, "access", "invite", "load-runner", "--format", "json"],
+            env=environment, text=True, timeout=10,
+        )
+        key = json.loads(invite)["access_key"]
+        subprocess.run(
+            [cli, "access", "connect", origin], env=environment, input=key + "\n", text=True,
+            stdout=subprocess.DEVNULL, check=True, timeout=10,
+        )
+        origins["https"] = origin
+    return origins, access, pool_directory
 
 
 def create(build, path, size):
@@ -262,11 +282,11 @@ def quantile(values, percentile):
     return sorted(values)[math.ceil(len(values) * percentile) - 1]
 
 
-def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0):
+def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram_send=False):
     due_by_id = {}
     queued_late = []
     queue_drop = 0
-    committed = {}
+    produced = {}
     for writer in writers:
         for identifier, due, queued, admitted in writer["scheduled"]:
             if identifier in due_by_id:
@@ -274,13 +294,17 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0):
             due_by_id[identifier] = due
             queued_late.append(queued - due)
             queue_drop += not admitted
-        for identifier, sequence, started, returned in writer["written"]:
-            if identifier in committed or identifier not in due_by_id:
+        receipts = ((identifier, None, started, submitted)
+                    for identifier, started, submitted in writer["submitted"]) if datagram_send else writer["written"]
+        for identifier, sequence, started, returned in receipts:
+            if identifier in produced or identifier not in due_by_id:
                 raise RuntimeError("unexpected writer receipt")
-            committed[identifier] = (sequence, started, returned)
-    if len(due_by_id) != expected or len(committed) + queue_drop != expected:
+            produced[identifier] = (sequence, started, returned)
+    if len(due_by_id) != expected or len(produced) + queue_drop != expected:
         raise RuntimeError("write accounting does not match the offered load")
-    if sorted(row[0] for row in committed.values()) != list(range(warmups + 1, warmups + len(committed) + 1)):
+    if not datagram_send and sorted(row[0] for row in produced.values()) != list(
+        range(warmups + 1, warmups + len(produced) + 1)
+    ):
         raise RuntimeError("committed sequences are not contiguous")
 
     reach_count = defaultdict(int)
@@ -288,49 +312,56 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0):
     misses = duplicates = reordered = 0
     reader_counts = []
     for reader in readers:
-        previous = 0
+        highest = 0
         received = set()
         for identifier, sequence, seen in reader["verified"]:
             if sequence <= warmups:
                 continue
-            if identifier not in committed or committed[identifier][0] != sequence:
+            if identifier not in produced or (not datagram_send and produced[identifier][0] != sequence):
                 raise RuntimeError("reader verified an unexpected message")
             if identifier in received:
                 duplicates += 1
                 continue
-            reordered += sequence < previous
-            previous = sequence
+            reordered += sequence < highest
+            highest = max(highest, sequence)
             received.add(identifier)
             reach_count[identifier] += 1
             latest[identifier] = max(latest.get(identifier, 0), seen)
-        misses += len(committed) - len(received)
+        misses += len(produced) - len(received)
         reader_counts.append(len(received))
     latencies = [seen - due_by_id[identifier] for identifier, seen in latest.items()
                  if reach_count[identifier] == len(readers)]
     last_event = max(
         epoch_ns + seconds * 1_000_000_000,
-        max((row[2] for row in committed.values()), default=epoch_ns),
+        max((row[2] for row in produced.values()), default=epoch_ns),
         max(latest.values(), default=epoch_ns),
     )
     duration = last_event - epoch_ns
+    production_stats = ({
+        "submitted_to_cli": len(produced),
+        "missing_submitted_deliveries": misses,
+        "submitted_to_cli_per_second": len(produced) * 1e9 / duration,
+    } if datagram_send else {
+        "committed": len(produced),
+        "missed_committed_deliveries": misses,
+        "committed_per_second": len(produced) * 1e9 / duration,
+    })
     return {
+        **production_stats,
         "scheduled": expected,
         "queue_rejected": queue_drop,
-        "committed": len(committed),
         "verified_deliveries": sum(reader_counts),
         "verification_count_per_reader": reader_counts,
         "all_readers_verified": len(latencies),
-        "missed_committed_deliveries": misses,
         "duplicates": duplicates,
         "reordered": reordered,
         "reader_errors": [reader["error"] for reader in readers if reader["error"]],
-        "committed_per_second": len(committed) * 1e9 / duration,
         "fully_verified_per_second": len(latencies) * 1e9 / duration,
         "scheduled_to_last_reader_p95_ns": quantile(latencies, 0.95),
         "scheduled_to_last_reader_p99_ns": quantile(latencies, 0.99),
         "generator_enqueue_late_p99_ns": quantile(queued_late, 0.99),
         "writer_start_late_p99_ns": quantile(
-            [row[1] - due_by_id[identifier] for identifier, row in committed.items()], 0.99),
+            [row[1] - due_by_id[identifier] for identifier, row in produced.items()], 0.99),
     }
 
 
@@ -338,17 +369,29 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
-    writer_https = workload["writers"]["transport"] == "https"
-    reader_https = workload["readers"]["transport"] == "https"
+    writer_transport = workload["writers"]["transport"]
+    reader_transport = workload["readers"]["transport"]
+    transports = {writer_transport, reader_transport}
+    datagram_send = writer_transport == "udp"
+    datagram_read = reader_transport == "udp"
     with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
         pool_directory = Path(scratch)
-        origin = None
-        if writer_https or reader_https:
-            origin, access, pool_directory = start_https(children, build.cli, pool_directory)
-            if writer_https:
+        origins = {}
+        if transports != {"local"}:
+            origins, access, pool_directory = start_network(
+                children, build.cli, pool_directory, https="https" in transports, udp="udp" in transports,
+                udp_follow=datagram_read,
+            )
+            if writer_transport == "https":
                 writer_driver = replace(writer_driver, environment={**writer_driver.environment, **access})
-            if reader_https:
+            if reader_transport == "https":
                 reader_driver = replace(reader_driver, environment={**reader_driver.environment, **access})
+
+        def target(path, transport):
+            if transport == "local":
+                return path
+            return f"{origins[transport]}/{path.stem}"
+
         assignment = [writer_count] if layout != "split" else [1] * writer_count
         pools = {}
         for i, writers in enumerate(assignment):
@@ -363,12 +406,12 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
         warmups = {}
         for name, (writer_total, reader_total, pool_rate) in pools.items():
             path = pool_directory / f"{name}.plasmite"
-            writer_target = f"{origin}/{name}" if writer_https else path
-            reader_target = f"{origin}/{name}" if reader_https else path
+            writer_target = target(path, writer_transport)
+            reader_target = target(path, reader_transport)
             create(build, path, workload["pools"]["bytes"])
             warmups[name] = 0
-            if reader_driver.language == "cli" and writer_driver.language != "cli":
-                subprocess.run([*reader_driver.command, "warmup", reader_target],
+            if reader_driver.language == "cli" and (writer_driver.language != "cli" or datagram_send):
+                subprocess.run([*reader_driver.command, "warmup", path],
                                env=reader_driver.env(), check=True, timeout=10)
                 warmups[name] = 1
             pool_writers = [
@@ -378,29 +421,42 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             ]
             writers.extend(pool_writers)
             if writer_driver.language == "cli":
-                # Each feed pipe proves it can receive a receipt before timed work starts.
+                # Wait for the warm-up receipt or the UDP sender notice before timing.
                 await_ready(pool_writers)
-                warmups[name] = writer_total
+                if not datagram_send:
+                    warmups[name] = writer_total
             for index in range(reader_total):
                 readers.append(start_worker(children, reader_driver, "read", path,
-                                            f"{name}-r{index}", pool_rate * seconds, target=reader_target))
+                                            f"{name}-r{index}", pool_rate * seconds, target=reader_target,
+                                            stop_by_pipe=datagram_read))
         await_ready([*writers, *readers])
         epoch_ns = time.time_ns() + 40_000_000
         deadline = time.monotonic() + seconds + 30
         for writer in writers:
             writer.start(epoch_ns)
         writer_results = [(writer.pool, writer.finish(deadline)) for writer in writers]
-        for name in pools:
-            target = f"{origin}/{name}" if writer_https else pool_directory / f"{name}.plasmite"
-            subprocess.run([*writer_driver.command, "finish", target],
-                           env=writer_driver.env(), check=True, timeout=10)
+        if datagram_read or datagram_send:
+            # Keep receiving during a fixed drain window. A datagram can arrive after later sends.
+            time.sleep(1)
+        if datagram_read:
+            for reader in readers:
+                reader.process.stdin.close()
+        else:
+            for name in pools:
+                path = pool_directory / f"{name}.plasmite"
+                finisher = [build.cli, "feed", path, '{"end":true}'] if datagram_send else [
+                    *writer_driver.command, "finish", target(path, writer_transport),
+                ]
+                subprocess.run(finisher, env=writer_driver.env(), stdout=subprocess.DEVNULL,
+                               check=True, timeout=10)
         reader_results = [(reader.pool, reader.finish(deadline)) for reader in readers]
 
         stats = {}
         for name, (_, _, pool_rate) in pools.items():
             writes = [rows for pool, rows in writer_results if pool == name]
             reads = [rows for pool, rows in reader_results if pool == name]
-            stats[name] = summarize(writes, reads, pool_rate * seconds, epoch_ns, seconds, warmups[name])
+            stats[name] = summarize(writes, reads, pool_rate * seconds, epoch_ns, seconds,
+                                    warmups[name], datagram_send)
         return {"pools": stats, "write_events": writer_results, "read_events": reader_results}
 
 
@@ -434,7 +490,8 @@ def main():
         parser.error("give each build a unique name and a binary or plaintext format")
     attach_drivers(parser, builds, args.python, args.node, {"go": args.go, "c": args.c})
     metadata = {build.name: build.evidence() for build in builds}
-    required = {(workload[role]["language"], workload[role]["transport"]) for role in ("writers", "readers")}
+    required = [(role, workload[role]["language"], workload[role]["transport"])
+                for role in ("writers", "readers")]
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.layout == "quiet":
         scenarios = [(1, 1, workload["quiet_rate"])]
@@ -451,13 +508,16 @@ def main():
                 order = list(builds)
                 random.Random(repeat * 31 + writers * 7 + readers * 3 + rate).shuffle(order)
                 for build in order:
-                    missing = {language for language, _ in required} - build.drivers.keys()
-                    unsupported = [(language, transport) for language, transport in sorted(required)
-                                   if language in build.drivers and transport not in build.drivers[language].transports]
+                    missing = {language for _, language, _ in required} - build.drivers.keys()
+                    unsupported = [(role, language, transport) for role, language, transport in required
+                                   if language in build.drivers and transport not in (
+                                       build.drivers[language].write_transports if role == "writers"
+                                       else build.drivers[language].read_transports
+                                   )]
                     if missing:
                         result = {"status": "missing_driver", "languages": sorted(missing)}
                     elif unsupported:
-                        result = {"status": "unsupported", "language_transports": unsupported}
+                        result = {"status": "unsupported", "role_language_transports": unsupported}
                     else:
                         result = {"status": "measured",
                                   **measure(build, workload, writers, readers, rate, args.layout)}

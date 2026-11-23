@@ -176,6 +176,23 @@ side's transport to `https` to compare it with a local participant. The
 runner marks unsupported binding/transport pairs separately from missing
 driver executables. Loopback measures the software path on one host.
 
+### Measure UDP delivery
+
+Use the [UDP workload](../../scripts/performance/udp-cli.json) for live UDP
+send and follow over loopback. The 1.3 adapter supports UDP sending. To
+compare UDP ingress with 1.3, set the reader transport to `local`. The
+runner records `unsupported` for a 1.3 UDP reader.
+
+For UDP sends, `submitted_to_cli` counts messages that entered the CLI's
+input pipe during a successful sender run. The send notice records startup
+separately. Both the notice and the pipe trace carry no storage receipt.
+The runner counts missing messages against submitted IDs and ends the
+observation window one second after the last writer finishes. It reports
+duplicate IDs and first arrivals below each reader's highest seen sequence.
+Latency percentiles use only the messages every expected reader verified.
+Raw `submitted` rows carry the ID and the start and return times of the pipe
+write. Results for these sends omit commit fields.
+
 ### Mix language bindings
 
 The local small-JSON workload can use a different public binding on each side.

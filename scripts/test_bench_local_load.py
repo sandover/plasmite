@@ -1,0 +1,37 @@
+"""Check delivery accounting for the scheduled load runner."""
+
+import unittest
+
+from bench_local_load import summarize
+
+
+class DeliveryAccounting(unittest.TestCase):
+    def test_udp_send_keeps_loss_and_queue_rejections_distinct(self):
+        writer = {
+            "scheduled": [
+                (0, 10, 10, True), (1, 20, 20, True), (2, 30, 30, True),
+                (3, 40, 40, True), (4, 50, 50, False),
+            ],
+            "submitted": [(0, 10, 11), (1, 20, 21), (2, 30, 31), (3, 40, 41)],
+        }
+        reader = {"verified": [(2, 4, 50), (0, 2, 51), (1, 3, 52), (1, 5, 53)], "error": ""}
+        stats = summarize([writer], [reader], 5, 0, 1, warmups=1, datagram_send=True)
+
+        self.assertEqual(stats["submitted_to_cli"], 4)
+        self.assertEqual(stats["queue_rejected"], 1)
+        self.assertEqual(stats["verified_deliveries"], 3)
+        self.assertEqual(stats["missing_submitted_deliveries"], 1)
+        self.assertEqual(stats["duplicates"], 1)
+        self.assertEqual(stats["reordered"], 2)
+        self.assertNotIn("committed", stats)
+        self.assertNotIn("committed_per_second", stats)
+
+    def test_reliable_delivery_checks_the_writers_sequence(self):
+        writer = {"scheduled": [(0, 10, 10, True)], "written": [(0, 2, 10, 11)]}
+        reader = {"verified": [(0, 3, 12)], "error": ""}
+        with self.assertRaisesRegex(RuntimeError, "unexpected message"):
+            summarize([writer], [reader], 1, 0, 1, warmups=1)
+
+
+if __name__ == "__main__":
+    unittest.main()
