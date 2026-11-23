@@ -124,8 +124,9 @@ plasmite pool describe builds --about "Build and deploy results" --example '{"st
 
 Use `pool create --text NAME` to keep local messages in a self-describing
 UTF-8 file. Feed and read it with the usual commands. A standard-library
-extractor can read a stopped copy in sequence order. See the
-[plaintext pool format](proposals/text-pool-design/technical-design.md).
+[extractor](../scripts/read_plaintext_pool.py) can read a stopped copy in
+sequence order. See the [plaintext pool format](../spec/plaintext/v1/SPEC.md)
+and [matched pool measurements](performance/2.0-decision.md).
 
 `pool describe` replaces both fields. Leave out a field to clear it. Each field allows up to 1,024 bytes. `pool info` and structured `pool list` output show both fields. The terminal list shows the description.
 

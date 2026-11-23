@@ -55,9 +55,6 @@ docs/
 ├── performance/pipe-comparison-results/         — Read when checking the raw pipe runs and append timing evidence
 │
 │   Text-pool proposal
-├── proposals/text-pool-design/README.md       — Read when deciding whether to ship the opt-in plaintext pool, or when trying it from the CLI
-├── proposals/text-pool-design/technical-design.md — Read when interpreting the plaintext file layout, recovery rules, or extension policy
-├── proposals/text-pool-design/performance.md  — Read when comparing plaintext and binary delivery, retention, memory, or per-language costs
 │
 │   Docs of record
 ├── record/vision.md                           — Product scope + principles; read when breaking scope ties
@@ -84,6 +81,7 @@ docs/
 spec/
 ├── README.md                                   — Spec index; start here for contract navigation
 ├── v2/SPEC.md                                   — Current contract; read before changing the CLI, API, HTTP, UDP, or Model Context Protocol
+├── plaintext/v1/SPEC.md                         — Read when interpreting the plaintext file layout, recovery rules, or extension policy
 ├── v0/SPEC.md                                  — 1.x CLI contract; read when checking migration behavior
 ├── udp/v0/SPEC.md                              — User Datagram Protocol (UDP) input contract; read when changing UDP messages or listener behavior
 ├── udp/v1/SPEC.md                              — Read when changing UDP feed/follow controls, clients, subscriptions, or delivery events
