@@ -236,7 +236,7 @@ with open_pool("sensors", create=True) as pool:
 
 ### JavaScript
 
-Install with `npm install plasmite` (Node.js 22 or newer). Save these as `.mjs` files. See the [Node README](../bindings/node/README.md) for more.
+Install with `npm install plasmite` (Node.js 24 or newer). Save these as `.mjs` files. See the [Node README](../bindings/node/README.md) for more.
 
 ```js
 import { openPool } from "plasmite";

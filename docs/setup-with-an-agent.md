@@ -12,7 +12,7 @@ run Plasmite 2 and use it for every command below. The examples use
 
 1. Use `uvx --from "plasmite>=2,<3" plasmite` if the machine has uv and a
    compatible wheel.
-2. Use `npx -y plasmite@2` if the machine has Node.js 22 or newer and the
+2. Use `npx -y plasmite@2` if the machine has Node.js 24 or newer and the
    matching native package.
 3. Otherwise, use the absolute path to `bin/plasmite` in a release SDK
    extracted into the person's cache directory. Verify the archive checksum

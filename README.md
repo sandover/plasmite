@@ -152,7 +152,7 @@ npm i -g plasmite          # CLI
 npm i plasmite             # library
 ```
 
-Needs Node.js 22 or newer, on macOS, Linux x86_64 or Windows x86_64.
+Needs Node.js 24 or newer, on macOS, Linux x86_64 or Windows x86_64.
 
 ### Rust
 

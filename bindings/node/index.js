@@ -1,3 +1,6 @@
+const unsupportedNode = require("./node-version");
+if (unsupportedNode) throw new Error(unsupportedNode);
+
 const { at, readStart, normalizeWait } = require("./follow");
 /*
 Purpose: JavaScript entry point for the Plasmite Node binding.

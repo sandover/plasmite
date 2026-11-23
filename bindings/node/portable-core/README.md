@@ -4,7 +4,7 @@ The JavaScript HTTP client uses the same checked Lite3 snapshots and input
 builder as native bindings. The private JavaScript adapter supplies the Proxy
 protocols; it does not parse or write the physical format. The packaged Wasm
 module needs no native addon, compiler, WASI runtime, files, network or clock
-imports. The host loader supports Node 22 and newer.
+imports. The host loader supports Node.js 24 and newer.
 
 `portable.js` privately exposes asynchronous `decodeMessage(bytes, seq, ns)` and
 `encodeMessage(data, tags)` operations. Their capture work runs synchronously

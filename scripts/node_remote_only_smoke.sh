@@ -56,6 +56,26 @@ mkdir -p "$WORKDIR/app"
   cd "$WORKDIR/app"
   npm init -y >/dev/null
   npm install "$stage/$TARBALL" >/dev/null
+  if [[ "${1:-}" == "--unsupported-node" ]]; then
+    message="Plasmite needs Node.js 24 or newer; this is $(node -p 'process.versions.node')"
+    expect_version_error() {
+      local output
+      if output="$("$@" 2>&1)"; then
+        echo "expected failure on the older Node runtime: $*" >&2
+        exit 1
+      fi
+      if ! grep -Fq "$message" <<<"$output"; then
+        echo "unexpected version check output: $output" >&2
+        exit 1
+      fi
+    }
+    expect_version_error node -e 'require("plasmite")'
+    expect_version_error node --input-type=module -e 'import "plasmite"'
+    expect_version_error node node_modules/plasmite/bin/plasmite.js --version
+    expect_version_error npx plasmite --version
+    echo "[smoke] npm entry points reject unsupported Node with the version message"
+    exit 0
+  fi
   node -e 'const { RemoteClient } = require("plasmite"); const r = new RemoteClient("http://127.0.0.1:9700"); if (!r) { throw new Error("missing remote client"); }'
   node -e 'const p = require("plasmite"); let ok = false; try { new p.Client("./x"); } catch (e) { ok = /native addon is unavailable|unsupported platform/i.test(String(e.message)); } if (!ok) { process.exit(1); }'
   set +e
@@ -72,4 +92,6 @@ mkdir -p "$WORKDIR/app"
   fi
 )
 
-echo "[smoke] node remote-only package behavior ok"
+if [[ "${1:-}" != "--unsupported-node" ]]; then
+  echo "[smoke] node remote-only package behavior ok"
+fi

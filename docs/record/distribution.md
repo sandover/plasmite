@@ -52,7 +52,7 @@ On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). 
 | GitHub release archive (Linux ARMv7) | Download `plasmite_<version>_linux_armv7.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |
 | cargo-binstall (Rust binary installer) | `cargo binstall plasmite --no-confirm` | Yes | No | `preview` (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`) | Maps to the GitHub release archives through `package.metadata.binstall`; the release-publish smoke gate is currently Linux-only. |
 
-The npm package needs Node.js 24 or newer. The Python package needs Python 3.10 or newer. Go code needs Go 1.24 or newer, and Go's local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
+The npm package needs Node.js 24 or newer. This gives Plasmite a baseline with built-in JavaScript resource management such as `await using`. The Python package needs Python 3.10 or newer. Go code needs Go 1.24 or newer, and Go's local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
 
 Read the [2.0 upgrade guide](upgrading-2.0.md) before replacing a 1.x installation.
 

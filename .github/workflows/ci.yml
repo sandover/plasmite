@@ -177,7 +177,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "24.0.0"
           cache: npm
           cache-dependency-path: bindings/node/package-lock.json
       - uses: actions/setup-python@v5
@@ -205,13 +205,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Smoke native and portable npm packages on Node 22
-        env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
-        run: |
-          ./scripts/node_pack_smoke.sh
-          ./scripts/node_remote_only_smoke.sh
-          cd bindings/node && node --test test/portable-views.test.js
+      - name: Check the installed package rejects Node 22
+        shell: bash
+        run: ./scripts/node_remote_only_smoke.sh --unsupported-node
       - name: Python wheel build/install smoke
         env:
           PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release

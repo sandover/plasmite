@@ -8,6 +8,12 @@ Invariants: Forwards argv verbatim and propagates child exit status.
 Notes: Prints a concise error when no CLI binary is available.
 */
 
+const unsupportedNode = require("../node-version");
+if (unsupportedNode) {
+  console.error(unsupportedNode);
+  process.exit(1);
+}
+
 const { spawnSync } = require("node:child_process");
 const fs = require("node:fs");
 const path = require("node:path");

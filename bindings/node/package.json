@@ -13,6 +13,7 @@
     "LICENSE",
     "THIRD_PARTY_NOTICES.md",
     "index.js",
+    "node-version.js",
     "message.js",
     "views.js",
     "input.js",
@@ -63,6 +64,6 @@
     "typescript": "^5.9.3"
   },
   "engines": {
-    "node": ">=22"
+    "node": ">=24"
   }
 }
