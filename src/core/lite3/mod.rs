@@ -99,9 +99,6 @@ impl ParsedJson {
         Self::parse_with(input, true)
     }
     fn parse_with(input: &[u8], strict: bool) -> Result<Self, Error> {
-        if input.contains(&0) {
-            return Err(Error::new(ErrorKind::Usage).with_message("json contains null"));
-        }
         #[cfg(test)]
         ENCODE_STATS.with(|stats| {
             let (p, a, b) = stats.get();
@@ -115,7 +112,16 @@ impl ParsedJson {
                 sys::plasmite_lite3_json_parse(input.as_ptr().cast(), input.len(), &mut values)
             }
         })
-        .ok_or_else(json_encoding_error)?;
+        .ok_or_else(|| {
+            // The pinned parser rejects unescaped control bytes in strings
+            // and requires a complete document. Scan only to keep the
+            // specific error for a raw NUL when parsing fails.
+            if input.contains(&0) {
+                Error::new(ErrorKind::Usage).with_message("json contains null")
+            } else {
+                json_encoding_error()
+            }
+        })?;
         Ok(Self {
             ptr,
             source_len: input.len(),
@@ -795,6 +801,29 @@ mod tests {
         assert_eq!(encoded.as_doc().to_json(false).unwrap(), r#"{"x":1}"#);
         let error = Lite3Buf::from_json_str("{\"x\":1}\0").unwrap_err();
         assert_eq!(error.message(), Some("json contains null"));
+    }
+
+    #[test]
+    fn both_json_parsers_reject_raw_nul_at_every_position() {
+        for json in [
+            br#"{"a":"value","b":[true, -123, null]}"#.as_slice(),
+            b"  {  \"a\": 1 } \n",
+            br#""a string""#,
+            b"null ",
+            b"1.5 ",
+        ] {
+            for index in 0..=json.len() {
+                let mut invalid = json.to_vec();
+                invalid.insert(index, 0);
+                for parser in [super::ParsedJson::parse, super::ParsedJson::parse_view] {
+                    let error = parser(&invalid).err().expect("reject raw NUL");
+                    assert_eq!(error.message(), Some("json contains null"), "{invalid:?}");
+                }
+            }
+        }
+        for parser in [super::ParsedJson::parse, super::ParsedJson::parse_view] {
+            assert!(parser(br#"{"value":"\u0000"}"#).is_ok());
+        }
     }
 
     #[test]
