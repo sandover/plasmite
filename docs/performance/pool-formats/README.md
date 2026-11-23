@@ -291,6 +291,53 @@ python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-save
 python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
 ```
 
+## Sparse tag reads
+
+On an ARM64 Mac, the plaintext CLI scanned 65,536 retained records with one
+tag filter. Both readers returned the expected sequence and message number for each
+match. The 2.0 variants also emitted identical bytes from the same pool.
+Each row reports the median ratio across nine randomized rounds.
+
+| Payload | Match rate | Plaintext before the change vs binary 1.3.0 | Checked tag scan vs unchanged plaintext |
+| --- | ---: | ---: | ---: |
+| Small JSON | 1% | 3.50× | 1.38× |
+| Small JSON | 0.1% | 3.74× | 1.45× |
+| 2.4 KiB prompt | 1% | 1.96× | 1.10× |
+| 2.4 KiB prompt | 0.1% | 2.01× | 1.12× |
+
+The checked scan reads writer-formatted metadata without allocating tag
+strings. It validates each record's checksum and the full JSON object,
+including the ones it filters out. Escaped strings and typed fields use the
+general parser. The unchecked experiment skips JSON validation on known tag
+misses. It reached 1.69–2.18× the unchanged plaintext speed and could hide a
+damaged record.
+
+The production change also recognizes source and sender labels. Compared
+with the integrated plaintext baseline, the final implementation raised
+sparse reads by 40–45% for small JSON and 10–12% for prompts. After warming
+the small-record readers, unfiltered throughput stayed within 0.7% and
+all-match throughput stayed within 1.3%. Prompt unfiltered and all-match
+throughput stayed within 0.4% in the original acceptance run.
+
+A checked scan for fixed text inside the payload came within 1% on small
+JSON and ran 4–5% slower on prompts. The benchmark searched for exact JSON
+spellings of a known field and value. The measured result gives little reason
+to add a content filter to the CLI.
+
+Restore the trial harness, source patch, and raw samples with
+`python3 scripts/benchmark_catalog.py restore pool-formats tag-filter-mac /tmp/plasmite-tag-study`.
+
+## What the Rust profiles showed
+
+Six ARM64 Mac stack samples compared checked Rust publish and handoff
+operations on the earlier 2.0 binary and plaintext candidates. File
+identity checks and locking dominated small publishes in both. JSON
+parsing and escaping took the most time during the plaintext prompt
+handoff. JSON parsing and Base64 conversion topped the native byte
+handoff. The binary handoff mostly spent time on file checks, locking,
+and copies. The [benchmark catalog](../catalog.json) records the source
+revisions and raw samples under `mac-checked-rust-profile`.
+
 ## Reproduce
 
 The reference revisions are `v1.3.0` (`04db8c0`), `0038ae2` (2.0 binary),

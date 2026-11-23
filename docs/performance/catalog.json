@@ -17,7 +17,9 @@
         "binary"
       ],
       "report": "docs/performance/pool-formats/README.md",
-      "evidence": ["docs/performance/pool-formats/backup-compression-mac-2026-11-23.raw.json"],
+      "evidence": [
+        "docs/performance/pool-formats/backup-compression-mac-2026-11-23.raw.json"
+      ],
       "datasets": [
         {
           "id": "mac",
@@ -90,6 +92,24 @@
           "archive": "docs/performance/results/plaintext-cli-wire-mac-2026-11-23.tar.gz",
           "prefix": "wire-study",
           "sha256": "da2734477c42fc4b6a39e3562810a7013cec025cadfcb38171850ce681f12c97"
+        },
+        {
+          "id": "layout-line-e2e-mac",
+          "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
+          "prefix": "plaintext-line-e2e",
+          "sha256": "6fbf6a0d48534aefcfced2b2bebd11d8104973430eb10232ea14dc7c6b189390"
+        },
+        {
+          "id": "tag-filter-mac",
+          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "prefix": "tag-filter-mac",
+          "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
+        },
+        {
+          "id": "mac-checked-rust-profile",
+          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "prefix": "mac-checked-rust-profile",
+          "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
         }
       ]
     },
@@ -132,6 +152,12 @@
           "archive": "docs/performance/results/plaintext-bursts-2026-11-23.tar.gz",
           "prefix": "mac-plaintext-burst",
           "sha256": "c664ff30f22bb42334e167a7e21f47e77cfe8d0d0622f11545d4697576584336"
+        },
+        {
+          "id": "mac-bursts-wrap",
+          "archive": "docs/performance/results/plaintext-bursts-wrap-2026-11-23.tar.gz",
+          "prefix": "mac-plaintext-burst-wrap",
+          "sha256": "d10579fdf5e53abf0f2ab747e0c9fc0d037e9d12836f5ac30df7b435eab02514"
         }
       ]
     },
@@ -780,6 +806,32 @@
           "archive": "docs/performance/results/local-c-node-mac-2026-11-23.tar.gz",
           "prefix": "c-node-evidence",
           "sha256": "7f7e32f99f02a02ff878af66f61358c2b3f8a127eb5481f9069b0d8ceac566aa"
+        }
+      ]
+    },
+    {
+      "id": "plaintext-stored-json",
+      "description": "Matched native message decoding, JSON output and feed-and-read lanes for checked plaintext.",
+      "labels": [
+        "2.0",
+        "plaintext",
+        "Python",
+        "Node",
+        "macOS",
+        "ARM64",
+        "JSON",
+        "local",
+        "handoff",
+        "catch-up"
+      ],
+      "report": "docs/performance/results/plaintext-stored-json.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "docs/performance/results/plaintext-stored-json-mac-2026-11-23.tar.gz",
+          "prefix": "stored-json",
+          "sha256": "0251c81e8656ea364fef095be82ef9c45dc97becd93e3061527d86fac7f92494"
         }
       ]
     }

@@ -78,6 +78,7 @@ the evidence and that archives can be restored.
 These reports explain individual costs when changing the implementation:
 
 - [C JSON formatting](language-boundary-results/c-json/README.md).
+- [Stored JSON and native decoding in Python and Node](results/plaintext-stored-json.md).
 - [Notification waits](language-boundary-results/wakeups/README.md).
 - [Append locking](language-boundary-results/append-descriptors/README.md).
 - [Encoding and sizing](language-boundary-results/encoding/README.md).

@@ -99,6 +99,40 @@ from a pipe and the cost of active readers.
 Restore the source patch, workload, and exact samples with
 `python3 scripts/benchmark_catalog.py restore plaintext-optimization mac-bursts OUTPUT`.
 
+### Ready bursts after the pool fills
+
+The speedup held when writers had to wrap a 1.5 MiB pool and reclaim space.
+With four writers and ready batches of 100, the prototype reached 2.23M
+small messages/s and 1.30M 1 KiB messages/s. The corresponding plaintext
+single-feed rates were 189k and 167k. Binary 2.0 reached 292k and 240k,
+and Binary 1.3.0 reached 140k and 129k.
+
+A batch occupies one contiguous region. Wrapping a group can leave unused
+bytes at the end of the file. With groups of 100, the test retained 4,700
+small messages versus 4,786 with single feeds, and 1,100 1 KiB messages
+versus 1,139. Groups of 1,000 cost more history. For four writers with
+1 KiB messages, p99 time to finish a ready burst rose from 0.50 ms at
+100 to 5.93 ms at 1,000, and throughput fell to 996k messages/s.
+
+The 144 timed producer trials checked every assigned sequence and every
+retained message after repeated wraps. A separate paced follower verified
+all 2,500 messages across wraps. A paused follower received `RetentionGap`
+and used its `next_seq` to read the first retained message. Interruption
+tests preserved a verified suffix at three stages. An interruption after
+retirement can shorten the older history before any new sequence appears.
+The final control makes the new batch visible together.
+
+A streaming CLI has two additional timing promises. A valid input record
+commits before a later invalid record fails. A process can also send one
+line and wait for its receipt before supplying the next. Counting on more
+stdin to fill a batch would stall that exchange. Publishing a batch before
+writing stdout can also commit extra messages before detecting that the
+downstream pipe closed. The trial uses ready batches in a scratch build
+and does not measure those pipe behaviors.
+
+Restore the wrapped run, source patch, and tests with
+`python3 scripts/benchmark_catalog.py restore plaintext-optimization mac-bursts-wrap OUTPUT`.
+
 ## Checked implementation
 
 The plaintext branch candidate keeps direct Base64 encoding and the faster
