@@ -143,15 +143,24 @@ Pass `tags` and `durability` as feed options. The durability values are
 `With` for Go options that modify an operation. Keep the read options
 `since`, `last` and `tags` with their current behavior.
 
-## Three format choices
+## Encodings
+
+Every 2.0 pool stores its messages as plaintext JSON, one message per line.
+The interfaces offer no storage choice: `pool create` and `open_pool` take no
+format option, and "plaintext" names the file format in its specification, not
+an API term. JSON is the default encoding everywhere. Lite3 is the one binary
+encoding, offered at the edges for callers that want it. Plasmite converts
+between Lite3 and the stored JSON when a message enters or leaves a pool.
 
 | Choice | Proposed name | Meaning |
 | --- | --- | --- |
-| One message's encoded payload | `binary` in a language format option, `message.to_binary()` for export | The bytes of one Lite3 message with data and metadata. |
-| CLI and HTTP framing | CLI `binary` for a stream, `binary-raw` for a single payload | `PLS2` frames on the CLI and the existing framing rules over HTTP. The HTTP media types should identify Lite3 precisely on the wire. |
-| Pool storage | `plaintext` or `lite3`, pending the format decision | How the pool file stores records. A plaintext pool can still return a Lite3 message. |
+| One message's encoded payload | `binary` in a language format option, `message.to_binary()` for export | The Lite3 bytes of one message with data and metadata, converted from the stored JSON. |
+| CLI and HTTP framing | CLI `binary` for a stream, `binary-raw` for a single payload | `PLS2` frames on the CLI and the existing framing rules over HTTP. The HTTP media types should identify Lite3 precisely on the wire. Which framing each path uses by default depends on the network and pipe format decision; JSON lines may become the default for HTTP reads and pool-to-pool pipes. |
 
-Before changing the C ABI or wire names, check one CLI-to-API forwarding path
-in each direction and a remote old-format failure. Update the spec and upgrade
-guide with the chosen names. Keep exact byte export and cheap selective field
-access available through `Message` and its fields.
+Each place that offers `binary` says once that Plasmite's binary encoding is
+Lite3, with a link. Before changing the C ABI or wire names, check one
+CLI-to-API forwarding path in each direction and a remote old-format failure.
+Update the spec and upgrade guide with the chosen names. `Message` keeps
+selective field access and exact export of its stored JSON. Binary export
+becomes a conversion, and the view types that read stored Lite3 without copying
+leave the public interface with binary storage.
