@@ -168,6 +168,14 @@ assert publish_checkout_refs == [
 ]
 
 assert 'cp release/targets.json release-inputs/targets.json' in publish
+arm_candidate = (root / ".github/workflows/linux-arm64-package-candidates.yml").read_text()
+assert './.github/workflows/linux-arm64-package-candidates.yml' in release
+assert "if: needs.release-context.outputs.stage_linux_arm64 == 'true'" in release
+assert 'name: candidate-packages-linux-arm64' in arm_candidate
+assert 'continue-on-error: true\n    steps:' in arm_candidate
+assert 'diff -u .scratch/expected-node-platforms .scratch/actual-node-platforms' in release
+assert publish.count('-path "$raw_dir/node-dist/plasmite-${VERSION}.tgz"') == 2
+assert publish.count('-path "$raw_dir/py-dist-*/*${VERSION}*.whl"') == 2
 assert 'cp CHANGELOG.md release-inputs/CHANGELOG.md' in publish
 assert 'sync-homebrew-tap' not in publish
 assert '--prepare-only' in publish

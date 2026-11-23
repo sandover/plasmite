@@ -1,0 +1,82 @@
+name: Linux ARM64 package candidates
+
+on:
+  workflow_call:
+    inputs:
+      source_sha:
+        type: string
+        required: true
+      sdk_artifact:
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  candidate-packages:
+    runs-on: ubuntu-22.04-arm
+    # Preview packages can fail while the SDK and established release channels pass.
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.sdk_artifact }}
+          path: .scratch/linux-arm64-sdk
+      - name: Prepare the already built Linux ARM64 SDK
+        shell: bash
+        env:
+          EXPECT_SOURCE_SHA: ${{ inputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECT_SOURCE_SHA"
+          test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
+          (
+            cd .scratch/linux-arm64-sdk
+            if [[ -f sha256sums.txt ]]; then
+              sha256sum -c sha256sums.txt
+              test "$(jq -r '.source_sha' ci-build.json)" = "$EXPECT_SOURCE_SHA"
+            fi
+            archives=(plasmite_*_linux_arm64.tar.gz)
+            [[ "${#archives[@]}" -eq 1 && -f "${archives[0]}" ]]
+            mkdir sdk
+            tar -xzf "${archives[0]}" -C sdk
+          )
+          sdk="$PWD/.scratch/linux-arm64-sdk/sdk"
+          {
+            echo "PLASMITE_SDK_DIR=$sdk"
+            echo "PLASMITE_LIB_DIR=$sdk/lib"
+            echo "PLASMITE_BIN=$sdk/bin/plasmite"
+            echo 'PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_aarch64'
+          } >> "$GITHUB_ENV"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      - name: Check and stage ARM64 bindings
+        shell: bash
+        run: |
+          set -euo pipefail
+          (cd bindings/python && python -m unittest discover -s tests)
+          (
+            cd bindings/node
+            npm ci
+            npm test
+            npm run typecheck
+          )
+          ./scripts/python_wheel_smoke.sh
+          ./scripts/stage_linux_arm64_packages.sh "$PLASMITE_SDK_DIR" dist/arm64-packages
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate-packages-linux-arm64
+          path: dist/arm64-packages/
+          if-no-files-found: error
+          retention-days: 30

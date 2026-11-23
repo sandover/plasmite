@@ -22,6 +22,7 @@
       "runner": "ubuntu-22.04-arm",
       "sdk_platform": "linux_arm64",
       "node_platform": "linux-arm64",
+      "stage_packages": true,
       "build_sdk": true,
       "upload_sdist": false,
       "upload_wheel": false,

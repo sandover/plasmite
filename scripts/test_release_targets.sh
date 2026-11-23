@@ -27,17 +27,18 @@ expect_invalid duplicate-target '.targets += [.targets[0]]'
 expect_invalid missing-runner 'del(.targets[0].runner)'
 expect_invalid unsupported-homebrew '(.targets[] | select(.rust_target == "x86_64-pc-windows-msvc").channels.homebrew) = "official"'
 expect_invalid armv7-npm '(.targets[] | select(.rust_target == "armv7-unknown-linux-gnueabihf").channels.npm) = "preview"'
+expect_invalid armv7-preview-packages '(.targets[] | select(.rust_target == "armv7-unknown-linux-gnueabihf").stage_packages) = true'
+expect_invalid arm64-invalid-stage '(.targets[] | select(.rust_target == "aarch64-unknown-linux-gnu").stage_packages) = "true"'
 expect_invalid arm64-wheel '(.targets[] | select(.rust_target == "aarch64-unknown-linux-gnu").upload_wheel) = true'
 expect_invalid newer-arm64-runner '(.targets[] | select(.rust_target == "aarch64-unknown-linux-gnu").runner) = "ubuntu-24.04-arm"'
 expect_invalid newer-x86-runner '(.targets[] | select(.rust_target == "x86_64-unknown-linux-gnu").runner) = "ubuntu-latest"'
 
 matrix="$("$root_dir/scripts/render_release_matrix.sh" "$manifest")"
 [[ "$(jq -r '. | length' <<<"$matrix")" == 6 ]]
-for target in aarch64-unknown-linux-gnu armv7-unknown-linux-gnueabihf; do
-  row="$(jq -c --arg target "$target" '.[] | select(.target == $target)' <<<"$matrix")"
-  [[ -n "$row" ]]
-  [[ "$(jq -r '.sdk and (.build_node | not) and (.build_python | not) and (.upload_sdist | not) and (.upload_wheel | not)' <<<"$row")" == true ]]
-done
+arm64="$(jq -c '.[] | select(.target == "aarch64-unknown-linux-gnu")' <<<"$matrix")"
+[[ "$(jq -r '.sdk and .stage_packages and (.build_node | not) and (.build_python | not) and (.upload_sdist | not) and (.upload_wheel | not)' <<<"$arm64")" == true ]]
+armv7="$(jq -c '.[] | select(.target == "armv7-unknown-linux-gnueabihf")' <<<"$matrix")"
+[[ "$(jq -r '.sdk and (.stage_packages | not) and (.build_node | not) and (.build_python | not) and (.upload_sdist | not) and (.upload_wheel | not)' <<<"$armv7")" == true ]]
 [[ "$(jq -r '.[] | select(.target == "aarch64-unknown-linux-gnu") | .os' <<<"$matrix")" == ubuntu-22.04-arm ]]
 [[ "$(jq -r '.[] | select(.target == "armv7-unknown-linux-gnueabihf") | .armv7_cross' <<<"$matrix")" == true ]]
 [[ "$(jq -r '.[] | select(.target == "x86_64-unknown-linux-gnu") | .build_python and .upload_sdist and .upload_wheel and .build_node' <<<"$matrix")" == true ]]
