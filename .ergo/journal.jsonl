@@ -1485,3 +1485,7 @@
 {"version":1,"task_id":"GT3AZR","kind":"claim","at":"2026-11-23T23:20:12.83317Z","agent":"codex@mac"}
 {"version":1,"task_id":"GT3AZR","kind":"done","at":"2026-11-23T23:20:12.883936Z","agent":"codex@mac","text":"Matched trials found no practical fused-copy gain. Kept bulk copy and tested that late validation preserves history."}
 {"version":1,"task_id":"DWZP47","kind":"result","at":"2026-11-23T23:21:24.175962Z","text":"Fixed spinning reads on mixed persisted controls and frames. Copied snapshots now report Corrupt for fast and flush."}
+{"version":1,"task_id":"GIDGAV","kind":"result","at":"2026-11-23T23:23:04.445117Z","text":"Both Mac development packages pass the extended local runner and MCP setup check with offline caches."}
+{"version":1,"task_id":"STONEA","kind":"result","at":"2026-11-23T23:23:07.848528Z","text":"Both cached packages passed the MCP prompt, browser answer and checklist update in a scripted protocol run."}
+{"version":1,"task_id":"GYLVPA","kind":"claim","at":"2026-11-23T23:25:41.883392Z","agent":"codex@mac"}
+{"version":1,"task_id":"GYLVPA","kind":"done","at":"2026-11-23T23:25:41.929983Z","agent":"codex@mac","text":"Completed the Mac and Debian matrix and split/quiet controls. Archived the first limits and matching profiles."}
