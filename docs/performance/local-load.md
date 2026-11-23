@@ -114,6 +114,81 @@ and failed deliveries separately. [Utilization, saturation and errors](https://w
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-arm64 /tmp/local-load-debian
 ```
 
+## Plaintext append lock with up to sixteen readers
+
+Keep the current writer. Preparing more of each plaintext frame before
+locking made no consistent difference to throughput or delivery latency.
+The trial formats the time and length and computes the body checksum
+before locking. It also reuses the validated header from the selected
+publication control. It still computes the frame checksum after it assigns
+the sequence. The patch keeps the same file bytes and publication order.
+
+The Mac and Debian each ran 108 trials. Three matched rounds crossed
+1, 4 and 16 writers with 1 and 16 followers at 5,000 and 50,000 offered
+writes per second. Each run offered one second of small JSON writes to a
+fresh 64 MiB pool and then drained. Binary and baseline plaintext use
+`8926d5f9` and the plaintext patch uses `d66d9af5`. Both writers and readers
+run as independent Rust processes. The Mac uses APFS and the four-vCPU
+Debian ARM64 guest uses tmpfs.
+
+Each cell shows thousands of messages per second that all followers
+verified, followed by p95 milliseconds from the scheduled write to the
+last verified receipt. At 5,000/s every reader kept up. At 50,000/s with
+four writers and sixteen followers, the Debian plaintext result went
+from 45.5k to 46.0k verified messages/s and the Mac went from 11.8k to
+11.7k. The other rows also show small or mixed changes.
+
+### Mac
+
+| Offered/s | Writers | Readers | Binary 2.0 | Plaintext before | Plaintext prepared |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5,000 | 1 | 1 | 5.0 / 0.02 | 5.0 / 0.02 | 5.0 / 0.02 |
+| 5,000 | 1 | 16 | 5.0 / 0.13 | 5.0 / 0.13 | 5.0 / 0.13 |
+| 5,000 | 4 | 1 | 5.0 / 0.14 | 5.0 / 0.14 | 5.0 / 0.14 |
+| 5,000 | 4 | 16 | 5.0 / 0.25 | 5.0 / 0.25 | 5.0 / 0.25 |
+| 5,000 | 16 | 1 | 5.0 / 1.46 | 5.0 / 1.42 | 5.0 / 0.77 |
+| 5,000 | 16 | 16 | 5.0 / 0.92 | 5.0 / 0.92 | 5.0 / 0.92 |
+| 50,000 | 1 | 1 | 50.0 / 0.02 | 50.0 / 0.02 | 50.0 / 0.02 |
+| 50,000 | 1 | 16 | 9.3 / 116.66 | 8.9 / 116.88 | 8.7 / 120.25 |
+| 50,000 | 4 | 1 | 50.0 / 0.04 | 50.0 / 0.03 | 50.0 / 0.03 |
+| 50,000 | 4 | 16 | 13.7 / 335.29 | 11.8 / 365.12 | 11.7 / 376.11 |
+| 50,000 | 16 | 1 | 50.0 / 0.06 | 50.0 / 0.06 | 50.0 / 0.05 |
+| 50,000 | 16 | 16 | 15.8 / 1197.53 | 14.9 / 1244.34 | 15.3 / 1205.44 |
+
+### Debian ARM64
+
+| Offered/s | Writers | Readers | Binary 2.0 | Plaintext before | Plaintext prepared |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 5,000 | 1 | 1 | 5.0 / 0.10 | 5.0 / 0.10 | 5.0 / 0.10 |
+| 5,000 | 1 | 16 | 5.0 / 0.16 | 5.0 / 0.19 | 5.0 / 0.19 |
+| 5,000 | 4 | 1 | 5.0 / 0.10 | 5.0 / 0.11 | 5.0 / 0.11 |
+| 5,000 | 4 | 16 | 5.0 / 0.18 | 5.0 / 0.20 | 5.0 / 0.20 |
+| 5,000 | 16 | 1 | 5.0 / 0.10 | 5.0 / 0.11 | 5.0 / 0.11 |
+| 5,000 | 16 | 16 | 5.0 / 0.17 | 5.0 / 0.20 | 5.0 / 0.19 |
+| 50,000 | 1 | 1 | 50.0 / 0.04 | 50.0 / 0.04 | 50.0 / 0.04 |
+| 50,000 | 1 | 16 | 47.9 / 24.36 | 40.6 / 32.30 | 40.7 / 30.90 |
+| 50,000 | 4 | 1 | 49.9 / 0.11 | 49.9 / 0.11 | 49.9 / 0.11 |
+| 50,000 | 4 | 16 | 49.8 / 0.91 | 45.5 / 93.75 | 46.0 / 89.85 |
+| 50,000 | 16 | 1 | 49.8 / 0.10 | 49.9 / 0.12 | 49.9 / 0.10 |
+| 50,000 | 16 | 16 | 49.8 / 3.53 | 49.7 / 8.34 | 49.8 / 10.04 |
+
+A concurrent compile may have overlapped the last Debian trial. The
+archive keeps the original three-build block and uses its quiet rerun in
+the table. The trial passed all nine plaintext integration tests and all
+five plaintext storage unit tests on Mac, including interrupted
+publication, mixed disk snapshots and late input rejection.
+
+Plaintext calls wake after each append. In binary pools, a waiting reader
+arms the wake, so a writer can skip the call when nobody waits. An
+[earlier Debian write-only probe](results/plaintext-checked-fast-paths-2026-11-22.tar.gz)
+raised median feed throughput from 381k to 401k/s by suppressing the
+plaintext wake call. The many-reader results above measure the entire write
+and delivery path. They include the cost of reader scheduling and lock waits.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-debian-append-lock /tmp/append-lock-evidence
+```
+
 ## Rust, Python and Go in the same live workload
 
 All five pairs kept up with 5,000 small JSON writes per second in these

@@ -842,6 +842,12 @@
           "sha256": "d3b2f6867e10ed731bf445cd0e34bc2549704728873ff9582aba93d517b11bf7"
         },
         {
+          "id": "mac-debian-append-lock",
+          "archive": "docs/performance/results/plaintext-append-lock-2026-11-23.tar.gz",
+          "prefix": "append-lock",
+          "sha256": "af24ca449be7c0697a466cf294e463432372a7a6c5739294486e036442d2e35e"
+        },
+        {
           "id": "mac-mixed-languages",
           "archive": "docs/performance/results/local-mixed-languages-mac-2026-11-23.tar.gz",
           "prefix": "mixed-evidence",
