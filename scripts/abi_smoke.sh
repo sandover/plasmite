@@ -122,12 +122,23 @@ int main(int argc, char **argv) {
         return fail("retained source differs from the open option", NULL);
     }
     size_t sent_len = 0, fetched_len = 0;
-    const uint8_t *sent = pls_message_raw(message, &sent_len);
-    const uint8_t *stored = pls_message_raw(fetched, &fetched_len);
+    const uint8_t *sent = NULL, *stored = NULL;
+    if (pls_message_to_binary(message, &sent, &sent_len, &err) != 0 ||
+        pls_message_to_binary(fetched, &stored, &fetched_len, &err) != 0) {
+        return fail("export Lite3", err);
+    }
     if (pls_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);
     }
+    const uint8_t *unchanged = stored;
+    size_t unchanged_len = fetched_len;
+    if (pls_message_to_binary(NULL, &unchanged, &unchanged_len, &err) == 0 ||
+        !err || err->kind != PLS_ERROR_USAGE || unchanged != stored ||
+        unchanged_len != fetched_len) {
+        return fail("invalid Lite3 export changed the outputs", err);
+    }
+    pls_error_free(err);
     pls_message_release(fetched);
     pls_message_release(message);
     pls_client_free(client);

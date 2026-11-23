@@ -297,6 +297,30 @@ pub unsafe extern "C" fn pls_message_raw(
     bytes.as_ptr()
 }
 
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_message_to_binary(
+    owner: *const pls_message_view,
+    out: *mut *const u8,
+    len: *mut usize,
+    err: *mut *mut pls_error,
+) -> i32 {
+    finish(
+        (|| {
+            if out.is_null() || len.is_null() {
+                return Err(usage());
+            }
+            let view = unsafe { owner_view(owner) }.ok_or_else(usage)?;
+            let bytes = view.bytes();
+            unsafe {
+                *out = bytes.as_ptr();
+                *len = bytes.len();
+            }
+            Ok(())
+        })(),
+        err,
+    )
+}
+
 /// Paths parsed once for repeated coarse selection from immutable snapshots.
 pub struct PlsmSelector {
     pub(crate) paths: Vec<Vec<String>>,

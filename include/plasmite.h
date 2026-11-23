@@ -534,7 +534,13 @@ void pls_message_retain(const pls_message_view_t *view);
 void pls_message_release(const pls_message_view_t *view);
 pls_value_ref_t pls_view_root(const pls_message_view_t *view);
 pls_value_ref_t pls_message_data(const pls_message_view_t *view);
+#ifdef PLS_INTERNAL_ABI
 const uint8_t *pls_message_raw(const pls_message_view_t *view, size_t *len);
+#endif
+/* Borrow the Lite3 encoding until the message is released.
+ * On error, out and len stay unchanged. */
+int pls_message_to_binary(const pls_message_t *, const uint8_t **out, size_t *len,
+    pls_error_t **);
 /* Conservative whole-owner property: finite numbers, exact binary64 integers,
  * and no native bytes. False for NULL or an owner whose builder did not track it. */
 bool pls_view_json_native_safe(const pls_message_view_t *view);
