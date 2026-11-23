@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
         pls_client_free(client);
         return fail("pls_client_new", err);
     }
-    if (pls_pool_open(client, argv[2], 0, &pool, &err) != 0) {
+    if (pls_pool_open(client, argv[2], NULL, &pool, &err) != 0) {
         pls_client_free(client);
         return fail("pls_pool_open", err);
     }

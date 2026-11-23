@@ -37,8 +37,8 @@ pub(super) fn follow(args: FollowArgs, context: &CliContext) -> Result<CommandRe
     let output_mode = context.output_mode();
     if output_mode == OutputMode::Lite3Raw {
         return Err(Error::new(ErrorKind::Usage)
-            .with_message("follow does not support --format lite3-raw")
-            .with_hint("Use --format lite3 for a framed stream."));
+            .with_message("follow does not support --format binary-raw")
+            .with_hint("Use --format binary for a framed stream."));
     }
     let read = args.read()?;
     match resolve_pool_target(&args.pool, context.optional_pool_dir())? {
@@ -78,8 +78,8 @@ pub(super) fn duplex(args: DuplexArgs, context: &CliContext) -> Result<CommandRe
     let output_mode = context.output_mode();
     if output_mode == OutputMode::Lite3Raw {
         return Err(Error::new(ErrorKind::Usage)
-            .with_message("duplex does not support --format lite3-raw")
-            .with_hint("Use --format lite3 for a framed stream."));
+            .with_message("duplex does not support --format binary-raw")
+            .with_hint("Use --format binary for a framed stream."));
     }
     let follow = FollowArgs {
         pool: args.pool,

@@ -235,7 +235,7 @@ fn requests_output(args: &[OsString]) -> OutputMode {
         match value {
             Some("yaml") => return OutputMode::Yaml,
             Some("json") => return OutputMode::Json,
-            Some("compact" | "pretty" | "lite3" | "lite3-raw") => return OutputMode::Human,
+            Some("compact" | "pretty" | "binary" | "binary-raw") => return OutputMode::Human,
             _ => {}
         }
     }

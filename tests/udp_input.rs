@@ -435,7 +435,7 @@ fn cli_lite3_fixture(home: &TestHome, pool_dir: &Path) -> TestResult<Vec<u8>> {
         .command()
         .arg("--dir")
         .arg(pool_dir)
-        .args(["fetch", "lite3-source", "1", "--format", "lite3-raw"])
+        .args(["fetch", "lite3-source", "1", "--format", "binary-raw"])
         .output()?;
     if !fetch.status.success() {
         return Err(format!(

@@ -230,6 +230,14 @@ class pls_text_t(Structure):
     _fields_ = [("data", c_char_p), ("len", c_size_t)]
 
 
+class pls_open_options_t(Structure):
+    _fields_ = [
+        ("struct_size", c_uint32),
+        ("create", c_uint32),
+        ("source", c_char_p),
+    ]
+
+
 class pls_read_options_t(Structure):
     _fields_ = [
         ("struct_size", c_uint32),
@@ -348,15 +356,10 @@ _LIB.pls_pool_set_description.argtypes = [
 ]
 _LIB.pls_pool_set_description.restype = c_int
 _LIB.pls_pool_open.argtypes = [
-    POINTER(pls_client_t), c_char_p, c_uint32,
+    POINTER(pls_client_t), c_char_p, POINTER(pls_open_options_t),
     POINTER(POINTER(pls_pool_t)), POINTER(POINTER(pls_error_t)),
 ]
 _LIB.pls_pool_open.restype = c_int
-_LIB.pls_pool_open_with_source.argtypes = [
-    POINTER(pls_client_t), c_char_p, c_uint32, c_char_p,
-    POINTER(POINTER(pls_pool_t)), POINTER(POINTER(pls_error_t)),
-]
-_LIB.pls_pool_open_with_source.restype = c_int
 _LIB.pls_pool_feed.argtypes = [
     POINTER(pls_pool_t), c_uint32, c_void_p, c_size_t, POINTER(pls_feed_options_t),
     POINTER(c_void_p), POINTER(POINTER(pls_error_t)),
@@ -727,15 +730,12 @@ class Client:
         out_pool = POINTER(pls_pool_t)()
         out_err = POINTER(pls_error_t)()
         encoded_ref = _encode_c_string(pool_ref, "pool_ref")
-        create_flag = int(create)
+        encoded_source = None if source is None else _encode_c_string(source, "source")
+        options = pls_open_options_t(sizeof(pls_open_options_t), int(create), encoded_source)
         _require_open(self._ptr, "client")
-        if source is None:
-            rc = _LIB.pls_pool_open(self._ptr, encoded_ref, create_flag, byref(out_pool), byref(out_err))
-        else:
-            encoded_source = _encode_c_string(source, "source")
-            rc = _LIB.pls_pool_open_with_source(
-                self._ptr, encoded_ref, create_flag, encoded_source, byref(out_pool), byref(out_err),
-            )
+        rc = _LIB.pls_pool_open(
+            self._ptr, encoded_ref, byref(options), byref(out_pool), byref(out_err),
+        )
         if rc != 0:
             raise _take_error(out_err)
         return Pool(out_pool)

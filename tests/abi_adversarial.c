@@ -53,7 +53,7 @@ int main(int argc, char **argv) {
     require_usage_error(
         pls_client_new(argv[1], NULL, &err), &err, "null client output");
     require_usage_error(
-        pls_pool_open(NULL, "missing", 0, NULL, &err), &err, "null client handle");
+        pls_pool_open(NULL, "missing", NULL, NULL, &err), &err, "null client handle");
 
     pls_client_t *client = NULL;
     CHECK(pls_client_new(argv[1], &client, &err) == 0, "create client");
@@ -63,7 +63,7 @@ int main(int argc, char **argv) {
         pls_pool_create(client, "null-output", 1024 * 1024, NULL, &err),
         &err, "null create output");
     pls_pool_t *unexpected = NULL;
-    CHECK(pls_pool_open(client, "null-output", 0, &unexpected, &err) != 0,
+    CHECK(pls_pool_open(client, "null-output", NULL, &unexpected, &err) != 0,
           "invalid create leaves no pool");
     if (err != NULL) { pls_error_free(err); err = NULL; }
     pls_pool_free(unexpected);
@@ -277,12 +277,18 @@ int main(int argc, char **argv) {
     pls_pool_free(small);
 
     pls_pool_t *created = NULL;
-    require_usage_error(pls_pool_open(client, "explicit-create", 2, &created, &err),
+    pls_open_options_t open = { sizeof(uint32_t), 1, NULL };
+    require_usage_error(pls_pool_open(client, "explicit-create", &open, &created, &err),
+                        &err, "reject undersized open options");
+    open.struct_size = sizeof open;
+    open.create = 2;
+    require_usage_error(pls_pool_open(client, "explicit-create", &open, &created, &err),
                         &err, "reject non-boolean create");
-    CHECK(pls_pool_open(client, "explicit-create", 0, &created, &err) != 0,
+    CHECK(pls_pool_open(client, "explicit-create", NULL, &created, &err) != 0,
           "open without create requires an existing pool");
     if (err != NULL) { pls_error_free(err); err = NULL; }
-    CHECK(pls_pool_open(client, "explicit-create", 1, &created, &err) == 0,
+    open.create = 1;
+    CHECK(pls_pool_open(client, "explicit-create", &open, &created, &err) == 0,
           "open can create at the default size");
     pls_pool_free(created);
 

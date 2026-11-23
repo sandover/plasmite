@@ -78,6 +78,7 @@ pls_error_t *error = NULL;
 const pls_message_t *receipt = NULL, *message = NULL;
 const char json[] = "{\"hello\":\"world\"}";
 pls_buf_t output = {0};
+pls_open_options_t open_with_create = { sizeof open_with_create, 1, NULL };
 if (pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
     pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
     pls_pool_feed_json(pool, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&

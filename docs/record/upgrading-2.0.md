@@ -12,8 +12,8 @@ Plasmite 2.0 opens existing pool files in place. Upgrade HTTP clients and server
 | `--yaml` | `--format yaml` |
 | `--data-only` | `jq -c '.data'` |
 | `feed --in jsonl`, `feed --in jq` | Omit the flag. Feed detects JSON objects from the input. |
-| `feed --in lite3` | `feed --input-format lite3-raw` for a single attachment |
-| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Add `-raw` to keep writing a single raw attachment. In 2.0, `--format lite3` writes a stream. |
+| `feed --in lite3` | `feed --input-format binary-raw` for a single attachment |
+| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Use `--format binary-raw` to write a single attachment. Use `--format binary` for a stream. |
 | `feed --data OBJECT` | `feed OBJECT`; ordinary objects are application data |
 | `--errors skip` | Removed; bad input stops the command and earlier messages stay stored |
 | `--timeout` (including on `duplex`) | Stop the process from outside: `timeout 30 plasmite follow chat` on Linux, `gtimeout` from GNU coreutils on macOS, or your process manager |
@@ -30,7 +30,7 @@ Plasmite 2.0 opens existing pool files in place. Upgrade HTTP clients and server
 
 `fetch POOL SEQ` and `follow --one` work as before. In Bash, use `set -o pipefail` when a captured command's failure should fail the pipeline.
 
-Framed Lite3 streams (`--format lite3` and `feed --input-format lite3`) start with `PLS2`. To import a saved `PLS1` stream, use a 1.2 or 1.3 executable to `feed` it into a scratch pool with `--input-format lite3 --format json`. Feed those JSON receipts into your 2.0 destination. The destination assigns new sequences and times.
+Framed Lite3 streams (`--format binary` and `feed --input-format binary`) start with `PLS2`. To import a saved `PLS1` stream, use a 1.2 or 1.3 executable to `feed` it into a scratch pool with `--input-format lite3 --format json`. Feed those JSON receipts into your 2.0 destination. The destination assigns new sequences and times.
 
 ## Library calls
 
@@ -180,19 +180,20 @@ An open read that reaches a server ending carries one control record when the co
 
 ## Rebuild C callers
 
-Rebuild C programs against the 2.0 header.
+Rebuild C programs against the 2.0 header. The function and type prefix changes from `plsm_` to `pls_`. Constants now start with `PLS_`.
 
 | 1.x C call | 2.0 C call |
 | --- | --- |
-| `pls_pool_append_json`, `pls_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
-| `pls_pool_get_json`, `pls_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_raw` for stored bytes. |
-| `pls_stream_open(_ex)`, `pls_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
-| `pls_stream_next`, `pls_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
-| Earlier 2.0 `pls_stream_next_wait`, `pls_lite3_stream_next_wait`, `pls_view_stream_next` | Use `pls_reader_next` for one message. Read its bytes with `pls_message_raw` or use `pls_message_to_json` for the envelope. |
-| Earlier 2.0 `pls_pool_feed_json`, `pls_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
-| `pls_stream_options_t`, `pls_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
-| `pls_udp_pool_send_json`, `pls_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
-| `pls_udp_pool_follow`, `pls_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
+| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass `NULL` to open an existing pool or set `create` for a missing pool. |
+| `plsm_pool_append_json`, `plsm_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_raw` for stored bytes. |
+| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
+| `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
+| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Read its bytes with `pls_message_raw` or use `pls_message_to_json` for the envelope. |
+| Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
+| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
+| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
+| `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
 ## Upgrade Go imports
 

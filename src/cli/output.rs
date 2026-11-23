@@ -16,7 +16,9 @@ pub(crate) enum OutputMode {
     Compact,
     Json,
     Yaml,
+    #[value(name = "binary")]
     Lite3,
+    #[value(name = "binary-raw")]
     Lite3Raw,
 }
 

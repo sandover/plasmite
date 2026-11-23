@@ -31,7 +31,7 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
     if context.output_mode() == super::output::OutputMode::Lite3Raw {
         return Err(Error::new(ErrorKind::Usage)
             .with_message("raw Lite3 output requires fetch")
-            .with_hint("Use --format lite3 for feed output."));
+            .with_hint("Use --format binary for feed output."));
     }
     if matches!(args.input, InputFormat::Lite3 | InputFormat::Lite3Raw)
         && (!args.tags.is_empty() || args.data.is_some())
@@ -138,7 +138,7 @@ pub(super) fn fetch(
     let mode = context.output_mode();
     if mode == super::output::OutputMode::Lite3Raw && seq.is_none() {
         return Err(
-            Error::new(ErrorKind::Usage).with_message("lite3-raw requires an exact sequence")
+            Error::new(ErrorKind::Usage).with_message("binary-raw requires an exact sequence")
         );
     }
     let options = match (seq, since, last) {

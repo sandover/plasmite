@@ -275,21 +275,18 @@ func (c *Client) OpenPool(ref PoolRef, opts ...api.OpenOption) (*Pool, error) {
 
 	var cPool *C.pls_pool_t
 	var cErr *C.pls_error_t
-	var create C.uint32_t
+	options := C.pls_open_options_t{struct_size: C.uint32_t(C.sizeof_pls_open_options_t)}
 	if cfg.Create {
-		create = 1
+		options.create = 1
 	}
-	var rc C.int
-	if cfg.Source == nil {
-		rc = C.pls_pool_open(c.ptr, cRef, create, &cPool, &cErr)
-	} else {
+	if cfg.Source != nil {
 		if strings.ContainsRune(*cfg.Source, 0) {
 			return nil, invalidArgumentError("source must not contain NUL")
 		}
-		cSource := C.CString(*cfg.Source)
-		defer C.free(unsafe.Pointer(cSource))
-		rc = C.pls_pool_open_with_source(c.ptr, cRef, create, cSource, &cPool, &cErr)
+		options.source = C.CString(*cfg.Source)
+		defer C.free(unsafe.Pointer(options.source))
 	}
+	rc := C.pls_pool_open(c.ptr, cRef, &options, &cPool, &cErr)
 	if rc != 0 {
 		return nil, fromCError(cErr)
 	}

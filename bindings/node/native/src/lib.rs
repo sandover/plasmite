@@ -107,6 +107,13 @@ struct pls_error_t {
 }
 
 #[repr(C)]
+struct pls_open_options_t {
+    struct_size: u32,
+    create: u32,
+    source: *const c_char,
+}
+
+#[repr(C)]
 struct pls_read_options_t {
     struct_size: u32,
     start_kind: u32,
@@ -208,11 +215,10 @@ unsafe extern "C" {
         description_len: usize,
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_pool_open_with_source(
+    fn pls_pool_open(
         client: *mut pls_client_t,
         pool_ref: *const c_char,
-        create: u32,
-        source: *const c_char,
+        options: *const pls_open_options_t,
         out_pool: *mut *mut pls_pool_t,
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
@@ -553,14 +559,19 @@ impl Task for OpenPoolTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut out = ptr::null_mut();
         let mut err = ptr::null_mut();
+        let options = pls_open_options_t {
+            struct_size: std::mem::size_of::<pls_open_options_t>() as u32,
+            create: u32::from(self.create),
+            source: self
+                .source
+                .as_ref()
+                .map_or(ptr::null(), |source| source.as_ptr()),
+        };
         let status = unsafe {
-            pls_pool_open_with_source(
+            pls_pool_open(
                 self.handle.0,
                 self.pool_ref.as_ptr(),
-                u32::from(self.create),
-                self.source
-                    .as_ref()
-                    .map_or(ptr::null(), |source| source.as_ptr()),
+                &options,
                 &mut out,
                 &mut err,
             )
@@ -1022,9 +1033,7 @@ impl StreamHandle {
             match self.pointer {
                 StreamPointer::Json(ptr) | StreamPointer::View(ptr) => pls_reader_cancel(ptr),
                 StreamPointer::Lite3(ptr) => pls_lite3_stream_cancel(ptr),
-                StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => {
-                    pls_udp_follow_cancel(ptr)
-                }
+                StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => pls_udp_follow_cancel(ptr),
             }
         }
     }
@@ -2193,11 +2202,7 @@ impl Task for GetViewTask {
                 pls_view_stream_next(stream, 0, 1, usize::MAX, &mut owner, &mut count, &mut error)
             };
             unsafe { pls_reader_free(stream) };
-            if status == 1 {
-                0
-            } else {
-                -1
-            }
+            if status == 1 { 0 } else { -1 }
         } else {
             rc
         };

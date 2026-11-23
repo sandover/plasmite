@@ -89,7 +89,7 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 	}
 }
 
-func (p *Pool) feedEncodedView(kind C.uint32_t, raw []byte, tags []string, opts ...FeedOption) (*messageView, error) {
+func (p *Pool) feedEncodedView(kind C.pls_feed_input_kind_t, raw []byte, tags []string, opts ...FeedOption) (*messageView, error) {
 	if p == nil {
 		return nil, closedError("pool")
 	}
@@ -103,7 +103,7 @@ func (p *Pool) feedEncodedView(kind C.uint32_t, raw []byte, tags []string, opts 
 	return p.feedEncodedWithDurability(kind, raw, tags, api.ApplyFeedOptions(opts...).Durability)
 }
 
-func (p *Pool) feedEncodedWithDurability(kind C.uint32_t, raw []byte, tags []string, durability Durability) (*messageView, error) {
+func (p *Pool) feedEncodedWithDurability(kind C.pls_feed_input_kind_t, raw []byte, tags []string, durability Durability) (*messageView, error) {
 	cTags, free := nativeview.TagSpans(tags)
 	defer free()
 	options := C.pls_feed_options_t{

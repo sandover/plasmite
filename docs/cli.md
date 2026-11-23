@@ -91,7 +91,7 @@ plasmite follow events | plasmite feed archive
 
 A forwarded message brings its own tags, so adding `--tag` fails.
 
-**Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `lite3`, `lite3-raw` or `lines`.
+**Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `binary`, `binary-raw` or `lines`.
 
 **Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`, and a UDP datagram holds at most about 64 KiB.
 
@@ -107,12 +107,12 @@ In a terminal, `follow`, `fetch`, and `duplex` show one line per message with it
 | `pretty` | readable, indented JSON |
 | `json` | one compact message per line |
 | `yaml` | one YAML document per message |
-| `lite3` | a binary stream for fast copies between pools |
-| `lite3-raw` | one message's raw binary, with `fetch POOL SEQ` |
+| `binary` | a framed Lite3 stream for fast copies between pools |
+| `binary-raw` | one message's unframed Lite3 payload, with `fetch POOL SEQ` |
 
 `--color auto` uses color in a terminal unless you set `NO_COLOR` to a nonempty value. Use `--color always` or `--color never` to choose explicitly.
 
-`feed` reads JSON, YAML and `lite3` output back directly. Bash and Zsh pass binary through pipes unchanged, and so does [PowerShell 7.4 and later](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection#example-7-redirecting-binary-data-from-a-native-command); with older PowerShell, run binary pipelines in `cmd.exe`. Keep stderr out of a binary pipe. The [binary stream contract](../spec/v2/SPEC.md#binary-stream) gives the byte layout.
+`feed` reads JSON, YAML and `binary` output back directly. Bash and Zsh pass binary through pipes unchanged, and so does [PowerShell 7.4 and later](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection#example-7-redirecting-binary-data-from-a-native-command); with older PowerShell, run binary pipelines in `cmd.exe`. Keep stderr out of a binary pipe. The [binary stream contract](../spec/v2/SPEC.md#binary-stream) gives the byte layout.
 
 ## Describe a pool
 

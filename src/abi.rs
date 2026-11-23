@@ -1172,51 +1172,52 @@ pub struct pls_feed_options {
     pub(super) tags_len: usize,
 }
 
+#[repr(C)]
+pub struct pls_open_options {
+    struct_size: u32,
+    create: u32,
+    source: *const c_char,
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_pool_open(
     client: *mut pls_client,
     pool_ref: *const c_char,
-    create: u32,
+    options: *const pls_open_options,
     out: *mut *mut pls_pool,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if create > 1 {
+    if options.is_null() {
+        return open_pool_handle(client, pool_ref, false, None, out, error);
+    }
+    let size = unsafe { ptr::addr_of!((*options).struct_size).read() } as usize;
+    if size < std::mem::size_of::<pls_open_options>() {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("open options are too small"),
+        );
+    }
+    let options = unsafe { &*options };
+    if options.create > 1 {
         return fail(
             error,
             Error::new(ErrorKind::Usage).with_message("create must be zero or one"),
         );
     }
-    open_pool_handle(client, pool_ref, create == 1, None, out, error)
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pls_pool_open_with_source(
-    client: *mut pls_client,
-    pool_ref: *const c_char,
-    create: u32,
-    source: *const c_char,
-    out: *mut *mut pls_pool,
-    error: *mut *mut pls_error,
-) -> i32 {
-    if source.is_null() {
-        return pls_pool_open(client, pool_ref, create, out, error);
-    }
-    if create > 1 {
-        return fail(
-            error,
-            Error::new(ErrorKind::Usage).with_message("create must be zero or one"),
-        );
-    }
-    let source = match unsafe { CStr::from_ptr(source) }.to_str() {
-        Ok(source) => source,
-        Err(_) => {
-            return fail(
-                error,
-                Error::new(ErrorKind::Usage).with_message("source must be UTF-8"),
-            );
+    let source = if options.source.is_null() {
+        None
+    } else {
+        match unsafe { CStr::from_ptr(options.source) }.to_str() {
+            Ok(source) => Some(source),
+            Err(_) => {
+                return fail(
+                    error,
+                    Error::new(ErrorKind::Usage).with_message("source must be UTF-8"),
+                );
+            }
         }
     };
-    open_pool_handle(client, pool_ref, create == 1, Some(source), out, error)
+    open_pool_handle(client, pool_ref, options.create == 1, source, out, error)
 }
 
 #[unsafe(no_mangle)]
@@ -2448,14 +2449,14 @@ mod tests {
         assert_eq!(rc, 0, "client_new failed");
 
         let mut pool: *mut pls_pool = std::ptr::null_mut();
-        let rc = pls_pool_open(client, std::ptr::null(), 0, &mut pool, &mut err);
+        let rc = pls_pool_open(client, std::ptr::null(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, message, _path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
         assert_eq!(message, "pool_ref is null");
 
         let remote = CString::new("http://example.com/pool").expect("cstr");
-        let rc = pls_pool_open(client, remote.as_ptr(), 0, &mut pool, &mut err);
+        let rc = pls_pool_open(client, remote.as_ptr(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, message, _path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
@@ -2478,7 +2479,7 @@ mod tests {
 
         let pool_name = CString::new("missing").expect("cstr");
         let mut pool: *mut pls_pool = std::ptr::null_mut();
-        let rc = pls_pool_open(client, pool_name.as_ptr(), 0, &mut pool, &mut err);
+        let rc = pls_pool_open(client, pool_name.as_ptr(), ptr::null(), &mut pool, &mut err);
         assert_eq!(rc, -1);
         let (kind, _message, path, _seq, _offset) = take_error(err);
         assert_eq!(kind, error_kind_code(ErrorKind::NotFound));

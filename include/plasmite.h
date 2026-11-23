@@ -50,19 +50,20 @@ Example: print every retained message from a saved sequence onward.
     pls_pool_t *pool = NULL;
     pls_reader_t *stream = NULL;
     pls_error_t *err = NULL;
+    pls_open_options_t open = { sizeof open, 1, NULL };
     pls_read_options_t from = { sizeof from, PLS_READ_SEQUENCE, checkpoint, NULL, 0 };
 
     if (pls_client_new("./data", &client, &err) == 0 &&
-        pls_pool_open(client, "sensors", 1, &pool, &err) == 0 &&
+        pls_pool_open(client, "sensors", &open, &pool, &err) == 0 &&
         pls_pool_fetch(pool, &from, &stream, &err) == 0) {
         for (;;) {
             const pls_message_t *message = NULL;
-            int status = pls_reader_next(stream, 1000, &message, &err);
-            if (status == 1) {
+            pls_read_status_t status = pls_reader_next(stream, 1000, &message, &err);
+            if (status == PLS_READ_MESSAGE) {
                 printf("message %llu\n", (unsigned long long)pls_message_seq(message));
                 pls_message_release(message);
-            } else if (status != 0) {
-                break;  // 2 finished, 3 cancelled, -1 failed with err set
+            } else if (status != PLS_READ_TIMEOUT) {
+                break;
             }
         }
     }
@@ -288,11 +289,16 @@ int pls_pool_fetch(pls_pool_t *, const pls_read_options_t *, pls_reader_t **, pl
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_fetch_lite3(pls_pool_t *, const pls_read_options_t *, pls_lite3_stream_t **, pls_error_t **);
 #endif
-/* Pass create=1 to make a 1 MiB pool if it does not exist, or 0 to open only. */
-int pls_pool_open(pls_client_t *, const char *, uint32_t create, pls_pool_t **, pls_error_t **);
-/* source labels newly constructed messages. Pass NULL for no label. */
-int pls_pool_open_with_source(pls_client_t *, const char *, uint32_t create,
-                               const char *source, pls_pool_t **, pls_error_t **);
+/* Pass NULL to open an existing pool without a source label. Set struct_size
+ * to sizeof the struct. Set create to 1 to create a missing pool with defaults.
+ * source is an optional UTF-8 label for new messages. The pool copies it. */
+typedef struct pls_open_options {
+    uint32_t struct_size;
+    uint32_t create;
+    const char *source;
+} pls_open_options_t;
+int pls_pool_open(pls_client_t *, const char *, const pls_open_options_t *,
+    pls_pool_t **, pls_error_t **);
 int pls_pool_follow(pls_pool_t *, const pls_read_options_t *, pls_reader_t **, pls_error_t **);
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_follow_lite3(pls_pool_t *, const pls_read_options_t *, pls_lite3_stream_t **, pls_error_t **);
@@ -447,10 +453,10 @@ typedef enum pls_feed_input_kind {
  * pls_builder_t pointer with length zero. Leave tags unset when
  * forwarding. The returned message owns its bytes and survives closing the pool.
  * Release it with pls_message_release. */
-int pls_pool_feed(pls_pool_t *, uint32_t kind, const void *input, size_t len,
+int pls_pool_feed(pls_pool_t *, pls_feed_input_kind_t kind, const void *input, size_t len,
     const pls_feed_options_t *, const pls_message_t **, pls_error_t **);
 /* UDP feed reports socket admission and returns no committed message. */
-int pls_udp_pool_feed(pls_udp_pool_t *, uint32_t kind, const void *input, size_t len,
+int pls_udp_pool_feed(pls_udp_pool_t *, pls_feed_input_kind_t kind, const void *input, size_t len,
     const pls_feed_options_t *, pls_error_t **);
 int pls_udp_pool_follow(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
 int pls_udp_pool_fetch(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
