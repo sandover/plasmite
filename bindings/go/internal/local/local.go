@@ -9,7 +9,7 @@ package local
 
 /*
 #cgo pkg-config: plasmite
-#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo CFLAGS: -I${SRCDIR}/../../../../include
 #cgo darwin LDFLAGS: -lplasmite.2
 #cgo linux LDFLAGS: -l:libplasmite.so.2
 #cgo windows LDFLAGS: -lplasmite2

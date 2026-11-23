@@ -121,8 +121,8 @@ export DYLD_LIBRARY_PATH="$lib"
 export LD_LIBRARY_PATH="$lib"
 (
   cd "$root/bindings/go"
-  go test ./local -run '^TestHTTPSPoolReference$' -count=1
-  go test -c ./local -o "$work/go-test"
+  go test ./internal/local -run '^TestHTTPSPoolReference$' -count=1
+  go test -c ./internal/local -o "$work/go-test"
 )
 (
   export DYLD_LIBRARY_PATH="$PLASMITE_WRONG_ABI" LD_LIBRARY_PATH="$PLASMITE_WRONG_ABI"

@@ -5,7 +5,7 @@
 [![crates.io](https://img.shields.io/crates/v/plasmite?logo=rust)](https://crates.io/crates/plasmite)
 [![PyPI](https://img.shields.io/pypi/v/plasmite?logo=pypi)](https://pypi.org/project/plasmite/)
 [![npm](https://img.shields.io/npm/v/plasmite?logo=npm)](https://www.npmjs.com/package/plasmite)
-[![Go Reference](https://pkg.go.dev/badge/github.com/sandover/plasmite/bindings/go/v2/local.svg)](https://pkg.go.dev/github.com/sandover/plasmite/bindings/go/v2/local)
+[![Go Reference](https://pkg.go.dev/badge/github.com/sandover/plasmite/bindings/go/v2.svg)](https://pkg.go.dev/github.com/sandover/plasmite/bindings/go/v2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
 **A pipe that remembers.**
@@ -159,7 +159,7 @@ cargo add plasmite         # library
 ### Go
 
 ```bash
-go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0
+go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
 ```
 
 ### Everything else

@@ -276,7 +276,7 @@ Sequences and times are `bigint` values, so the arithmetic uses `1n`.
 
 ### Go
 
-Install with `go get github.com/sandover/plasmite/bindings/go/v2/local`; the package links against the Plasmite library, described in the [Go README](../bindings/go/README.md). The `must` helper stops the program on any error.
+Install with `go get github.com/sandover/plasmite/bindings/go/v2`; the package links against the Plasmite library, described in the [Go README](../bindings/go/README.md). The `must` helper stops the program on any error.
 
 ```go
 package main
@@ -288,17 +288,16 @@ import (
 	"io"
 	"log"
 
-	plasmite "github.com/sandover/plasmite/bindings/go/v2/local"
+	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
 func main() {
-	client := must(plasmite.NewDefaultClient())
-	defer client.Close()
-	pool := must(client.OpenPool("builds", plasmite.Create(true)))
+	ctx := context.Background()
+	pool := must(plasmite.Open(ctx, "builds", plasmite.Create()))
 	defer pool.Close()
 
-	must(pool.Feed(map[string]any{"step": "test", "status": "ok"}, []string{"ci"}))
-	reader := must(pool.Fetch(plasmite.Last(10), plasmite.Tags("ci")))
+	must(pool.Feed(ctx, map[string]any{"step": "test", "status": "ok"}, plasmite.Tags("ci")))
+	reader := must(pool.Fetch(ctx, plasmite.Last(10), plasmite.Tags("ci")))
 	defer reader.Close()
 	for {
 		msg, err := reader.Next(context.Background())
@@ -324,9 +323,7 @@ The second program has the same imports, minus `io` and plus `os` and `strconv`,
 const checkpoint = "sensors.next" // the next sequence to handle
 
 func main() {
-	client := must(plasmite.NewDefaultClient())
-	defer client.Close()
-	pool := must(client.OpenPool("sensors", plasmite.Create(true)))
+	pool := must(plasmite.Open(context.Background(), "sensors", plasmite.Create()))
 	defer pool.Close()
 
 	since := uint64(1)
@@ -346,7 +343,7 @@ func main() {
 
 // follow prints each message from since onward and saves the next sequence.
 func follow(pool *plasmite.Pool, since *uint64) error {
-	reader, err := pool.Follow(plasmite.Since(*since))
+	reader, err := pool.Follow(context.Background(), plasmite.Since(*since))
 	if err != nil {
 		return err
 	}

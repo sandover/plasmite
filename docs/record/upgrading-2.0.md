@@ -74,19 +74,19 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | Earlier call or field | 2.0 |
 | --- | --- |
 | `Append`, `AppendOption` | `Feed`, `FeedOption` |
-| `AppendJSON`, `FeedJSON`, `FeedJSONView` | `Feed(plasmite.JSON(payload), tags)` |
-| `AppendLite3`, `FeedLite3` | `Feed(plasmite.Lite3(payload), nil)` |
+| `AppendJSON`, `FeedJSON`, `FeedJSONView` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` |
+| `AppendLite3`, `FeedLite3` | `FeedBinary(ctx, payload)` |
 | `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Call `Seq()` and `Time()` on the message from `Feed` |
-| `FeedView` | `Feed(value, tags)` for new data or `Feed(message, nil)` for a forward |
-| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(api.Since(seq))`. Use `json.Marshal(message)` for the JSON envelope or `message.Raw()` for Lite3. |
+| `FeedView` | `Feed(ctx, value, plasmite.Tags(tags...))` for new data or `Feed(ctx, message)` for a forward |
+| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(ctx, plasmite.Since(seq))`. Use `message.JSON()` for the JSON envelope or `message.ToBinary()` for Lite3. |
 | `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream`, `FollowLite3`, `FollowView`, `FetchLite3`, `FetchView` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
-| `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `api.Since`, count results yourself and pass a context deadline to `Next`. |
-| `Client.Pool(ref, size)` | `Client.OpenPool(ref, api.Create(true))` |
-| `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`uint64` nanoseconds), `message.Data()`, `message.Tags()` |
-| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `json.Marshal(message)` for the RFC 3339 envelope or `message.Raw()` for Lite3 |
+| `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `plasmite.Since`, count results yourself and pass a context deadline to `Next`. |
+| `Client.Pool(ref, size)` | `Client.Open(ctx, ref, plasmite.Create())` |
+| `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`time.Time` with nanosecond precision), `message.Data()`, `message.Tags()` |
+| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `message.JSON()` for the RFC 3339 envelope or `message.ToBinary()` for Lite3 |
 | `Prepare` and `selector.Read` | Decode selected fields with `message.Decode(&target)` where `target` is a struct |
-| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `Feed(plasmite.JSON(payload), tags)` or `Feed(plasmite.Lite3(payload), nil)` |
-| `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(opts...)` or `Fetch(opts...)`. Each `*udp.Frame` carries the record in `frame.Message`. |
+| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` or `FeedBinary(ctx, payload)` |
+| `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(ctx, opts...)` or `Fetch(ctx, opts...)`. Each `*plasmite.UDPFrame` from `NextEvent` carries the record in `frame.Message`. |
 
 **Rust**
 
@@ -196,7 +196,7 @@ Rebuild C programs against the 2.0 header.
 
 ## Upgrade Go imports
 
-Add `/v2` after `bindings/go` in each Plasmite import. For example, change the local package to `github.com/sandover/plasmite/bindings/go/v2/local`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
+Replace the old local and UDP imports with `github.com/sandover/plasmite/bindings/go/v2`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
 
 ## Duplex sends and receives ordinary messages
 
@@ -214,7 +214,7 @@ The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Window
 
 Pools already in the home directory need no migration. Some 1.x clients chose other places when home resolution failed: Rust clients with no `HOME` created `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Inspect those places before you upgrade. Select an old location explicitly, or stop its writers and move the pool files to your chosen directory; Plasmite never moves files or searches other locations.
 
-Rust's `LocalClient::pool_dir()` returns `Result<&Path, Error>`, and Go's `local.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
+Rust's `LocalClient::pool_dir()` returns `Result<&Path, Error>`, and Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
 
 ## Node error fields use bigint
 
@@ -228,7 +228,7 @@ if (error.seq !== undefined) {
 
 ## Name local paths explicitly
 
-C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go's `PoolRefPath("work.plasmite")` adds the `./` prefix for you.
+C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go accepts the same name and path forms through `plasmite.Open`.
 
 ## New in 2.0
 

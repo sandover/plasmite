@@ -165,10 +165,10 @@ type inputEmbedded struct {
 	Label string `json:"label"`
 	Count int    `json:"count"`
 }
-type inputLeft struct {
+type InputLeft struct {
 	Value string `json:"same"`
 }
-type inputRight struct {
+type InputRight struct {
 	Value string `json:"same"`
 }
 type inputKey int
@@ -179,6 +179,16 @@ type inputPointerHook int
 
 func (value *inputPointerHook) MarshalJSON() ([]byte, error) {
 	return []byte(strconv.Itoa(int(*value) + 1)), nil
+}
+
+// Build the ambiguous layouts dynamically so vet does not reject fixtures
+// which deliberately contain colliding JSON field names.
+func inputWithFields(fields []reflect.StructField, values ...any) any {
+	instance := reflect.New(reflect.StructOf(fields)).Elem()
+	for index, value := range values {
+		instance.Field(index).Set(reflect.ValueOf(value))
+	}
+	return instance.Interface()
 }
 
 func TestNativeAppendUsesGoFieldAndKeyRules(t *testing.T) {
@@ -192,20 +202,20 @@ func TestNativeAppendUsesGoFieldAndKeyRules(t *testing.T) {
 			*inputEmbedded
 			Extra string `json:"extra"`
 		}{nil, "x"},
-		struct {
-			inputLeft
-			inputRight
-			Name string `json:"name"`
-		}{inputLeft{"one"}, inputRight{"two"}, "north"},
+		inputWithFields([]reflect.StructField{
+			{Name: "InputLeft", Type: reflect.TypeFor[InputLeft](), Anonymous: true},
+			{Name: "InputRight", Type: reflect.TypeFor[InputRight](), Anonymous: true},
+			{Name: "Name", Type: reflect.TypeFor[string](), Tag: `json:"name"`},
+		}, InputLeft{"one"}, InputRight{"two"}, "north"),
 		struct {
 			A int `json:"B"`
 			B int
 		}{1, 2},
-		struct {
-			First  int    `json:"x"`
-			Second int    `json:"x"`
-			Dash   string `json:"-,omitempty"`
-		}{1, 2, "dash"},
+		inputWithFields([]reflect.StructField{
+			{Name: "First", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+			{Name: "Second", Type: reflect.TypeFor[int](), Tag: `json:"x"`},
+			{Name: "Dash", Type: reflect.TypeFor[string](), Tag: `json:"-,omitempty"`},
+		}, 1, 2, "dash"),
 		struct {
 			Number  int    `json:"number,string"`
 			Text    string `json:"text,string"`

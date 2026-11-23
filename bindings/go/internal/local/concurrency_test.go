@@ -239,8 +239,8 @@ func TestStreamsConcurrentReadAndClose(t *testing.T) {
 				go func() {
 					defer workers.Done()
 					<-start
-					if err := next(); !errors.Is(err, io.EOF) && !isUsage(err) {
-						failures <- fmt.Errorf("idle read: expected EOF or ErrClosed, got %v", err)
+					if err := next(); !errors.Is(err, io.EOF) && !isUsage(err) && !errors.Is(err, api.ErrBusy) {
+						failures <- fmt.Errorf("idle read: expected EOF, closed reader, or busy reader, got %v", err)
 					}
 				}()
 			}
@@ -267,7 +267,7 @@ func TestStreamsConcurrentReadAndClose(t *testing.T) {
 	}
 }
 
-func TestConcurrentReadObservesDeadlineWhileQueued(t *testing.T) {
+func TestConcurrentReadReportsBusy(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "busy-readers")
 	json, err := pool.Follow()
 	if err != nil {
@@ -302,7 +302,7 @@ func TestConcurrentReadObservesDeadlineWhileQueued(t *testing.T) {
 			go func() { result <- tc.read(ctx) }()
 			select {
 			case err := <-result:
-				if !errors.Is(err, context.DeadlineExceeded) {
+				if !errors.Is(err, api.ErrBusy) {
 					t.Fatalf("overlapping read: %v", err)
 				}
 			case <-time.After(time.Second):

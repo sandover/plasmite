@@ -19,6 +19,7 @@ type Encoding interface {
 type metadata struct {
 	Tags   []string `json:"tags"`
 	Sender string   `json:"sender,omitempty"`
+	Source string   `json:"source,omitempty"`
 }
 
 type record struct {
@@ -42,11 +43,20 @@ func New(seq, time uint64, raw []byte, encoding Encoding) *Message {
 	return &Message{record: &record{seq: seq, time: time, raw: raw, encoding: encoding}}
 }
 
-func (m *Message) Seq() uint64  { return m.record.seq }
-func (m *Message) Time() uint64 { return m.record.time }
+func (m *Message) Seq() uint64 { return m.record.seq }
 
-// Raw returns a mutable copy of the stored Lite3 bytes.
-func (m *Message) Raw() []byte { return slices.Clone(Bytes(m)) }
+// Time returns the stored instant with nanosecond precision.
+func (m *Message) Time() time.Time {
+	return messageTime(m.record.time)
+}
+
+func messageTime(ns uint64) time.Time {
+	const nsPerSecond = 1_000_000_000
+	return time.Unix(int64(ns/nsPerSecond), int64(ns%nsPerSecond)).UTC()
+}
+
+// ToBinary returns an independent copy of the Lite3 message bytes.
+func (m *Message) ToBinary() []byte { return slices.Clone(Bytes(m)) }
 
 // Bytes gives binding code a read-only borrow for forwarding.
 func Bytes(m *Message) []byte {
@@ -81,6 +91,9 @@ func (m *Message) Tags() []string { return slices.Clone(m.record.metadata().Tags
 // for a write without a key.
 func (m *Message) Sender() string { return m.record.metadata().Sender }
 
+// Source is the process's declared label, or empty when none was supplied.
+func (m *Message) Source() string { return m.record.metadata().Source }
+
 func (r *record) dataJSON() (json.RawMessage, error) {
 	r.dataOnce.Do(func() { r.data, r.dataErr = r.encoding.DataJSON() })
 	return r.data, r.dataErr
@@ -111,12 +124,22 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	if r.metaErr != nil {
 		return nil, r.metaErr
 	}
-	const nsPerSecond = 1_000_000_000
-	instant := time.Unix(int64(r.time/nsPerSecond), int64(r.time%nsPerSecond)).UTC()
+	instant := messageTime(r.time)
 	return json.Marshal(struct {
 		Seq  uint64          `json:"seq"`
 		Time string          `json:"time"`
 		Meta metadata        `json:"meta"`
 		Data json.RawMessage `json:"data"`
 	}{r.seq, instant.Format("2006-01-02T15:04:05.000000000Z"), meta, data})
+}
+
+// JSON returns a complete message envelope in JSON.
+func (m Message) JSON() ([]byte, error) { return m.MarshalJSON() }
+
+func (m Message) String() string {
+	data, err := m.JSON()
+	if err != nil {
+		return err.Error()
+	}
+	return string(data)
 }

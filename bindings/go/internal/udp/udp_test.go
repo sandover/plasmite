@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
-	"github.com/sandover/plasmite/bindings/go/v2/local"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/local"
 )
 
 func fetchStored(pool *local.Pool, seq uint64) (*api.Message, error) {
@@ -82,7 +82,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
-	originalLite3 := original.Raw()
+	originalLite3 := original.ToBinary()
 
 	port, err := reserveUDPPort()
 	if err != nil {
@@ -172,7 +172,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
 	}
-	if !bytes.Equal(storedJSON.Raw(), fromJSON.Raw()) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time() <= 1<<53 {
+	if !bytes.Equal(storedJSON.ToBinary(), fromJSON.ToBinary()) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
 		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
@@ -184,12 +184,12 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 			t.Fatalf("forward %T: %v", input, err)
 		}
 		forwarded := nextFrame(t, follow).Message
-		if !bytes.Equal(forwarded.Raw(), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
+		if !bytes.Equal(forwarded.ToBinary(), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
 			t.Fatal("forwarded record differs from source")
 		}
 	}
 	follow.Close()
-	if !bytes.Equal(storedJSON.Raw(), fromJSON.Raw()) {
+	if !bytes.Equal(storedJSON.ToBinary(), fromJSON.ToBinary()) {
 		t.Fatal("owned bytes changed after follow close")
 	}
 
@@ -355,7 +355,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := original.Raw()
+	stored := original.ToBinary()
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 		case *Frame:
 			message := event.Message
 			sequences = append(sequences, message.Seq())
-			if message.Time() != timestamp || !bytes.Equal(message.Raw(), stored) {
+			if uint64(message.Time().UnixNano()) != timestamp || !bytes.Equal(message.ToBinary(), stored) {
 				t.Fatal("message identity or bytes changed")
 			}
 			retained = append(retained, message)

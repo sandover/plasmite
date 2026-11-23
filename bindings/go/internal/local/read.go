@@ -160,11 +160,14 @@ func readStream[T any](ctx context.Context, reading chan struct{}, poll func(uin
 	if reading == nil {
 		return nil, closedError("stream")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	select {
 	case reading <- struct{}{}:
 		defer func() { <-reading }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	default:
+		return nil, &Error{Kind: ErrorBusy, Message: "another read is pending"}
 	}
 	return readNext(ctx, poll)
 }

@@ -4,7 +4,7 @@ package udp
 
 /*
 #cgo pkg-config: plasmite
-#cgo CFLAGS: -I${SRCDIR}/../../include
+#cgo CFLAGS: -I${SRCDIR}/../../../../include
 #cgo darwin LDFLAGS: -lplasmite.2
 #cgo linux LDFLAGS: -l:libplasmite.so.2
 #cgo windows LDFLAGS: -lplasmite2
@@ -25,9 +25,9 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/local"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
-	"github.com/sandover/plasmite/bindings/go/v2/local"
 )
 
 type Error = api.Error

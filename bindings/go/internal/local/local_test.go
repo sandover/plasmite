@@ -513,7 +513,7 @@ func TestSharedV2ReadCases(t *testing.T) {
 		Follow   []scenario
 		Snapshot scenario `json:"fetch_snapshot"`
 	}
-	fixture, err := os.ReadFile("../../../tests/fixtures/conformance/reads.json")
+	fixture, err := os.ReadFile("../../../../tests/fixtures/conformance/reads.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -598,7 +598,7 @@ func TestFeedForwardsAllMessageRepresentations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []any{Lite3(original.Raw()), *original, original} {
+	for _, source := range []any{Lite3(original.ToBinary()), *original, original} {
 		forwarded, err := pool.Feed(source, nil)
 		if err != nil || string(forwarded.Data()) != string(original.Data()) || !reflect.DeepEqual(forwarded.Tags(), []string{"tag"}) {
 			t.Fatalf("forward %T: %#v, %v", source, forwarded, err)
@@ -696,7 +696,7 @@ func TestHTTPSPoolReference(t *testing.T) {
 	if err != nil || message.Seq() != first.Seq() {
 		t.Fatalf("follow: %#v, %v", message, err)
 	}
-	if first.Sender() != message.Sender() || !bytes.Equal(first.Raw(), message.Raw()) {
+	if first.Sender() != message.Sender() || !bytes.Equal(first.ToBinary(), message.ToBinary()) {
 		t.Fatal("HTTPS feed and follow returned different message encodings")
 	}
 	reader, err := pool.Fetch(Last(1))
