@@ -29,18 +29,13 @@ func (body textBody) view(seq, time uint64) (*C.pls_message_t, error) {
 
 func adoptText(pointer *C.pls_message_t) *messageView {
 	defer C.pls_message_release(pointer)
-	var length C.size_t
-	body := C.pls_go_text_body(pointer, &length)
-	root := C.pls_view_root(pointer)
-	var meta C.pls_value_ref_t
-	// Every checked owner has a metadata object.
-	C.pls_value_get(root, (*C.uint8_t)(unsafe.Pointer(unsafe.StringData("meta"))), 4, &meta, nil)
+	snapshot := C.pls_go_text_snapshot(pointer)
 	return &messageView{
-		seq:           uint64(C.pls_message_seq(pointer)),
-		timeNS:        uint64(C.pls_message_time(pointer)),
-		valueSnapshot: valueSnapshot{text: textBody(C.GoBytes(unsafe.Pointer(body), C.int(length)))},
-		dataNode:      C.pls_message_data(pointer).offset,
-		metaNode:      meta.offset,
+		seq:           uint64(snapshot.seq),
+		timeNS:        uint64(snapshot.timestamp),
+		valueSnapshot: valueSnapshot{text: textBody(C.GoBytes(unsafe.Pointer(snapshot.body), C.int(snapshot.len)))},
+		dataNode:      snapshot.data,
+		metaNode:      snapshot.meta,
 	}
 }
 
