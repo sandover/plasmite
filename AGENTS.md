@@ -58,6 +58,7 @@ docs/
 │   Docs of record
 ├── record/vision.md                           — Product scope + principles; read when breaking scope ties
 ├── record/architecture.md                      — Implementation architecture; read when changing internals or layering
+├── record/vocabulary.md                        — Read when reviewing proposed 2.0 names and behavior across interfaces
 ├── record/testing.md                           — Test strategy + commands; read when adding/fixing tests
 ├── record/releasing.md                         — Release policy + versioning; read for what/why (mechanics live in release skill)
 ├── record/upgrading-2.0.md                    — Read when moving any 1.x application, script, HTTP or MCP client to 2.0
