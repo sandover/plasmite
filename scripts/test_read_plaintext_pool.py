@@ -76,7 +76,7 @@ def pool(path, size=32768, bodies=(BODY, BODY), **guide_options):
 
 def extract(path):
     return subprocess.run([sys.executable, "-B", str(SCRIPT), str(path)],
-                          capture_output=True, check=False)
+                          capture_output=True, check=False, timeout=5)
 
 
 class PlaintextReaderTests(unittest.TestCase):
@@ -136,6 +136,30 @@ class PlaintextReaderTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stdout, b"")
         self.assertIn(b"conflicting publication controls", result.stderr)
+
+    def test_checked_header_cannot_request_an_unbounded_body(self):
+        for length in (0, 32768, 256 * 2**20 + 1, U64_MAX):
+            with self.subTest(length=length), tempfile.TemporaryDirectory() as work:
+                path = Path(work) / "oversized.plasmite"
+                pool(path)
+                start = 16960 + 128 * 3
+                with path.open("r+b") as file:
+                    file.seek(start)
+                    prefix = bytearray(file.read(180))
+                    length_field = b'"body_bytes":"'
+                    length_at = prefix.index(length_field) + len(length_field)
+                    prefix[length_at:length_at + 20] = f"{length:020d}".encode()
+                    crc_field = b'"header_crc32c":"'
+                    crc_at = prefix.index(crc_field) + len(crc_field)
+                    prefix[crc_at:crc_at + 8] = b"00000000"
+                    prefix[crc_at:crc_at + 8] = checksum(prefix).encode()
+                    file.seek(start)
+                    file.write(prefix)
+                result = extract(path)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(len(result.stdout.splitlines()), 1)
+                self.assertIn(f"sequence {U64_MAX}".encode(), result.stderr)
+                self.assertNotIn(b"Traceback", result.stderr)
 
     def test_reports_bad_record_after_printing_the_verified_prefix(self):
         bodies = [

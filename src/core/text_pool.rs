@@ -1104,6 +1104,33 @@ mod tests {
     }
 
     #[test]
+    fn corrupt_length_is_rejected_even_with_a_valid_prefix_checksum() {
+        let mut file = vec![b' '; 32768];
+        let header = geometry(file.len() as u64).unwrap();
+        let start = header.ring_offset as usize;
+        let len_at = PREFIX_FIELDS[2];
+        for len in [
+            0,
+            header.ring_size + 1,
+            MAX_PAYLOAD_ABS as u64 + 1,
+            u64::MAX,
+        ] {
+            let mut prefix = encode_prefix(1, 0, 1, crc32c(b"x"));
+            write_decimal(&mut prefix[len_at..len_at + 20], len);
+            prefix[HEADER_CRC..HEADER_CRC + 8].fill(b'0');
+            let check = crc32c(&prefix);
+            write_hex(&mut prefix[HEADER_CRC..HEADER_CRC + 8], check);
+            file[start..start + PREFIX].copy_from_slice(&prefix);
+            for check_body in [false, true] {
+                let Err(error) = read_frame(&file, header, 0, check_body) else {
+                    panic!("accepted impossible frame length {len}");
+                };
+                assert_eq!(error.kind(), ErrorKind::Corrupt);
+            }
+        }
+    }
+
+    #[test]
     fn crc_matches_the_standard_check_value() {
         assert_eq!(crc32c(b"123456789"), 0xe306_9283);
     }
