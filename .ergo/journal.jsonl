@@ -1379,3 +1379,5 @@
 {"version":1,"task_id":"V4KPLC","kind":"created","at":"2026-11-23T19:47:35.891691Z"}
 {"version":1,"task_id":"RYRAMN","kind":"created","at":"2026-11-23T19:47:35.891693Z"}
 {"version":1,"task_id":"SWGZA7","kind":"created","at":"2026-11-23T19:47:35.891694Z"}
+{"version":1,"task_id":"A5S6GC","kind":"claim","at":"2026-11-23T19:52:40.246699Z","agent":"codex@mac"}
+{"version":1,"task_id":"A5S6GC","kind":"done","at":"2026-11-23T19:52:40.297384Z","agent":"codex@mac","text":"30b5d42 restores engines \u003e=24 and checks the runtime before loading the package or running the CLI. On macOS, Node 24.0.0 passed 141 tests (one skip), type checks and native and remote-only npm package smokes. Node 22.23.5 produced the clear diagnostic via require, import, the CLI shim and npx. CI includes both runtime checks; actionlint passed."}
