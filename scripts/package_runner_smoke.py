@@ -46,6 +46,26 @@ def run_runner(kind, package, version):
         print(f"{kind} cached run: {time.monotonic() - start:.2f}s", flush=True)
 
         check(cli + ["pool", "create", "progress", "--about", "Runner smoke check"])
+        prompt_list, prompt, plan = call_mcp(
+            check, cli,
+            ("prompts/list", {}),
+            ("prompts/get", {"name": "setup"}),
+            ("tools/call", {
+                "name": "plasmite_feed",
+                "arguments": {
+                    "pool": "progress", "tags": ["plan"],
+                    "data": {"title": "Setup", "steps": [{"id": "choose", "title": "Choose a region"}]},
+                },
+            }),
+        )
+        assert "setup" in {item["name"] for item in prompt_list["prompts"]}
+        prompt_text = prompt["messages"][0]["content"]["text"]
+        assert "docs/setup-with-an-agent.md" in prompt_text
+        assert "plasmite_follow" in prompt_text
+        assert plan["structuredContent"]["seq"] == 1
+
+        active = {"step": "choose", "status": "in_progress"}
+        check(cli + ["feed", "progress", "--tag", "step"], input=json.dumps(active))
         question = json.loads(check(cli + ["feed", "progress", "--tag", "question"], input='{"ask":"Which region?"}\n'))
         tag = "answer:" + str(question["seq"])
         read = cli + ["follow", "progress", "--since", str(question["seq"]), "--tag", tag, "--one", "--timeout", "60ms"]
@@ -58,26 +78,60 @@ def run_runner(kind, package, version):
             )
             with urllib.request.urlopen(request, timeout=2) as response:
                 answer = json.load(response)["message"]
-        read[-1] = "2s"
-        received = json.loads(check(read))
-        assert received["seq"] == answer["seq"]
-        assert received["data"] == {"answer": "West"}
-        assert json.loads(check(cli + ["fetch", "progress", "--last", "1"]))["meta"]["tags"] == [tag]
 
-        requests = [
-            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
-                "protocolVersion": "2025-11-25", "capabilities": {},
-                "clientInfo": {"name": "runner-smoke", "version": "1"},
-            }},
-            {"jsonrpc": "2.0", "method": "notifications/initialized"},
-            {"jsonrpc": "2.0", "id": 2, "method": "prompts/list"},
-        ]
-        lines = check(cli + ["mcp"], input="".join(json.dumps(row) + "\n" for row in requests)).splitlines()
-        replies = {row["id"]: row for line in lines if "id" in (row := json.loads(line))}
-        assert replies[1]["result"]["serverInfo"]["name"] == "plasmite"
-        assert "setup" in {prompt["name"] for prompt in replies[2]["result"]["prompts"]}
+            read[-1] = "2s"
+            received = json.loads(check(read))
+            assert received["seq"] == answer["seq"]
+            assert received["data"] == {"answer": "West"}
 
-        print(f"{kind} pool, feed, follow, fetch, MCP and browser answer checks passed", flush=True)
+            done = {"step": "choose", "status": "done", "note": "Chose West"}
+            follow, update = call_mcp(
+                check, cli,
+                ("tools/call", {
+                    "name": "plasmite_follow",
+                    "arguments": {
+                        "pool": "progress", "since": question["seq"], "tags": [tag],
+                        "count": 1, "timeout_ms": 2000,
+                    },
+                }),
+                ("tools/call", {
+                    "name": "plasmite_feed",
+                    "arguments": {"pool": "progress", "tags": ["step"], "data": done},
+                }),
+            )
+            messages = follow["structuredContent"]["messages"]
+            assert len(messages) == 1
+            assert messages[0]["seq"] == answer["seq"]
+            assert messages[0]["data"] == {"answer": "West"}
+            last = json.loads(check(cli + ["fetch", "progress", "--last", "1"]))
+            assert last["seq"] == update["structuredContent"]["seq"]
+            assert last["data"] == done
+            assert last["meta"]["tags"] == ["step"]
+
+        print(f"{kind} pool, feed, follow, fetch, MCP setup and browser answer checks passed", flush=True)
+
+
+def call_mcp(check, cli, *calls):
+    requests = [
+        {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "runner-smoke", "version": "1"},
+        }},
+        {"jsonrpc": "2.0", "method": "notifications/initialized"},
+    ]
+    requests.extend(
+        {"jsonrpc": "2.0", "id": index, "method": method, "params": params}
+        for index, (method, params) in enumerate(calls, start=2)
+    )
+    lines = check(cli + ["mcp"], input="".join(json.dumps(row) + "\n" for row in requests)).splitlines()
+    replies = {row["id"]: row for line in lines if "id" in (row := json.loads(line))}
+    assert replies[1]["result"]["serverInfo"]["name"] == "plasmite"
+    results = []
+    for index in range(2, 2 + len(calls)):
+        reply = replies[index]
+        assert "result" in reply and not reply["result"].get("isError"), reply
+        results.append(reply["result"])
+    return results
 
 
 @contextmanager
