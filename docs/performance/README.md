@@ -96,6 +96,35 @@ These reports explain individual costs when changing the implementation:
 
 ## Local live-load workload
 
+### Workload and result format
+
+Workload version 1 uses one JSON object. A workload gives a scenario name,
+one fixture, and separate `writers` and `readers` objects. Each role names
+the language, transport and list of participant counts to try. Readers also
+declare how much of each message they verify and may specify tags. The
+current live runner verifies full messages and rejects tag filters.
+`pools.bytes` sets the capacity of each pool. `rates`, `seconds` and
+`durability` set the offered messages per second, duration and write
+durability. `quiet_rate` supplies the low rate for the quiet pool. The run
+selects the topology, product revisions and pool formats, so every build
+can receive the same workload.
+
+Results use versioned gzip JSON Lines. The header names the host, OS, CPU
+architecture, workload, runtime versions, exact artifacts and pool formats.
+Label the host and link as physical, virtual or emulated in `--host`. For
+example, Mac-to-VM HTTPS exercises a virtual link. Each driver lists the
+transports, roles, operations and fixtures it can exercise with that build.
+A trial with an unsupported operation records `unsupported`. A trial with
+a missing executable or binding records `missing_driver`.
+
+Each measured trial includes its topology, result summaries and checked
+events. Pair resource measurements with that trial by build, repeat,
+topology and offered rate. Name the process or group, measurement method
+and observation interval. Report elapsed CPU in nanoseconds, peak resident
+memory in bytes, and idle wakeups as a count during the stated idle
+interval. Omit metrics the host cannot measure. The setup, raw results and
+resource samples can share a dataset in the [benchmark catalog](catalog.json).
+
 The [local Rust workload](../../scripts/performance/local-rust.json) exercises
 one and four writers and one and four readers in separate processes. It names
 the fixture, pool size, access path, durability, offered rates and duration.

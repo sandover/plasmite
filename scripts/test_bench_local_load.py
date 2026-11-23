@@ -1,8 +1,20 @@
 """Check delivery accounting for the scheduled load runner."""
 
+import json
+from pathlib import Path
 import unittest
 
-from bench_local_load import summarize
+from bench_local_load import summarize, validate
+
+
+class WorkloadFormat(unittest.TestCase):
+    def test_checked_in_workloads_validate(self):
+        examples = Path(__file__).with_name("performance")
+        workloads = sorted(examples.glob("*.json"))
+        self.assertTrue(workloads)
+        for path in workloads:
+            with self.subTest(workload=path.name):
+                validate(json.loads(path.read_text(encoding="utf-8")))
 
 
 class DeliveryAccounting(unittest.TestCase):
