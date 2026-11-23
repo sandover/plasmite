@@ -60,6 +60,11 @@ unsafe extern "C" {
     fn pls_cursor_free(cursor: *mut Cursor);
     fn pls_message_release(owner: *const Owner);
     fn pls_message_data(owner: *const Owner) -> ValueRef;
+    fn pls_internal_message_native_json(
+        owner: *const Owner,
+        v8_safe: bool,
+        len: *mut usize,
+    ) -> *const u8;
     fn pls_view_root(owner: *const Owner) -> ValueRef;
     fn pls_message_seq(owner: *const Owner) -> u64;
     fn pls_message_time(owner: *const Owner) -> u64;
@@ -385,6 +390,12 @@ impl NativeView {
     }
     #[napi]
     pub fn materialize(&self, env: Env, node: u32, parse: JsFunction) -> Result<JsUnknown> {
+        let mut len = 0;
+        let stored = unsafe { pls_internal_message_native_json(self.owner.0, true, &mut len) };
+        if !stored.is_null() && node == self.data_node() {
+            let text = unsafe { env.create_string_from_c_char(stored.cast(), len) }?;
+            return parse.call(None, &[text]);
+        }
         if unsafe { pls_view_json_native_safe(self.owner.0) } {
             let mut out = pls_buf_t {
                 data: ptr::null_mut(),

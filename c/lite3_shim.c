@@ -421,22 +421,29 @@ void plasmite_json_value_view(uintptr_t node, plasmite_lite3_value *out)
         default: out->type = LITE3_TYPE_INVALID; break;
         }
 }
-static int check_message_json(yyjson_val *node, unsigned depth)
+static int check_message_json(yyjson_val *node, unsigned depth, int *native_safe)
 {
         if (yyjson_is_obj(node)) {
                 if (depth >= 32) return -1;
                 yyjson_obj_iter iter = yyjson_obj_iter_with(node);
                 yyjson_val *key;
                 while ((key = yyjson_obj_iter_next(&iter)))
-                        if (check_message_json(yyjson_obj_iter_get_val(key), depth + 1)) return -1;
+                        if (check_message_json(yyjson_obj_iter_get_val(key), depth + 1, native_safe)) return -1;
         } else if (yyjson_is_arr(node)) {
                 if (depth >= 32) return -1;
                 yyjson_arr_iter iter = yyjson_arr_iter_with(node);
                 yyjson_val *item;
                 while ((item = yyjson_arr_iter_next(&iter)))
-                        if (check_message_json(item, depth + 1)) return -1;
-        } else if ((yyjson_is_uint(node) && yyjson_get_uint(node) > INT64_MAX)
-                || (yyjson_is_real(node) && !isfinite(yyjson_get_real(node)))) {
+                        if (check_message_json(item, depth + 1, native_safe)) return -1;
+        } else if (yyjson_is_uint(node)) {
+                uint64_t number = yyjson_get_uint(node);
+                if (number > INT64_MAX) return -1;
+                if (number > INT64_C(9007199254740991)) *native_safe = 0;
+        } else if (yyjson_is_sint(node)) {
+                int64_t number = yyjson_get_sint(node);
+                /* A signed zero may have been written as -0. */
+                if (number < -INT64_C(9007199254740991) || number == 0) *native_safe = 0;
+        } else if (yyjson_is_real(node) && !isfinite(yyjson_get_real(node))) {
                 return -1;
         }
         return 0;
@@ -444,8 +451,15 @@ static int check_message_json(yyjson_val *node, unsigned depth)
 
 int plasmite_json_check_message(uintptr_t node)
 {
+        int native_safe = 1;
         yyjson_val *data = (yyjson_val *)node;
-        return yyjson_is_obj(data) ? check_message_json(data, 1) : -1;
+        return yyjson_is_obj(data) && !check_message_json(data, 1, &native_safe) ? native_safe : -1;
+}
+
+size_t plasmite_json_subtree_nodes(uintptr_t node)
+{
+        yyjson_val *value = (yyjson_val *)node;
+        return (size_t)(unsafe_yyjson_get_next(value) - value);
 }
 
 size_t plasmite_json_node_count_bytes(void *doc)

@@ -1,6 +1,7 @@
 //! Translate the text pool's message body at the shared message boundary.
 
 use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
 use serde::{Deserialize, Serialize};
@@ -50,6 +51,9 @@ pub(super) struct StoredMetadata {
 
 pub(super) struct TextSnapshot {
     pub(super) body: Vec<u8>,
+    pub(super) json_data: Range<usize>,
+    pub(super) native_json: bool,
+    pub(super) v8_json: bool,
     pub(super) parsed: ParsedJson,
     pub(super) meta: usize,
     pub(super) types: usize,
@@ -62,7 +66,7 @@ pub(super) fn find(node: usize, key: &str) -> Option<usize> {
     (offset != 0).then_some(offset)
 }
 
-fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize), Error> {
+fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize, bool), Error> {
     let parsed = ParsedJson::parse_view(body).map_err(|_| corrupt())?;
     if parsed.node_bytes() > u32::MAX as usize {
         return Err(corrupt());
@@ -72,9 +76,9 @@ fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize), Error> {
         return Err(corrupt());
     }
     let data = find(root, "data").ok_or_else(corrupt)?;
-    parsed.value().child(data).check_text_data()?;
+    let v8_safe = parsed.value().child(data).check_text_data()?;
     let meta_offset = find(root, "meta").ok_or_else(corrupt)?;
-    Ok((parsed, data, meta_offset))
+    Ok((parsed, data, meta_offset, v8_safe))
 }
 
 fn visit_byte_fields(
@@ -131,8 +135,10 @@ fn visit_byte_fields(
 
 impl TextSnapshot {
     fn new(body: Vec<u8>) -> Result<Self, Error> {
-        let (meta, _) = text_parts(&body)?;
-        let (parsed, data, meta_offset) = parse_text_body(&body)?;
+        let (meta, json) = text_parts(&body)?;
+        let json_start = json.as_ptr() as usize - body.as_ptr() as usize;
+        let json_data = json_start..json_start + json.len();
+        let (parsed, data, meta_offset, v8_safe) = parse_text_body(&body)?;
         let mut native_bytes = HashMap::new();
         visit_byte_fields(&parsed, data, &meta.types, |offset, encoded| {
             let bytes = crate::core::lite3::text_base64::decode(encoded)?;
@@ -140,8 +146,17 @@ impl TextSnapshot {
             Ok(())
         })?;
         let types = find(meta_offset, "types").unwrap_or_default();
+        // Runtime JSON parsing saves the per-node crossing on structured objects.
+        // Walking already checked nodes is faster for tiny objects and text-heavy
+        // payloads because the runtime otherwise scans the large string again.
+        let nodes = unsafe { sys::plasmite_json_subtree_nodes(data) };
+        let native_json =
+            native_bytes.is_empty() && nodes >= 32 && json_data.len() <= nodes.saturating_mul(32);
         Ok(Self {
             body,
+            json_data,
+            native_json,
+            v8_json: native_json && v8_safe,
             parsed,
             meta: meta_offset,
             types,
@@ -224,6 +239,19 @@ impl MessageView {
         (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
     }
 
+    pub(crate) fn stored_json_data(&self) -> Option<&[u8]> {
+        let text = self.text_snapshot()?;
+        (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
+    }
+
+    pub(crate) fn native_json_data(&self, v8_safe: bool) -> Option<&[u8]> {
+        let text = self.text_snapshot()?;
+        if !text.native_json || v8_safe && !text.v8_json {
+            return None;
+        }
+        self.stored_json_data()
+    }
+
     pub(crate) fn from_text_json(
         data: &[u8],
         tags: &[&str],
@@ -253,6 +281,10 @@ impl MessageView {
             .write_json_check_duplicates(&mut text.body, &mut duplicates)
             .map_err(|_| corrupt())?;
         text.body.push(b'}');
+        text.json_data = data_start..text.body.len() - 1;
+        // The immutable parser keeps the caller's original key order.
+        text.native_json = false;
+        text.v8_json = false;
         if duplicates {
             return Self::from_text_body(std::mem::take(&mut text.body), 0, 0, CANONICAL_TEXT);
         }
@@ -405,7 +437,7 @@ pub(crate) fn text_frame_json(
         parsed.value().check_text_data()?;
         (parsed, None)
     } else {
-        let (parsed, data_node, _) = parse_text_body(&frame.payload)?;
+        let (parsed, data_node, _, _) = parse_text_body(&frame.payload)?;
         visit_byte_fields(&parsed, data_node, &meta.types, |_, encoded| {
             crate::core::lite3::text_base64::validate(encoded)
         })?;
@@ -499,6 +531,37 @@ fn collect_types(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrow_stored_data_only_when_the_runtime_parser_preserves_it() {
+        let feed = |data: serde_json::Value| {
+            let body = serde_json::to_vec(&serde_json::json!({"meta": {"tags": []}, "data": data}))
+                .unwrap();
+            MessageView::from_text_body(body, 1, 2, CANONICAL_TEXT).unwrap()
+        };
+        let small = feed(serde_json::json!({"ready": true}));
+        assert_eq!(
+            small.stored_json_data(),
+            Some(br#"{"ready":true}"#.as_slice())
+        );
+        assert!(small.native_json_data(false).is_none());
+        let values: Vec<_> = (0..50).collect();
+        let dense = feed(serde_json::json!({"values": values}));
+        assert_eq!(dense.native_json_data(true), dense.stored_json_data());
+        let text = feed(serde_json::json!({"text": "x".repeat(16 * 1024), "values": values}));
+        assert!(text.native_json_data(false).is_none());
+        let exact = feed(serde_json::json!({"key": i64::MAX, "values": values}));
+        assert_eq!(exact.native_json_data(false), exact.stored_json_data());
+        assert!(exact.native_json_data(true).is_none());
+        let labeled_body = serde_json::to_vec(&serde_json::json!({
+            "meta": {"tags": [], "types": {"/data/payload": "bytes/base64"}},
+            "data": {"payload": "AA==", "values": values},
+        }))
+        .unwrap();
+        let labeled = MessageView::from_text_body(labeled_body, 1, 2, CANONICAL_TEXT).unwrap();
+        assert!(labeled.native_json_data(false).is_none());
+        assert!(labeled.stored_json_data().is_some());
+    }
 
     #[test]
     fn text_round_trip_keeps_sender_precision_and_native_bytes() {

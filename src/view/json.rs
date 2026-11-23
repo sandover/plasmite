@@ -90,8 +90,7 @@ impl MessageView {
         .with_sender(self.sender().map(str::to_owned))
         .with_source(self.source().map(str::to_owned));
         wire.write_json_envelope(self.retained_bytes(), cli_order, |out| {
-            if let Some(body) = self.text_body() {
-                let (_, data) = super::text::text_parts(body).map_err(serde_json::Error::custom)?;
+            if let Some(data) = self.stored_json_data() {
                 out.extend_from_slice(data);
                 return Ok(());
             }

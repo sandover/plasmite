@@ -344,6 +344,26 @@ pub unsafe extern "C" fn pls_internal_view_external_bytes(owner: *const pls_mess
     })
 }
 
+/// Borrow the complete application JSON only where a native parser preserves it.
+/// The address remains valid while the caller retains the message owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_message_native_json(
+    owner: *const pls_message_view,
+    v8_safe: bool,
+    len: *mut usize,
+) -> *const u8 {
+    if len.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { *len = 0 };
+    let Some(data) = (unsafe { owner_view(owner) }).and_then(|view| view.native_json_data(v8_safe))
+    else {
+        return std::ptr::null();
+    };
+    unsafe { *len = data.len() };
+    data.as_ptr()
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_go_text_body(
     owner: *const pls_message_view,

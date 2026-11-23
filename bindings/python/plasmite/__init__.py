@@ -24,6 +24,7 @@ from enum import IntEnum
 from functools import wraps
 from threading import Event, Lock, RLock
 import json
+from json import loads as _load_json
 import os
 import re
 import sys
@@ -196,7 +197,7 @@ class Message:
     def data(self) -> dict[str, object]:
         """Decode the application's object on first access."""
         if self._data is None:
-            self._data = self._view.data._native()
+            self._data = self._view._data_native(_load_json)
         return self._data
 
     def field(self, name: str, default=None):

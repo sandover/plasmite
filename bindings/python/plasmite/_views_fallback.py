@@ -82,6 +82,9 @@ def _configure_unlocked():
         "pls_message_time": ([c.c_void_p], c.c_uint64),
         "pls_view_root": ([c.c_void_p], Ref),
         "pls_message_data": ([c.c_void_p], Ref),
+        "pls_internal_message_native_json": (
+            [c.c_void_p, c.c_bool, c.POINTER(c.c_size_t)], c.c_void_p,
+        ),
         "pls_message_to_binary": (
             [c.c_void_p, c.POINTER(c.c_void_p), c.POINTER(c.c_size_t), err], c.c_int
         ),
@@ -233,6 +236,13 @@ class MessageView:
     @property
     def data(self):
         return _wrap(self, lib.pls_message_data(self._ptr))
+
+    def _data_native(self, parse):
+        length = c.c_size_t()
+        pointer = lib.pls_internal_message_native_json(self._ptr, False, c.byref(length))
+        if pointer:
+            return parse(c.string_at(pointer, length.value))
+        return self.data._native()
 
     @property
     def _root(self):

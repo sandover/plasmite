@@ -54,6 +54,7 @@ uintptr_t plasmite_json_root(void *doc);
 void plasmite_json_value_view(uintptr_t value, plasmite_lite3_value *out);
 size_t plasmite_json_count(uintptr_t value);
 int plasmite_json_check_message(uintptr_t node);
+size_t plasmite_json_subtree_nodes(uintptr_t node);
 size_t plasmite_json_node_count_bytes(void *doc);
 uintptr_t plasmite_json_find(uintptr_t node, const char *key, size_t len);
 uintptr_t plasmite_json_index(uintptr_t node, size_t index);
