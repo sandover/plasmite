@@ -147,9 +147,44 @@ fn invalid_large_input_cannot_evict_retained_plaintext_records() {
         .unwrap_err();
     assert_eq!(error.kind(), ErrorKind::Usage);
     assert_eq!(std::fs::read(&path).unwrap(), before);
+    let oldest = writer.bounds().unwrap().oldest_seq.unwrap();
+    assert!(oldest > 1);
+    drop(writer);
+    let writer = plasmite::OpenOptions::new().open(path.as_path()).unwrap();
+    let text = "x".repeat(10_000);
+    let overflow = format!(r#"{{"text":"{text}","late":9223372036854775808}}"#);
     assert_eq!(
-        writer.feed(&json!({"n":181}), Feed::default()).unwrap().seq,
-        181
+        writer.feed_json(overflow.as_bytes()).unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    #[derive(serde::Serialize)]
+    struct NativeInput<'a> {
+        text: &'a str,
+        late: f64,
+    }
+    let rejected = NativeInput {
+        text: &text,
+        late: f64::INFINITY,
+    };
+    assert_eq!(writer.feed(&rejected).unwrap_err().kind(), ErrorKind::Usage);
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    // The same input size with a valid last field retires old messages.
+    let valid = NativeInput {
+        text: &text,
+        late: 1.0,
+    };
+    assert_eq!(writer.feed(&valid).unwrap().unwrap().seq(), 181);
+    assert!(
+        Pool::open(path)
+            .unwrap()
+            .bounds()
+            .unwrap()
+            .oldest_seq
+            .unwrap()
+            > oldest
     );
 }
 
@@ -488,55 +523,5 @@ fn public_plaintext_reads_preserve_typed_data_and_reject_damaged_records() {
             .unwrap_err()
             .kind(),
         ErrorKind::Corrupt
-    );
-}
-
-#[test]
-fn a_late_json_error_leaves_wrapped_plaintext_history_untouched() {
-    let temp = tempfile::tempdir().unwrap();
-    let path = temp.path().join("full.plasmite");
-    drop(Pool::create(&path, PoolOptions::new(32 * 1024).with_plaintext()).unwrap());
-    let writer = plasmite::OpenOptions::new().open(path.as_path()).unwrap();
-
-    let reading = br#"{"reading":23}"#;
-    for seq in 1..=128 {
-        assert_eq!(writer.feed_json(reading).unwrap().unwrap().seq(), seq);
-    }
-    let before = std::fs::read(&path).unwrap();
-    // Both inputs grow far enough to overwrite live records if encoding
-    // starts in the ring before the parser or encoder finishes.
-    let text = "x".repeat(8 * 1024);
-    let invalid = format!(r#"{{"text":"{text}","late":}}"#);
-    let overflow = format!(r#"{{"text":"{text}","late":9223372036854775808}}"#);
-    for rejected in [invalid.as_bytes(), overflow.as_bytes()] {
-        assert_eq!(
-            writer.feed_json(rejected).unwrap_err().kind(),
-            ErrorKind::Usage
-        );
-        assert_eq!(std::fs::read(&path).unwrap(), before);
-    }
-
-    // Show the valid record would reclaim retained space, and that the two
-    // failed attempts used no sequence numbers.
-    let oldest = Pool::open(&path)
-        .unwrap()
-        .bounds()
-        .unwrap()
-        .oldest_seq
-        .unwrap();
-    assert!(oldest > 1, "fixture must wrap before testing a failed feed");
-    let valid = format!(r#"{{"text":"{text}","late":1}}"#);
-    assert_eq!(
-        writer.feed_json(valid.as_bytes()).unwrap().unwrap().seq(),
-        129
-    );
-    assert!(
-        Pool::open(path)
-            .unwrap()
-            .bounds()
-            .unwrap()
-            .oldest_seq
-            .unwrap()
-            > oldest
     );
 }
