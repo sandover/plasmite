@@ -88,6 +88,12 @@
           "sha256": "a9678c8497d4138b010dc9b88f54d057a08f631413f4423646903583b6705b80"
         },
         {
+          "id": "python-receipt-byte-reuse",
+          "archive": "docs/performance/results/plaintext-python-receipt-2026-11-23.tar.gz",
+          "prefix": "python-receipt",
+          "sha256": "bf837bf2ca24cad67318da509839b144682dc27d2f735cf561a3afe4ebd9a05e"
+        },
+        {
           "id": "layout-study-mac",
           "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",

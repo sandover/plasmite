@@ -329,6 +329,37 @@ source patch, checked workload, and per-trial results under
 `pool-formats/typed-byte-parser-mac-debian`. A second Mac run reproduced
 the gains and flat 64 B rates.
 
+## Reuse byte fields in a plaintext feed receipt
+
+A Lite3 write into a plaintext pool starts with checked native byte fields.
+The writer encodes those fields into the stored JSON. It now copies the
+original byte fields into the receipt, which saves decoding the Base64 it
+just wrote. Pool readers still decode and check stored byte fields.
+
+Seven matched trials per workload on each host followed each message
+through the public Python API and checked its sequence and complete
+payload. Before timing,
+both 2.0 builds also returned byte-identical Lite3 from the write receipt.
+Each cell gives messages per second for **1.3.0 / before / after** and the
+median paired change between the two 2.0 builds. The 1.3 binding offers an
+explicit Lite3 input path for this comparison.
+
+| Checked Python handoff | Mac | Debian ARM64 VM |
+| --- | ---: | ---: |
+| Lite3, 64 B | 51,237 / 99,666 / 99,663 (-0.3%) | 102,518 / 133,523 / 132,074 (-0.5%) |
+| Lite3, 16 KiB | 32,533 / 33,716 / 35,368 (+6.0%) | 46,014 / 36,530 / 38,508 (+6.0%) |
+| Lite3, 192 KiB PNG | 7,127 / 4,327 / 4,793 (+9.6%) | 6,783 / 3,352 / 3,545 (+5.8%) |
+| Native bytes, 64 B | — / 121,082 / 120,038 (-0.7%) | — / 180,171 / 181,168 (+0.3%) |
+| Native bytes, 16 KiB | — / 36,129 / 38,388 (+6.1%) | — / 40,882 / 43,599 (+6.7%) |
+
+The largest gains came from images and 16 KiB payloads. Both 64 B lanes
+stayed within 1% on both hosts. The image handoff still trails 1.3 on both
+hosts, and Debian’s explicit 16 KiB lane still trails 1.3.
+
+The [catalog](../catalog.json) records the source revision, patch, runnable
+fixture, artifact hashes, and checked samples under
+`pool-formats/python-receipt-byte-reuse`.
+
 ## Sparse tag reads
 
 On an ARM64 Mac, the plaintext CLI scanned 65,536 retained records with one
