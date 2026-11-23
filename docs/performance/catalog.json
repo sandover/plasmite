@@ -725,10 +725,13 @@
     },
     {
       "id": "local-rust-load",
-      "description": "Timed local Rust delivery under independently scheduled load with one or four writers and readers.",
+      "description": "Checked local live delivery under independently scheduled load, including Rust contention and mixed-language workloads.",
       "labels": [
         "Mac",
         "Rust",
+        "Python",
+        "Go",
+        "Mixed languages",
         "Local",
         "Live",
         "Contention",
@@ -751,6 +754,12 @@
           "archive": "docs/performance/results/local-rust-contention-mac-2026-11-23.tar.gz",
           "prefix": "mac-contention",
           "sha256": "d8ecaa84131d652ed3d512b85460778dee4840785bfbcfa866c660a2074c1fc1"
+        },
+        {
+          "id": "mac-mixed-languages",
+          "archive": "docs/performance/results/local-mixed-languages-mac-2026-11-23.tar.gz",
+          "prefix": "mixed-evidence",
+          "sha256": "5cb3f8edfdb7f90ec4c9fe83609e43fa48542ebff37ea965f635915b2c488113"
         }
       ]
     }
