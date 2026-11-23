@@ -232,6 +232,7 @@ impl Layout {
         &self,
         raw: &mut [u8],
         description: &PoolDescription,
+        high_water: u64,
     ) -> Result<(), Error> {
         let header = self.header;
         let guide = Guide {
@@ -258,7 +259,15 @@ impl Layout {
         };
         let guide = checked_fixed::<GUIDE>(&guide)?;
         let description = encode_description(description)?;
-        let control = Control::from_header(header, 0, None).encode();
+        let control = Control::from_header(
+            PoolHeader {
+                newest_seq: high_water,
+                ..header
+            },
+            0,
+            None,
+        )
+        .encode();
         let wake = fixed::<64>(&serde_json::json!({"kind":"wake","value":"AAAAAAAA"}))?;
         let checkpoint = encode_checkpoint(0, 0)?;
         raw.fill(b' ');
@@ -267,6 +276,9 @@ impl Layout {
         write_control(raw, 0, &control);
         write_control(raw, 1, &control);
         raw[WAKE..INDEX].copy_from_slice(&wake);
+        if high_water != 0 {
+            publish_hint(raw, high_water);
+        }
         for entry in raw[INDEX..header.ring_offset as usize]
             .as_chunks_mut::<ENTRY>()
             .0

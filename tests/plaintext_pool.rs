@@ -183,3 +183,166 @@ fn older_readers_ignore_advice_and_refuse_unknown_required_rules() {
     write(&mut file, &mut guide);
     assert!(matches!(Pool::open(&path), Err(err) if err.kind() == ErrorKind::Usage));
 }
+
+#[test]
+fn migration_preserves_wrapped_sequences_times_and_bytes() {
+    use plasmite::api::PoolDescription;
+    use plasmite::view::MessageView;
+    use serde::ser::{Serialize, SerializeMap};
+
+    struct Native;
+    impl Serialize for Native {
+        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            struct Bytes;
+            impl Serialize for Bytes {
+                fn serialize<S: serde::Serializer>(
+                    &self,
+                    serializer: S,
+                ) -> Result<S::Ok, S::Error> {
+                    serializer.serialize_bytes(&[0, 1, 128, 255])
+                }
+            }
+            let mut map = serializer.serialize_map(Some(3))?;
+            map.serialize_entry("bytes", &Bytes)?;
+            map.serialize_entry("integer", &i64::MAX)?;
+            map.serialize_entry("signed_zero", &-0.0_f64)?;
+            map.end()
+        }
+    }
+
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("legacy.plasmite");
+    let converted = temporary.path().join("converted.plasmite");
+    let description = PoolDescription {
+        about: Some("roof readers".into()),
+        example: Some(json!({"n":10})),
+    };
+    let mut old = Pool::create(
+        &source,
+        PoolOptions::new(32768).with_description(description.clone()),
+    )
+    .unwrap();
+    let payload = MessageView::encode(&Native, &["camera", "roof"]).unwrap();
+    for seq in 1..=220 {
+        // Alternate forward and backward clock steps within the retained range.
+        let time = 1_000_000_000 + seq % 11;
+        assert_eq!(
+            old.append_with_timestamp(payload.to_lite3().unwrap(), time)
+                .unwrap(),
+            seq
+        );
+    }
+    let range = old.bounds().unwrap();
+    let first = range.oldest_seq.unwrap();
+    assert!(first > 1);
+    let last = range.newest_seq.unwrap();
+    let bytes = std::fs::read(&source).unwrap();
+    let run = |size: &str| {
+        Command::new(env!("CARGO_BIN_EXE_plasmite"))
+            .args(["pool", "migrate", "--size", size])
+            .arg(&source)
+            .arg(&converted)
+            .output()
+            .unwrap()
+    };
+    let insufficient = run("32K");
+    assert!(!insufficient.status.success());
+    assert!(String::from_utf8_lossy(&insufficient.stderr).contains("larger --size"));
+    assert!(!converted.exists());
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    let copied = run("256K");
+    assert!(copied.status.success(), "{copied:?}");
+    assert_eq!(std::fs::read(&source).unwrap(), bytes);
+    let mut new = Pool::open(&converted).unwrap();
+    assert!(new.stores_plaintext());
+    assert_eq!(new.info().unwrap().description, description);
+    let read = || Read::since(Since::Seq(first + 1));
+    {
+        let mut before = old.fetch(read()).unwrap();
+        let mut after = new.fetch(read()).unwrap();
+        for seq in first + 1..=last {
+            let original = before.next_message().unwrap().unwrap();
+            let actual = after.next_message().unwrap().unwrap();
+            assert_eq!(actual.seq, seq);
+            assert_eq!(actual.time, original.time);
+            assert_eq!(actual.tags().unwrap(), original.tags().unwrap());
+            assert_eq!(actual.data().unwrap(), original.data().unwrap());
+            assert_eq!(
+                actual.field("bytes").unwrap().unwrap().span(),
+                Some(&[0, 1, 128, 255][..])
+            );
+            assert_eq!(
+                actual.field("integer").unwrap().unwrap().integer(),
+                Some(i64::MAX)
+            );
+            assert!(
+                actual
+                    .field("signed_zero")
+                    .unwrap()
+                    .unwrap()
+                    .real()
+                    .unwrap()
+                    .is_sign_negative()
+            );
+        }
+        assert!(after.next_message().unwrap().is_none());
+    }
+    assert_eq!(
+        new.feed(&json!({"next":true}), Feed::default())
+            .unwrap()
+            .seq,
+        last + 1
+    );
+    let already_copied = std::fs::read(&converted).unwrap();
+    assert!(!run("256K").status.success());
+    assert_eq!(std::fs::read(&converted).unwrap(), already_copied);
+}
+
+#[test]
+fn migration_reads_a_wrapped_v1_3_0_pool_file() {
+    // The v1.3.0 CLI and Python API (04db8c0) created an 8 KiB pool and
+    // appended the same typed fixture sixty times. It retained records 55–60.
+    const FIXTURE: &[u8] = include_bytes!("fixtures/wrapped-v1.3.0.plasmite");
+    let temporary = tempfile::tempdir().unwrap();
+    let source = temporary.path().join("legacy.plasmite");
+    let destination = temporary.path().join("text.plasmite");
+    std::fs::write(&source, FIXTURE).unwrap();
+    let copied = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .args(["pool", "migrate"])
+        .arg(&source)
+        .arg(&destination)
+        .output()
+        .unwrap();
+    assert!(copied.status.success(), "{copied:?}");
+    assert_eq!(std::fs::read(source).unwrap(), FIXTURE);
+    let pool = Pool::open(destination).unwrap();
+    assert_eq!(pool.bounds().unwrap().oldest_seq, Some(55));
+    let mut reader = pool.fetch(Read::since(Since::Seq(55))).unwrap();
+    let first = reader.next_message().unwrap().unwrap();
+    assert_eq!(first.seq, 55);
+    assert_eq!(first.time, 1_795_465_260_451_979_000);
+    assert_eq!(first.tags().unwrap(), ["roof", "sensor"]);
+    assert_eq!(
+        first.field("bytes").unwrap().unwrap().span(),
+        Some(&[0, 1, 128, 255][..])
+    );
+    assert_eq!(
+        first.field("integer").unwrap().unwrap().integer(),
+        Some(i64::MAX)
+    );
+    assert!(
+        first
+            .field("signed_zero")
+            .unwrap()
+            .unwrap()
+            .real()
+            .unwrap()
+            .is_sign_negative()
+    );
+    assert_eq!(
+        reader
+            .map(|message| message.unwrap().seq)
+            .collect::<Vec<_>>(),
+        [56, 57, 58, 59, 60]
+    );
+}

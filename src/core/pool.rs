@@ -577,14 +577,25 @@ impl PoolPathGuard {
 
 impl Pool {
     pub fn create(path: impl AsRef<Path>, options: PoolOptions) -> Result<Self, Error> {
-        let path = path.as_ref().to_path_buf();
+        Self::create_with_sequence(path.as_ref(), options, 0)
+    }
+
+    fn create_with_sequence(
+        path: &Path,
+        options: PoolOptions,
+        high_water: u64,
+    ) -> Result<Self, Error> {
+        let path = path.to_path_buf();
         validate_mapped_size(options.file_size).map_err(|err| err.with_path(&path))?;
         let plaintext = options
             .plaintext
             .then(|| text_pool::Layout::create(options.file_size))
             .transpose()?;
         let header = if options.plaintext {
-            text_pool::geometry(options.file_size).expect("validated geometry")
+            PoolHeader {
+                newest_seq: high_water,
+                ..text_pool::geometry(options.file_size).expect("validated geometry")
+            }
         } else {
             PoolHeader::new(options.file_size, options.resolved_index_capacity())?
         };
@@ -655,7 +666,7 @@ impl Pool {
         };
 
         if let Some(layout) = &plaintext {
-            layout.initialize(&mut mmap, &options.description)?;
+            layout.initialize(&mut mmap, &options.description, high_water)?;
         } else {
             mmap[header.index_offset as usize..header.ring_offset as usize].fill(0);
         }
@@ -677,6 +688,133 @@ impl Pool {
             snapshot_lock: Mutex::new(()),
         };
         Ok(pool)
+    }
+
+    /// Copy a binary pool's retained range into a new plaintext pool.
+    /// The CLI exposes this for upgrades. The source remains the backup.
+    #[doc(hidden)]
+    pub fn migrate_plaintext(&self, destination: &Path, size: Option<u64>) -> Result<(), Error> {
+        use crate::core::cursor::{Cursor, CursorResult};
+        if self.stores_plaintext() {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("pool already uses plaintext storage")
+                .with_path(&self.path));
+        }
+        let transfer_error = |action, err: std::io::Error| {
+            Error::new(map_io_error_kind(&err))
+                .with_message(action)
+                .with_path(destination)
+                .with_source(err)
+        };
+        match std::fs::symlink_metadata(destination) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(transfer_error(
+                    "could not inspect migration destination",
+                    err,
+                ));
+            }
+            Ok(_) => {
+                return Err(Error::new(ErrorKind::AlreadyExists)
+                    .with_message("migration destination already exists")
+                    .with_path(destination));
+            }
+        }
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent)
+            .map_err(|err| transfer_error("could not create destination directory", err))?;
+        let staging = tempfile::Builder::new()
+            .prefix(".plasmite-migrate-")
+            .tempdir_in(parent)
+            .map_err(|err| transfer_error("could not create migration staging directory", err))?;
+        let source_lock = self.read_lock()?;
+        self.check_current_path()?;
+        let header = self.header_locked()?;
+        let description = PoolDescription::decode(
+            &self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE],
+        )
+        .map_err(|err| err.with_path(&self.path))?;
+        let start = if header.oldest_seq == 0 {
+            header.newest_seq
+        } else {
+            header.oldest_seq - 1
+        };
+        let file = staging.path().join("pool.plasmite");
+        let options = PoolOptions::new(size.unwrap_or(header.file_size.max(text_pool::MIN_FILE)))
+            .with_plaintext()
+            .with_description(description);
+        let mut target = Pool::create_with_sequence(&file, options, start)?;
+        let mut used = 0_usize;
+        let mut cursor = Cursor::new();
+        let capacity = target.header.ring_size as usize;
+        let needs_capacity = || {
+            Error::new(ErrorKind::Usage)
+                .with_message("plaintext destination cannot hold all retained records")
+                .with_path(destination)
+                .with_hint("Run the migration with a larger --size.")
+        };
+        let retained = (header.oldest_seq != 0).then_some(header.oldest_seq..=header.newest_seq);
+        for seq in retained.into_iter().flatten() {
+            let CursorResult::Message(frame) =
+                cursor.next_bounded_at_header(self, header, usize::MAX, None)?
+            else {
+                return Err(Error::new(ErrorKind::Corrupt)
+                    .with_message("migration source is missing a retained message")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            };
+            if frame.seq != seq {
+                return Err(Error::new(ErrorKind::Corrupt)
+                    .with_message("migration source has noncontiguous sequences")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            }
+            let time = frame.time;
+            let body = frame.into_view()?.encode_text_body()?;
+            if body.len() > crate::core::frame::MAX_PAYLOAD_ABS {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("retained message exceeds the plaintext body limit")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            }
+            let width = text_pool::frame_len(body.len()).ok_or_else(needs_capacity)?;
+            used = used
+                .checked_add(width)
+                .filter(|&bytes| bytes <= capacity)
+                .ok_or_else(needs_capacity)?;
+            let layout = target
+                .plaintext
+                .as_ref()
+                .expect("migration creates plaintext");
+            target.header =
+                layout.append(&mut target.mmap, &body, text_pool::body_crc(&body), time)?;
+        }
+        #[cfg(unix)]
+        target
+            .file
+            .set_permissions(
+                self.file
+                    .metadata()
+                    .map_err(|err| transfer_error("could not read source permissions", err))?
+                    .permissions(),
+            )
+            .map_err(|err| transfer_error("could not preserve source permissions", err))?;
+        target
+            .mmap
+            .flush()
+            .and_then(|_| target.file.sync_all())
+            .map_err(|err| transfer_error("could not flush converted pool", err))?;
+        self.check_current_path()?;
+        drop(target);
+        // Publish a complete file without replacing any existing path.
+        tempfile::TempPath::from_path(file)
+            .persist_noclobber(destination)
+            .map_err(|err| transfer_error("could not publish converted pool", err.error))?;
+        drop(source_lock);
+        Ok(())
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -2079,6 +2217,30 @@ mod tests {
     use std::process::Command;
     use std::thread;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn migration_keeps_an_empty_pool_high_water_mark() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.plasmite");
+        let destination = directory.path().join("destination.plasmite");
+        let mut old = Pool::create(&source, PoolOptions::new(64 * 1024)).unwrap();
+        let mut header = old.header_from_mmap().unwrap();
+        header.newest_seq = 40;
+        old.mmap[..HEADER_SIZE].copy_from_slice(&header.encode());
+        old.mmap.flush().unwrap();
+        old.migrate_plaintext(&destination, None).unwrap();
+        let mut converted = Pool::open(&destination).unwrap();
+        let header = converted.header_from_mmap().unwrap();
+        assert_eq!(header.oldest_seq, 0);
+        assert_eq!(header.newest_seq, 40);
+        let sent = converted
+            .feed(
+                &serde_json::json!({"ready":true}),
+                crate::api::Feed::default(),
+            )
+            .unwrap();
+        assert_eq!(sent.seq, 41);
+    }
 
     #[test]
     fn oversized_creation_has_no_filesystem_side_effects() {

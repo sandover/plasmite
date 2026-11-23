@@ -33,6 +33,7 @@ path = "src/main.rs"
 
 [dependencies]
 base64 = "0.23.1"
+tempfile = "3"
 sha2 = "0.10"
 ring = "0.17"
 clap = { version = "4", features = ["derive"] }
@@ -73,7 +74,6 @@ default = []
 
 [dev-dependencies]
 yaml_serde = "0.10.7"
-tempfile = "3"
 
 [build-dependencies]
 cc = "1"

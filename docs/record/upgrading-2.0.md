@@ -2,6 +2,30 @@
 
 Plasmite 2.0 opens existing pool files in place. Upgrade HTTP clients and servers together, rebuild against the C library if you link it, and update the calls and commands below. This guide covers every 1.x release, 1.0 through 1.3.
 
+## Copy a binary pool to plaintext
+
+Stop applications that write the source pool, then create a plaintext copy
+under a new name. The original file stays available as your backup.
+
+```sh
+plasmite pool migrate events events-text --size 8M
+plasmite fetch events-text --since 1234
+```
+
+Use the sequence after your last processed message to resume. Migration
+preserves the entire retained range, including sequence numbers, original
+nanosecond times, tags, data, and native byte fields. It also carries over
+the pool description and the sequence from which the next write starts.
+Point applications at the new pool after checking the result. Its file
+identity changes, so start a new read instead of reusing a continuation tied
+to the original file identity.
+
+Without `--size`, migration starts with the source file size or the 32 KiB
+plaintext minimum, whichever is larger. If the converted records need more
+space, retry with a larger destination. Migration keeps the source unchanged
+and only publishes a complete destination. An existing destination causes
+the command to fail.
+
 ## Commands
 
 | 1.x | 2.0 |

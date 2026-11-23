@@ -587,6 +587,15 @@ NOTES
         #[arg(long, help = "Example message data as a JSON object")]
         example: Option<String>,
     },
+    #[command(about = "Copy a local binary pool to a new plaintext pool")]
+    Migrate {
+        #[arg(help = "Local binary pool name or path to preserve")]
+        source: String,
+        #[arg(help = "New local plaintext pool name or path")]
+        destination: String,
+        #[arg(long, help = "Destination size, in bytes or K/M/G")]
+        size: Option<String>,
+    },
     #[command(about = "Replace a pool's description and example")]
     Describe {
         #[arg(help = "Pool name, path or HTTPS URL")]
