@@ -82,6 +82,12 @@
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
+          "id": "typed-byte-parser-mac-debian",
+          "archive": "docs/performance/results/plaintext-typed-byte-parse-2026-11-23.tar.gz",
+          "prefix": "typed-byte-parser",
+          "sha256": "a9678c8497d4138b010dc9b88f54d057a08f631413f4423646903583b6705b80"
+        },
+        {
           "id": "layout-study-mac",
           "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",

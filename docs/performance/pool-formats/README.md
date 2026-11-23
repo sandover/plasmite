@@ -291,6 +291,44 @@ python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-save
 python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
 ```
 
+## Remove the extra scan on byte handoffs
+
+The checked JSON parser already rejects a raw NUL. Letting it handle that
+during the normal parse saves one input scan. If parsing fails, Plasmite
+still returns the same raw-NUL error. The change preserves the file
+format, native byte fields, and exact Lite3 output.
+
+On the Mac and Debian, the change raised checked 16 KiB handoff rates
+by 4–7% and PNG handoff rates by 4–8%. The 64 B lanes stayed within 1.5%.
+The matched runs used 1.3.0 and the same plaintext candidate before and
+after the parser change. Each cell shows median messages per second for
+**1.3.0 / before / after** across seven interleaved rounds. Native-byte
+Python rows show the two current builds because Python 1.3.0 offers only
+the explicit Lite3 route.
+
+| Application path | Mac (msg/s) | Debian ARM64 (msg/s) |
+| --- | ---: | ---: |
+| Rust Lite3, 64 B | 59,507 / 136,389 / 135,687 | 237,609 / 229,832 / 228,334 |
+| Python Lite3, 64 B | 52,863 / 101,799 / 101,718 | 108,482 / 136,922 / 137,710 |
+| Python native bytes, 64 B | — / 122,220 / 121,937 | — / 185,130 / 184,585 |
+| Rust Lite3, 16 KiB | 27,235 / 36,957 / 38,705 | 35,975 / 31,804 / 33,498 |
+| Python Lite3, 16 KiB | 33,192 / 33,315 / 34,609 | 48,123 / 36,469 / 38,274 |
+| Python native bytes, 16 KiB | — / 35,707 / 37,156 | — / 39,427 / 42,092 |
+| Rust Lite3, 192 KiB PNG | 4,023 / 4,317 / 4,613 | 3,775 / 4,223 / 4,552 |
+| Python Lite3, 192 KiB PNG | 7,265 / 4,194 / 4,513 | 7,003 / 3,293 / 3,435 |
+
+Plaintext now beats the 1.3.0 Rust image handoff on both hosts. Python
+images remain slower on both, and both explicit 16 KiB lanes still trail
+1.3.0 on Debian. The profiles below put much of the remaining plaintext
+work in JSON parsing, Base64 conversion, and checksums. The biggest
+remaining opportunity is to avoid repeat parse and conversion work when
+producing the feed receipt and reading back the committed message.
+
+The [catalog](../catalog.json) stores the exact build revisions and hashes,
+source patch, checked workload, and per-trial results under
+`pool-formats/typed-byte-parser-mac-debian`. A second Mac run reproduced
+the gains and flat 64 B rates.
+
 ## Sparse tag reads
 
 On an ARM64 Mac, the plaintext CLI scanned 65,536 retained records with one
