@@ -244,6 +244,21 @@ test("openPool with create preserves existing pools", async () => {
   });
 });
 
+test("local sources label new writes and preserve the source of forwards", async () => {
+  await withClient(async ({ client }) => {
+    await using labeled = await client.openPool("events", { create: true, source: "sensor 東京" });
+    await using unlabeled = await client.openPool("events");
+    const original = await labeled.feed({ value: 1 });
+    const noSource = await unlabeled.feed({ value: 2 });
+    assert.equal(original.meta.source, "sensor 東京");
+    assert.equal(toNative(original).meta.source, "sensor 東京");
+    assert.equal(JSON.parse(require("../views").toJson(original)).meta.source, "sensor 東京");
+    assert.equal((await unlabeled.feed(original)).meta.source, "sensor 東京");
+    assert.equal((await labeled.feed(noSource)).meta.source, undefined);
+    await assert.rejects(client.openPool("events", { source: "\uD800" }), { kind: ErrorKind.Usage });
+  });
+});
+
 test("an in-flight open retains its client and checks UDP creation before sending", async () => {
   await withClient(async ({ client }) => {
     await assert.rejects(client.openPool("udp://127.0.0.1:1/events", { create: true }), { kind: ErrorKind.Usage });

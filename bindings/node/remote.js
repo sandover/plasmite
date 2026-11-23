@@ -8,7 +8,7 @@ Invariants: Readers expose async iteration and propagate terminal records.
 */
 
 const { parseMessageJson, normalizeMessageSeq, timeText, parsePoolInfo } = require("./message");
-const { feedBytes, snapshotTags, InputShapeError } = require("./input");
+const { feedBytes, snapshotTags, InputShapeError, validateSource } = require("./input");
 const { messageReference } = require("./views");
 const { ERROR_KIND_VALUES, mapDurability, mapErrorKind } = require("./mappings");
 const { readStart, timeoutMillis } = require("./follow");
@@ -81,11 +81,14 @@ class RemoteClient {
    * @param {string} pool
    * @returns {Promise<RemotePool>}
    */
-  async openPool(pool, { create = false } = {}) {
+  async openPool(pool, { create = false, source } = {}) {
+    try { validateSource(source); } catch (err) {
+      throw new RemoteError({ kind: "Usage", message: err.message }, 400);
+    }
     const payload = { create };
     const url = buildUrl(this.baseUrl, ["pools", pool, "open"]);
     await this._requestJson("POST", url, payload);
-    return new RemotePool(this, pool);
+    return new RemotePool(this, pool, source);
   }
 
   /**
@@ -182,14 +185,16 @@ class RemoteClient {
 }
 
 class RemotePool {
+  #source;
   /**
    * @param {RemoteClient} client
    * @param {string} pool
    * @returns {RemotePool}
    */
-  constructor(client, pool) {
+  constructor(client, pool, source) {
     this.client = client;
     this.pool = pool;
+    this.#source = source;
   }
 
   /**
@@ -235,7 +240,7 @@ class RemotePool {
       if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
         throw new RemoteError({ kind: "Usage", message: "feed requires an object" }, 400);
       }
-      body = JSON.stringify({ tags: snapshotTags(tags), durability: policy }).slice(0, -1)
+      body = JSON.stringify({ tags: snapshotTags(tags), durability: policy, source: this.#source }).slice(0, -1)
         + ',"data":' + text + '}';
       contentType = "application/json";
     } else {
@@ -251,6 +256,7 @@ class RemotePool {
       }
       contentType = LITE3_TYPE;
       if (policy !== "fast") url.searchParams.set("durability", policy);
+      if (!forwarded && !bytes && this.#source !== undefined) url.searchParams.set("source", this.#source);
     }
     try {
       if (Buffer.byteLength(body) > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");

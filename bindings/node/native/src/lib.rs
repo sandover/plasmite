@@ -152,7 +152,8 @@ fn check_plasmite_abi(_exports: napi::JsObject) -> napi::Result<()> {
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn plsm_abi_major() -> u32;
-    #[link_name = "plsm_internal_view_stream_next"]    fn plsm_view_stream_next(
+    #[link_name = "plsm_internal_view_stream_next"]
+    fn plsm_view_stream_next(
         stream: *mut plsm_stream_t,
         timeout: u64,
         max_count: usize,
@@ -207,10 +208,11 @@ unsafe extern "C" {
         description_len: usize,
         out_err: *mut *mut plsm_error_t,
     ) -> c_int;
-    fn plsm_pool_open(
+    fn plsm_pool_open_with_source(
         client: *mut plsm_client_t,
         pool_ref: *const c_char,
         create: u32,
+        source: *const c_char,
         out_pool: *mut *mut plsm_pool_t,
         out_err: *mut *mut plsm_error_t,
     ) -> c_int;
@@ -229,7 +231,8 @@ unsafe extern "C" {
         pool_ref: *const c_char,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_pool_feed_json"]    fn plsm_pool_feed_json(
+    #[link_name = "plsm_internal_pool_feed_json"]
+    fn plsm_pool_feed_json(
         pool: *mut plsm_pool_t,
         json: *const u8,
         len: usize,
@@ -249,13 +252,15 @@ unsafe extern "C" {
         out: *mut *mut plsm_stream_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_pool_follow_lite3"]    fn plsm_pool_follow_lite3(
+    #[link_name = "plsm_internal_pool_follow_lite3"]
+    fn plsm_pool_follow_lite3(
         pool: *mut plsm_pool_t,
         options: *const plsm_read_options_t,
         out: *mut *mut plsm_lite3_stream_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_pool_fetch_lite3"]    fn plsm_pool_fetch_lite3(
+    #[link_name = "plsm_internal_pool_fetch_lite3"]
+    fn plsm_pool_fetch_lite3(
         pool: *mut plsm_pool_t,
         options: *const plsm_read_options_t,
         out: *mut *mut plsm_lite3_stream_t,
@@ -272,7 +277,8 @@ unsafe extern "C" {
         out: *mut plsm_buf_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_pool_feed_json_receipt"]    fn plsm_pool_feed_json_receipt(
+    #[link_name = "plsm_internal_pool_feed_json_receipt"]
+    fn plsm_pool_feed_json_receipt(
         pool: *mut plsm_pool_t,
         bytes: *const u8,
         len: usize,
@@ -280,7 +286,8 @@ unsafe extern "C" {
         out: *mut plsm_feed_receipt_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_pool_feed_lite3_receipt"]    fn plsm_pool_feed_lite3_receipt(
+    #[link_name = "plsm_internal_pool_feed_lite3_receipt"]
+    fn plsm_pool_feed_lite3_receipt(
         pool: *mut plsm_pool_t,
         bytes: *const u8,
         len: usize,
@@ -296,16 +303,19 @@ unsafe extern "C" {
         out: *mut plsm_buf_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_lite3_stream_next_wait"]    fn plsm_lite3_stream_next_wait(
+    #[link_name = "plsm_internal_lite3_stream_next_wait"]
+    fn plsm_lite3_stream_next_wait(
         stream: *mut plsm_lite3_stream_t,
         timeout_ms: u64,
         out: *mut plsm_lite3_frame_t,
         err: *mut *mut plsm_error_t,
     ) -> c_int;
     fn plsm_stream_cancel(stream: *mut plsm_stream_t);
-    #[link_name = "plsm_internal_lite3_stream_cancel"]    fn plsm_lite3_stream_cancel(stream: *mut plsm_lite3_stream_t);
+    #[link_name = "plsm_internal_lite3_stream_cancel"]
+    fn plsm_lite3_stream_cancel(stream: *mut plsm_lite3_stream_t);
     fn plsm_stream_free(stream: *mut plsm_stream_t);
-    #[link_name = "plsm_internal_lite3_stream_free"]    fn plsm_lite3_stream_free(stream: *mut plsm_lite3_stream_t);
+    #[link_name = "plsm_internal_lite3_stream_free"]
+    fn plsm_lite3_stream_free(stream: *mut plsm_lite3_stream_t);
 
     fn plsm_buf_free(buf: *mut plsm_buf_t);
     fn plsm_error_free(err: *mut plsm_error_t);
@@ -323,14 +333,16 @@ unsafe extern "C" {
         out_err: *mut *mut plsm_error_t,
     ) -> c_int;
     fn plsm_udp_pool_free(pool: *mut plsm_udp_pool_t);
-    #[link_name = "plsm_internal_udp_pool_feed_lite3"]    fn plsm_udp_pool_feed_lite3(
+    #[link_name = "plsm_internal_udp_pool_feed_lite3"]
+    fn plsm_udp_pool_feed_lite3(
         pool: *mut plsm_udp_pool_t,
         payload: *const u8,
         payload_len: usize,
         options: *const plsm_feed_options_t,
         out_err: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_udp_pool_read"]    fn plsm_udp_pool_read(
+    #[link_name = "plsm_internal_udp_pool_read"]
+    fn plsm_udp_pool_read(
         pool: *mut plsm_udp_pool_t,
         options: *const plsm_read_options_t,
         live: u32,
@@ -338,14 +350,16 @@ unsafe extern "C" {
         out: *mut *mut plsm_udp_follow_t,
         error: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_udp_pool_feed_json"]    fn plsm_udp_pool_feed_json(
+    #[link_name = "plsm_internal_udp_pool_feed_json"]
+    fn plsm_udp_pool_feed_json(
         pool: *mut plsm_udp_pool_t,
         bytes: *const u8,
         len: usize,
         options: *const plsm_feed_options_t,
         error: *mut *mut plsm_error_t,
     ) -> c_int;
-    #[link_name = "plsm_internal_udp_follow_next"]    fn plsm_udp_follow_next(
+    #[link_name = "plsm_internal_udp_follow_next"]
+    fn plsm_udp_follow_next(
         follow: *mut plsm_udp_follow_t,
         timeout_ms: u64,
         out_event: *mut plsm_udp_event_t,
@@ -354,7 +368,8 @@ unsafe extern "C" {
     fn plsm_udp_follow_cancel(follow: *mut plsm_udp_follow_t);
     fn plsm_udp_follow_close(follow: *mut plsm_udp_follow_t);
     fn plsm_udp_event_free(event: *mut plsm_udp_event_t);
-    #[link_name = "plsm_internal_udp_event_message"]    fn plsm_udp_event_message(
+    #[link_name = "plsm_internal_udp_event_message"]
+    fn plsm_udp_event_message(
         event: *const plsm_udp_event_t,
         out_message: *mut plsm_buf_t,
         out_err: *mut *mut plsm_error_t,
@@ -473,6 +488,7 @@ impl Client {
         env: Env,
         pool_ref: String,
         create: Option<bool>,
+        source: Option<String>,
     ) -> Result<AsyncTask<OpenPoolTask>> {
         let handle = self
             .handle
@@ -481,9 +497,14 @@ impl Client {
             .ok_or_else(|| pool_error(env, "Usage", "client is closed"))?;
         let pool_ref = CString::new(pool_ref)
             .map_err(|_| pool_error(env, "Usage", "pool reference contains NUL"))?;
+        let source = source
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| pool_error(env, "Usage", "source contains NUL"))?;
         Ok(AsyncTask::new(OpenPoolTask {
             handle,
             pool_ref,
+            source,
             create: create.unwrap_or(false),
         }))
     }
@@ -521,6 +542,7 @@ impl Client {
 pub struct OpenPoolTask {
     handle: Arc<ClientHandle>,
     pool_ref: CString,
+    source: Option<CString>,
     create: bool,
 }
 
@@ -532,10 +554,13 @@ impl Task for OpenPoolTask {
         let mut out = ptr::null_mut();
         let mut err = ptr::null_mut();
         let status = unsafe {
-            plsm_pool_open(
+            plsm_pool_open_with_source(
                 self.handle.0,
                 self.pool_ref.as_ptr(),
                 u32::from(self.create),
+                self.source
+                    .as_ref()
+                    .map_or(ptr::null(), |source| source.as_ptr()),
                 &mut out,
                 &mut err,
             )
@@ -2168,7 +2193,11 @@ impl Task for GetViewTask {
                 plsm_view_stream_next(stream, 0, 1, usize::MAX, &mut owner, &mut count, &mut error)
             };
             unsafe { plsm_stream_free(stream) };
-            if status == 1 { 0 } else { -1 }
+            if status == 1 {
+                0
+            } else {
+                -1
+            }
         } else {
             rc
         };

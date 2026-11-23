@@ -15,7 +15,7 @@ const { parsePoolInfo } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind } = require("./mappings");
 
 const { Message, createNativeMessage: ownedMessage, toNative, toJson, messageReference, valueReference } = require("./views");
-const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError } = require("./input");
+const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError, validateSource } = require("./input");
 
 const path = require("node:path");
 const os = require("node:os");
@@ -170,9 +170,11 @@ class Client {
     return openRemotePool(poolRef, options) ?? this._openNative(poolRef, options);
   }
 
-  async _openNative(poolRef, { create = false } = {}) {
+  async _openNative(poolRef, { create = false, source } = {}) {
+    try { validateSource(source); }
+    catch (err) { throw usageError(err.message); }
     try {
-      return new Pool(await this._inner.openPool(poolRef, create));
+      return new Pool(await this._inner.openPool(poolRef, create, source));
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -723,7 +725,7 @@ function withClient(action) {
   }
 }
 
-function openRemotePool(ref, { create = false, token } = {}) {
+function openRemotePool(ref, { create = false, token, source } = {}) {
   if (typeof ref !== "string") throw usageError("pool reference must be a string");
   if (!ref.includes("://")) return null;
   let url;
@@ -743,13 +745,14 @@ function openRemotePool(ref, { create = false, token } = {}) {
       || !pool || /[\\/\0]/.test(pool)) throw usageError("invalid pool URL");
   if (url.protocol === "http:" || url.protocol === "https:") {
     if (native && token === undefined) return null;
-    return new RemoteClient(url.origin, { token }).openPool(pool, { create });
+    return new RemoteClient(url.origin, { token }).openPool(pool, { create, source });
   }
   if (url.protocol !== "udp:" || !url.port || url.port === "0") {
     throw usageError("pool URL must use HTTP, HTTPS, or UDP with an explicit port");
   }
   if (create) throw usageError("UDP does not create pools");
   if (token !== undefined) throw usageError("UDP does not use access tokens");
+  if (source !== undefined) throw usageError("pool source defaults require local or HTTP access");
   const client = new UdpClient(`udp://${url.host}`);
   try { return client.openPool(pool); }
   finally { client.close(); }

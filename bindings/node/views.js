@@ -98,6 +98,7 @@ function toNative(value) {
   if (message) {
     const meta = { tags: toNative(value.tags) };
     if (value.sender !== undefined) meta.sender = value.sender;
+    if (value.meta.source !== undefined) meta.source = value.meta.source;
     return { seq: value.seq, time: value.time, meta, data: message.backend.materialize(message.data().node) };
   }
   const ref = refs.get(value);
@@ -116,8 +117,10 @@ function toJson(value) {
   if (message) {
     const tags = refs.get(value.tags);
     const sender = value.sender;
-    const field = sender === undefined ? "" : `,"sender":${JSON.stringify(sender)}`;
-    return `{"seq":${value.seq},"time":${JSON.stringify(timeText(value.time))},"meta":{"tags":${tags.backend.json(tags.node)}${field}},"data":${message.backend.json(message.data().node)}}`;
+    const source = value.meta.source;
+    const fields = (sender === undefined ? "" : `,"sender":${JSON.stringify(sender)}`)
+      + (source === undefined ? "" : `,"source":${JSON.stringify(source)}`);
+    return `{"seq":${value.seq},"time":${JSON.stringify(timeText(value.time))},"meta":{"tags":${tags.backend.json(tags.node)}${fields}},"data":${message.backend.json(message.data().node)}}`;
   }
   const ref = refs.get(value);
   if (ref) return ref.backend.json(ref.node);

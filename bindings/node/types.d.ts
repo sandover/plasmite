@@ -31,6 +31,7 @@ export const DEFAULT_POOL_SIZE_BYTES: number
 export interface MessageMeta {
   readonly tags: readonly string[]
   readonly sender?: string
+  readonly source?: string
 }
 
 export class Message<T = unknown> {
@@ -57,7 +58,12 @@ export class PlasmiteNativeError extends Error {
   cause?: unknown
 }
 
-export interface OpenPoolOptions { create?: boolean; token?: string }
+export interface OpenPoolOptions {
+  create?: boolean
+  token?: string
+  /** Default source for new messages on local and HTTP pools. */
+  source?: string
+}
 export interface PoolDescription {
   about?: string
   example?: Record<string, unknown>
@@ -121,7 +127,7 @@ export interface BytesView extends Iterable<number> {
 export type View<T> = T extends Uint8Array ? BytesView
   : T extends object ? { readonly [K in keyof T]: View<T[K]> } : T
 export type Native<T> = T extends Message<infer D>
-  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string }; data: Native<View<D>> }
+  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string; source?: string }; data: Native<View<D>> }
   : T extends BytesView ? Uint8Array
   : T extends Uint8Array ? T
   : T extends object ? { -readonly [K in keyof T]: Native<T[K]> } : T
