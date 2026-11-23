@@ -100,6 +100,12 @@
           "sha256": "da2734477c42fc4b6a39e3562810a7013cec025cadfcb38171850ce681f12c97"
         },
         {
+          "id": "wire-write-mac",
+          "archive": "docs/performance/results/plaintext-wire-writes-mac-2026-11-23.tar.gz",
+          "prefix": "wire-writes",
+          "sha256": "b1fa8511e5f979fe8b32261c806e948101a584c64226f496a3ea6ef272d7caca"
+        },
+        {
           "id": "layout-line-e2e-mac",
           "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
           "prefix": "plaintext-line-e2e",

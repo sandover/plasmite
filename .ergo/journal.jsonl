@@ -1489,3 +1489,4 @@
 {"version":1,"task_id":"STONEA","kind":"result","at":"2026-11-23T23:23:07.848528Z","text":"Both cached packages passed the MCP prompt, browser answer and checklist update in a scripted protocol run."}
 {"version":1,"task_id":"GYLVPA","kind":"claim","at":"2026-11-23T23:25:41.883392Z","agent":"codex@mac"}
 {"version":1,"task_id":"GYLVPA","kind":"done","at":"2026-11-23T23:25:41.929983Z","agent":"codex@mac","text":"Completed the Mac and Debian matrix and split/quiet controls. Archived the first limits and matching profiles."}
+{"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-23T23:36:54.320566Z","text":"Mac loopback writes verified 11,200 messages. JSON small bodies used one seventh the bytes. Wire choice remains open."}
