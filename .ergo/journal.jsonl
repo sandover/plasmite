@@ -1370,3 +1370,4 @@
 {"version":1,"task_id":"N3KKQ3","kind":"created","at":"2026-11-23T19:22:12.637267Z"}
 {"version":1,"task_id":"YSD3HJ","kind":"created","at":"2026-11-23T19:26:31.582258Z"}
 {"version":1,"task_id":"BTFKTW","kind":"created","at":"2026-11-23T19:26:31.628599Z"}
+{"version":1,"task_id":"2BWRHB","kind":"cancel","at":"2026-11-23T19:35:27.087639Z","text":"Closed by Brandon (Nov 23). Fresh debug and release builds scan clean with Defender enabled; the original September detection stays unexplained and was not submitted to Microsoft."}
