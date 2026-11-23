@@ -84,6 +84,12 @@
           "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",
           "sha256": "0543fe78cfc85a76f4b6d1204fa214632b5cd12f53b37329ffb6195c5ad3185a"
+        },
+        {
+          "id": "layout-line-e2e-mac",
+          "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
+          "prefix": "plaintext-line-e2e",
+          "sha256": "6fbf6a0d48534aefcfced2b2bebd11d8104973430eb10232ea14dc7c6b189390"
         }
       ]
     },

@@ -3,9 +3,9 @@
 **Prototype a short integrity line followed by the exact JSON message.** This
 keeps the message usable with ordinary text tools, avoids rebuilding the
 message envelope for JSON readers, and keeps binary field markers out of that
-output. Keep the two publication controls and their independent checksums. The
-prototype compares record framing. A complete pool implementation still needs
-matched CLI, HTTPS, writer, and crash tests before it earns a format decision.
+output. Keep the two publication controls and their independent checksums. The compact framing probe and the full-size descriptor prototype support
+that direction. Combining compact framing with the publication path still
+needs its own matched tests before a format decision.
 
 ## What a person sees
 
@@ -90,6 +90,39 @@ lines also separate successive message lines, so this design permits a
 bounded gather of verified spans rather than a single contiguous range.
 TLS still encrypts the response. Lite3 export and native byte-field reads
 still require decoding.
+
+## Real CLI, HTTPS and feed comparisons
+
+A separate prototype kept the current 180-byte descriptor and 64-byte
+alignment and added a standalone JSON line for untyped messages. It used
+HTTP's existing `seq`, `time`, `meta`, `data` order in both read paths.
+The production CLI and certificate-verified loopback HTTPS endpoint emitted
+the checked line from the owned frame. This isolates the direct-output
+benefit from changing alignment or compacting the descriptor.
+
+Seven paired Mac trials used identical message values and stable time per
+sequence. They verified every returned field and tag and the final HTTPS
+control. HTTPS output matched byte for byte across builds. CLI JSON matched
+by value. The experimental CLI output places fields in a different order.
+The filtered jobs select 1% of messages and report the scan rate. Full-value
+Rust feed trials use the existing public API and check every sequence.
+
+| Workflow | Small readings | 16 KiB text |
+| --- | ---: | ---: |
+| CLI fetch, all messages | +43% | +3.5% |
+| HTTPS fetch, all messages | +22% | +6.2% |
+| CLI fetch with a tag | -5.2% | +2.5% |
+| HTTPS fetch with a tag | -5.0% | +2.4% |
+| Rust feed | -4.0% | -2.7% |
+
+Changes are the medians of paired throughput differences. The read gain is
+largest when the consumer reads many small messages as JSON. Writers take
+on extra work to prepare the line. Filtered reads still check the timestamp
+and data in records that produce no output. The compact framing numbers
+above do not describe the full-size descriptor prototype's retention.
+The tested prototype passed focused Mac pool and publication checks. A
+production version still needs the complete integrity, byte-field, writer,
+and platform checks. [End-to-end samples and candidate source](../results/plaintext-line-e2e-2026-11-23.tar.gz)
 
 ## Large pools
 
