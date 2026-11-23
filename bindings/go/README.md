@@ -8,7 +8,7 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 go get github.com/sandover/plasmite/bindings/go/v2/local@v2.0.0
 ```
 
-The bindings use cgo and need Go 1.22 or newer, `pkg-config` and the Plasmite 2.x SDK. On macOS, `brew install sandover/tap/plasmite` installs the SDK; [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers other platforms.
+The bindings use cgo and need Go 1.24 or newer, `pkg-config` and the Plasmite 2.x SDK. On macOS, `brew install sandover/tap/plasmite` installs the SDK; [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers other platforms.
 
 For an SDK unpacked into a private directory, point `PKG_CONFIG_PATH` at its `lib/pkgconfig` directory. For programs that ship with a fixed SDK path, set `CGO_LDFLAGS="-Wl,-rpath,$(pkg-config --variable=libdir plasmite)"` at build time so the system loader can find the shared library. You can also set `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS when running the program.
 
