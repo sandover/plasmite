@@ -71,6 +71,7 @@ docs/
 │
 │   Dated platform checks
 ├── validation/README.md                       — Read when finding dated platform checks and their support limits
+├── validation/platform-conventions-2026-11-23.md — Read when deciding where 2.0 stores data and how it fits OS conventions
 ├── validation/mcp-clients.md                   — Read when checking which MCP clients and versions connected over stdio and HTTPS
 ├── validation/mcp-wake-up.md                   — Read when evaluating resource notifications, sequence catch-up or agent wake-up evidence
 ├── validation/mcp-wake-up/                     — Run the disposable subscription fixture for the evidence above
