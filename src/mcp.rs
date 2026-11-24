@@ -307,7 +307,8 @@ fn message_output_schema() -> Value {
                         "type": "array",
                         "items": {"type": "string"}
                     },
-                    "sender": {"type": "string"}
+                    "sender": {"type": "string"},
+                    "source": {"type": "string"}
                 },
                 "required": ["tags"],
                 "additionalProperties": false

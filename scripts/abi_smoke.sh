@@ -169,7 +169,7 @@ awk '/^```c$/ { example = 1; next } example && /^```$/ { exit } example { print 
 cc -I "$root_dir/include" "$work_dir/hello.c" -L "$build_dir" -lplasmite -o "$work_dir/hello"
 (
   cd "$work_dir"
-  env "$search_path=." ./hello | jq -e '.data.hello == "world"' >/dev/null
+  env "$search_path=." ./hello | jq -es 'map(.seq) == [1,2,4] and map(.data) == [{"hello":"world"},{"step":"resumed"},{"step":"reply"}]' >/dev/null
 )
 
 if [[ $# -ge 2 ]]; then

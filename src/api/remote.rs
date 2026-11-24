@@ -102,11 +102,6 @@ struct CreatePoolRequest<'a> {
     description: &'a PoolDescription,
 }
 
-#[derive(Serialize)]
-struct OpenPoolRequest {
-    create: bool,
-}
-
 impl RemoteClient {
     pub fn new(base_url: impl Into<String>) -> ApiResult<Self> {
         let base_url = normalize_base_url(base_url.into())?;
@@ -206,17 +201,17 @@ impl RemoteClient {
         };
         let url = build_url(&resolved.base_url, &["pools"])?;
         let _: PoolEnvelope = self
-            .request_json("POST", &url, &payload)
+            .request_json("POST", &url, Some(&payload))
             .map_err(|err| err.with_path(resolved.pool.clone()))?;
         Ok(self.pool_handle(pool_ref, resolved))
     }
 
     pub fn open_pool(&self, pool_ref: &PoolRef, create: bool) -> ApiResult<RemotePool> {
         let resolved = self.resolve_pool_ref(pool_ref)?;
-        let payload = OpenPoolRequest { create };
-        let url = build_url(&resolved.base_url, &["pools", &resolved.pool, "open"])?;
-        let _envelope: PoolEnvelope = self
-            .request_json("POST", &url, &payload)
+        let url = build_url(&resolved.base_url, &["pools", &resolved.pool])?;
+        let method = if create { "PUT" } else { "GET" };
+        let _: PoolEnvelope = self
+            .request_json::<(), _>(method, &url, None)
             .map_err(|err| err.with_path(resolved.pool.clone()))?;
         Ok(self.pool_handle(pool_ref, resolved))
     }
@@ -247,7 +242,7 @@ impl RemoteClient {
         let resolved = self.resolve_pool_ref(pool_ref)?;
         let url = build_url(&resolved.base_url, &["pools", &resolved.pool])?;
         let envelope: PoolEnvelope = self
-            .request_json::<(), _>("GET", &url, &())
+            .request_json::<(), _>("GET", &url, None)
             .map_err(|err| err.with_path(resolved.pool.clone()))?;
         Ok(pool_info_from_remote(&resolved.pool, envelope.pool))
     }
@@ -263,14 +258,14 @@ impl RemoteClient {
             &["pools", &resolved.pool, "description"],
         )?;
         let envelope: PoolEnvelope = self
-            .request_json("PUT", &url, &description)
+            .request_json("PUT", &url, Some(&description))
             .map_err(|err| err.with_path(resolved.pool.clone()))?;
         Ok(pool_info_from_remote(&resolved.pool, envelope.pool))
     }
 
     pub fn list_pools(&self) -> ApiResult<Vec<PoolInfo>> {
         let url = build_url(&self.inner.base_url, &["pools"])?;
-        let envelope: PoolsEnvelope = self.request_json("GET", &url, &())?;
+        let envelope: PoolsEnvelope = self.request_json::<(), _>("GET", &url, None)?;
         Ok(envelope
             .pools
             .into_iter()
@@ -285,7 +280,7 @@ impl RemoteClient {
         let resolved = self.resolve_pool_ref(pool_ref)?;
         let url = build_url(&resolved.base_url, &["pools", &resolved.pool])?;
         let _value: serde_json::Value = self
-            .request_json::<(), _>("DELETE", &url, &())
+            .request_json::<(), _>("DELETE", &url, None)
             .map_err(|err| err.with_path(resolved.pool.clone()))?;
         Ok(())
     }
@@ -314,17 +309,13 @@ impl RemoteClient {
         }
     }
 
-    fn request_json<T, R>(&self, method: &str, url: &Url, body: &T) -> ApiResult<R>
+    fn request_json<T, R>(&self, method: &str, url: &Url, body: Option<&T>) -> ApiResult<R>
     where
         T: Serialize,
         R: DeserializeOwned,
     {
         let request = self.request(method, url)?.set("Accept", "application/json");
-        // These endpoints have no request body. An unread DELETE body can make
-        // the server close the connection while the client reads its response.
-        let response = if method == "GET" || method == "DELETE" {
-            request.call()
-        } else {
+        let response = if let Some(body) = body {
             let payload = serde_json::to_string(body).map_err(|err| {
                 Error::new(ErrorKind::Internal)
                     .with_message("failed to encode request json")
@@ -333,6 +324,8 @@ impl RemoteClient {
             request
                 .set("Content-Type", "application/json")
                 .send_string(&payload)
+        } else {
+            request.call()
         };
 
         let response = read_v2::request_result_v2(response)?;
@@ -420,7 +413,7 @@ impl RemotePool {
         let url = build_url(&self.base_url, &["pools", &self.pool])?;
         let envelope: PoolEnvelope = self
             .client
-            .request_json::<(), _>("GET", &url, &())
+            .request_json::<(), _>("GET", &url, None)
             .map_err(|err| err.with_path(self.pool.clone()))?;
         Ok(pool_info_from_remote(&self.pool, envelope.pool))
     }
@@ -448,7 +441,7 @@ impl RemotePool {
                 })
         };
         let seq = identity("plasmite-seq")?;
-        let time = identity("plasmite-timestamp-ns")?;
+        let time = identity("plasmite-time-ns")?;
         let mut bytes = Vec::new();
         response
             .into_reader()
@@ -533,7 +526,7 @@ impl RemotePool {
                     })
             };
             let seq = identity("plasmite-seq").map_err(uncertain_feed)?;
-            let time = identity("plasmite-timestamp-ns").map_err(uncertain_feed)?;
+            let time = identity("plasmite-time-ns").map_err(uncertain_feed)?;
             let payload = axum::body::to_bytes(body, MAX_REMOTE_RESPONSE_BYTES)
                 .await
                 .map_err(|err| {

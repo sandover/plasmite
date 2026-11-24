@@ -335,10 +335,7 @@ fn assert_read_only_access(
                 "create",
                 request("POST", "").send_json(json!({"pool":"denied"})),
             ),
-            (
-                "open or create",
-                request("POST", "/denied/open").send_json(json!({"create":true})),
-            ),
+            ("open or create", request("PUT", "/denied").call()),
             (
                 "set description",
                 request("PUT", "/browser/description").send_json(json!({"about":"denied"})),
@@ -364,7 +361,7 @@ fn assert_read_only_access(
             assert_eq!(error["error"]["kind"], "Permission");
             assert_eq!(error["error"]["message"], "access key is read-only");
         }
-        request("POST", "/browser/open").send_json(json!({"create":false}))?;
+        request("GET", "/browser").call()?;
         for operation in ["fetch", "follow"] {
             let response = request("GET", &format!("/browser/{operation}?since={seq}")).call()?;
             let mut line = String::new();

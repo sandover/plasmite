@@ -12,6 +12,8 @@ This crate is the Rust library and the `plasmite` CLI. Python, Node, Go and C li
 
 ## Quick start
 
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+
 ```rust
 use plasmite::OpenOptions;
 use serde_json::json;

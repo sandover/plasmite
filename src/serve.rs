@@ -2027,12 +2027,30 @@ async fn pool_info(
     AxumPath(pool): AxumPath<String>,
 ) -> Result<Response, HttpError> {
     let grant = authorize(&headers, &state)?;
+    describe_pool(&state, pool, false, grant).await
+}
+
+async fn ensure_pool(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(pool): AxumPath<String>,
+) -> Result<Response, HttpError> {
+    let grant = authorize_write(&headers, &state)?;
+    describe_pool(&state, pool, true, grant).await
+}
+
+async fn describe_pool(
+    state: &AppState,
+    pool: String,
+    create: bool,
+    grant: Option<AccessGrant>,
+) -> Result<Response, HttpError> {
     let pool_ref = pool_ref_from_request(&pool)?;
     let client = state.client.clone();
     let info = state
         .storage_executor
         .run_authorized(grant, move || {
-            let opened = client.open_pool(&pool_ref, false)?;
+            let opened = client.open_pool(&pool_ref, create)?;
             let mut info = pool_info_json(&pool, &opened.info()?);
             info["incarnation"] = json!(opened.incarnation()?);
             Ok(info)
@@ -2433,7 +2451,7 @@ fn append_view_response(view: plasmite::view::MessageView, binary: bool) -> Resp
         HeaderValue::from_str(&view.seq.to_string()).expect("decimal u64 is a valid header"),
     );
     response.headers_mut().insert(
-        "plasmite-timestamp-ns",
+        "plasmite-time-ns",
         HeaderValue::from_str(&view.time.to_string()).expect("decimal u64 is a valid header"),
     );
     response
@@ -2652,7 +2670,7 @@ mod tests {
                     .unwrap()
                     .parse()
                     .unwrap();
-                let timestamp: u64 = response.headers()["plasmite-timestamp-ns"]
+                let timestamp: u64 = response.headers()["plasmite-time-ns"]
                     .to_str()
                     .unwrap()
                     .parse()

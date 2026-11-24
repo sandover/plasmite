@@ -11,8 +11,10 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) fn routes(shutdown: watch::Receiver<bool>) -> Router<Arc<AppState>> {
     Router::new()
         .route("/pools", post(create_pool).get(list_pools))
-        .route("/pools/:pool", get(pool_info).delete(delete_pool))
-        .route("/pools/:pool/open", post(open))
+        .route(
+            "/pools/:pool",
+            get(pool_info).put(ensure_pool).delete(delete_pool),
+        )
         .route(
             "/pools/:pool/description",
             axum::routing::put(set_pool_description),
@@ -21,36 +23,6 @@ pub(super) fn routes(shutdown: watch::Receiver<bool>) -> Router<Arc<AppState>> {
         .route("/pools/:pool/fetch", get(read::<false>))
         .route("/pools/:pool/follow", get(read::<true>))
         .layer(Extension(shutdown))
-}
-
-#[derive(Deserialize)]
-struct OpenRequest {
-    #[serde(default)]
-    create: bool,
-}
-
-async fn open(
-    State(state): State<Arc<AppState>>,
-    headers: HeaderMap,
-    AxumPath(name): AxumPath<String>,
-    Json(request): Json<OpenRequest>,
-) -> Result<Response, HttpError> {
-    let grant = if request.create {
-        authorize_write(&headers, &state)?
-    } else {
-        authorize(&headers, &state)?
-    };
-    let pool_ref = pool_ref_from_request(&name)?;
-    let client = state.client.clone();
-    let info = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            client.open_pool(&pool_ref, request.create)?.info()
-        })
-        .await?;
-    Ok(json_response(
-        json!({ "pool": pool_info_json(&name, &info) }),
-    ))
 }
 
 pub(super) async fn feed(

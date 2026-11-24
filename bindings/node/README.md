@@ -4,6 +4,8 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 
 ## Install
 
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+
 ```bash
 npm install plasmite
 ```

@@ -571,12 +571,8 @@ fn remote_rejects_path_pool_names() -> TestResult<()> {
         Err(err) => return Err(err.into()),
     }
 
-    let open_url = format!("{}/pools/%2Ftmp%2Fevil/open", server.local_url);
-    let open_body = r#"{"create":true}"#;
-    match ureq::post(&open_url)
-        .set("Content-Type", "application/json")
-        .send_string(open_body)
-    {
+    let open_url = format!("{}/pools/%2Ftmp%2Fevil", server.local_url);
+    match ureq::put(&open_url).call() {
         Ok(_) => return Err("expected open to fail with Usage error".into()),
         Err(ureq::Error::Status(code, resp)) => {
             assert_eq!(code, 400);
@@ -587,6 +583,34 @@ fn remote_rejects_path_pool_names() -> TestResult<()> {
         Err(err) => return Err(err.into()),
     }
 
+    Ok(())
+}
+
+#[test]
+fn remote_put_creates_pool_once_without_replacing_it() -> TestResult<()> {
+    let temp_dir = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp_dir.path())?;
+    let url = format!("{}/pools/events", server.local_url);
+    let missing = ureq::get(&url).call().unwrap_err();
+    assert!(matches!(missing, ureq::Error::Status(404, _)));
+
+    let created: Value = ureq::put(&url).call()?.into_json()?;
+    let client = server.client()?;
+    let pool_ref = PoolRef::name("events");
+    let pool = client.open_pool(&pool_ref, false)?;
+    let first = pool.feed(&json!({"hello": "world"}), Feed::default())?;
+
+    let reopened: Value = ureq::put(&url).call()?.into_json()?;
+    let opened: Value = ureq::get(&url).call()?.into_json()?;
+    for field in ["incarnation", "file_size", "bounds"] {
+        assert_eq!(opened["pool"][field], reopened["pool"][field]);
+    }
+    assert_eq!(
+        created["pool"]["incarnation"],
+        reopened["pool"]["incarnation"]
+    );
+    assert!(!reopened["pool"]["incarnation"].is_null());
+    assert_eq!(fetch_message(&pool, first.seq)?.data()?, first.data()?);
     Ok(())
 }
 

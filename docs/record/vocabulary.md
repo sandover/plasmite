@@ -4,102 +4,310 @@ Open a pool, start following, then feed a message. Opening a reader fixes its st
 
 Each language gets the same model in its own idiom. Names, units and cleanup follow what that language's standard library already does, so the API feels native: Rust readers behave like channel receivers, Python uses `next()` and context managers, JavaScript uses `await using`, and Go uses `context` and range loops.
 
-## Hello world
+## Open, resume and wait
 
-CLI, with the listener running in a separate terminal before feeding:
+Each example prints the hello message, reads the first message after a saved
+sequence, and waits for one message tagged `reply`. A real application saves
+its checkpoint after it finishes handling the message. The examples keep it
+in memory and reopen the reader.
+
+### CLI
+
+The CLI uses retained messages so you can run the example in one terminal.
+To watch for new messages in another terminal, start `plasmite follow` before
+feeding, or pass the next sequence explicitly.
 
 ```sh
-plasmite follow events --create --one
-plasmite feed events '{"hello":"world"}'
+pool=./events.plasmite
+plasmite feed "$pool" --create '{"hello":"world"}' >/dev/null
+first=$(plasmite follow "$pool" --last 1 --one --timeout 2s)
+printf '%s\n' "$first"
+next=$(printf '%s\n' "$first" | jq -er '.seq + 1')
+
+plasmite feed "$pool" '{"step":"resumed"}' >/dev/null
+second=$(plasmite follow "$pool" --since "$next" --one --timeout 2s)
+printf '%s\n' "$second"
+next=$(printf '%s\n' "$second" | jq -er '.seq + 1')
+
+empty=$(plasmite follow "$pool" --since "$next" --tag reply --one --timeout 10ms)
+test -z "$empty"
+plasmite feed "$pool" '{"ignored":true}' >/dev/null
+plasmite feed "$pool" --tag reply '{"step":"reply"}' >/dev/null
+plasmite follow "$pool" --since "$next" --tag reply --one --timeout 2s
 ```
 
-Rust:
+### Rust
 
 ```rust
-let pool = OpenOptions::new().create(true).open("events")?;
-let mut reader = pool.follow()?;
-pool.feed(&json!({"hello": "world"}))?;
-println!("{}", reader.recv()?);
+use plasmite::OpenOptions;
+use std::{collections::BTreeMap, time::Duration};
+
+fn main() -> Result<(), plasmite::Error> {
+    let pool = OpenOptions::new().create(true).open("./rust.plasmite")?;
+    let mut reader = pool.follow()?;
+    pool.feed(&BTreeMap::from([("hello", "world")]))?;
+    let first = reader.recv()?;
+    println!("{first}");
+    drop(reader);
+
+    pool.feed(&BTreeMap::from([("step", "resumed")]))?;
+    let mut reader = pool.reader().since(first.seq() + 1).follow()?;
+    println!("{}", reader.recv()?);
+    drop(reader);
+
+    let mut reader = pool.reader().tags(["reply"]).follow()?;
+    assert!(reader.recv_timeout(Duration::from_millis(10))?.is_none());
+    pool.feed(&BTreeMap::from([("ignored", true)]))?;
+    pool.writer().tags(["reply"]).feed(&BTreeMap::from([("step", "reply")]))?;
+    if let Some(reply) = reader.recv_timeout(Duration::from_secs(2))? {
+        println!("{reply}");
+    }
+    Ok(())
+}
 ```
 
-Python:
+### Python
 
 ```python
 import plasmite
 
-with plasmite.open_pool("events", create=True) as pool, pool.follow() as reader:
-    pool.feed({"hello": "world"})
-    print(next(reader).data)
+with plasmite.open_pool("./python.plasmite", create=True) as pool:
+    with pool.follow() as reader:
+        pool.feed({"hello": "world"})
+        first = next(reader)
+        print(first)
+
+    pool.feed({"step": "resumed"})
+    with pool.follow(since=first.seq + 1) as reader:
+        print(next(reader))
+
+    with pool.follow(tags=["reply"]) as reader:
+        assert reader.get(timeout=0.01) is None
+        pool.feed({"ignored": True})
+        pool.feed({"step": "reply"}, tags=["reply"])
+        reply = reader.get(timeout=2.0)
+        if reply is not None:
+            print(reply)
 ```
 
-Async Python:
+### Async Python
 
 ```python
+import asyncio
 from plasmite import aio
 
-async with aio.open_pool("events", create=True) as pool, await pool.follow() as reader:
-    await pool.feed({"hello": "world"})
-    print((await anext(reader)).data)
+async def main():
+    async with aio.open_pool("./async-python.plasmite", create=True) as pool:
+        async with await pool.follow() as reader:
+            await pool.feed({"hello": "world"})
+            first = await anext(reader)
+            print(first)
+
+        await pool.feed({"step": "resumed"})
+        async with await pool.follow(since=first.seq + 1) as reader:
+            print(await anext(reader))
+
+        async with await pool.follow(tags=["reply"]) as reader:
+            assert await reader.get(timeout=0.01) is None
+            await pool.feed({"ignored": True})
+            await pool.feed({"step": "reply"}, tags=["reply"])
+            reply = await reader.get(timeout=2.0)
+            if reply is not None:
+                print(reply)
+
+asyncio.run(main())
 ```
 
-JavaScript (Node.js 24 or newer):
+### JavaScript
+
+Use Node.js 24 or newer.
 
 ```js
+import assert from "node:assert/strict";
 import { openPool } from "plasmite";
 
-await using pool = await openPool("events", { create: true });
-await using reader = await pool.follow();
-await pool.feed({ hello: "world" });
-const message = await reader.read();
-console.log(message.data);
+await using pool = await openPool("./node.plasmite", { create: true });
+let checkpoint;
+{
+    await using reader = await pool.follow();
+    await pool.feed({ hello: "world" });
+    const first = await reader.read();
+    console.log(String(first));
+    checkpoint = first.seq;
+}
+
+await pool.feed({ step: "resumed" });
+{
+    await using reader = await pool.follow({ since: checkpoint + 1n });
+    console.log(String(await reader.read()));
+}
+
+await using reader = await pool.follow({ tags: ["reply"] });
+assert.equal(await reader.read({ timeoutMs: 10 }), null);
+await pool.feed({ ignored: true });
+await pool.feed({ step: "reply" }, { tags: ["reply"] });
+const reply = await reader.read({ timeoutMs: 2000 });
+if (reply !== null) {
+    console.log(String(reply));
+}
 ```
 
-Go 1.24 or newer, in a function that returns an error:
+### Go
+
+Use Go 1.24 or newer.
 
 ```go
-pool, err := plasmite.Open(ctx, "events", plasmite.Create())
-if err != nil { return err }
-defer pool.Close()
-reader, err := pool.Follow(ctx)
-if err != nil { return err }
-defer reader.Close()
-if _, err := pool.Feed(ctx, map[string]string{"hello": "world"}); err != nil { return err }
-message, err := reader.Next(ctx)
-if err != nil { return err }
-fmt.Println(message)
+package main
+
+import (
+    "context"
+    "errors"
+    "fmt"
+    "log"
+    "time"
+
+    "github.com/sandover/plasmite/bindings/go/v2"
+)
+
+func main() {
+    if err := run(context.Background()); err != nil {
+        log.Fatal(err)
+    }
+}
+
+func run(ctx context.Context) error {
+    pool, err := plasmite.Open(ctx, "./go.plasmite", plasmite.Create())
+    if err != nil {
+        return err
+    }
+    defer pool.Close()
+
+    firstReader, err := pool.Follow(ctx)
+    if err != nil {
+        return err
+    }
+    if _, err := pool.Feed(ctx, map[string]string{"hello": "world"}); err != nil {
+        firstReader.Close()
+        return err
+    }
+    first, err := firstReader.Next(ctx)
+    firstReader.Close()
+    if err != nil {
+        return err
+    }
+    fmt.Println(first)
+
+    if _, err := pool.Feed(ctx, map[string]string{"step": "resumed"}); err != nil {
+        return err
+    }
+    resumed, err := pool.Follow(ctx, plasmite.Since(first.Seq()+1))
+    if err != nil {
+        return err
+    }
+    second, err := resumed.Next(ctx)
+    resumed.Close()
+    if err != nil {
+        return err
+    }
+    fmt.Println(second)
+
+    tagged, err := pool.Follow(ctx, plasmite.Tags("reply"))
+    if err != nil {
+        return err
+    }
+    defer tagged.Close()
+    idle, stopIdle := context.WithTimeout(ctx, 10*time.Millisecond)
+    _, err = tagged.Next(idle)
+    stopIdle()
+    if !errors.Is(err, context.DeadlineExceeded) {
+        return fmt.Errorf("expected reply wait deadline, got %v", err)
+    }
+    if _, err := pool.Feed(ctx, map[string]bool{"ignored": true}); err != nil {
+        return err
+    }
+    if _, err := pool.Feed(ctx, map[string]string{"step": "reply"}, plasmite.Tags("reply")); err != nil {
+        return err
+    }
+    wait, stopWait := context.WithTimeout(ctx, 2*time.Second)
+    defer stopWait()
+    reply, err := tagged.Next(wait)
+    if err != nil {
+        return err
+    }
+    fmt.Println(reply)
+    return nil
+}
 ```
 
-C, showing status checks and borrowed data lifetime. Every C name starts with `pls_` (`PLS_` for constants), matching the `pls` command:
+### C
+
+Every C name starts with `pls_` (`PLS_` for constants), matching the `pls`
+command. Use the named reader statuses to tell a message from a timeout.
 
 ```c
 #include "plasmite.h"
 #include <stdio.h>
+#include <string.h>
+
+static int feed(pls_pool_t *pool, const char *json, const pls_feed_options_t *opts,
+                pls_error_t **error) {
+    const pls_message_t *receipt = NULL;
+    int result = pls_pool_feed(pool, PLS_FEED_JSON, json, strlen(json), opts, &receipt, error);
+    pls_message_release(receipt);
+    return result == 0;
+}
+
+static int print_next(pls_reader_t *reader, uint64_t *seq, pls_error_t **error) {
+    const pls_message_t *message = NULL;
+    pls_buf_t output = {0};
+    int ok = pls_reader_next(reader, 2000, &message, error) == PLS_READ_MESSAGE &&
+        pls_message_to_json(message, &output, error) == 0;
+    if (ok) {
+        if (seq) *seq = pls_message_seq(message);
+        fwrite(output.data, 1, output.len, stdout);
+        putchar('\n');
+    }
+    pls_buf_free(&output);
+    pls_message_release(message);
+    return ok;
+}
 
 int main(void) {
     pls_client_t *client = NULL;
     pls_pool_t *pool = NULL;
     pls_reader_t *reader = NULL;
     pls_error_t *error = NULL;
-    const pls_message_t *receipt = NULL, *message = NULL;
-    const char json[] = "{\"hello\":\"world\"}";
-    pls_buf_t output = {0};
-    pls_open_options_t open_with_create = { sizeof open_with_create, 1, NULL };
+    const pls_message_t *empty = NULL;
+    uint64_t checkpoint = 0;
+    pls_open_options_t create = { sizeof create, 1, NULL };
+    const pls_text_t tag = { (const uint8_t *)"reply", 5 };
+    const pls_read_options_t tagged = { sizeof tagged, PLS_READ_DEFAULT, 0, &tag, 1 };
+    const pls_feed_options_t reply = { sizeof reply, 0, &tag, 1 };
 
-    int ok = pls_client_new("./pools", &client, &error) == 0 &&
-        pls_pool_open(client, "events", &open_with_create, &pool, &error) == 0 &&
+    int ok = pls_client_new(".", &client, &error) == 0 &&
+        pls_pool_open(client, "./c.plasmite", &create, &pool, &error) == 0 &&
         pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
-        pls_pool_feed(pool, PLS_FEED_JSON, json, sizeof json - 1, NULL, &receipt, &error) == 0 &&
-        pls_reader_next(reader, 1000, &message, &error) == PLS_READ_MESSAGE &&
-        pls_message_to_json(message, &output, &error) == 0;
+        feed(pool, "{\"hello\":\"world\"}", NULL, &error) &&
+        print_next(reader, &checkpoint, &error);
     if (ok) {
-        fwrite(output.data, 1, output.len, stdout);
-        putchar('\n');
-    } else if (error) {
-        fprintf(stderr, "%s\n", error->message);
+        pls_reader_free(reader);
+        reader = NULL;
+        pls_read_options_t resume = { sizeof resume, PLS_READ_SEQUENCE, checkpoint + 1, NULL, 0 };
+        ok = feed(pool, "{\"step\":\"resumed\"}", NULL, &error) &&
+            pls_pool_follow(pool, &resume, &reader, &error) == 0 &&
+            print_next(reader, NULL, &error);
     }
-    pls_buf_free(&output);
-    pls_message_release(message);
-    pls_message_release(receipt);
+    if (ok) {
+        pls_reader_free(reader);
+        reader = NULL;
+        ok = pls_pool_follow(pool, &tagged, &reader, &error) == 0 &&
+            pls_reader_next(reader, 10, &empty, &error) == PLS_READ_TIMEOUT &&
+            feed(pool, "{\"ignored\":true}", NULL, &error) &&
+            feed(pool, "{\"step\":\"reply\"}", &reply, &error) &&
+            print_next(reader, NULL, &error);
+    }
+    if (error) fprintf(stderr, "%s\n", error->message);
+    pls_message_release(empty);
     pls_reader_free(reader);
     pls_pool_free(pool);
     pls_client_free(client);

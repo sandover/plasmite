@@ -63,7 +63,7 @@ impl RemotePoolTransport for RemotePool {
         };
         Ok(crate::api::FeedReceipt {
             seq: field("plasmite-seq")?,
-            time: field("plasmite-timestamp-ns")?,
+            time: field("plasmite-time-ns")?,
         })
     }
 }

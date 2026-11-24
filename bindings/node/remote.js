@@ -77,9 +77,8 @@ class RemoteClient {
     try { validateSource(source); } catch (err) {
       throw remoteError({ kind: "Usage", message: err.message }, 400);
     }
-    const payload = { create };
-    const url = buildUrl(this.baseUrl, ["pools", pool, "open"]);
-    await this._requestJson("POST", url, payload);
+    const url = buildUrl(this.baseUrl, ["pools", pool]);
+    await this._requestJson(create ? "PUT" : "GET", url, null, parsePoolInfo);
     return new RemotePool(this, pool, source);
   }
 
@@ -122,7 +121,7 @@ class RemoteClient {
   async _requestJson(method, url, body, decode = text => parseMessageJson(text, "message")) {
     let payload;
     let contentType;
-    if (method !== "GET" && method !== "DELETE") {
+    if (body !== null) {
       contentType = "application/json";
       payload = JSON.stringify(body);
     }
@@ -256,7 +255,7 @@ class RemotePool {
       if (Buffer.byteLength(body) > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");
       const response = await this.client._request("POST", url, { body, contentType, accept: LITE3_TYPE });
       const seq = frameHeader(response.headers.get("plasmite-seq"), "plasmite-seq");
-      const time = frameHeader(response.headers.get("plasmite-timestamp-ns"), "plasmite-timestamp-ns");
+      const time = frameHeader(response.headers.get("plasmite-time-ns"), "plasmite-time-ns");
       const stored = await readBody(response);
       if (prepared && stored.equals(prepared.payload)) {
         const message = backend.messageWithIdentity(prepared.message, seq, time);

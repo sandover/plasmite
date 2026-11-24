@@ -13,9 +13,10 @@ Return values:
     failure they store a new pls_error_t in *out_err. Pass NULL for out_err
     to get the -1 without details.
   - Next calls (pls_reader_next, pls_udp_follow_next_view)
-    return 1 for an item, 0 when timeout_ms passes, 2 when a finite read ends,
-    3 after a cancel, and -1 on error. A timeout leaves the reader open.
-    timeout_ms 0 polls once; UINT64_MAX waits without a limit.
+    return PLS_READ_MESSAGE for an item, PLS_READ_TIMEOUT when timeout_ms
+    passes, PLS_READ_COMPLETE when a finite read ends, PLS_READ_CANCELLED
+    after a cancel, and PLS_READ_ERROR on failure. A timeout leaves the reader
+    open. Pass zero to poll once or PLS_WAIT_FOREVER to wait without a limit.
   - A PLS_ERROR_RETENTION_GAP error means the pool overwrote messages before
     the reader reached them. `missing` holds the first missed sequence and
     `next_seq` the oldest sequence still retained. Reopen at next_seq to
@@ -617,7 +618,7 @@ int pls_view_stream_next(pls_reader_t *stream, uint64_t timeout_ms,
  * and free it normally; payload stays empty. DATA returns an independent owner
  * (release with pls_message_release); controls return NULL. Other statuses leave
  * outputs untouched. Close only after active calls return. */
-int pls_udp_follow_next_view(pls_udp_follow_t *follow, uint64_t timeout_ms,
+pls_read_status_t pls_udp_follow_next_view(pls_udp_follow_t *follow, uint64_t timeout_ms,
     pls_udp_event_t *out_event, const pls_message_view_t **out_owner,
     pls_error_t **err);
 

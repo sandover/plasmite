@@ -369,7 +369,7 @@ mod tests {
                                 }
                                 Ok(Response::builder()
                                     .header("plasmite-seq", seq)
-                                    .header("plasmite-timestamp-ns", 123)
+                                    .header("plasmite-time-ns", 123)
                                     .body(Body::from(payload))
                                     .unwrap())
                             }

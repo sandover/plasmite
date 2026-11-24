@@ -39,7 +39,7 @@ Read down: each row happens after the one above.
 | 2 | | **Starts watching**<br>`pls follow channel` |
 | 3 | **Sends a message**<br>`pls feed channel '{"msg":"hello world"}'` | **Sees it**<br>`14:02:11  #1  {"msg":"hello world"}` |
 
-The message stays in the pool, so a later reader can fetch it with `pls fetch channel --last 1`. To pick up after a restart, save the sequence of the last message you handled and follow from the next one. If you saved sequence 42, run `pls follow channel --since 43`. See the [restart recipe](docs/cookbook.md#resume-after-a-restart).
+The message stays in the pool, so a later reader can fetch it with `pls fetch channel --last 1`. To pick up after a restart, save the sequence of the last message you handled and follow from the next one. If you saved sequence 42, run `pls follow channel --since 43`. See the [restart recipe](docs/cookbook.md#resume-after-a-restart). The [API examples](docs/record/vocabulary.md) show the same workflow in each language.
 
 #### Remote message passing
 

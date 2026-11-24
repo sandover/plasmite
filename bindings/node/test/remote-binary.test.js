@@ -97,7 +97,7 @@ test("binary appends preserve transport policy, durability and exact identity", 
   const response = new Response(payload, { headers: {
     "Content-Type": "application/x-plasmite-lite3",
     "Plasmite-Seq": "18446744073709551615",
-    "Plasmite-Timestamp-Ns": "18446744073709551614",
+    "Plasmite-Time-Ns": "18446744073709551614",
   } });
   await stub(response, async (getCall) => {
     const pool = new RemotePool(new RemoteClient("https://example.com", { token: "secret" }), "p");

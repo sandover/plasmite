@@ -158,14 +158,14 @@ For an installed server, run the new executable's `plasmite --dir DIR serve inst
 
 ## Upgrade HTTP clients and servers together
 
-A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses.
+A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses. A binary feed receipt carries its identity in `Plasmite-Seq` and `Plasmite-Time-Ns`.
 
 | 1.x route | 2.0 route |
 | --- | --- |
 | `GET /v0/pools`, `POST /v0/pools` | `GET /pools`, `POST /pools` |
 | `GET /v0/pools/{p}/info` | `GET /pools/{p}` |
 | `DELETE /v0/pools/{p}` | `DELETE /pools/{p}` |
-| `POST /v0/pools/open` | `POST /pools/{p}/open` |
+| `POST /v0/pools/open` | `GET /pools/{p}` to open an existing pool, or `PUT /pools/{p}` to create it if missing |
 | `POST /v0/pools/{p}/append` | `POST /pools/{p}/feed` |
 | `POST /v0/pools/{p}/append_lite3` | `POST /pools/{p}/feed` with `Content-Type: application/x-plasmite-lite3` |
 | `GET /v0/pools/{p}/messages/{seq}` | First record of `GET /pools/{p}/fetch?since={seq}` |

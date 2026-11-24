@@ -89,6 +89,10 @@ bindings-node-typecheck:
 # Run all language bindings tests and checks.
 bindings-test: bindings-go-test bindings-python-test bindings-node-test bindings-node-typecheck
 
+# Run the examples from the vocabulary page against the built artifacts.
+api-examples-smoke:
+	python3 scripts/api_examples_smoke.py target/debug
+
 # Verify the installed native bindings against one HTTPS server and an ABI mismatch.
 bindings-contract-smoke:
 	bash scripts/bindings_contract_smoke.sh
@@ -124,7 +128,7 @@ _trim-target:
 
 # Cross-language and artifact checks. Requires Go, Node, Python, and uv.
 # `bindings-test` includes node pack and remote-only smoke tests.
-integration: osc-example-test cookbook-smoke abi-smoke bindings-test bindings-contract-smoke cross-artifact-smoke ui-smoke
+integration: osc-example-test cookbook-smoke abi-smoke bindings-test api-examples-smoke bindings-contract-smoke cross-artifact-smoke ui-smoke
 
 # Canonical release candidate gate before merging, tagging, or publishing.
 release-gate: check integration abi-release

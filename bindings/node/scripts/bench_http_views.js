@@ -61,7 +61,7 @@ async function main() {
         if (identity) {
           assert.equal(response.status, 204, 'identity receipt requires the new server');
           assert.ok(BigInt(response.headers.get('plasmite-seq')) > 0n);
-          assert.ok(BigInt(response.headers.get('plasmite-timestamp-ns')) > 0n);
+          assert.ok(BigInt(response.headers.get('plasmite-time-ns')) > 0n);
           assert.equal((await response.arrayBuffer()).byteLength, 0);
           return 42;
         }

@@ -38,14 +38,19 @@ test('packed remote-only package uses portable checked views without native arti
     assert.equal(p.RemoteClient, undefined);
     (async()=>{
       const fetch = global.fetch;
+      const methods = [];
       global.fetch = async (url, options) => {
-        assert.equal(String(url), 'http://127.0.0.1:1/pools/events/open');
-        assert.equal(options.method, 'POST');
+        assert.equal(String(url), 'http://127.0.0.1:1/pools/events');
+        methods.push(options.method);
+        assert.equal(options.body, undefined);
         return new Response(null, {status: 204});
       };
       try {
         await using pool = await p.openPool('http://127.0.0.1:1/events');
+        await using created = await p.openPool('http://127.0.0.1:1/events', { create: true });
         assert.equal(typeof pool.feed, 'function');
+        assert.equal(typeof created.feed, 'function');
+        assert.deepEqual(methods, ['GET', 'PUT']);
       } finally { global.fetch = fetch; }
       const bytes=await portable.encodeMessage({maximum:9223372036854775807n,bytes:Buffer.from([0,255])},['tag']);
       const view=await portable.decodeMessage(bytes,3n,123456789n);

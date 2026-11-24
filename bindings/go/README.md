@@ -9,6 +9,8 @@ for pool sizes, message sizes and transport capacity.
 
 ## Install
 
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+
 ```bash
 go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
 ```
