@@ -112,6 +112,12 @@
           "sha256": "e545d3e04a1e0c2c05c7e8086060c731dc4bd6be8a4a6f966ed136975cf43b74"
         },
         {
+          "id": "compact-routing-mac",
+          "archive": "docs/performance/results/plaintext-compact-routing-mac-2026-11-23.tar.gz",
+          "prefix": "plaintext-routing-e2e",
+          "sha256": "9c9f0edd72234bd014fb3c61e2eac4a00c4fcde3b6303780c79860030d310e58"
+        },
+        {
           "id": "cli-wire-mac",
           "archive": "docs/performance/results/plaintext-cli-wire-mac-2026-11-23.tar.gz",
           "prefix": "wire-study",

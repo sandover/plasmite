@@ -151,6 +151,39 @@ The archive contains the source patch, exact record guide, raw samples
 and check logs. Restore it with
 `python3 scripts/benchmark_catalog.py restore pool-formats compact-two-line-mac /tmp/plasmite-compact-layout`.
 
+## Separate checksums recover most of the large-write cost
+
+The refinement adds an 18-byte checksum field to the integrity line and a
+checked marker length for typed messages. To find, retire or append past a
+record, the pool checks its length, type marker location, sequence and time
+without scanning the body. A reader that consumes the record verifies the
+whole body as well. The second line still holds the exact JSON message.
+
+The matched Mac run compared all three builds in shuffled order. Splitting
+the checks lifted Rust feed for 16 KiB prompts from 60,000 to 82,000 messages
+per second, a 35% paired gain. The current layout reached 88,000 messages per
+second. Small feed ran 6% slower than the current layout across the same
+trials. Full small-message reads ran 44% faster through the CLI and 15% faster
+through certificate-verified loopback HTTPS. With a 1% tag match, the scan
+ran 23% slower through the CLI and 12% slower through HTTPS. The split
+therefore fixes most of the large-write penalty and leaves the sparse-read
+penalty. It leaves full 16 KiB reads within the spread of the paired runs.
+
+| Messages retained after wrap | Current layout | Compact, one checksum | Compact, separate checksums |
+| --- | ---: | ---: | ---: |
+| Small readings, 1 MiB | 3,967 | 5,716 | 5,202 |
+| Small readings, 8 MiB | 32,197 | 46,397 | 42,225 |
+| 1 KiB text, 1 MiB | 793 | 858 | 848 |
+| 1 KiB text, 8 MiB | 6,439 | 6,969 | 6,888 |
+
+Focused tests covered interruption before and after publication, mixed
+controls and frames, and distinct routing and body damage. CLI and offline
+export preserved native bytes and exact sequences above 2^53 and at the u64
+limit. The process tests cannot establish physical power-loss behavior.
+Typed-byte retention, the separate effect of removing alignment padding,
+and platform timings beyond macOS remain open. The experimental format has
+its own identifier. [Samples, reproduction and source](../results/plaintext-compact-routing-mac-2026-11-23.tar.gz)
+
 ## Large pools
 
 A sparse 50 GB file on the Mac allocated 4 KiB and created in under 1 ms.
