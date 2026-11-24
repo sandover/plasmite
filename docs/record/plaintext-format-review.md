@@ -86,10 +86,31 @@ allowed the other two to finish, and opened the pool again. Every retained
 receipt matched its original message, the retained range had no holes,
 and each round advanced beyond the previous high-water sequence.
 
-The test uses disposable pools and fast writes. It covers process
-termination on a running system. Power loss, concurrent readers, and
-Windows remain separate checks.
+The same probe passed on Mac and Debian ARM64 at `5a2f3337` and on
+Windows ARM64 with the x64-emulated `8e72329c` executable. The Mac,
+Debian and Windows runs killed 24 writers each and checked all retained
+receipts after every reopen. The test uses disposable pools and fast
+writes. It covers process termination on a running system. The Windows
+binary predates the damaged-snapshot reader fix.
 
 ```sh
 python3 scripts/check_plaintext_process_recovery.py target/release/plasmite
+```
+
+## Interrupted disk snapshots
+
+The probe combines the old and new 4 KiB chunks from a stopped pool
+across one wrapped append. It tries every combination of the chunks that
+changed. The original and fully written snapshots must open. Readers
+check every emitted sequence and payload, and report corruption when a
+published snapshot points to missing or damaged records.
+
+At `5a2f3337`, Mac and Debian ARM64 each checked 32 snapshots for fast
+writes and 32 for flushed writes. For each mode, both the CLI and the
+independent extractor opened both intact snapshots and reported damage
+on the other 30. These copies model missing and reordered writes. They
+leave physical power cuts and device flush behavior to hardware tests.
+
+```sh
+python3 scripts/check_plaintext_persisted_sectors.py target/release/plasmite
 ```

@@ -1,9 +1,10 @@
-"""Check retained plaintext records after writer process crashes on Unix.
+"""Check retained plaintext records after writer process crashes on a running system.
 
 Usage: python3 scripts/check_plaintext_process_recovery.py /path/to/plasmite
 """
 
 import json
+import os
 import random
 import signal
 import subprocess
@@ -36,10 +37,11 @@ with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
             logs = []
             try:
                 for writer in range(3):
-                    inputs = Path(lane, f"{writer}.input")
-                    inputs.write_text("".join(json.dumps({
+                    Path(lane, f"{writer}.input").write_text("".join(json.dumps({
                         "writer": writer, "iteration": round_no, "ordinal": i, "text": "λ" * 128
                     }) + "\n" for i in range(512)), encoding="utf-8")
+                for writer in range(3):
+                    inputs = Path(lane, f"{writer}.input")
                     with inputs.open("rb") as source, Path(lane, f"{writer}.out").open("wb") as out:
                         processes.append(subprocess.Popen(
                             base + ["feed", "-i", "json", "stress"], stdin=source,
@@ -55,15 +57,16 @@ with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
                     time.sleep(0.0001)
                 time.sleep(jitter.uniform(0, 0.0007))
                 if victim.poll() is None:
-                    victim.send_signal(signal.SIGKILL)
+                    victim.kill()
                 for writer, proc in enumerate(processes):
                     _, error = proc.communicate(timeout=10)
-                    expected = -signal.SIGKILL if proc is victim else 0
+                    killed = 1 if os.name == "nt" else -signal.SIGKILL
+                    expected = killed if proc is victim else 0
                     assert proc.returncode == expected, (round_no, proc.returncode, error.decode())
                     output = logs[writer].read_bytes()
                     # A killed writer can leave an incomplete receipt on stdout.
                     messages = rows(output[:output.rfind(b"\n") + 1])
-                    assert proc is victim or len(messages) == 512
+                    assert len(messages) < 512 if proc is victim else len(messages) == 512
                     for m in messages:
                         assert m["seq"] > highest and m["seq"] not in receipts
                         assert m["data"]["writer"] == writer and m["data"]["iteration"] == round_no

@@ -17,6 +17,7 @@ clippy:
 # Run Rust test suites.
 test:
 	cargo test
+	python3 -B scripts/check_plaintext_persisted_sectors.py target/debug/plasmite
 
 # Run the shared 2.0 conformance cases against the available runners.
 conformance:
