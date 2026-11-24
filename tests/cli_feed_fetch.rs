@@ -21,6 +21,54 @@ fn fetch_with_no_args_prints_help() {
 }
 
 #[test]
+fn json_feed_checks_container_depth_before_publishing() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    drop(create_fixture_pool(temp.path(), "depth"));
+    let feed = |arrays: usize| {
+        let data = format!(
+            r#"{{"nested":{}0{}}}"#,
+            "[".repeat(arrays),
+            "]".repeat(arrays)
+        );
+        cmd()
+            .arg("--dir")
+            .arg(temp.path())
+            .args([
+                "--format",
+                "json",
+                "feed",
+                "depth",
+                "--input-format",
+                "json",
+            ])
+            .arg(data)
+            .output()
+            .expect("feed")
+    };
+
+    let allowed = feed(30);
+    assert!(
+        allowed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&allowed.stderr)
+    );
+    assert_eq!(
+        parse_json(&String::from_utf8_lossy(&allowed.stdout))["seq"],
+        1
+    );
+
+    let too_deep = feed(31);
+    assert_eq!(too_deep.status.code(), Some(2));
+    let error = parse_json(&String::from_utf8_lossy(&too_deep.stderr));
+    assert_eq!(error["error"]["kind"], "Usage");
+    assert_eq!(error["error"]["message"], "failed to encode json as lite3");
+    assert_eq!(
+        parse_json(&String::from_utf8_lossy(&feed(30).stdout))["seq"],
+        2
+    );
+}
+
+#[test]
 fn create_feed_fetch_follow_flow() {
     let temp = tempfile::tempdir().expect("tempdir");
     let pool_dir = temp.path().join("pools");

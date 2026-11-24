@@ -115,3 +115,57 @@ python3 scripts/benchmark_catalog.py restore pool-formats rust-receipt-byte-reus
 python3 scripts/bench_live_cost.py --byte-handoff /tmp/python-handoff/{mac,debian}.jsonl \
   /tmp/rust-handoff/{mac,debian}-rust.jsonl
 ```
+
+## Separate the interfaces and transports
+
+At 1,000 offered small JSON writes per second, the same additive fit
+predicts the four-writer, four-reader case from the other three
+topologies. The CLI data covers local access, HTTPS loopback, UDP
+ingress with local readers, and UDP on both sides. Each fit uses the
+same host and build for all three anchors. A fit requires every anchor
+to verify all deliveries and reach at least 90% of the offered rate
+after drain. That cutoff screens the inputs to the model.
+
+- The CLI model tested 33 held-out combinations on Mac and the Debian
+  and Windows guests. For the 30 combinations it estimated, verified
+  throughput stayed within 1.9% of the offered rate of the prediction.
+  Twenty-nine p95 estimates stayed within 30% of measurement. One
+  Windows emulated UDP-to-UDP estimate was 19 times the measured p95.
+  The Windows HTTPS anchors fell behind and the script declined all
+  three estimates on that path, even though every message arrived.
+- The Mac binding run held out the four-writer, four-reader case in
+  Rust, C, Go, Python, and Node, on 1.3 binary and both 2.0 formats.
+  Throughput estimates for those 15 cases differed by at most 1.7%
+  of the offered rate and p95 estimates by at most 4.2%. Each cell
+  used one short trial. Repeat before relying on those latency errors.
+
+These estimates use the same binding on both sides. Mixed languages,
+MCP, larger payloads, other topologies, and native Windows require
+their own calibration. The CLI results use guest and shared-host
+diagnostics. They establish where the model stops giving an estimate.
+
+## Estimate a retained tag scan
+
+On the Mac, the CLI scanned 65,536 retained records with either small
+JSON or a 2.4 KiB prompt. Seven interleaved trials per case timed
+checks of 0.1%, 1%, and 10% match rates on 1.3 binary and 2.0 plaintext.
+Every timed output matched a previously verified sequence and payload.
+Use the two sparse cases to fit a per-record scan term and an extra
+cost per match, then predict the 10% case.
+
+| Payload | 1.3 binary estimate / measured | 2.0 plaintext estimate / measured |
+| --- | ---: | ---: |
+| Small JSON | 192 / 136 ms | 53 / 33 ms |
+| 2.4 KiB prompt | 151 / 193 ms | 97 / 85 ms |
+
+All four estimates fell outside their seven-trial measured ranges.
+The 1.3 prompt fit inferred a negative cost per match because the two
+sparse timings were close and went in the opposite order. Use results
+from a workload with the tag density you expect. The archive records
+the fixture, build hashes, output checks and all samples.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load model-holdouts /tmp/plasmite-model
+python3 scripts/bench_live_cost.py /tmp/plasmite-model/binding-fan-in/*.jsonl.gz
+python3 scripts/bench_live_cost.py --tag-scan /tmp/plasmite-model/tag-fit.jsonl
+```

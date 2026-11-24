@@ -324,14 +324,23 @@ catch-up scenario.
 ### Count codec instructions on Linux
 
 The advisory **Benchmark instructions** workflow reports instructions per
-operation for JSON-to-Lite3 and Lite3-to-JSON. It uses Callgrind around the
-codec call and leaves fixture setup, disk access, live wakeups and timing
-outside that region. A manual run of the same workflow also checks the
-live CLI workload shapes on native Linux and Windows x64 runners.
-Compare instruction counts with the same toolchain, target and Valgrind
-version. Keep live latency and throughput checks on an idle performance host.
+operation for JSON-to-Lite3 and Lite3-to-JSON. For a pull request, it builds
+the same probe against the base and proposed merge, then compares each
+operation using the same runner, compiler, fixtures and Valgrind version.
+A positive change means the proposed merge executes more instructions.
+The pull request's base commit supplies the baseline for each run.
+
+Callgrind counts the codec work. Fixture setup, disk access, live wakeups
+and latency stay outside the measured region. Check live latency and
+throughput on an idle Mac before a release or after changing a live path.
+A manual run of the workflow also checks the live CLI workload shapes
+on native Linux and Windows x64 runners.
 
 ```sh
 cargo build --locked --release --example bench_instructions
 python3 -B scripts/bench_instructions.py target/release/examples/bench_instructions
 ```
+
+Pass `--baseline /path/to/bench_instructions` to compare with a second
+release build. Build both executables from the same probe source and
+use the same toolchain and target.

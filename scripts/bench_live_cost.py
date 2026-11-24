@@ -13,34 +13,47 @@ ANCHORS = ((1, 1), (4, 1), (1, 4))
 RATES = (1_000, 10_000)
 
 
-def supported(workload):
-    return (
+def workload_path(workload):
+    if not (
         workload["fixture"] == "small-json"
         and workload["durability"] == "fast"
-        and workload["seconds"] == 1
         and workload["pools"]["bytes"] == 64 * 1024 * 1024
         and workload["readers"]["consumption"] == "full"
         and not workload["readers"].get("tags")
-        and all(
-            workload[role]["language"] == "rust" and workload[role]["transport"] == "local"
-            for role in ("writers", "readers")
-        )
-    )
+    ):
+        return None
+
+    writer, reader = workload["writers"], workload["readers"]
+    if writer["language"] != reader["language"]:
+        return None
+    transports = writer["transport"], reader["transport"]
+    if writer["language"] == "rust" and transports == ("local", "local") and workload["seconds"] == 1:
+        return "rust/local-local"
+    if workload["seconds"] == 2:
+        if transports == ("local", "local") and writer["language"] in {"c", "cli", "go", "node", "python", "rust"}:
+            return f'{writer["language"]}/local-local'
+        if writer["language"] == "cli" and transports in (
+            ("https", "https"), ("udp", "local"), ("udp", "udp")
+        ):
+            return f"cli/{transports[0]}-{transports[1]}"
+    return None
 
 
 def rows_from(path):
     opener = gzip.open if path.suffix == ".gz" else open
     with opener(path, "rt", encoding="utf-8") as source:
         metadata = json.loads(next(source))
-        if not supported(metadata["workload"]):
-            raise ValueError(f"{path} does not contain the matched local Rust sweep")
+        workload = metadata["workload"]
+        route = workload_path(workload)
+        if route is None:
+            raise ValueError(f"{path} does not contain a calibrated fan-in workload")
         for line in source:
             trial = json.loads(line)
             if trial["layout"] != "single" or trial.get("status", "measured") != "measured":
                 continue
             name = trial["build"]
             build = metadata["builds"][name]
-            key = (metadata["host"], name, build["revision"])
+            key = (metadata["host"], name, build["revision"], route, workload["seconds"])
             topology = trial["writers"], trial["readers_per_pool"]
             yield key, (trial["offered_per_second"], topology), trial["pools"]["active-0"]
 
@@ -52,15 +65,21 @@ def kept_up(stats):
             )))
 
 
-def fit(rows, rate):
+def fit(rows, rate, seconds):
     anchors = [rows.get((rate, topology), []) for topology in ANCHORS]
-    if not all(samples and all(map(kept_up, samples)) for samples in anchors):
+    # Verified delivery can still lag far behind the offered rate after the
+    # drain. Avoid fitting a small-load model to these anchors.
+    if not all(samples and all(
+        kept_up(stats) and stats["fully_verified_per_second"] >= 0.9 * rate
+        for stats in samples
+    ) for samples in anchors):
         return None
     baseline, writer, reader = (
         median(stats["scheduled_to_last_reader_p95_ns"] for stats in samples)
         for samples in anchors
     )
     return {
+        "seconds": seconds,
         "baseline_p95_ns": baseline,
         "extra_writer_p95_ns": (writer - baseline) / 3,
         "extra_reader_p95_ns": (reader - baseline) / 3,
@@ -82,7 +101,7 @@ def predict(fits, rate, writers, readers):
     return {
         "status": "estimated",
         "p95_ms": delay_ns / 1e6,
-        "verified_per_second": rate / (1 + delay_ns / 1e9),
+        "verified_per_second": rate / (1 + delay_ns / (coeff["seconds"] * 1e9)),
     }
 
 
@@ -153,6 +172,31 @@ def byte_handoff(path):
     return result
 
 
+def tag_scan(path):
+    with path.open(encoding="utf-8") as source:
+        header = json.loads(next(source))
+        cases = {(row["payload"], row["every"]): row for row in map(json.loads, source)}
+    results = []
+    for payload in sorted({kind for kind, _ in cases}):
+        sparse, anchor, held_out = (cases[payload, every] for every in (1000, 100, 10))
+        for build in sorted(header["builds"]):
+            sparse_time = median(sparse["evidence"][build]["elapsed_ns"])
+            anchor_time = median(anchor["evidence"][build]["elapsed_ns"])
+            holdout_samples = held_out["evidence"][build]["elapsed_ns"]
+            ns_per_match = (anchor_time - sparse_time) / (anchor["matches"] - sparse["matches"])
+            scan_time = sparse_time - ns_per_match * sparse["matches"]
+            predicted = scan_time + ns_per_match * held_out["matches"]
+            actual = median(holdout_samples)
+            results.append({
+                "payload": payload, "build": build, "examined": header["records"],
+                "ns_per_record": scan_time / header["records"], "extra_ns_per_match": ns_per_match,
+                "held_out_matches": held_out["matches"], "estimated_ns": predicted,
+                "measured_ns": actual, "measured_ns_range": [min(holdout_samples), max(holdout_samples)],
+                "error_pct": 100 * (predicted / actual - 1),
+            })
+    return results
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", nargs="+", type=Path, help="archived JSONL result files")
@@ -160,23 +204,32 @@ def main():
     mode.add_argument("--workload", type=Path, help="predict one supported live workload")
     mode.add_argument("--byte-handoff", action="store_true",
                       help="fit 64 B and 16 KiB Lite3 handoffs and check the held-out image")
+    mode.add_argument("--tag-scan", action="store_true",
+                      help="fit sparse CLI tag scans and check the held-out 10% match rate")
     args = parser.parse_args()
     if args.byte_handoff:
         print(json.dumps([fit for file in args.evidence for fit in byte_handoff(file)], indent=2))
         return
+    if args.tag_scan:
+        print(json.dumps([fit for file in args.evidence for fit in tag_scan(file)], indent=2))
+        return
     workload = json.loads(args.workload.read_text(encoding="utf-8")) if args.workload else None
-    if workload and not supported(workload):
-        parser.error("calibration requires local Rust, small JSON, full readers, fast durability, "
-                     "and a one-second schedule against a 64 MiB pool")
+    route = workload_path(workload) if workload else None
+    if workload and route is None:
+        parser.error("calibration requires one-second local Rust or two-second fan-in, "
+                     "with small JSON, full readers, fast durability and a 64 MiB pool")
     evidence = defaultdict(lambda: defaultdict(list))
     for path in args.evidence:
         for group, key, stats in rows_from(path):
             evidence[group][key].append(stats)
 
     output = []
-    for (host, build, revision), samples in sorted(evidence.items()):
-        fits = {rate: coeff for rate in RATES if (coeff := fit(samples, rate)) is not None}
-        report = {"host": host, "build": build, "revision": revision, "fits": fits}
+    for (host, build, revision, measured_route, seconds), samples in sorted(evidence.items()):
+        if route and route != measured_route:
+            continue
+        fits = {rate: coeff for rate in RATES if (coeff := fit(samples, rate, seconds)) is not None}
+        report = {"host": host, "build": build, "revision": revision,
+                  "path": measured_route, "fits": fits}
         if workload:
             report["workload"] = [
                 {"offered_per_second": rate, "writers": w, "readers": r,

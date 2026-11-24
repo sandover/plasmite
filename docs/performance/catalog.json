@@ -158,6 +158,12 @@
           "archive": "docs/performance/results/plaintext-cost-map-2026-11-23.tar.gz",
           "prefix": "cost-map",
           "sha256": "fd277bd75897e3183dd2250981821803e3fd29f8147d2abfaaace923b223920d"
+        },
+        {
+          "id": "typed-layout-retention-mac",
+          "archive": "docs/performance/results/plaintext-typed-layout-retention-mac-2026-11-23.tar.gz",
+          "prefix": "typed-layout-retention",
+          "sha256": "57fd995d7a2d0f020416fcf00d47f27bf68cc8886d160c9cf4e21f985e1ff1ee"
         }
       ]
     },
@@ -937,6 +943,12 @@
           "archive": "docs/performance/results/live-cli-workloads-windows-2026-11-23.tar.gz",
           "prefix": "windows-cli",
           "sha256": "4f0174cd47b247b113ddc4fbb80ec3934f10d8d248619e734871f49516d7d53b"
+        },
+        {
+          "id": "model-holdouts",
+          "archive": "docs/performance/results/benchmark-model-holdouts-2026-11-23.tar.gz",
+          "prefix": "benchmark-model",
+          "sha256": "7e9a946d7f955159c3e28411198e75e7deff9c0cf2930daef79b2b69050f4245"
         }
       ]
     },

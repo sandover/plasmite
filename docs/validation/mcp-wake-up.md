@@ -80,3 +80,20 @@ and served all sixteen fresh health requests.
 
 The idle socket figures measure the listener. The mixed-load benchmark
 measures the added cost of active subscriptions and message delivery.
+
+## ChatGPT Work and the beta wire format
+
+The November 23 documentation check still found two differences. Work's
+guide advertises Events through the top-level `capabilities.events`
+field and has the subscriber supply a signing secret. The Events beta
+uses the `io.modelcontextprotocol/events` extension entry and has the
+server publish the verification key. The beta also requires the
+`Mcp-Name` request header on Streamable HTTP subscription calls.
+[ChatGPT Work webhook guide](https://developers.openai.com/plugins/build/mcp-events) ·
+[Events beta specification](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx)
+
+A Work compatibility test needs a disposable publicly reachable HTTPS
+MCP endpoint and an authorized Work identity. Test discovery and record
+the protocol revision, capability key and presence of `Mcp-Name`
+before adding webhook delivery. A documented request is evidence about
+the guide. An observed request from Work establishes its behavior.

@@ -12,3 +12,25 @@ Keep `~/.plasmite` as the default for 2.0. Every interface can continue to find 
 - The CLI honors nonempty `NO_COLOR` in automatic mode and accepts an override. In PowerShell 7.7, the x64 CLI from the `bc3d78ac` development wheel preserved Unicode text and tags through `feed` and `fetch`. A native-command pipe from `fetch --format binary` to `feed --input-format binary` and `--format binary-raw` redirects produced identical Lite3 bytes from both pools. Keep `follow --one` for portable one-message scripts. [PowerShell redirection guide](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection#example-7-redirecting-binary-data-from-a-native-command)
 
 The recommendation covers preservation of existing locations. The format migration remains a separate, explicit copy, with the original as a backup. Approve the default before any 2.0 location or install-plan change.
+
+## Python and Node on 32-bit Raspberry Pi OS
+
+Keep the ARMv7 release archive as the 32-bit install route for 2.0. It
+covers the Pi 2 with an ARMv7 CPU and newer models such as the Pi 3 and
+Zero 2 W when they run 32-bit Raspberry Pi OS Bookworm. Check
+`uname -m` for `armv7l` and `getconf GNU_LIBC_VERSION` for glibc 2.35
+or newer. The original Pi and Pi Zero use ARMv6 and fall outside this
+build. Node 24 publishes no Linux ARMv7 binary. [Node 24 release files](https://nodejs.org/download/release/latest-v24.x/)
+
+A Python wheel is feasible if a 32-bit Python user needs one. Use the
+`manylinux_2_35_armv7l` image under QEMU in CI and build the CLI, shared
+library and Python extension against that same sysroot. Verify that the
+wheel's three native components are ARMv7 hard-float and honor the
+glibc floor. Install it in clean ARMv7 Python environments and run the
+package smoke, feed and follow checks, and the large-pool rejection.
+Repeat install, basic messaging, and reopening a pool on a physical Pi
+before promising support. [PyPA manylinux build images](https://github.com/pypa/manylinux#manylinux_2_35-ubuntu-2204-based---armv7l-only)
+
+That adds a wheel artifact, an emulated build and smoke lane, and a
+physical test target to every release. A Python wheel can ship later
+without changing the archive or the Plasmite API.

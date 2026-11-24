@@ -18,10 +18,12 @@ This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The correspondin
 | --- | --- |
 | Pool file | A pool needs space beyond its header and index for message records. The build rejects files above its signed address limit before creating or mapping them. On 32-bit builds that limit is 2,147,483,647 bytes. The file system and available address space can limit the size further. |
 | Message | A Lite3 message can use up to 256 MiB and must fit in the pool's record area. Tags share that space with the rest of the message. Tool and network limits also apply. |
+| JSON nesting | CLI JSON input encoded as Lite3 accepts up to 31 nested containers, counting the `data` object. A deeper value produces `Usage` with `failed to encode json as lite3` before it publishes a record. |
 | Pool names | Local names must fit the file system's filename limit, including the `.plasmite` suffix. Use an explicit file path for a pool outside the client's directory. Network references use one pool name. |
 | Pool descriptions | `about` and the encoded `example` each accept 1,024 UTF-8 bytes. An over-limit description produces `Usage`. |
 | Names in message metadata | A declared source accepts 1–64 UTF-8 bytes. A server access-key name accepts 1–128 UTF-8 bytes. Both reject control characters. |
 | Sequence and time | A sequence is a positive unsigned 64-bit integer. A feed after sequence 18,446,744,073,709,551,615 produces `Usage`. Message time uses unsigned 64-bit Unix nanoseconds. |
+| Local resources | Opening pools and readers consumes operating-system handles and address space. The local API relies on those resource limits. The process can run out of either before reaching a file format limit. |
 | HTTP input | The maximum request body defaults to 1 MiB. Set `serve --max-body-bytes` for larger HTTP requests. |
 | HTTP capacity | A server allows up to 1,536 live reads, 64 fetches, and 64 short storage operations. At capacity, new work can report `Busy`. TLS allows up to 2,048 connections, reduced on Unix when the process lacks enough file descriptors. |
 | UDP | A datagram can carry at most 65,507 bytes, including Plasmite's transport fields. Operating systems can set lower send limits. The listener allows up to 64 read subscriptions. |

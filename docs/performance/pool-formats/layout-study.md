@@ -175,13 +175,21 @@ penalty. It leaves full 16 KiB reads within the spread of the paired runs.
 | Small readings, 8 MiB | 32,197 | 46,397 | 42,225 |
 | 1 KiB text, 1 MiB | 793 | 858 | 848 |
 | 1 KiB text, 8 MiB | 6,439 | 6,969 | 6,888 |
+| 16 KiB native byte field, 1 MiB | 45 | 44 | 44 |
+| 16 KiB native byte field, 8 MiB | 372 | 367 | 368 |
+
+The native-byte workload published 1,000 identical 16 KiB fields through
+Rust and checked every retained byte and sequence. Compact records make
+room for more small readings. Their larger checkpoint region leaves less
+room for 16 KiB byte fields in these pools.
+[Typed-byte retention samples and reproducer](../results/plaintext-typed-layout-retention-mac-2026-11-23.tar.gz)
 
 Focused tests covered interruption before and after publication, mixed
 controls and frames, and distinct routing and body damage. CLI and offline
 export preserved native bytes and exact sequences above 2^53 and at the u64
 limit. The process tests cannot establish physical power-loss behavior.
-Typed-byte retention, the separate effect of removing alignment padding,
-and platform timings beyond macOS remain open. The experimental format has
+The separate effect of removing alignment padding and platform timings
+beyond macOS remain open. The experimental format has
 its own identifier. [Samples, reproduction and source](../results/plaintext-compact-routing-mac-2026-11-23.tar.gz)
 
 ## Large pools

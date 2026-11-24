@@ -68,7 +68,7 @@ matches its required lifetime: the Pool keeps the file alive throughout append.
 
 Build the candidate from the accompanying implementation patch against commit
 `cb8342e` in its own `CARGO_TARGET_DIR`. Save its optimized library and compare
-with the preceding library. [bench.py](bench.py) preserves the exact harness;
+with the preceding library. [operation-bench.py](../../pipe-comparison-results/operation-bench.py) preserves the exact harness;
 pass `--bindings` when running the saved copy outside the repository scripts
 folder. Use 100,000 messages and seven repeats. Default mode requests full
 receipts; use `--receipt identity --baseline-receipt identity` for numeric,

@@ -42,19 +42,32 @@ def collect(binary, operation, fixture, profile):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path, help="release bench_instructions executable")
+    parser.add_argument("--baseline", type=Path,
+                        help="same probe built against the base revision")
     args = parser.parse_args()
+    binary = args.binary.resolve()
+    baseline = args.baseline.resolve() if args.baseline else None
+
     with tempfile.TemporaryDirectory(prefix="plasmite-callgrind-") as temp:
         root = Path(temp)
-        print("| Portable workload | JSON → Lite3 | Lite3 → JSON |")
-        print("| --- | ---: | ---: |")
+        if baseline:
+            print("| Portable workload | Operation | Base | Candidate | Change |")
+            print("| --- | --- | ---: | ---: | ---: |")
+        else:
+            print("| Portable workload | Operation | Instructions |")
+            print("| --- | --- | ---: |")
         for name in PORTABLE_FIXTURES:
             fixture = root / f"{name}.json"
             fixture.write_text(json.dumps(fixture_value(name), separators=(",", ":")), encoding="utf-8")
-            encoded, decoded = (
-                collect(args.binary.resolve(), operation, fixture, root / f"{name}-{operation}.out")
-                for operation in ("encode", "decode")
-            )
-            print(f"| {name} | {encoded:,.0f} | {decoded:,.0f} |", flush=True)
+            for operation, label in (("encode", "JSON → Lite3"), ("decode", "Lite3 → JSON")):
+                candidate_count = collect(binary, operation, fixture, root / f"{name}-{operation}-candidate.out")
+                if baseline:
+                    base_count = collect(baseline, operation, fixture, root / f"{name}-{operation}-base.out")
+                    change = (candidate_count - base_count) / base_count
+                    print(f"| {name} | {label} | {base_count:,.0f} | {candidate_count:,.0f} | {change:+.2%} |",
+                          flush=True)
+                else:
+                    print(f"| {name} | {label} | {candidate_count:,.0f} |", flush=True)
 
 
 if __name__ == "__main__":

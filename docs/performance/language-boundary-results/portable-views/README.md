@@ -63,7 +63,7 @@ These runs identify historical Wasm SHA `96de040ab05a975eb2168e4777562edbe25c229
 
 ## Retention
 
-The [explicit-GC diagnostic](retention.raw.json) has null performance timings.
+The [explicit-GC diagnostic](central/retention.json) has null performance timings.
 A selected child keeps one 66,076-byte backing snapshot after its parent wrapper
 goes away. Dropping that child releases the owner: owner count and retained
 backing bytes both reach zero. Fifty more acquisitions then release their owners

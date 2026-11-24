@@ -12,6 +12,7 @@ on:
       - 'scripts/bench_local_load.py'
       - 'scripts/performance/load_schedule.py'
       - 'src/core/lite3/**'
+      - 'rust-toolchain.toml'
       - 'vendor/**'
   workflow_dispatch:
 
@@ -23,13 +24,36 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: instruction-base
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: sudo apt-get update && sudo apt-get install -y valgrind
-      - run: cargo build --locked --release --example bench_instructions
+      - run: cargo +stable build --locked --release --example bench_instructions
+      - name: Build the same probe against the base revision
+        if: github.event_name == 'pull_request'
+        working-directory: instruction-base
+        shell: bash
+        run: |
+          mkdir -p examples
+          cp ../examples/bench_instructions.rs examples/
+          cargo +stable build --locked --release --example bench_instructions
       - name: Report instructions per operation
         shell: bash
-        run: python3 -B scripts/bench_instructions.py target/release/examples/bench_instructions | tee -a "$GITHUB_STEP_SUMMARY"
+        run: |
+          args=(target/release/examples/bench_instructions)
+          {
+            printf 'Candidate %s\n\n' "$(git rev-parse HEAD)"
+            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+              printf 'Base %s\n\n' "$(git -C instruction-base rev-parse HEAD)"
+              args+=(--baseline instruction-base/target/release/examples/bench_instructions)
+            fi
+            printf '%s and %s\n\n' "$(rustc +stable --version)" "$(valgrind --version)"
+            python3 -B scripts/bench_instructions.py "${args[@]}"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   cli-smoke:
     if: github.event_name == 'workflow_dispatch'
