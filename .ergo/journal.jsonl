@@ -1497,3 +1497,5 @@
 {"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-11-23T23:55:48.965904Z","text":"Producer byte reuse improved Python PNG 9.6% Mac and 5.8% Debian. The gap to 1.3 remains."}
 {"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-23T23:58:41.98445Z","text":"Debian repeated the wire tests, including 16 KiB UDP. Keep both ingress formats and existing binary follow."}
 {"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-11-24T00:00:44.224396Z","text":"Matched Debian Rust 16 KiB Lite3 handoff is 36.8k/s with receipt reuse, versus 36.2k/s in 1.3. Python image gap remains."}
+{"version":1,"task_id":"MU5SCR","kind":"result","at":"2026-11-24T00:03:27.441373Z","text":"Split checks retained 31% more small readings and 7% more 1 KiB records on Mac. Format choice remains open."}
+{"version":1,"task_id":"GDHIMW","kind":"result","at":"2026-11-24T00:03:27.485976Z","text":"Split checks recovered most large-write cost. Mac CLI dense reads gained 44%, sparse tag reads lost 23%."}
