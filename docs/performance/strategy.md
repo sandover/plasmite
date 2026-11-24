@@ -124,3 +124,12 @@ The 1.3 upgrade comparison stays separate from each scenario's target.
 | CI log catch-up | A running CLI pipe reads 10,000 retained JSON log records carrying 16 KiB each and checks every record. | Drain the history in two seconds. Report command startup separately. |
 | Image handoff | Two processes send and verify exact image bytes, first at thirty 192 KiB images per second, then at five 769 KiB images per second. | P99 stays within 100 ms with no missing committed images. Include retention and memory with throughput and latency. |
 | Fan-in | Four processes each offer 250 small JSON writes per second to one pool, with one and four independent readers. Extend the rate until queues or lag grow. | At 1,000 total writes per second, deliver every committed message with local P99 within 10 ms. Report the rate where each topology starts to fall behind. |
+
+The first [live matrix](README.md#run-the-live-workload-matrix) uses four
+checked-in profiles. [Fan-in](../../scripts/performance/fan-in.json) covers
+small JSON. [Agent team](../../scripts/performance/agent-team.json) covers
+16 KiB text. [Small binary](../../scripts/performance/small-binary.json)
+and [image handoff](../../scripts/performance/image-handoff.json) cover
+256-byte and 256 KiB payloads. The [retained-history harness](retained-reads.md)
+covers log catch-up. Use these profiles to measure delivery while the
+targets remain proposals.

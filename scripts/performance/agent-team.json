@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scenario": "agent-team",
+  "writers": {"language": "rust", "transport": "local", "counts": [1]},
+  "readers": {"language": "rust", "transport": "local", "counts": [1, 16], "consumption": "full"},
+  "pools": {"bytes": 67108864},
+  "fixture": "agent-diff",
+  "rates": [5],
+  "seconds": 10,
+  "durability": "fast",
+  "quiet_rate": 1
+}

@@ -2,20 +2,94 @@
 #include "c_driver_api.h"
 
 #include <inttypes.h>
-#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#ifdef _WIN32
+#include <process.h>
+#include <windows.h>
+#else
+#include <pthread.h>
 #include <time.h>
+#endif
 
 #define NS_PER_SECOND UINT64_C(1000000000)
 #define QUEUE_DEPTH 1024
 
+#ifdef _WIN32
+typedef SRWLOCK schedule_lock;
+typedef CONDITION_VARIABLE schedule_signal;
+typedef HANDLE schedule_thread;
+#define LOCK_INITIALIZER SRWLOCK_INIT
+#define SIGNAL_INITIALIZER CONDITION_VARIABLE_INIT
+#define lock_queue AcquireSRWLockExclusive
+#define unlock_queue ReleaseSRWLockExclusive
+#define wake_queue WakeConditionVariable
+#define wait_queue(signal, lock) SleepConditionVariableSRW((signal), (lock), INFINITE, 0)
+#define THREAD_RETURN unsigned __stdcall
+#define THREAD_FINISHED 0
+#else
+typedef pthread_mutex_t schedule_lock;
+typedef pthread_cond_t schedule_signal;
+typedef pthread_t schedule_thread;
+#define LOCK_INITIALIZER PTHREAD_MUTEX_INITIALIZER
+#define SIGNAL_INITIALIZER PTHREAD_COND_INITIALIZER
+#define lock_queue pthread_mutex_lock
+#define unlock_queue pthread_mutex_unlock
+#define wake_queue pthread_cond_signal
+#define wait_queue pthread_cond_wait
+#define THREAD_RETURN void *
+#define THREAD_FINISHED NULL
+#endif
+
 typedef struct {
     uint64_t epoch_ns;
     uint64_t ticks_ns;
+#ifdef _WIN32
+    uint64_t ticks_per_second;
+    HANDLE timer;
+#endif
 } clock_anchor;
 
+#ifdef _WIN32
+static void windows_clock_error(const char *op) {
+    fprintf(stderr, "%s failed: %lu\n", op, GetLastError());
+    exit(EXIT_FAILURE);
+}
+
+static uint64_t monotonic_ns(const clock_anchor *clock) {
+    LARGE_INTEGER counter;
+    if (!QueryPerformanceCounter(&counter)) windows_clock_error("QueryPerformanceCounter");
+    uint64_t ticks = (uint64_t)counter.QuadPart;
+    uint64_t rate = clock->ticks_per_second;
+    return (ticks / rate) * NS_PER_SECOND + ((ticks % rate) * NS_PER_SECOND) / rate;
+}
+
+static void start_clock(clock_anchor *clock, bool writing) {
+    LARGE_INTEGER frequency;
+    FILETIME wall;
+    if (!QueryPerformanceFrequency(&frequency)) windows_clock_error("QueryPerformanceFrequency");
+    clock->ticks_per_second = (uint64_t)frequency.QuadPart;
+    clock->ticks_ns = monotonic_ns(clock);
+    GetSystemTimePreciseAsFileTime(&wall);
+    uint64_t windows_ticks = ((uint64_t)wall.dwHighDateTime << 32) | wall.dwLowDateTime;
+    clock->epoch_ns = (windows_ticks - UINT64_C(116444736000000000)) * 100;
+    if (writing) {
+        clock->timer = CreateWaitableTimerExW(NULL, NULL, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                             TIMER_MODIFY_STATE | SYNCHRONIZE);
+        if (!clock->timer) windows_clock_error("CreateWaitableTimerExW");
+    }
+}
+
+static void sleep_ns(clock_anchor *clock, uint64_t ns) {
+    LARGE_INTEGER interval = {.QuadPart = -(LONGLONG)(ns / 100)};
+    if (!SetWaitableTimer(clock->timer, &interval, 0, NULL, NULL, FALSE))
+        windows_clock_error("SetWaitableTimer");
+    if (WaitForSingleObject(clock->timer, INFINITE) != WAIT_OBJECT_0)
+        windows_clock_error("WaitForSingleObject");
+}
+#else
 static uint64_t clock_ns(clockid_t kind) {
     struct timespec stamp;
     if (clock_gettime(kind, &stamp)) {
@@ -25,20 +99,33 @@ static uint64_t clock_ns(clockid_t kind) {
     return (uint64_t)stamp.tv_sec * NS_PER_SECOND + (uint64_t)stamp.tv_nsec;
 }
 
+static uint64_t monotonic_ns(const clock_anchor *clock) {
+    (void)clock;
+    return clock_ns(CLOCK_MONOTONIC);
+}
+
+static void start_clock(clock_anchor *clock, bool writing) {
+    (void)writing;
+    clock->ticks_ns = monotonic_ns(clock);
+    clock->epoch_ns = clock_ns(CLOCK_REALTIME);
+}
+
+static void sleep_ns(clock_anchor *clock, uint64_t ns) {
+    (void)clock;
+    struct timespec pause = {(time_t)(ns / NS_PER_SECOND), (long)(ns % NS_PER_SECOND)};
+    nanosleep(&pause, NULL);
+}
+#endif
+
 static uint64_t now(clock_anchor *clock) {
-    return clock->epoch_ns + (clock_ns(CLOCK_MONOTONIC) - clock->ticks_ns);
+    return clock->epoch_ns + (monotonic_ns(clock) - clock->ticks_ns);
 }
 
 static void wait_for(clock_anchor *clock, uint64_t due) {
     uint64_t current;
     while ((current = now(clock)) < due) {
         uint64_t delay = due - current;
-        if (delay > 60000) {
-            uint64_t sleep_ns = delay - 50000;
-            struct timespec pause = {(time_t)(sleep_ns / NS_PER_SECOND),
-                                     (long)(sleep_ns % NS_PER_SECOND)};
-            nanosleep(&pause, NULL);
-        }
+        if (delay > 60000) sleep_ns(clock, delay - 50000);
     }
 }
 
@@ -51,8 +138,8 @@ typedef struct {
     clock_anchor *clock;
     write_event *events;
     uint64_t epoch, first, stride, rate, count;
-    pthread_mutex_t lock;
-    pthread_cond_t ready;
+    schedule_lock lock;
+    schedule_signal ready;
     size_t queue[QUEUE_DEPTH];
     size_t head, len;
     bool done;
@@ -63,44 +150,63 @@ static uint64_t identifier(schedule *plan, size_t index) {
     return plan->first + plan->stride * index;
 }
 
-static void *dispatch(void *argument) {
+static THREAD_RETURN dispatch(void *argument) {
     schedule *plan = argument;
     for (size_t index = 0; index < plan->count; index++) {
         write_event *event = &plan->events[index];
         event->due = plan->epoch + (identifier(plan, index) * NS_PER_SECOND) / plan->rate;
         wait_for(plan->clock, event->due);
         event->queued = now(plan->clock);
-        pthread_mutex_lock(&plan->lock);
+        lock_queue(&plan->lock);
         if (plan->aborted) {
-            pthread_mutex_unlock(&plan->lock);
+            unlock_queue(&plan->lock);
             break;
         }
         if (plan->len < QUEUE_DEPTH) {
             plan->queue[(plan->head + plan->len) % QUEUE_DEPTH] = index;
             plan->len++;
             event->admitted = true;
-            pthread_cond_signal(&plan->ready);
+            wake_queue(&plan->ready);
         }
-        pthread_mutex_unlock(&plan->lock);
+        unlock_queue(&plan->lock);
     }
-    pthread_mutex_lock(&plan->lock);
+    lock_queue(&plan->lock);
     plan->done = true;
-    pthread_cond_signal(&plan->ready);
-    pthread_mutex_unlock(&plan->lock);
-    return NULL;
+    wake_queue(&plan->ready);
+    unlock_queue(&plan->lock);
+    return THREAD_FINISHED;
 }
 
 static write_event *next_due(schedule *plan, size_t *index) {
-    pthread_mutex_lock(&plan->lock);
-    while (!plan->len && !plan->done) pthread_cond_wait(&plan->ready, &plan->lock);
+    lock_queue(&plan->lock);
+    while (!plan->len && !plan->done) wait_queue(&plan->ready, &plan->lock);
     bool pending = plan->len > 0;
     if (pending) {
         *index = plan->queue[plan->head];
         plan->head = (plan->head + 1) % QUEUE_DEPTH;
         plan->len--;
     }
-    pthread_mutex_unlock(&plan->lock);
+    unlock_queue(&plan->lock);
     return pending ? &plan->events[*index] : NULL;
+}
+
+static bool start_scheduler(schedule_thread *scheduler, schedule *plan) {
+#ifdef _WIN32
+    *scheduler = (HANDLE)_beginthreadex(NULL, 0, dispatch, plan, 0, NULL);
+    return *scheduler != NULL;
+#else
+    return pthread_create(scheduler, NULL, dispatch, plan) == 0;
+#endif
+}
+
+static void join_scheduler(schedule_thread scheduler) {
+#ifdef _WIN32
+    if (WaitForSingleObject(scheduler, INFINITE) != WAIT_OBJECT_0)
+        windows_clock_error("joining scheduler");
+    CloseHandle(scheduler);
+#else
+    pthread_join(scheduler, NULL);
+#endif
 }
 
 static int mark_ready(const char *path) {
@@ -138,10 +244,10 @@ static void write_trace(schedule *plan, FILE *trace) {
 }
 
 static int write_work(pool_t *pool, clock_anchor *clock, const char *ready,
-                      FILE *trace, char **args) {
+                      FILE *trace, char **args, benchmark_fixture *fixture) {
     schedule plan = {.clock = clock, .first = int_arg(args[0]), .stride = int_arg(args[1]),
-                     .rate = int_arg(args[2]), .lock = PTHREAD_MUTEX_INITIALIZER,
-                     .ready = PTHREAD_COND_INITIALIZER};
+                     .rate = int_arg(args[2]), .lock = LOCK_INITIALIZER,
+                     .ready = SIGNAL_INITIALIZER};
     uint64_t seconds = int_arg(args[3]);
     if (!seconds || !plan.rate || plan.rate > 10000000 / seconds ||
         !plan.stride || plan.first >= plan.stride)
@@ -155,32 +261,31 @@ static int write_work(pool_t *pool, clock_anchor *clock, const char *ready,
     int status = -1;
     if (mark_ready(ready) || scanf("%" SCNu64, &plan.epoch) != 1) goto done;
 
-    pthread_t scheduler;
-    if (pthread_create(&scheduler, NULL, dispatch, &plan)) goto done;
+    schedule_thread scheduler;
+    if (!start_scheduler(&scheduler, &plan)) goto done;
     status = 0;
     bool flush = !strcmp(args[4], "flush");
     size_t index;
     write_event *event;
     while ((event = next_due(&plan, &index))) {
         event->began = now(clock);
-        char json[128];
-        snprintf(json, sizeof(json), "{\"device\":\"roof\",\"id\":%" PRIu64 ",\"reading\":21}",
-                 identifier(&plan, index));
-        status = feed(pool, json, flush, &event->seq);
+        status = feed_fixture(pool, fixture, identifier(&plan, index), flush, &event->seq);
         event->returned = now(clock);
         if (status) {
-            pthread_mutex_lock(&plan.lock);
+            lock_queue(&plan.lock);
             plan.aborted = true;
-            pthread_mutex_unlock(&plan.lock);
+            unlock_queue(&plan.lock);
             break;
         }
     }
-    pthread_join(scheduler, NULL);
+    join_scheduler(scheduler);
     if (!status) write_trace(&plan, trace);
 
 done:
+#ifndef _WIN32
     pthread_cond_destroy(&plan.ready);
     pthread_mutex_destroy(&plan.lock);
+#endif
     free(plan.events);
     return status;
 }
@@ -188,7 +293,7 @@ done:
 typedef struct { uint64_t id, seq, checked; } read_event;
 
 static int read_work(pool_t *pool, clock_anchor *clock, const char *ready,
-                     FILE *trace, uint64_t expected) {
+                     FILE *trace, uint64_t expected, const benchmark_fixture *fixture) {
     if (!expected || expected > 10000000) return -1;
     read_event *events = malloc((size_t)expected * sizeof(*events));
     if (!events) return -1;
@@ -200,7 +305,8 @@ static int read_work(pool_t *pool, clock_anchor *clock, const char *ready,
     receive_result result;
     for (;;) {
         uint64_t seq = 0, id = 0;
-        result = receive(reader, &seq, &id);
+        result = receive(reader, fixture, &seq, &id);
+        if (result == UNMEASURED_MESSAGE) continue;
         if (result != VERIFIED_MESSAGE) break;
         if (count == expected) goto done;
         events[count++] = (read_event){id, seq, now(clock)};
@@ -237,29 +343,37 @@ int main(int argc, char **argv) {
         return EXIT_FAILURE;
     }
 
-    clock_anchor clock;
-    clock.ticks_ns = clock_ns(CLOCK_MONOTONIC);
-    clock.epoch_ns = clock_ns(CLOCK_REALTIME);
+    clock_anchor clock = {0};
+    start_clock(&clock, writing);
     client_t *client = NULL;
     pool_t *pool = NULL;
+    benchmark_fixture fixture = {0};
     int status = -1;
     if (open_pool(argv[2], &client, &pool)) goto done;
     if (finishing) {
         uint64_t ignored;
         status = feed(pool, "{\"end\":true}", false, &ignored);
     } else {
+        if (open_fixture(&fixture, writing)) {
+            fputs("could not prepare the benchmark fixture\n", stderr);
+            goto done;
+        }
         FILE *trace = fopen(argv[4], "wb");
         if (!trace) {
             perror("opening the benchmark output");
             goto done;
         }
-        status = writing ? write_work(pool, &clock, argv[3], trace, &argv[5])
-                         : read_work(pool, &clock, argv[3], trace, int_arg(argv[5]));
+        status = writing ? write_work(pool, &clock, argv[3], trace, &argv[5], &fixture)
+                         : read_work(pool, &clock, argv[3], trace, int_arg(argv[5]), &fixture);
         if (ferror(trace)) status = -1;
         if (fclose(trace)) status = -1;
     }
 
 done:
+#ifdef _WIN32
+    if (clock.timer) CloseHandle(clock.timer);
+#endif
+    close_fixture(&fixture);
     close_pool(client, pool);
     return status ? EXIT_FAILURE : EXIT_SUCCESS;
 }

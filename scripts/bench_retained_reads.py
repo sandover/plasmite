@@ -3,7 +3,7 @@
 
 import argparse
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 import json
@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 import time
+
+from bench_local_load import start_network
 
 FIXTURE_LINE = '14:56:17.916 worker=compile phase="resolve dependencies" attempt=2 ✓\n'
 LANES = ("fetch-sequence", "fetch-time", "follow-lookback")
@@ -76,6 +78,8 @@ class Build:
     revision: str
     root: Path
     format: str
+    origin: str | None = None
+    access: dict = field(default_factory=dict)
 
     @property
     def release(self):
@@ -95,24 +99,29 @@ class Build:
         return self.root / "bindings/python"
 
     def environment(self):
-        return dict(os.environ, PLASMITE_LIB_DIR=str(self.release), PYTHONPATH=str(self.binding))
+        return {**os.environ, **self.access, "PLASMITE_LIB_DIR": str(self.release),
+                "PYTHONPATH": str(self.binding)}
 
-    def describe(self):
+    def describe(self, surfaces):
         version = subprocess.check_output([self.cli, "--version"], text=True).strip()
         release = version.split()[-1].split("-", 1)[0]
         if release not in {"1.3.0", "2.0.0"}:
             raise ValueError(f"expected matched 1.3.0 or 2.0.0 CLI, got {version}")
         self.legacy = release == "1.3.0"
         files = [self.cli]
-        for directory, patterns in [(self.binding / "plasmite", ("*.py", "_views_native.*")),
-                                    (self.release, ("libplasmite*.dylib", "libplasmite.so*", "plasmite*.dll"))]:
-            files.extend(path for pattern in patterns for path in sorted(directory.glob(pattern)))
-        if self.rust.is_file():
+        python = None
+        if "python" in surfaces:
+            for directory, patterns in [
+                (self.binding / "plasmite", ("*.py", "_views_native.*")),
+                (self.release, ("libplasmite*.dylib", "libplasmite.so*", "plasmite*.dll")),
+            ]:
+                files.extend(path for pattern in patterns for path in sorted(directory.glob(pattern)))
+            python = subprocess.check_output(
+                [sys.executable, "-B", Path(__file__).resolve(), "_version"],
+                env=self.environment(), text=True,
+            ).strip()
+        if "rust" in surfaces and self.rust.is_file():
             files.append(self.rust)
-        python = subprocess.check_output(
-            [sys.executable, "-B", Path(__file__).resolve(), "_version"],
-            env=self.environment(), text=True
-        ).strip()
         return {"revision": self.revision, "format": self.format, "cli_version": version,
                 "python": python, "sha256": {str(path.relative_to(self.root)): file_hash(path)
                                              for path in files}}
@@ -125,7 +134,7 @@ class Build:
         subprocess.run(command, check=True, capture_output=True, timeout=20)
         self.times = []
         fixture.seek(0)
-        with child(self.feed(), stdin=fixture) as process:
+        with child(self.feed(self.path), stdin=fixture) as process:
             for seq in range(1, count + 1):
                 record = object_line(process)
                 verify(record["seq"], record["data"], seq, text, record["meta"]["tags"])
@@ -136,8 +145,11 @@ class Build:
         if any(a >= b for a, b in zip(nanoseconds, nanoseconds[1:])):
             raise ValueError("fixture requires strictly increasing stored times")
 
-    def feed(self):
-        return [self.cli, "--format", "json", "feed", self.path, "--input-format", "json"]
+    def target(self):
+        return f"{self.origin}/{self.path.stem}" if self.origin else self.path
+
+    def feed(self, target=None):
+        return [self.cli, "--format", "json", "feed", target or self.target(), "--input-format", "json"]
 
     def supports(self, surface, lane):
         if surface == "rust" and not self.rust.is_file():
@@ -153,8 +165,9 @@ class Build:
             common = [self.cli, "--format", "json"]
             if lane == "follow-lookback":
                 key = "--tail" if self.legacy else "--last"
-                return [*common, "follow", self.path, key, str(last - first + 1), "--timeout", "5s"]
-            command = ["follow", self.path, "--no-follow"] if self.legacy else ["fetch", self.path]
+                return [*common, "follow", self.target(), key, str(last - first + 1), "--timeout", "30s"]
+            target = self.target()
+            command = ["follow", target, "--no-follow"] if self.legacy else ["fetch", target]
             return [*common, *command, "--since", stamp if lane == "fetch-time" else str(first)]
         worker = [sys.executable, "-B", Path(__file__).resolve(), "_python"] if surface == "python" else [self.rust]
         return [*worker, self.path, lane, str(first), str(last), str(timestamp_ns(stamp)), fixture]
@@ -177,7 +190,7 @@ def measure(build, surface, lane, depth, fixture, text):
     following = lane == "follow-lookback"
     with ExitStack() as stack:
         if following:
-            writer = stack.enter_context(child(build.feed(), stdin=subprocess.PIPE))
+            writer = stack.enter_context(child(build.feed(), stdin=subprocess.PIPE, env=build.environment()))
         began = CLOCK()
         process = stack.enter_context(
             child(build.command(surface, lane, first, last, fixture), env=build.environment())
@@ -258,11 +271,18 @@ def main():
                         action="append", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--transport", choices=("local", "https"), default="local")
+    parser.add_argument("--surface", choices=SURFACES, action="append")
+    parser.add_argument("--lane", choices=LANES, action="append")
     parser.add_argument("--seed-records", default=4096, type=int)
     parser.add_argument("--depth", default=[], action="append", type=int)
     parser.add_argument("--repeats", default=5, type=int)
     args = parser.parse_args()
     depths = args.depth or [128, 2048]
+    surfaces = args.surface or SURFACES
+    lanes = args.lane or LANES
+    if args.transport == "https" and surfaces != ["cli"]:
+        parser.error("select --surface cli for HTTPS")
     if not 0 < max(depths) <= args.seed_records or min(depths) < 1 or args.repeats < 1:
         parser.error("provide positive depths up to the seed count and positive repeats")
     builds = [Build(name, rev, Path(root).resolve(), fmt) for name, rev, root, fmt in args.build]
@@ -274,21 +294,30 @@ def main():
     pool_bytes = max(32 << 20, args.seed_records * 32768)
     with tempfile.TemporaryDirectory(prefix="plasmite-retained-") as scratch, tempfile.TemporaryFile(
         mode="w+", encoding="utf-8"
-    ) as fixture, args.output.open("x") as output:
+    ) as fixture, args.output.open("x") as output, ExitStack() as servers:
         directory = Path(scratch)
         text_path = directory / "payload.txt"
         text_path.write_bytes(text.encode())
         for seq in range(1, args.seed_records + 1):
             emit(fixture, payload(seq, text))
-        metadata = {build.name: build.describe() for build in builds}
+        metadata = {build.name: build.describe(surfaces) for build in builds}
         emit(output, {"schema": 1, "host": args.host, "os": platform.platform(),
                       "architecture": platform.machine(), "runner": platform.python_version(),
                       "runner_sha256": file_hash(Path(__file__)), "builds": metadata,
                       "payload_sha256": file_hash(text_path), "log_bytes": len(text.encode()),
-                      "pool_bytes": pool_bytes, "seed_records": args.seed_records, "depths": depths})
-        for build in builds:
-            build.prepare(directory, fixture, args.seed_records, text, pool_bytes)
-        cases = [(surface, lane, depth, build) for surface in SURFACES for lane in LANES
+                      "pool_bytes": pool_bytes, "seed_records": args.seed_records, "depths": depths,
+                      "surfaces": surfaces, "lanes": lanes, "transport": args.transport})
+        for index, build in enumerate(builds):
+            pool_directory = directory
+            if args.transport == "https":
+                server = directory / f"server-{index}"
+                server.mkdir()
+                origins, build.access, pool_directory = start_network(
+                    servers, build.cli, server, https=True, udp=False, udp_follow=False,
+                )
+                build.origin = origins["https"]
+            build.prepare(pool_directory, fixture, args.seed_records, text, pool_bytes)
+        cases = [(surface, lane, depth, build) for surface in surfaces for lane in lanes
                  for depth in depths for build in builds]
         for repeat in range(args.repeats):
             random.Random(repeat).shuffle(cases)

@@ -1,13 +1,16 @@
+use super::Fixture;
 pub use plasmite::Pool;
 use plasmite::{Durability, Reader, open_pool};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 use serde_json::Value;
+use std::fmt;
 use std::path::Path;
 
 pub fn open(path: &str) -> Result<Pool, String> {
     open_pool(Path::new(path)).map_err(|error| error.to_string())
 }
 
-pub fn feed(pool: &mut Pool, data: &Value, flush: bool) -> Result<u64, String> {
+pub fn feed(pool: &mut Pool, data: &impl Serialize, flush: bool) -> Result<u64, String> {
     let durability = if flush {
         Durability::Flush
     } else {
@@ -20,19 +23,90 @@ pub fn feed(pool: &mut Pool, data: &Value, flush: bool) -> Result<u64, String> {
         .map_err(|error| error.to_string())
 }
 
+struct Bytes<'a>(&'a [u8]);
+
+impl Serialize for Bytes<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0)
+    }
+}
+
+impl<'de: 'a, 'a> Deserialize<'de> for Bytes<'a> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ByteVisitor<'a>(std::marker::PhantomData<Bytes<'a>>);
+
+        impl<'de: 'a, 'a> Visitor<'de> for ByteVisitor<'a> {
+            type Value = Bytes<'a>;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("native bytes")
+            }
+
+            fn visit_borrowed_bytes<E: serde::de::Error>(
+                self,
+                bytes: &'de [u8],
+            ) -> Result<Self::Value, E> {
+                Ok(Bytes(bytes))
+            }
+        }
+
+        deserializer.deserialize_bytes(ByteVisitor(std::marker::PhantomData))
+    }
+}
+
+#[derive(Serialize)]
+struct BinaryPayload<'a> {
+    id: u64,
+    bytes: Bytes<'a>,
+}
+
+pub fn feed_native(pool: &mut Pool, id: u64, bytes: &[u8], flush: bool) -> Result<u64, String> {
+    feed(
+        pool,
+        &BinaryPayload {
+            id,
+            bytes: Bytes(bytes),
+        },
+        flush,
+    )
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BinaryRead<'a> {
+    id: Option<u64>,
+    #[serde(borrow)]
+    bytes: Option<Bytes<'a>>,
+    end: Option<bool>,
+}
+
 pub fn follow(pool: &Pool) -> Reader {
     pool.follow().unwrap()
 }
 
-pub fn next(reader: &mut Reader) -> Result<Option<(u64, Option<u64>)>, String> {
+pub fn next(reader: &mut Reader, fixture: &Fixture) -> Result<Option<(u64, Option<u64>)>, String> {
     reader
         .next()
         .transpose()
         .and_then(|message| {
             message
                 .map(|message| {
-                    let data = message.data::<Value>()?;
-                    Ok((message.seq(), crate::check_payload(&data)))
+                    let id = match fixture {
+                        Fixture::Json(expected) => {
+                            crate::check_payload(&message.data::<Value>()?, expected)
+                        }
+                        Fixture::NativeBytes(expected) => {
+                            let data = message.data::<BinaryRead<'_>>()?;
+                            match (data.id, data.bytes, data.end) {
+                                (None, None, Some(true)) => None,
+                                (Some(id), Some(Bytes(bytes)), None) if bytes == expected => {
+                                    Some(id)
+                                }
+                                _ => panic!("invalid native bytes fixture payload"),
+                            }
+                        }
+                    };
+                    Ok((message.seq(), id))
                 })
                 .transpose()
         })

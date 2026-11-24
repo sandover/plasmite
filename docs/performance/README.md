@@ -25,6 +25,7 @@ can cost more for another.
 | --- | --- |
 | What workloads, platforms and load levels should we measure? | [Performance strategy](strategy.md) |
 | How does local delivery change with more writers, readers, or different bindings? | [Local live load](local-load.md) |
+| Can we estimate delivery for an untested count of writers and readers? | [Live load model](live-load-model.md) |
 | How quickly can I fetch retained history, then receive live messages? | [Reading retained history](retained-reads.md) |
 | How does current 2.0 compare with 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
@@ -115,7 +116,8 @@ Label the host and link as physical, virtual or emulated in `--host`. For
 example, Mac-to-VM HTTPS exercises a virtual link. Each driver lists the
 transports, roles, operations and fixtures it can exercise with that build.
 A trial with an unsupported operation records `unsupported`. A trial with
-a missing executable or binding records `missing_driver`.
+a missing executable or binding records `missing_driver`. The header also
+records the byte length and SHA-256 of each generated text or byte fixture.
 
 Each measured trial includes its topology, result summaries and checked
 events. Pair resource measurements with that trial by build, repeat,
@@ -205,18 +207,18 @@ side's transport to `https` to compare it with a local participant. The
 runner marks unsupported binding/transport pairs separately from missing
 driver executables. Loopback measures the software path on one host.
 
-The [agent-team workload](../../scripts/performance/agent-team-cli.json)
-sends five 16 KiB diffs per second to one or sixteen CLI readers. Each reader
-checks the full payload, including all the diff text. This workload uses a
-synthetic diff with line breaks and quoting. The CLI supports it over any of
-its live transports. The binding drivers currently report it as unsupported.
+The [agent-team workload](../../scripts/performance/agent-team.json) sends
+five 16 KiB diffs per second to one or sixteen readers. Each reader checks the
+full payload, including the line breaks and quotes in the synthetic diff.
+The CLI matrix runs that profile over local access, HTTPS, and UDP where supported.
 
 ### Measure UDP delivery
 
 Use the [UDP workload](../../scripts/performance/udp-cli.json) for live UDP
 send and follow over loopback. The 1.3 adapter supports UDP sending. To
 compare UDP ingress with 1.3, set the reader transport to `local`. The
-runner records `unsupported` for a 1.3 UDP reader.
+runner records `unsupported` for a 1.3 UDP reader and for image payloads
+that exceed the datagram limit.
 
 For UDP sends, `submitted_to_cli` counts messages that entered the CLI's
 input pipe during a successful sender run. The send notice records startup
@@ -230,8 +232,8 @@ write. Results for these sends omit commit fields.
 
 ### Mix language bindings
 
-The local small-JSON workload can use a different public binding on each side.
-Set `writers.language` and `readers.language` to `rust`, `python`, `go`, `c`, or `node`.
+Each local workload can use a different public binding on each side. Set
+`writers.language` and `readers.language` to `rust`, `python`, `go`, `c`, or `node`.
 Give each build a Python source tree and native library directory with
 `--python BUILD BINDINGS_DIR SDK_LIB`. Run the harness with the Python
 interpreter you want to measure. The evidence records which Python backend
@@ -247,7 +249,7 @@ Give each build its worker and shared library directory with
 `--go BUILD DRIVER SDK_LIB`. A trial records `missing_driver` if a build
 has no driver for one of the requested participants.
 
-Build the C worker against the matching C SDK on macOS or Linux:
+On macOS or Linux, build the C worker against the matching C SDK.
 
 ```sh
 cc -std=c11 -O2 -pthread $(pkg-config --cflags plasmite) \
@@ -255,12 +257,22 @@ cc -std=c11 -O2 -pthread $(pkg-config --cflags plasmite) \
   $(pkg-config --libs plasmite) -o /path/to/c-performance-driver
 ```
 
-Pass it with `--c BUILD DRIVER SDK_LIB` for each build. The current worker
-feeds JSON and verifies the data through the public C value readers. For
-1.3.0, compile against its header and library with `-DPLASMITE_DRIVER_V1_3`,
-add `-I` for that checkout's `vendor/lite3/lib/yyjson` directory, and link its
-`yyjson.c`. The 1.3.0 worker receives JSON envelopes and verifies their
-fields with that parser.
+On Windows, use a Visual Studio developer PowerShell for the same
+architecture as the matching SDK. Link its import library.
+
+```powershell
+cl /nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /I"C:\sdk\include" `
+  scripts\performance\c_driver.c scripts\performance\c_driver_api.c `
+  "C:\sdk\lib\plasmite.dll.lib" /Fe:"C:\bench\c-performance-driver.exe"
+```
+
+Pass each worker and runtime library directory with `--c BUILD DRIVER SDK_LIB`.
+The 2.0 worker uses the public C value readers to verify the payload and
+the public builder to feed native bytes. For 1.3.0, add
+`-DPLASMITE_DRIVER_V1_3` (MSVC `/DPLASMITE_DRIVER_V1_3`), set the include
+path to cover that checkout's `vendor/lite3/lib/yyjson` directory, and
+compile its `yyjson.c` along with the driver. The 1.3.0 worker parses the
+JSON envelopes with yyjson.
 
 Give each build a Node executable and matching local package with
 `--node BUILD NODE BINDINGS_DIR`. Build the package's [native addon](../building.md)
@@ -271,6 +283,55 @@ thread runs the arrival timer independently of the JavaScript feed loop.
 The evidence records both the Node and V8 versions.
 
 The runner keeps startup outside the timed interval. Whole-message checks use
-the binding's native application types where available. The Go worker decodes
-the returned JSON using the standard library. The 1.3.0 Python worker parses
-the stream's envelope before checking the data.
+the binding's native application types where available. The 1.3 adapters decode
+JSON from the public stream.
+
+### Run the live workload matrix
+
+[Fan-in](../../scripts/performance/fan-in.json) uses small JSON and changes the
+number of writers and readers. [Agent team](../../scripts/performance/agent-team.json)
+uses 16 KiB text. [Small binary](../../scripts/performance/small-binary.json)
+carries 256 bytes, and [image handoff](../../scripts/performance/image-handoff.json)
+carries 256 KiB. The latter uses synthetic bytes sized like an image.
+
+The portable byte workloads prepare a Base64 string before the clock starts.
+They measure sending and receiving that JSON message through the CLI or an
+ordinary binding call. Readers compare the entire string. The binding matrix
+also uses the same raw content in two 2.0-only fixtures, `small-native-bytes`
+and `image-native-bytes`. In those trials the caller passes a byte field and
+the reader checks every returned byte.
+
+`bench_live_matrix.py` runs the checked-in workload files with either the
+`cli` transport pairs or the `bindings` language pairs. It saves every
+expanded workload, raw trace and failure log. Give each invocation a new
+output directory and put the normal runner options after `--`. Use
+`--smoke` for one-second checks and `--repeat` after `--` for matched repeats.
+To run only
+one profile, add `--scenario` with its filename stem.
+
+```sh
+python3 -B scripts/bench_live_matrix.py cli /tmp/plasmite-cli-matrix -- \
+  --build old 04db8c0 /tmp/old/target/release binary \
+  --build candidate REV /tmp/current/target/release binary \
+  --host 'Physical Mac ARM64, APFS' --repeat 1
+```
+
+The [retained-history harness](retained-reads.md) measures draining saved
+records and receiving the next live record. Use its `--surface cli --lane
+follow-lookback --seed-records 10000 --depth 10000` options for the log
+catch-up scenario.
+
+### Count codec instructions on Linux
+
+The advisory **Benchmark instructions** workflow reports instructions per
+operation for JSON-to-Lite3 and Lite3-to-JSON. It uses Callgrind around the
+codec call and leaves fixture setup, disk access, live wakeups and timing
+outside that region. A manual run of the same workflow also checks the
+live CLI workload shapes on native Linux and Windows x64 runners.
+Compare instruction counts with the same toolchain, target and Valgrind
+version. Keep live latency and throughput checks on an idle performance host.
+
+```sh
+cargo build --locked --release --example bench_instructions
+python3 -B scripts/bench_instructions.py target/release/examples/bench_instructions
+```

@@ -1,5 +1,8 @@
 """Scheduled producer work shared by the Python and CLI load drivers."""
 
+import base64
+import os
+from pathlib import Path
 from queue import Full, Queue
 import sys
 from threading import Thread
@@ -24,6 +27,39 @@ class Clock:
 
 def reading(identifier):
     return {"device": "roof", "id": identifier, "reading": 21}
+
+
+DIFF = (
+    "diff --git a/service/checks.py b/service/checks.py\n"
+    "--- a/service/checks.py\n+++ b/service/checks.py\n" +
+    "".join(
+        f"@@ -{line},2 +{line},2 @@ def check_{line}(record):\n"
+        f"-    return record.status == 'ready' and record.code == {line}\n"
+        f"+    return record.enabled and record.status == 'ready' and record.code == {line}\n"
+        for line in range(40, 3240, 20)
+    )
+)[:16 * 1024]
+
+
+BYTE_SIZES = {"small-binary": 256, "image": 256 * 1024,
+              "small-native-bytes": 256, "image-native-bytes": 256 * 1024}
+PORTABLE_FIXTURES = ("small-json", "agent-diff", "small-binary", "image")
+NATIVE_FIXTURES = ("small-native-bytes", "image-native-bytes")
+
+
+def fixture_payload(name):
+    if name == "small-json":
+        return reading
+    if name == "agent-diff":
+        diff = Path(os.environ["PLASMITE_BENCH_DIFF"]).read_bytes().decode("utf-8")
+        return lambda identifier: {"id": identifier, "path": "service/checks.py", "diff": diff}
+    raw = Path(os.environ["PLASMITE_BENCH_BYTES"]).read_bytes()
+    if len(raw) != BYTE_SIZES[name]:
+        raise ValueError(f"unexpected byte count for {name}: {len(raw)}")
+    if name in NATIVE_FIXTURES:
+        return lambda identifier: {"id": identifier, "bytes": raw}
+    encoded = base64.b64encode(raw).decode("ascii")
+    return lambda identifier: {"id": identifier, "encoding": "base64", "bytes": encoded}
 
 
 def write_results(feed, clock, ready, args, payload=reading):

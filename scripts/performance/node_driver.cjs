@@ -12,6 +12,44 @@ const epochNs = performance.timeOrigin * 1e6;
 const now = () => Math.round(epochNs + performance.now() * 1e6);
 const queueDepth = 1024;
 
+function fixture(name) {
+  switch (name) {
+    case "small-json":
+      return {
+        payload: id => ({ device: "roof", id, reading: 21 }),
+        matches: (data, count) => count === 3 && data.device === "roof" && data.reading === 21,
+      };
+    case "agent-diff": {
+      const diff = fs.readFileSync(process.env.PLASMITE_BENCH_DIFF, "utf8");
+      const path = "service/checks.py";
+      return {
+        payload: id => ({ id, path, diff }),
+        matches: (data, count) => count === 3 && data.path === path && data.diff === diff,
+      };
+    }
+    case "small-binary":
+    case "image":
+    case "small-native-bytes":
+    case "image-native-bytes": {
+      const bytes = fs.readFileSync(process.env.PLASMITE_BENCH_BYTES);
+      if (name.endsWith("-native-bytes")) {
+        return {
+          payload: id => ({ id, bytes }),
+          matches: (data, count) =>
+            count === 2 && data.bytes instanceof Uint8Array && bytes.equals(data.bytes),
+        };
+      }
+      const encoded = bytes.toString("base64");
+      return {
+        payload: id => ({ id, encoding: "base64", bytes: encoded }),
+        matches: (data, count) => count === 3 && data.encoding === "base64" && data.bytes === encoded,
+      };
+    }
+    default:
+      throw new Error(`unknown benchmark fixture: ${name}`);
+  }
+}
+
 function dispatch({ clock, first, stride, rate, seconds, counter }) {
   const pending = new Int32Array(counter);
   const scheduled = [];
@@ -32,7 +70,7 @@ function dispatch({ clock, first, stride, rate, seconds, counter }) {
   parentPort.postMessage(scheduled);
 }
 
-async function writeResults(feed, ready, [firstArg, strideArg, rateArg, secondsArg]) {
+async function writeResults(feed, ready, [firstArg, strideArg, rateArg, secondsArg], payload) {
   const [first, stride, rate, seconds] = [firstArg, strideArg, rateArg, secondsArg].map(Number);
   const counter = new SharedArrayBuffer(2 * Int32Array.BYTES_PER_ELEMENT);
   const pending = new Int32Array(counter);
@@ -51,7 +89,7 @@ async function writeResults(feed, ready, [firstArg, strideArg, rateArg, secondsA
       if (Array.isArray(entry)) return { scheduled: entry, written };
       Atomics.sub(pending, 0, 1);
       const began = now();
-      const result = await feed({ device: "roof", id: entry, reading: 21 });
+      const result = await feed(payload(entry));
       written.push([entry, Number(result.seq), began, now()]);
     }
     throw new Error("benchmark scheduler exited before sending its trace");
@@ -60,17 +98,16 @@ async function writeResults(feed, ready, [firstArg, strideArg, rateArg, secondsA
   }
 }
 
-function verify(data) {
+function verify(data, matches) {
   const keys = Object.keys(data);
   if (keys.length === 1 && data.end === true) return false;
-  if (keys.length !== 3 || data.device !== "roof" || data.reading !== 21 ||
-      !Number.isSafeInteger(data.id) || data.id < 0) {
-    throw new Error(`unexpected benchmark payload: ${JSON.stringify(data)}`);
+  if (!Number.isSafeInteger(data.id) || data.id < 0 || !matches(data, keys.length)) {
+    throw new Error("unexpected benchmark payload");
   }
   return true;
 }
 
-async function readResults(pool, legacy, parseMessage, ready) {
+async function readResults(pool, legacy, parseMessage, ready, matches) {
   const reader = legacy ? pool.openStream(1n, null, null, true) : await pool.follow();
   const verified = [];
   fs.writeFileSync(ready, "");
@@ -91,7 +128,11 @@ async function readResults(pool, legacy, parseMessage, ready) {
 
       if (!message) return { verified, error: "reader ended before sentinel" };
       const data = message.data;
-      if (!verify(data)) return { verified, error: "" };
+      if (legacy && data.id === Number.MAX_SAFE_INTEGER && Object.keys(data).length === 3 &&
+          data.device === "roof" && data.reading === 21) {
+        continue;
+      }
+      if (!verify(data, matches)) return { verified, error: "" };
       verified.push([data.id, Number(message.seq), now()]);
     }
   } finally {
@@ -119,9 +160,10 @@ async function main() {
       await feed({ end: true });
       return;
     }
+    const { payload, matches } = fixture(process.env.PLASMITE_BENCH_FIXTURE ?? "small-json");
     const result = role === "write"
-      ? await writeResults(feed, ready, args)
-      : await readResults(pool, legacy, binding.parseMessage, ready);
+      ? await writeResults(feed, ready, args, payload)
+      : await readResults(pool, legacy, binding.parseMessage, ready, matches);
     fs.writeFileSync(output, JSON.stringify(result));
   } finally {
     pool?.close();

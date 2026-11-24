@@ -2,6 +2,8 @@
 #[path = "performance_driver/local.rs"]
 mod local;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use local::Pool;
 use serde_json::{Value, json};
 use std::fs::{self, File};
@@ -9,6 +11,8 @@ use std::io::{BufWriter, Write, stdin};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{TrySendError, sync_channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+const WARMUP_ID: u64 = 9_007_199_254_740_991;
 
 struct Clock {
     instant: Instant,
@@ -47,12 +51,43 @@ struct WriterSchedule {
     seconds: u64,
 }
 
+enum Fixture {
+    Json(Value),
+    NativeBytes(Vec<u8>),
+}
+
+impl Fixture {
+    fn from_env() -> Self {
+        let name = std::env::var("PLASMITE_BENCH_FIXTURE").unwrap_or_else(|_| "small-json".into());
+        match name.as_str() {
+            "small-json" => Self::Json(json!({"device":"roof","id":0,"reading":21})),
+            "agent-diff" => {
+                let diff = fs::read_to_string(std::env::var_os("PLASMITE_BENCH_DIFF").unwrap())
+                    .expect("read the benchmark diff");
+                Self::Json(json!({"id":0,"path":"service/checks.py","diff":diff}))
+            }
+            "small-binary" | "image" | "small-native-bytes" | "image-native-bytes" => {
+                let bytes = fs::read(std::env::var_os("PLASMITE_BENCH_BYTES").unwrap())
+                    .expect("read the benchmark bytes");
+                match name.as_str() {
+                    "small-native-bytes" | "image-native-bytes" => Self::NativeBytes(bytes),
+                    _ => Self::Json(
+                        json!({"id":0,"encoding":"base64","bytes":STANDARD.encode(bytes)}),
+                    ),
+                }
+            }
+            _ => panic!("unknown benchmark fixture: {name}"),
+        }
+    }
+}
+
 fn writer(
     mut pool: Pool,
     schedule: WriterSchedule,
     ready: &Path,
     flush: bool,
     mut output: impl Write,
+    mut fixture: Fixture,
 ) {
     let WriterSchedule {
         writer_id,
@@ -86,8 +121,14 @@ fn writer(
         });
         for id in rx {
             let start = clock.now();
-            let data = json!({"device":"roof","id":id,"reading":21});
-            let sequence = local::feed(&mut pool, &data, flush).unwrap();
+            let sequence = match &mut fixture {
+                Fixture::Json(data) => {
+                    data["id"] = id.into();
+                    local::feed(&mut pool, data, flush)
+                }
+                Fixture::NativeBytes(bytes) => local::feed_native(&mut pool, id, bytes, flush),
+            }
+            .unwrap();
             written.push((id, sequence, start, clock.now()));
         }
         schedule_thread.join().unwrap();
@@ -100,30 +141,41 @@ fn writer(
     output.flush().unwrap();
 }
 
-fn check_payload(data: &Value) -> Option<u64> {
+fn check_payload(data: &Value, expected: &Value) -> Option<u64> {
     let data = data.as_object().expect("expected an object");
     if data.len() == 1 && data.get("end").and_then(Value::as_bool) == Some(true) {
         return None;
     }
-    assert_eq!(data.len(), 3);
-    assert_eq!(data.get("device").and_then(Value::as_str), Some("roof"));
-    assert_eq!(data.get("reading").and_then(Value::as_u64), Some(21));
-    Some(data.get("id").and_then(Value::as_u64).expect("missing id"))
+    let id = data.get("id").and_then(Value::as_u64).expect("missing id");
+    if id == WARMUP_ID {
+        assert!(data.len() == 3 && data["device"] == "roof" && data["reading"] == 21);
+    } else {
+        let expected = expected.as_object().unwrap();
+        assert_eq!(data.len(), expected.len());
+        for (key, value) in expected {
+            if key != "id" {
+                assert!(data.get(key) == Some(value), "invalid fixture field {key}");
+            }
+        }
+    }
+    Some(id)
 }
 
-fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize) {
+fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize, fixture: &Fixture) {
     let clock = Clock::new();
     let mut follow = local::follow(&pool);
     let mut verified = Vec::with_capacity(expected);
     fs::write(ready, "").unwrap();
     let result = loop {
-        let (sequence, id) = match local::next(&mut follow) {
+        let (sequence, id) = match local::next(&mut follow, fixture) {
             Ok(Some(pair)) => pair,
             Ok(None) => break "reader ended before sentinel".into(),
             Err(error) => break error,
         };
         let Some(id) = id else { break String::new() };
-        verified.push((id, sequence, clock.now()));
+        if id != WARMUP_ID {
+            verified.push((id, sequence, clock.now()));
+        }
     };
     serde_json::to_writer(&mut output, &json!({"verified":verified,"error":result})).unwrap();
     output.flush().unwrap();
@@ -138,8 +190,9 @@ fn main() {
     }
     let ready = PathBuf::from(&args[3]);
     let output = BufWriter::new(File::create(&args[4]).unwrap());
+    let fixture = Fixture::from_env();
     match args[1].as_str() {
-        "read" => reader(pool, &ready, output, args[5].parse().unwrap()),
+        "read" => reader(pool, &ready, output, args[5].parse().unwrap(), &fixture),
         "write" => writer(
             pool,
             WriterSchedule {
@@ -151,6 +204,7 @@ fn main() {
             &ready,
             args[9] == "flush",
             output,
+            fixture,
         ),
         _ => panic!("unknown driver role"),
     }

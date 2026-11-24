@@ -4,7 +4,8 @@ import json
 from pathlib import Path
 import unittest
 
-from bench_local_load import summarize, validate
+from bench_live_matrix import SCENARIOS, workload_set
+from bench_local_load import fixture_file, summarize, udp_supports_fixture, validate
 
 
 class WorkloadFormat(unittest.TestCase):
@@ -15,6 +16,28 @@ class WorkloadFormat(unittest.TestCase):
         for path in workloads:
             with self.subTest(workload=path.name):
                 validate(json.loads(path.read_text(encoding="utf-8")))
+
+
+    def test_matrix_covers_each_binding_in_both_roles(self):
+        for scenario in SCENARIOS:
+            for suite in ("bindings", "cli"):
+                workloads = list(workload_set(suite, scenario))
+                for workload in workloads:
+                    validate(workload)
+                if suite == "bindings":
+                    for role in ("writers", "readers"):
+                        self.assertEqual({item[role]["language"] for item in workloads},
+                                         {"rust", "c", "go", "node", "python"})
+
+    def test_native_and_portable_pairs_measure_the_same_fixture_bytes(self):
+        for portable, native, size in (
+            ("small-binary", "small-native-bytes", 256),
+            ("image", "image-native-bytes", 262_144),
+        ):
+            self.assertEqual(fixture_file(portable), fixture_file(native))
+            self.assertEqual(len(fixture_file(portable)[1]), size)
+        self.assertTrue(udp_supports_fixture("small-binary"))
+        self.assertFalse(udp_supports_fixture("image"))
 
 
 class DeliveryAccounting(unittest.TestCase):

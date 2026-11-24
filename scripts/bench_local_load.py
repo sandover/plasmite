@@ -20,7 +20,28 @@ import sys
 import tempfile
 import time
 
-DEFAULT_WORKLOAD = Path(__file__).parent / "performance/local-rust.json"
+from performance.load_schedule import BYTE_SIZES, DIFF, NATIVE_FIXTURES, PORTABLE_FIXTURES
+
+DRIVER_DIRECTORY = Path(__file__).resolve().parent / "performance"
+
+DEFAULT_WORKLOAD = DRIVER_DIRECTORY / "local-rust.json"
+MAX_UDP_PAYLOAD = 65_507
+
+
+def fixture_file(name):
+    if name == "agent-diff":
+        return "PLASMITE_BENCH_DIFF", DIFF.encode("utf-8")
+    if name in BYTE_SIZES:
+        return "PLASMITE_BENCH_BYTES", random.Random(20261123).randbytes(BYTE_SIZES[name])
+    return None
+
+
+def udp_supports_fixture(name):
+    return name not in BYTE_SIZES or BYTE_SIZES[name] <= MAX_UDP_PAYLOAD
+
+
+def binding_fixtures(build):
+    return PORTABLE_FIXTURES if build.legacy else (*PORTABLE_FIXTURES, *NATIVE_FIXTURES)
 
 
 def digest(path):
@@ -66,6 +87,7 @@ class Build:
     cli: Path
     drivers: dict
     pool_format: str
+    legacy: bool
 
     @classmethod
     def from_args(cls, values):
@@ -73,17 +95,21 @@ class Build:
         directory = Path(directory).resolve()
         suffix = ".exe" if sys.platform == "win32" else ""
         rust = directory / f"examples/performance_driver{suffix}"
-        drivers = {"rust": Driver((rust,), (rust,), {}, "rust")} if rust.is_file() else {}
         cli = directory / f"plasmite{suffix}"
         version = subprocess.check_output([cli, "--version"], text=True).strip()
-        release = "legacy" if version.split()[-1].startswith("1.") else "current"
+        legacy = version.split()[-1].startswith("1.")
+        release = "legacy" if legacy else "current"
+        drivers = {}
+        if rust.is_file():
+            fixtures = PORTABLE_FIXTURES if legacy else (*PORTABLE_FIXTURES, *NATIVE_FIXTURES)
+            drivers["rust"] = Driver((rust,), (rust,), {}, "rust", fixtures=fixtures)
         worker = DEFAULT_WORKLOAD.with_name("cli_driver.py")
         drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
                                 (worker, worker.with_name("load_schedule.py"), cli), {}, "cli",
                                 ("local", "https", "udp"),
                                 ("local", "https") if release == "legacy" else ("local", "https", "udp"),
-                                fixtures=("small-json", "agent-diff"))
-        return cls(name, revision, cli, drivers, pool_format)
+                                fixtures=PORTABLE_FIXTURES)
+        return cls(name, revision, cli, drivers, pool_format, legacy)
 
     def evidence(self):
         version = subprocess.check_output([self.cli, "--version"], text=True).strip()
@@ -121,7 +147,7 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
         add(name, Driver((sys.executable, "-B", worker), files, {
             "PYTHONPATH": str(package.parent),
             "PLASMITE_LIB_DIR": str(library),
-        }, "python"))
+        }, "python", fixtures=binding_fixtures(by_name[name])))
 
     for name, executable, bindings in node_specs:
         executable = Path(executable).resolve()
@@ -132,7 +158,8 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
             parser.error(f"Node binding directory has no native addon: {bindings}")
         files = (executable, worker, *sorted(package.glob("*.js")), *addons,
                  *(lib for addon in addons for lib in shared_libraries(addon.parent)))
-        add(name, Driver((executable, worker), files, {"PLASMITE_NODE_BINDING": str(package)}, "node"))
+        add(name, Driver((executable, worker), files, {"PLASMITE_NODE_BINDING": str(package)},
+                         "node", fixtures=binding_fixtures(by_name[name])))
 
     for language, specifications in executable_specs.items():
         for name, executable, library in specifications:
@@ -143,12 +170,12 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
                 "DYLD_LIBRARY_PATH": str(library),
                 "LD_LIBRARY_PATH": str(library),
                 "PATH": str(library) + os.pathsep + os.environ.get("PATH", ""),
-            }, language))
+            }, language, fixtures=binding_fixtures(by_name[name])))
 
 
 def validate(workload):
-    if workload.get("version") != 1 or workload.get("fixture") not in {"small-json", "agent-diff"}:
-        raise ValueError("choose workload version 1 with small-json or agent-diff")
+    if workload.get("version") != 1 or workload.get("fixture") not in (*PORTABLE_FIXTURES, *NATIVE_FIXTURES):
+        raise ValueError("choose workload version 1 and a supported fixture")
     for role in ("writers", "readers"):
         spec = workload[role]
         if spec["language"] not in {"rust", "python", "go", "c", "node", "cli"}:
@@ -248,7 +275,8 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow):
     deadline = time.monotonic() + 10
     while not ready.is_file():
         if server.poll() is not None or time.monotonic() >= deadline:
-            raise RuntimeError("loopback server did not become ready")
+            detail = log_path.read_text(encoding="utf-8", errors="replace").strip()
+            raise RuntimeError(f"loopback server did not become ready: {detail}")
         time.sleep(0.01)
     origins = {}
     if udp:
@@ -371,9 +399,6 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
-    fixture = {"PLASMITE_BENCH_FIXTURE": workload["fixture"]}
-    writer_driver = replace(writer_driver, environment={**writer_driver.environment, **fixture})
-    reader_driver = replace(reader_driver, environment={**reader_driver.environment, **fixture})
     writer_transport = workload["writers"]["transport"]
     reader_transport = workload["readers"]["transport"]
     transports = {writer_transport, reader_transport}
@@ -381,6 +406,14 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     datagram_read = reader_transport == "udp"
     with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
         pool_directory = Path(scratch)
+        fixture = {"PLASMITE_BENCH_FIXTURE": workload["fixture"]}
+        if source := fixture_file(workload["fixture"]):
+            key, contents = source
+            fixture_path = pool_directory / "fixture"
+            fixture_path.write_bytes(contents)
+            fixture[key] = str(fixture_path)
+        writer_driver = replace(writer_driver, environment={**writer_driver.environment, **fixture})
+        reader_driver = replace(reader_driver, environment={**reader_driver.environment, **fixture})
         origins = {}
         if transports != {"local"}:
             origins, access, pool_directory = start_network(
@@ -394,7 +427,8 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
 
         def target(path, transport):
             if transport == "local":
-                return path
+                # The 1.3 bindings distinguish paths from names with a slash.
+                return path.as_posix()
             return f"{origins[transport]}/{path.stem}"
 
         assignment = [writer_count] if layout != "split" else [1] * writer_count
@@ -503,9 +537,11 @@ def main():
     else:
         scenarios = list(itertools.product(workload["writers"]["counts"],
                                            workload["readers"]["counts"], workload["rates"]))
-    with gzip.open(args.output, "xt") as output:
+    source = fixture_file(workload["fixture"])
+    fixture_evidence = {"size": len(source[1]), "sha256": hashlib.sha256(source[1]).hexdigest()} if source else None
+    with gzip.open(args.output, "xt", encoding="utf-8") as output:
         output.write(json.dumps({"version": 1, "workload": workload, "builds": metadata,
-                                 "machine": platform.machine(), "os": platform.platform(),
+                                 "fixture_content": fixture_evidence, "machine": platform.machine(), "os": platform.platform(),
                                  "host": args.host, "runner_python": platform.python_version()}) + "\n")
         for repeat in range(args.repeat):
             random.Random(repeat).shuffle(scenarios)
@@ -527,6 +563,9 @@ def main():
                         result = {"status": "missing_driver", "languages": sorted(missing)}
                     elif unsupported:
                         result = {"status": "unsupported", "role_language_transports": unsupported}
+                    elif any(transport == "udp" for _, _, transport in required) and not udp_supports_fixture(workload["fixture"]):
+                        result = {"status": "unsupported", "fixture": workload["fixture"],
+                                  "reason": "fixture exceeds the UDP datagram limit"}
                     elif unsupported_fixtures:
                         result = {"status": "unsupported", "fixture": workload["fixture"],
                                   "languages": unsupported_fixtures}

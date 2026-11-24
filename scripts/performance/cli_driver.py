@@ -9,24 +9,10 @@ import subprocess
 import sys
 from threading import Event, Thread
 
-from load_schedule import Clock, reading, write_results
+from load_schedule import Clock, fixture_payload, write_results
 
 # Native readers also know this fixture. The runner omits untimed sequences.
 WARMUP = {"device": "roof", "id": 9007199254740991, "reading": 21}
-DIFF = (
-    "diff --git a/service/checks.py b/service/checks.py\n"
-    "--- a/service/checks.py\n+++ b/service/checks.py\n" +
-    "".join(
-        f"@@ -{line},2 +{line},2 @@ def check_{line}(record):\n"
-        f"-    return record.status == 'ready' and record.code == {line}\n"
-        f"+    return record.enabled and record.status == 'ready' and record.code == {line}\n"
-        for line in range(40, 3240, 20)
-    )
-)[:16 * 1024]
-
-
-def agent_diff(identifier):
-    return {"id": identifier, "path": "service/checks.py", "diff": DIFF}
 
 
 def feed_command(cli, path, durability):
@@ -67,7 +53,7 @@ def feed_through_pipe(cli, path, clock, ready, args, payload):
                 return None
             message = next_message(process)
             if message is None or message["data"] != payload:
-                raise ValueError(f"invalid CLI write receipt: {message!r}")
+                raise ValueError(f"invalid CLI write receipt for ID {payload.get('id')}")
             return message["seq"]
 
         if datagram_send:
@@ -95,8 +81,6 @@ def follow_through_pipe(cli, legacy, path, clock, ready, payload):
     lookback = "--tail" if legacy else "--last"
     datagram_read = path.startswith("udp://")
     command = [cli, "follow", path, "--format", "json", lookback, "1"]
-    if not datagram_read:
-        command += ["--timeout", "40s"]
     verified = []
     with open_pipe(command) as process:
         warmup = next_message(process)
@@ -122,7 +106,7 @@ def follow_through_pipe(cli, legacy, path, clock, ready, payload):
                 break
             identifier = data["id"]
             if type(identifier) is not int or data != payload(identifier):
-                raise ValueError(f"invalid benchmark payload: {data!r}")
+                raise ValueError(f"invalid benchmark payload for ID {identifier}")
             verified.append((identifier, message["seq"], clock.now()))
         else:
             if not stopping.is_set():
@@ -151,7 +135,7 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     ready, output = map(Path, args[:2])
     fixture = os.environ.get("PLASMITE_BENCH_FIXTURE", "small-json")
-    payload = {"small-json": reading, "agent-diff": agent_diff}[fixture]
+    payload = fixture_payload(fixture)
     clock = Clock()
     started = clock.now()
     if role == "write":

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "scenario": "small-binary",
+  "writers": {"language": "rust", "transport": "local", "counts": [1]},
+  "readers": {"language": "rust", "transport": "local", "counts": [1], "consumption": "full"},
+  "pools": {"bytes": 67108864},
+  "fixture": "small-binary",
+  "rates": [500],
+  "seconds": 2,
+  "durability": "fast",
+  "quiet_rate": 1
+}

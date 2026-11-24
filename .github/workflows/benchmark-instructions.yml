@@ -1,0 +1,58 @@
+name: Benchmark instructions
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/benchmark-instructions.yml'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'c/**'
+      - 'examples/bench_instructions.rs'
+      - 'scripts/bench_instructions.py'
+      - 'scripts/bench_local_load.py'
+      - 'scripts/performance/load_schedule.py'
+      - 'src/core/lite3/**'
+      - 'vendor/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  count:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: sudo apt-get update && sudo apt-get install -y valgrind
+      - run: cargo build --locked --release --example bench_instructions
+      - name: Report instructions per operation
+        shell: bash
+        run: python3 -B scripts/bench_instructions.py target/release/examples/bench_instructions | tee -a "$GITHUB_STEP_SUMMARY"
+
+  cli-smoke:
+    if: github.event_name == 'workflow_dispatch'
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - run: cargo build --locked --release --bin plasmite
+      - name: Check live CLI workloads
+        shell: bash
+        run: |
+          python -B scripts/bench_live_matrix.py cli workload-smoke --smoke -- \
+            --build candidate "$GITHUB_SHA" target/release binary \
+            --host "${{ runner.os }} ${{ runner.arch }} GitHub-hosted runner" --repeat 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: workload-smoke-${{ matrix.os }}
+          path: workload-smoke/

@@ -11,6 +11,8 @@ import (
 
 type poolHandle = api.Pool
 
+const supportsNativeBytes = false
+
 func open(path string) (poolHandle, error) {
 	client, err := local.NewClient(filepath.Dir(path))
 	if err != nil {
@@ -34,13 +36,13 @@ func feed(pool poolHandle, data any, flush bool) (uint64, error) {
 	return message.Seq, nil
 }
 
-func pull(pool poolHandle) (func() (uint64, []byte, error), func(), error) {
+func pull(pool poolHandle, fixture fixture) (func() (uint64, *int64, error), func(), error) {
 	first := uint64(1)
 	reader, err := pool.OpenStream(&first, nil, nil)
 	if err != nil {
 		return nil, nil, err
 	}
-	return func() (uint64, []byte, error) {
+	return func() (uint64, *int64, error) {
 		raw, err := reader.NextJSON()
 		if err != nil {
 			return 0, nil, err
@@ -49,7 +51,10 @@ func pull(pool poolHandle) (func() (uint64, []byte, error), func(), error) {
 			Seq  uint64          `json:"seq"`
 			Data json.RawMessage `json:"data"`
 		}
-		err = json.Unmarshal(raw, &message)
-		return message.Seq, message.Data, err
+		if err := json.Unmarshal(raw, &message); err != nil {
+			return 0, nil, err
+		}
+		id, err := fixture.checkJSON(message.Data)
+		return message.Seq, id, err
 	}, reader.Close, nil
 }
