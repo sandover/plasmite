@@ -32,6 +32,11 @@ Codex CLI 0.171.0-alpha.13 rejected the app-server event-stream request for a cu
 
 Claude Code 2.1.329 connected to a disposable Plasmite HTTP server with its default protocol settings and fetched a known message. The request trace showed modern MCP discovery and tool calls. Claude advertised no client extensions and sent no Events requests during the check. [Claude Code 2.1.329 release](https://github.com/anthropics/claude-code/releases/tag/v2.1.329)
 
+**When to retest.** Plasmite’s standard push works with OpenCode. The
+Codex CLI and Claude Code checks can resume when those clients ship
+native wake-up from a custom MCP server. At that point, verify that a
+matching message starts a turn and a different tag leaves the agent
+idle. ChatGPT Work’s webhook compatibility is a separate check.
 
 ## HTTPS connections
 
