@@ -290,3 +290,91 @@ figures as candidate evidence.
 python3 scripts/benchmark_catalog.py restore local-rust-load mac /tmp/local-load-evidence
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-contention /tmp/local-load-contention
 ```
+
+## Four representative live workloads
+
+All five Mac APIs kept up with the offered load. Across 172 supported
+trials, readers verified all 170,900 expected deliveries with no queue
+rejections, duplicate deliveries, or reordering. Each API published to
+and read from Rust. Python also published to Node. The 2.0 drivers
+checked native byte fields separately from the portable Base64 lane.
+
+| Workload | Offered load | Local APIs on the Mac |
+| --- | --- | --- |
+| Small JSON fan-in | 1,000 writes/s, with up to four writers and four readers in Rust | 114,000 verified deliveries |
+| 16 KiB agent text | 5 writes/s, with up to sixteen readers in Rust | 3,900 verified deliveries |
+| 256-byte binary | 500 writes/s | 30,000 Base64 and 20,000 native byte deliveries |
+| 256 KiB image-sized data | 30 writes/s | 1,800 Base64 and 1,200 native byte deliveries |
+
+The local API sweep used Binary 1.3.0 source `04db8c01`, Binary 2.0
+`cbbb020b`, and Plaintext 2.0 `5a2f3337`. It used Node 24.0.0, CPython
+3.12.14, and Go 1.27.3 on macOS ARM64. Binary 1.3.0 used the portable
+Base64 workload because it lacks the equivalent native byte field API.
+
+The Mac, Debian ARM64 guest, and Windows ARM64 guest each verified all
+240,710 expected CLI deliveries in 83 supported trials. Windows ran x64
+binaries under emulation on a three-vCPU guest. The CLI matrix kept product revisions fixed
+across hosts at `04db8c01`, `0038ae21`, and `8e72329c`. It covered
+local pipes, authenticated loopback HTTPS, UDP sends with local
+followers, and UDP sends with UDP followers. The runner recorded 13
+unsupported trials on each host. Binary 1.3.0 lacks UDP follow, and
+the 256 KiB workload exceeds the maximum datagram size.
+
+A separate Debian trial verified all 60,000 local fan-in deliveries
+with the guest limited to a quarter of one CPU and 512 MiB of memory.
+This checks operation under resource limits. The Mac-to-Debian virtual
+link also verified 50 deliveries at 50/s over each of HTTPS and UDP,
+using checked payloads and the Mac clock at both ends. That path
+includes the VMware network and guest storage. Physical LAN and
+Raspberry Pi measurements have their own backlog task.
+
+The short trials establish that the readers kept up under the tested
+load. Host activity overlapped parts of the measurements, so treat
+latency as diagnostic. The archive keeps individual rates, p95 and p99,
+writer queue timing, and delivery counts. Use the separate
+[history report](retained-reads.md#follow-10000-retained-log-records) for
+catch-up, and the [load model](live-load-model.md) for an estimate of
+small-JSON behavior across untested local Rust topologies.
+
+### Windows HTTPS queues at the higher offered rate
+
+One writer and four readers over loopback HTTPS verified every message
+on all three builds. At 1,000 offered writes/s, the p99 wait to the last
+reader reached 1.46 seconds on 1.3 and 1.65–1.74 seconds on the 2.0
+snapshots. The writer spent nearly all of the extra time waiting to start
+its next CLI feed. Local access with four writers and four readers
+sustained roughly 1,000 writes/s in the same sweep. At five 16 KiB writes/s,
+both 2.0 snapshots sustained HTTPS delivery to sixteen Windows readers
+with p99 of 34–37 ms. These measurements include x64 emulation and shared
+host activity. They locate where to repeat the higher-rate test.
+
+A separate MSVC smoke verified a 1.3 CLI writer feeding a C reader and a
+2.0 C pair exchanging complete native 256 KiB byte fields. Both tests
+used x64 executables under Windows ARM64 emulation.
+
+### Available coverage
+
+| Path | Checked | Remaining |
+| --- | --- | --- |
+| Five local APIs | Four workloads on Mac ARM64, plus native byte fields on both 2.0 builds | Full binding sweeps on Debian and Windows |
+| CLI transport matrix | Mac, Debian ARM64 and Windows x64 emulation | Native Linux x64 and Windows x64 hosted runs |
+| CLI log catch-up | Local and loopback HTTPS on Mac, Debian and Windows under emulation | Matched current native Windows timing |
+| Virtual link and constrained host | Mac-to-Debian HTTPS and UDP, and local fan-in in the limited Debian guest | Physical LAN and Raspberry Pi work |
+| Codec instructions | Debian ARM64 Callgrind run | First hosted CI result and a calibrated threshold |
+
+The Mac CLI archive also contains the short workflow smoke run on Binary
+2.0 `cbbb020b`, which checked 480 deliveries. The hosted workflow uses
+the same smoke command for native Linux and Windows x64.
+
+### Restore the workload traces
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-live-bindings /tmp/mac-live-bindings
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-live-cli /tmp/mac-live-cli
+python3 scripts/benchmark_catalog.py restore local-rust-load debian-live-workloads /tmp/debian-live-workloads
+python3 scripts/benchmark_catalog.py restore local-rust-load debian-constrained-fan-in /tmp/debian-constrained
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-debian-virtual-link /tmp/plasmite-virtual-link
+python3 scripts/benchmark_catalog.py restore local-rust-load windows-live-cli /tmp/plasmite-windows-cli
+python3 scripts/benchmark_catalog.py restore local-rust-load windows-c-smoke /tmp/plasmite-windows-c
+python3 scripts/benchmark_catalog.py restore local-rust-load debian-codec-instructions /tmp/plasmite-instructions
+```

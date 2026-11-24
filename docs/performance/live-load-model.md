@@ -78,11 +78,40 @@ python3 scripts/bench_live_cost.py /tmp/load-model-mac/mac-trials.jsonl \
   /tmp/load-model-debian/results/single.jsonl
 ```
 
-A single payload size gives no estimate for the cost per byte. The named
-scenarios change the payload and offered rate together. To estimate the
+The live fit uses one payload size. The named workloads change payload
+and offered rate together. To estimate the
 size effect, hold the rate, writer and reader counts, and public API path
 fixed while changing only the payload within the same encoding. To
 estimate the cost of scanning, hold the workload fixed and vary the
 fraction of messages that match a tag. HTTPS, UDP, other bindings and
 other machines need their own matched samples before they qualify for
 this model.
+
+## Estimate the cost of larger byte payloads
+
+The checked Lite3 handoff archives vary payload size while keeping the
+operation fixed. One process publishes a message and checks it through
+the reader before moving to the next. Fit time per handoff as a fixed
+cost plus a cost per payload byte. Use the 64-byte and 16 KiB runs for
+the fit, and hold out the 196,992-byte PNG. Each value uses the median
+of seven trials.
+
+| Interface and host | Binary 1.3.0 PNG time, estimated / measured | Plaintext 2.0 PNG time, estimated / measured |
+| --- | ---: | ---: |
+| Python, Mac | 155 / 140 µs | 230 / 209 µs |
+| Python, Debian VM | 154 / 147 µs | 230 / 282 µs |
+| Rust, Mac | 271 / 257 µs | 234 / 210 µs |
+| Rust, Debian VM | 286 / 268 µs | 281 / 198 µs |
+
+The estimates missed measured image times by 5–42%. The fit underestimates the Debian Python plaintext handoff by 19% and
+overestimates the Debian Rust plaintext handoff by 42%. A small-message
+fit can miss in either direction. Measure real image handoffs before
+choosing a pool format for them. These figures cover serial Lite3 handoffs.
+Live fan-out and other transports require separate fits.
+
+```sh
+python3 scripts/benchmark_catalog.py restore pool-formats python-receipt-byte-reuse /tmp/python-handoff
+python3 scripts/benchmark_catalog.py restore pool-formats rust-receipt-byte-reuse /tmp/rust-handoff
+python3 scripts/bench_live_cost.py --byte-handoff /tmp/python-handoff/{mac,debian}.jsonl \
+  /tmp/rust-handoff/{mac,debian}-rust.jsonl
+```

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fit and check a simple latency model for the archived local Rust sweep."""
+"""Test simple cost models against archived live delivery and byte handoffs."""
 
 import argparse
 from collections import defaultdict
@@ -116,11 +116,54 @@ def check(rows, fits):
     return validation
 
 
+def byte_handoff(path):
+    with path.open(encoding="utf-8") as source:
+        header = json.loads(next(source))
+        costs = defaultdict(list)
+        for line in source:
+            row = json.loads(line)
+            costs[row["engine"], row["lane"], row["job"]].append(
+                row["elapsed_ns"] / row["verified"]
+            )
+
+    result = []
+    small_bytes, medium_bytes, image_bytes = 64, 16_384, 196_992
+    for engine, lane, job in sorted(costs):
+        if job != "png":
+            continue
+        # Python names the 64-byte explicit Lite3 lane separately from typed bytes.
+        small_job = "lite364" if engine == "python" else "bytes64"
+        small = median(costs[engine, lane, small_job])
+        medium = median(costs[engine, lane, "lite3"])
+        images = costs[engine, lane, job]
+        measured = median(images)
+        slope = (medium - small) / (medium_bytes - small_bytes)
+        fixed = small - small_bytes * slope
+        predicted = fixed + slope * image_bytes
+        result.append({
+            "file": str(path), "host": header["host"], "engine": engine, "lane": lane,
+            "fit_payload_bytes": [small_bytes, medium_bytes], "fixed_ns": fixed,
+            "ns_per_payload_byte": slope, "held_out_payload_bytes": image_bytes,
+            "estimated_ns": predicted, "measured_ns": measured,
+            "measured_ns_range": [min(images), max(images)],
+            "error_pct": 100 * (predicted / measured - 1),
+        })
+    if not result:
+        raise ValueError(f"{path} contains no held-out PNG handoff")
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", nargs="+", type=Path, help="archived JSONL result files")
-    parser.add_argument("--workload", type=Path, help="predict one supported workload")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--workload", type=Path, help="predict one supported live workload")
+    mode.add_argument("--byte-handoff", action="store_true",
+                      help="fit 64 B and 16 KiB Lite3 handoffs and check the held-out image")
     args = parser.parse_args()
+    if args.byte_handoff:
+        print(json.dumps([fit for file in args.evidence for fit in byte_handoff(file)], indent=2))
+        return
     workload = json.loads(args.workload.read_text(encoding="utf-8")) if args.workload else None
     if workload and not supported(workload):
         parser.error("calibration requires local Rust, small JSON, full readers, fast durability, "

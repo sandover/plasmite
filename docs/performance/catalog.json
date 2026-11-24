@@ -836,7 +836,8 @@
         "Binary",
         "Plaintext",
         "1.3.0",
-        "2.0"
+        "2.0",
+        "Windows"
       ],
       "report": "docs/performance/local-load.md",
       "evidence": [],
@@ -888,6 +889,54 @@
           "archive": "docs/performance/results/agent-team-cli-mac-2026-11-23.tar.gz",
           "prefix": "agent-team-cli",
           "sha256": "f0c0a97c10bec222d9fa200f0630f095ad2908ede884b65d08e2f58ec361f5bb"
+        },
+        {
+          "id": "debian-codec-instructions",
+          "archive": "docs/performance/results/codec-instructions-debian-2026-11-23.tar.gz",
+          "prefix": "instruction-counts",
+          "sha256": "b47bf1d81294acdcdd1ca700a3b00411d3a1f7de95472e484c32bd37c458d637"
+        },
+        {
+          "id": "debian-live-workloads",
+          "archive": "docs/performance/results/live-workloads-debian-2026-11-23.tar.gz",
+          "prefix": "debian-cli",
+          "sha256": "805ebce3e41b74bc09454e3f601d8d68476dd856060896289c8bfb877ebe9d05"
+        },
+        {
+          "id": "mac-live-bindings",
+          "archive": "docs/performance/results/live-binding-workloads-mac-2026-11-23.tar.gz",
+          "prefix": "mac-live-bindings",
+          "sha256": "42363c2f93749acc6654614f9c9b1c48faea6df3612a179dc7d5462f0db875f4"
+        },
+        {
+          "id": "mac-debian-virtual-link",
+          "archive": "docs/performance/results/live-workload-virtual-link-2026-11-23.tar.gz",
+          "prefix": "virtual-link",
+          "sha256": "5fc2957bf6ed263cca82e240e3bb6c1020bc58a75b129458dfeef1b3e394e798"
+        },
+        {
+          "id": "windows-c-smoke",
+          "archive": "docs/performance/results/live-workload-c-windows-2026-11-23.tar.gz",
+          "prefix": "windows-c",
+          "sha256": "299821f446dab4a9e18717803a8eeca9ee1770a1f657f2596d2a362c6883a375"
+        },
+        {
+          "id": "debian-constrained-fan-in",
+          "archive": "docs/performance/results/live-workloads-constrained-debian-2026-11-23.tar.gz",
+          "prefix": "debian-constrained",
+          "sha256": "2286b3463febc2f1ba86f4d8552804be698df813759fcb0e1fb3de06cdf1496c"
+        },
+        {
+          "id": "mac-live-cli",
+          "archive": "docs/performance/results/live-cli-workloads-mac-2026-11-23.tar.gz",
+          "prefix": "mac-live-cli",
+          "sha256": "67fe8b67601ddc1715c8e7b7946ab8557f9688a86125297f3d4f5d51736e73f8"
+        },
+        {
+          "id": "windows-live-cli",
+          "archive": "docs/performance/results/live-cli-workloads-windows-2026-11-23.tar.gz",
+          "prefix": "windows-cli",
+          "sha256": "4f0174cd47b247b113ddc4fbb80ec3934f10d8d248619e734871f49516d7d53b"
         }
       ]
     },
@@ -965,6 +1014,36 @@
           "archive": "docs/performance/results/retained-reads-2026-11-23.tar.gz",
           "prefix": "debian-retained",
           "sha256": "ee1b35d3cc27581a00e99defaf9a3777a9f35f3b677628f999994f74e765fc06"
+        },
+        {
+          "id": "mac-log-catch-up",
+          "archive": "docs/performance/results/cli-log-catch-up-mac-2026-11-23.tar.gz",
+          "prefix": "log-catch-up",
+          "sha256": "1846dc9a1ba3006db8fba5ae048db01fcc7886ec9deab089984db18cb9ea4dfa"
+        },
+        {
+          "id": "mac-https-log-catch-up",
+          "archive": "docs/performance/results/cli-log-catch-up-https-mac-2026-11-23.tar.gz",
+          "prefix": "log-catch-up-https",
+          "sha256": "77e83d89392a9501b83165461d6812f67f8860610cc7ece345d64b699e147755"
+        },
+        {
+          "id": "debian-log-catch-up",
+          "archive": "docs/performance/results/cli-log-catch-up-debian-2026-11-23.tar.gz",
+          "prefix": "debian-retained",
+          "sha256": "7161ba49c41742379f236d4595328bad3093313ab5294767598e13d1ddf75e10"
+        },
+        {
+          "id": "debian-current-https-log-catch-up",
+          "archive": "docs/performance/results/cli-log-catch-up-current-debian-2026-11-23.tar.gz",
+          "prefix": "debian-retained-current",
+          "sha256": "b7794796f698dc5e8861cf31338f4b5a3cce8441dfa9133ddc757fffe0f96599"
+        },
+        {
+          "id": "windows-log-catch-up",
+          "archive": "docs/performance/results/cli-log-catch-up-windows-2026-11-23.tar.gz",
+          "prefix": "windows-retained",
+          "sha256": "928e75ac5ef311f610f528f7eddf5e7667b1e73e934f3ee638ab9043bcac1e2b"
         }
       ]
     }

@@ -78,6 +78,81 @@ error before emitting a message. [Mac sparse scans](pool-formats/README.md#spars
 and the [Debian binding comparisons](results/plaintext-stored-json.md#native-rust-python-and-c-on-debian)
 cover the remaining paths.
 
+## Follow 10,000 retained log records
+
+All three builds checked 10,000 complete 16 KiB log records in under
+350 ms in each Mac trial. Both 2.0 builds took about 30 ms longer to
+drain the history than 1.3.0 and delivered the next live record sooner.
+
+| Build | First record | All 10,000 | Next live record |
+| --- | ---: | ---: | ---: |
+| Binary 1.3.0 | 4.0 ms | 309 ms | 1.45 ms |
+| Binary 2.0 | 3.2 ms | 332 ms | 0.28 ms |
+| Plaintext 2.0 | 3.3 ms | 341 ms | 0.31 ms |
+
+Cells show medians from three diagnostic trials on the Mac while other
+workloads ran. The first-record and drain times include CLI startup.
+The last column starts after the reader has checked the retained history.
+The same CLI pipe stays open for the live record. The archive records the
+three exact builds and every trial.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads mac-log-catch-up /tmp/log-catch-up
+```
+
+The same checked follow over authenticated loopback HTTPS drained the retained
+log in median times of 477 ms on Binary 1.3.0, 318 ms on Binary 2.0, and
+334 ms on Plaintext 2.0. After the retained log, the median time for the
+next live record fell from 59 ms on 1.3.0 to under 1 ms on both 2.0 builds.
+All nine trials verified every retained record and the live record that
+followed. These runs overlapped other host activity.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads mac-https-log-catch-up /tmp/log-catch-up-https
+```
+
+### The same HTTPS workload on Debian
+
+On the Debian ARM64 VM, both current 2.0 builds took about 750 ms to
+drain the log, versus 351 ms on 1.3.0. The same 2.0 builds drained the
+log sooner than 1.3.0 on the Mac. Use the Debian result when judging the
+2.0 throughput floor for long HTTPS catch-up. Once the log drained,
+both 2.0 readers received the new live record in under 1 ms, versus
+44 ms on 1.3.0.
+
+| Build | Debian HTTPS history drain | Next live record |
+| --- | ---: | ---: |
+| Binary 1.3.0 `04db8c01` | 351 ms (339–409 ms) | 44.4 ms |
+| Binary 2.0 `cbbb020b` | 749 ms (749–749 ms) | 0.71 ms |
+| Plaintext 2.0 `5a2f3337` | 750 ms (745–765 ms) | 0.67 ms |
+
+The Debian runner checked all 90,000 retained records and the next live
+record in each of nine trials. Cells show medians, with the observed
+history drain range. These are short, authenticated loopback trials on
+a four-vCPU guest with tmpfs. Earlier Debian snapshots showed the same
+HTTPS pattern and also took longer than 1.3.0 on local log catch-up.
+The later comparison repeated HTTPS with builds matching the Mac test.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads debian-log-catch-up /tmp/debian-catch-up
+python3 scripts/benchmark_catalog.py restore retained-reads debian-current-https-log-catch-up /tmp/debian-current-catch-up
+```
+
+### Windows x64 under emulation
+
+The Windows ARM64 guest verified the same 10,000 records and the
+next live record in six local and HTTPS trials. It ran x64 executables
+from the earlier snapshots `04db8c01`, `0038ae21`, and `8e72329c`.
+Local drain took 2.02 s on 1.3 and 1.09–1.13 s on those 2.0 builds.
+Over HTTPS it took 3.58 s on 1.3 and 5.58–6.06 s on 2.0. Once the
+HTTPS reader caught up, the next live record took 51 ms on 1.3 and
+4 ms on both 2.0 builds. Each build ran once per transport, so the
+times describe those particular emulated runs.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads windows-log-catch-up /tmp/windows-catch-up
+```
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released

@@ -1499,3 +1499,15 @@
 {"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-11-24T00:00:44.224396Z","text":"Matched Debian Rust 16 KiB Lite3 handoff is 36.8k/s with receipt reuse, versus 36.2k/s in 1.3. Python image gap remains."}
 {"version":1,"task_id":"MU5SCR","kind":"result","at":"2026-11-24T00:03:27.441373Z","text":"Split checks retained 31% more small readings and 7% more 1 KiB records on Mac. Format choice remains open."}
 {"version":1,"task_id":"GDHIMW","kind":"result","at":"2026-11-24T00:03:27.485976Z","text":"Split checks recovered most large-write cost. Mac CLI dense reads gained 44%, sparse tag reads lost 23%."}
+{"version":1,"task_id":"MAIJDA","kind":"created","at":"2026-11-24T01:38:02.141434Z"}
+{"version":1,"task_id":"IOOLYI","kind":"done","at":"2026-11-24T01:43:52.357496Z","text":"Four validated live workload files and the log catch-up run now have checked examples in the benchmark catalog. Adoption of the target values stays in JX7LN2."}
+{"version":1,"task_id":"KEZ6BE","kind":"result","at":"2026-11-24T01:43:59.195937Z","text":"Callgrind counted all eight codec cases on Debian. Hosted CI and threshold calibration remain."}
+{"version":1,"task_id":"GVCEN2","kind":"result","at":"2026-11-24T01:43:59.236069Z","text":"Fit 12 held-out local Rust cases on Mac and Debian. Per-byte, tag and transport costs need separate samples."}
+{"version":1,"task_id":"AME3HE","kind":"done","at":"2026-11-24T01:45:54.235615Z","text":"All five bindings ran in both roles with a Rust counterpart and a Python-to-Node pair. The catalog preserves 172 Mac trials and all 170,900 checked deliveries, with 20 unavailable 1.3 native-byte cases labeled."}
+{"version":1,"task_id":"NLP3ZI","kind":"done","at":"2026-11-24T01:54:38.287279Z","text":"Mac, Debian, and Windows CLI matrices passed all supported delivery cases. The catalog has checked local, HTTPS and UDP live runs, plus local and HTTPS log catch-up. It records unsupported legacy UDP follow and oversized image datagrams."}
+{"version":1,"task_id":"P3LOIT","kind":"result","at":"2026-11-24T01:54:38.336512Z","text":"Full CLI sweeps passed on Mac and both VMs. Virtual link and constrained Debian passed. Hosted native x64 remains."}
+{"version":1,"task_id":"GVCEN2","kind":"result","at":"2026-11-24T01:54:38.382406Z","text":"Added held-out image fits from archived Python and Rust byte handoffs on Mac and Debian."}
+{"version":1,"task_id":"TAPEZV","kind":"result","at":"2026-11-24T01:54:38.428164Z","text":"Retired the duplicate HTTPS agent-team fixture. Kept distinct sparse-scan, resource and historical harnesses."}
+{"version":1,"task_id":"4TI7Y6","kind":"result","at":"2026-11-24T01:56:33.781378Z","text":"Matched Debian HTTPS catch-up verified 10k logs in 351 ms on 1.3 and ~750 ms on both current 2.0 formats."}
+{"version":1,"task_id":"4TI7Y6","kind":"result","at":"2026-11-24T01:57:11.25248Z","text":"Both formats show the same gap. Compare per-record blocking jobs with bounded retained read batches first."}
+{"version":1,"task_id":"P3LOIT","kind":"result","at":"2026-11-24T01:58:07.682326Z","text":"Checked 10k-record local and HTTPS catch-up on both VMs. Native x64 hosted evidence remains."}
