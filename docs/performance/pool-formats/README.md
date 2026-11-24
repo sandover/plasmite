@@ -360,6 +360,14 @@ The [catalog](../catalog.json) records the source revision, patch, runnable
 fixture, artifact hashes, and checked samples under
 `pool-formats/python-receipt-byte-reuse`.
 
+The same change helped Rust through its public Lite3 read and write calls.
+In seven matched Debian runs, the 16 KiB handoff improved from 34,516 to
+36,809 messages per second. The matched 1.3.0 build reached 36,238. The PNG
+handoff improved from 4,565 to 5,041, and the 64-byte result held steady.
+The Mac showed gains in the same larger workloads during a diagnostic run
+that overlapped a guest build. The archive records both hosts and the
+byte and sequence checks under `pool-formats/rust-receipt-byte-reuse`.
+
 ## Sparse tag reads
 
 On an ARM64 Mac, the plaintext CLI scanned 65,536 retained records with one

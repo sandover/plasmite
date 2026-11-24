@@ -94,6 +94,12 @@
           "sha256": "bf837bf2ca24cad67318da509839b144682dc27d2f735cf561a3afe4ebd9a05e"
         },
         {
+          "id": "rust-receipt-byte-reuse",
+          "archive": "docs/performance/results/plaintext-rust-receipt-2026-11-23.tar.gz",
+          "prefix": "rust-receipt-evidence",
+          "sha256": "840a593ac8539b5f0dd99dd4eb83b273aec3ec3a7ff75b9175bb96ff2d97473c"
+        },
+        {
           "id": "layout-study-mac",
           "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",
