@@ -8,7 +8,7 @@
 [![Go Reference](https://pkg.go.dev/badge/github.com/sandover/plasmite/bindings/go/v2.svg)](https://pkg.go.dev/github.com/sandover/plasmite/bindings/go/v2)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 
-**A pipe that remembers.**
+**Easy interprocess communication.**
 
 What would make it pleasant and predictable for programs (and agents) to communicate?
 

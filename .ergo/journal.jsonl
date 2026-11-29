@@ -1570,3 +1570,5 @@
 {"version":1,"task_id":"REHHN6","kind":"created","at":"2026-11-29T01:38:25.800461Z"}
 {"version":1,"task_id":"2WF4GK","kind":"cancel","at":"2026-11-29T01:38:31.276777Z","text":"Tasks moved into the API epic ICBMNT."}
 {"version":1,"task_id":"ZPFOPR","kind":"open","at":"2026-11-29T01:38:39.364719Z","text":"Brandon approved the revised vocabulary on Nov 28. Now waits on the four revision tasks; hosted CI must still run the snippets."}
+{"version":1,"task_id":"OMKF7K","kind":"created","at":"2026-11-29T02:10:38.01196Z"}
+{"version":1,"task_id":"N3KKQ3","kind":"block","at":"2026-11-29T02:10:45.669652Z","text":"Lite3 reopened Nov 28; Brandon is asking Brygg."}

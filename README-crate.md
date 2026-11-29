@@ -1,6 +1,6 @@
 # plasmite
 
-Plasmite is a pipe that remembers. Programs send and receive JSON messages through a pool: a bounded ring buffer in one file on disk. The pool keeps recent messages after writers exit, and when it fills, new messages overwrite the oldest ones. Local pools need no server or broker.
+Plasmite makes interprocess communication easy. Programs send and receive JSON messages through a pool: a bounded ring buffer in one file on disk. The pool keeps recent messages after writers exit, and when it fills, new messages overwrite the oldest ones. Local pools need no server or broker.
 
 Three verbs cover almost everything:
 
