@@ -1550,3 +1550,15 @@
 {"version":1,"task_id":"RWE6IH","kind":"block","at":"2026-11-24T02:22:20.385177Z","text":"The candidate workflow is staged. The guest has ARM64 Node but lacks the installed ARM64 MSVC toolset. Hosted and native guest checks remain."}
 {"version":1,"task_id":"BTFKTW","kind":"block","at":"2026-11-24T02:22:20.427112Z","text":"The current limits inventory and nesting boundary are documented and tested. The final plaintext format bounds and verification of the 32-bit mapping limit require the format choice and physical Pi."}
 {"version":1,"task_id":"ULIAYQ","kind":"block","at":"2026-11-24T03:54:07.655702Z","text":"Wait for a released client to support standard MCP Events wake-up from custom servers. Plasmite push works with OpenCode."}
+{"version":1,"task_id":"GDHIMW","kind":"open","at":"2026-11-29T01:25:31.380144Z","text":"Brandon ratified the two-line record layout on Nov 28; see the decision in the body."}
+{"version":1,"task_id":"D5DELO","kind":"open","at":"2026-11-29T01:25:31.424916Z","text":"Brandon ratified the two-line record layout on Nov 28; see the decision in the body."}
+{"version":1,"task_id":"MU5SCR","kind":"open","at":"2026-11-29T01:25:31.474414Z","text":"Brandon ratified the two-line record layout on Nov 28; see the decision in the body."}
+{"version":1,"task_id":"TX5ETI","kind":"done","at":"2026-11-29T01:25:51.998732Z","text":"Brandon chose inference over waiting, Nov 28. Inferred workload: a Python listener on a 64-bit Raspberry Pi OS Pi (Pi 4 class) following with two tags, resuming from a saved sequence and checking the retained range; a few local writers feeding small JSON readings (about 200-500 bytes) at tens per second; history read back over minutes, not days; data as JSON values, no image payloads. This matches the sensor-hub scenario with a Python tagged, resuming reader. Correct it if Brygg says otherwise."}
+{"version":1,"task_id":"JX7LN2","kind":"open","at":"2026-11-29T01:25:52.080345Z","text":"Targets approved Nov 28; update strategy.md and the sensor-hub profile, then finish."}
+{"version":1,"task_id":"BGRXMS","kind":"open","at":"2026-11-29T01:25:52.161054Z","text":"Default path decided Nov 28; finish the docs and Homebrew completions."}
+{"version":1,"task_id":"AU5J76","kind":"done","at":"2026-11-29T01:25:52.206346Z","text":"Nov 28: archive only for 32-bit Pi OS in 2.0. Node 24 ships nothing for 32-bit ARM, and a Python wheel would add an emulated build lane and a physical test to every release. A wheel can ship later without an API change if a 32-bit Python user asks."}
+{"version":1,"task_id":"YGA5JF","kind":"created","at":"2026-11-29T01:26:11.828744Z"}
+{"version":1,"task_id":"CO2GYX","kind":"created","at":"2026-11-29T01:26:11.828759Z"}
+{"version":1,"task_id":"35ODLL","kind":"created","at":"2026-11-29T01:26:11.828762Z"}
+{"version":1,"task_id":"UJIHOZ","kind":"created","at":"2026-11-29T01:26:11.828764Z"}
+{"version":1,"task_id":"ANFGBG","kind":"created","at":"2026-11-29T01:26:11.828766Z"}
