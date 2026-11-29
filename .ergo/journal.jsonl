@@ -1572,3 +1572,8 @@
 {"version":1,"task_id":"ZPFOPR","kind":"open","at":"2026-11-29T01:38:39.364719Z","text":"Brandon approved the revised vocabulary on Nov 28. Now waits on the four revision tasks; hosted CI must still run the snippets."}
 {"version":1,"task_id":"OMKF7K","kind":"created","at":"2026-11-29T02:10:38.01196Z"}
 {"version":1,"task_id":"N3KKQ3","kind":"block","at":"2026-11-29T02:10:45.669652Z","text":"Lite3 reopened Nov 28; Brandon is asking Brygg."}
+{"version":1,"task_id":"STJHO4","kind":"created","at":"2026-11-29T02:12:48.864921Z"}
+{"version":1,"task_id":"HBTUY2","kind":"created","at":"2026-11-29T02:12:48.864936Z"}
+{"version":1,"task_id":"DWZP47","kind":"open","at":"2026-11-29T02:12:49.729083Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
+{"version":1,"task_id":"BTFKTW","kind":"open","at":"2026-11-29T02:12:49.77573Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
+{"version":1,"task_id":"RYRAMN","kind":"open","at":"2026-11-29T02:12:49.820352Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
