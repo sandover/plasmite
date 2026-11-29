@@ -2,48 +2,49 @@
 
 Open a pool, start following, then feed a message. Opening a reader fixes its start position, so the reader sees a message fed between opening it and pulling the first item. The examples below show the proposed 2.0 API in each interface. Judge the proposal mainly by how they read.
 
-Each language gets the same model in its own idiom. Names, units and cleanup follow what that language's standard library already does, so the API feels native: Rust readers behave like channel receivers, Python uses `next()` and context managers, JavaScript uses `await using`, and Go uses `context` and range loops.
+Each language gets the same model in its own idiom. Names, units and cleanup follow what that language's standard library already does, so the API feels native: Rust pools open like files and readers behave like channel receivers, Python opens pools like `gzip.open` and uses context managers, JavaScript uses `await using`, and Go uses `context` and range loops.
 
 ## Open, resume and wait
 
 Each example prints the hello message, reads the first message after a saved
 sequence, and waits for one message tagged `reply`. A real application saves
-its checkpoint after it finishes handling the message. The examples keep it
-in memory and reopen the reader.
+its checkpoint, the sequence of the last message it finished handling, and
+resumes with `after` that checkpoint. The examples keep it in memory and
+reopen the reader.
 
 ### CLI
 
 The CLI uses retained messages so you can run the example in one terminal.
 To watch for new messages in another terminal, start `plasmite follow` before
-feeding, or pass the next sequence explicitly.
+feeding, or pass a checkpoint with `--after`.
 
 ```sh
 pool=./events.plasmite
 plasmite feed "$pool" --create '{"hello":"world"}' >/dev/null
-first=$(plasmite follow "$pool" --last 1 --one --timeout 2s)
+first=$(plasmite fetch "$pool" --last 1)
 printf '%s\n' "$first"
-next=$(printf '%s\n' "$first" | jq -er '.seq + 1')
+seen=$(printf '%s\n' "$first" | jq -er '.seq')
 
 plasmite feed "$pool" '{"step":"resumed"}' >/dev/null
-second=$(plasmite follow "$pool" --since "$next" --one --timeout 2s)
+second=$(plasmite fetch "$pool" --after "$seen")
 printf '%s\n' "$second"
-next=$(printf '%s\n' "$second" | jq -er '.seq + 1')
+seen=$(printf '%s\n' "$second" | jq -er '.seq')
 
-empty=$(plasmite follow "$pool" --since "$next" --tag reply --one --timeout 10ms)
+empty=$(plasmite follow "$pool" --after "$seen" --tag reply --one --timeout 10ms)
 test -z "$empty"
 plasmite feed "$pool" '{"ignored":true}' >/dev/null
 plasmite feed "$pool" --tag reply '{"step":"reply"}' >/dev/null
-plasmite follow "$pool" --since "$next" --tag reply --one --timeout 2s
+plasmite follow "$pool" --after "$seen" --tag reply --one --timeout 2s
 ```
 
 ### Rust
 
 ```rust
-use plasmite::OpenOptions;
+use plasmite::Pool;
 use std::{collections::BTreeMap, time::Duration};
 
 fn main() -> Result<(), plasmite::Error> {
-    let pool = OpenOptions::new().create(true).open("./rust.plasmite")?;
+    let pool = Pool::options().create(true).open("./rust.plasmite")?;
     let mut reader = pool.follow()?;
     pool.feed(&BTreeMap::from([("hello", "world")]))?;
     let first = reader.recv()?;
@@ -51,7 +52,7 @@ fn main() -> Result<(), plasmite::Error> {
     drop(reader);
 
     pool.feed(&BTreeMap::from([("step", "resumed")]))?;
-    let mut reader = pool.reader().since(first.seq() + 1).follow()?;
+    let mut reader = pool.reader().after(first.seq()).follow()?;
     println!("{}", reader.recv()?);
     drop(reader);
 
@@ -71,15 +72,15 @@ fn main() -> Result<(), plasmite::Error> {
 ```python
 import plasmite
 
-with plasmite.open_pool("./python.plasmite", create=True) as pool:
+with plasmite.open("./python.plasmite", create=True) as pool:
     with pool.follow() as reader:
         pool.feed({"hello": "world"})
-        first = next(reader)
+        first = reader.get()
         print(first)
 
     pool.feed({"step": "resumed"})
-    with pool.follow(since=first.seq + 1) as reader:
-        print(next(reader))
+    with pool.follow(after=first.seq) as reader:
+        print(reader.get())
 
     with pool.follow(tags=["reply"]) as reader:
         assert reader.get(timeout=0.01) is None
@@ -97,17 +98,17 @@ import asyncio
 from plasmite import aio
 
 async def main():
-    async with aio.open_pool("./async-python.plasmite", create=True) as pool:
-        async with await pool.follow() as reader:
+    async with aio.open("./async-python.plasmite", create=True) as pool:
+        async with pool.follow() as reader:
             await pool.feed({"hello": "world"})
-            first = await anext(reader)
+            first = await reader.get()
             print(first)
 
         await pool.feed({"step": "resumed"})
-        async with await pool.follow(since=first.seq + 1) as reader:
-            print(await anext(reader))
+        async with pool.follow(after=first.seq) as reader:
+            print(await reader.get())
 
-        async with await pool.follow(tags=["reply"]) as reader:
+        async with pool.follow(tags=["reply"]) as reader:
             assert await reader.get(timeout=0.01) is None
             await pool.feed({"ignored": True})
             await pool.feed({"step": "reply"}, tags=["reply"])
@@ -132,14 +133,14 @@ let checkpoint;
     await using reader = await pool.follow();
     await pool.feed({ hello: "world" });
     const first = await reader.read();
-    console.log(String(first));
+    console.log(JSON.stringify(first));
     checkpoint = first.seq;
 }
 
 await pool.feed({ step: "resumed" });
 {
-    await using reader = await pool.follow({ since: checkpoint + 1n });
-    console.log(String(await reader.read()));
+    await using reader = await pool.follow({ after: checkpoint });
+    console.log(JSON.stringify(await reader.read()));
 }
 
 await using reader = await pool.follow({ tags: ["reply"] });
@@ -148,7 +149,7 @@ await pool.feed({ ignored: true });
 await pool.feed({ step: "reply" }, { tags: ["reply"] });
 const reply = await reader.read({ timeoutMs: 2000 });
 if (reply !== null) {
-    console.log(String(reply));
+    console.log(JSON.stringify(reply));
 }
 ```
 
@@ -176,7 +177,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-    pool, err := plasmite.Open(ctx, "./go.plasmite", plasmite.Create())
+    pool, err := plasmite.Open(ctx, "./go.plasmite", plasmite.Create)
     if err != nil {
         return err
     }
@@ -200,7 +201,7 @@ func run(ctx context.Context) error {
     if _, err := pool.Feed(ctx, map[string]string{"step": "resumed"}); err != nil {
         return err
     }
-    resumed, err := pool.Follow(ctx, plasmite.Since(first.Seq()+1))
+    resumed, err := pool.Follow(ctx, plasmite.After(first.Seq()))
     if err != nil {
         return err
     }
@@ -242,7 +243,9 @@ func run(ctx context.Context) error {
 ### C
 
 Every C name starts with `pls_` (`PLS_` for constants), matching the `pls`
-command. Use the named reader statuses to tell a message from a timeout.
+command. A NULL client opens references against the default pool directory,
+and a NULL receipt pointer skips the receipt. Use the named reader statuses to
+tell a message from a timeout.
 
 ```c
 #include "plasmite.h"
@@ -251,10 +254,7 @@ command. Use the named reader statuses to tell a message from a timeout.
 
 static int feed(pls_pool_t *pool, const char *json, const pls_feed_options_t *opts,
                 pls_error_t **error) {
-    const pls_message_t *receipt = NULL;
-    int result = pls_pool_feed(pool, PLS_FEED_JSON, json, strlen(json), opts, &receipt, error);
-    pls_message_release(receipt);
-    return result == 0;
+    return pls_pool_feed_json(pool, json, strlen(json), opts, NULL, error) == 0;
 }
 
 static int print_next(pls_reader_t *reader, uint64_t *seq, pls_error_t **error) {
@@ -273,26 +273,25 @@ static int print_next(pls_reader_t *reader, uint64_t *seq, pls_error_t **error) 
 }
 
 int main(void) {
-    pls_client_t *client = NULL;
     pls_pool_t *pool = NULL;
     pls_reader_t *reader = NULL;
     pls_error_t *error = NULL;
     const pls_message_t *empty = NULL;
     uint64_t checkpoint = 0;
-    pls_open_options_t create = { sizeof create, 1, NULL };
-    const pls_text_t tag = { (const uint8_t *)"reply", 5 };
-    const pls_read_options_t tagged = { sizeof tagged, PLS_READ_DEFAULT, 0, &tag, 1 };
-    const pls_feed_options_t reply = { sizeof reply, 0, &tag, 1 };
+    const pls_open_options_t create = { .struct_size = sizeof create, .create = 1 };
+    const pls_text_t tag = { .data = (const uint8_t *)"reply", .len = 5 };
+    const pls_read_options_t tagged = { .struct_size = sizeof tagged, .tags = &tag, .tags_len = 1 };
+    const pls_feed_options_t reply = { .struct_size = sizeof reply, .tags = &tag, .tags_len = 1 };
 
-    int ok = pls_client_new(".", &client, &error) == 0 &&
-        pls_pool_open(client, "./c.plasmite", &create, &pool, &error) == 0 &&
+    int ok = pls_pool_open(NULL, "./c.plasmite", &create, &pool, &error) == 0 &&
         pls_pool_follow(pool, NULL, &reader, &error) == 0 &&
         feed(pool, "{\"hello\":\"world\"}", NULL, &error) &&
         print_next(reader, &checkpoint, &error);
     if (ok) {
         pls_reader_free(reader);
         reader = NULL;
-        pls_read_options_t resume = { sizeof resume, PLS_READ_SEQUENCE, checkpoint + 1, NULL, 0 };
+        const pls_read_options_t resume = {
+            .struct_size = sizeof resume, .start_kind = PLS_READ_AFTER, .start_value = checkpoint };
         ok = feed(pool, "{\"step\":\"resumed\"}", NULL, &error) &&
             pls_pool_follow(pool, &resume, &reader, &error) == 0 &&
             print_next(reader, NULL, &error);
@@ -310,7 +309,6 @@ int main(void) {
     pls_message_release(empty);
     pls_reader_free(reader);
     pls_pool_free(pool);
-    pls_client_free(client);
     pls_error_free(error);
     return ok ? 0 : 1;
 }
@@ -320,15 +318,15 @@ int main(void) {
 
 | Operation | Local file | HTTPS | UDP |
 | --- | --- | --- | --- |
-| `open_pool(ref)` | Resolve a name relative to the pool directory, or open a path. Look up the existing pool. | Resolve the pool on the server and check that it exists. | Prepare the address and pool name. No existence check on open. |
-| `open_pool(ref, create=true)` | Create a missing pool with defaults. Open an existing pool as is. | Same behavior, subject to server permissions. | Return `Usage` before sending a datagram. |
-| `feed` | Return the committed message, with `seq` and `time`. | Return the committed message. The access key supplies `sender`. | Return after the socket accepts the datagram. There is no commit receipt. |
+| `open(ref)` | Resolve a name relative to the pool directory, or open a path. Look up the existing pool. | Resolve the pool on the server and check that it exists. | Prepare the address and pool name. No existence check on open. |
+| `open(ref, create=true)` | Create a missing pool with defaults. Open an existing pool as is. | Same behavior, subject to server permissions. | Return `Usage` before sending a datagram. |
+| `feed` | Return a receipt with the committed `seq` and `time`. | Return the same receipt. The access key supplies `sender`. | Return no receipt, after the socket accepts the datagram. |
 | `fetch` and `follow` | Return a reader, with the current history and live defaults. | Same selection and reader lifecycle. | Use the same selections and expose gap and progress events where supported. Count delivery in arrival order. |
 | Message time | Exact Unix nanoseconds. | Same value as the stored message. | Same value on received stored messages. |
 
-One entry point opens every reference, the same strings the CLI accepts. Each language also opens the default pool directory without creating a client: `plasmite::open_pool`, `plasmite.open_pool`, `openPool` and `plasmite.Open`. An explicit client remains for another directory or shared settings. Node and async Python open remote references asynchronously. Pool administration keeps `create_pool`, `list_pools`, `info` and `delete_pool` where the transport supports them.
+One verb opens every reference, the same strings the CLI accepts: `Pool::open` in Rust, `plasmite.open` in Python, `openPool` in JavaScript, `plasmite.Open` in Go and `pls_pool_open` in C. Each opens against the default pool directory without creating a client. An explicit client remains for another directory or shared settings. Node and async Python open remote references asynchronously. Pool administration keeps `create_pool`, `list_pools`, `info` and `delete_pool` where the transport supports them.
 
-`fetch` stops at the boundary it saw on open. `follow` starts with new messages unless a caller asks for history. After handling sequence N, reopen at N+1 and handle `RetentionGap` explicitly. Permissions and pool replacement semantics continue to apply. Calling for the next message while another call on the same reader is pending reports `Busy` and leaves the first call intact. An application stops a reader by leaving its scope or closing it; Go also honors context cancellation, and JavaScript honors iterator cleanup. Error names use the nine kinds in the contract.
+`fetch` stops at the boundary it saw on open. `follow` starts with new messages unless a caller asks for history. Permissions and pool replacement semantics continue to apply. Calling for the next message while another call on the same reader is pending reports `Busy` and leaves the first call intact. An application stops a reader by leaving its scope or closing it; Go also honors context cancellation, and JavaScript honors iterator cleanup. Error names use the nine kinds in the contract.
 
 ## Reading
 
@@ -337,49 +335,60 @@ Every reader offers three ways to take the next message: wait as long as it take
 | Interface | Wait | Wait with a deadline | Iterate |
 | --- | --- | --- | --- |
 | Rust | `reader.recv()?` | `reader.recv_timeout(Duration::from_secs(2))?` returns `Option<Message>` | `for message in reader { let message = message?; }` |
-| Python | `next(reader)` | `reader.get(timeout=2.0)` returns `None` | `for message in reader:` |
-| Async Python | `await anext(reader)` | `await reader.get(timeout=2.0)` returns `None` | `async for message in reader:` |
+| Python | `reader.get()` | `reader.get(timeout=2.0)` returns `None` | `for message in reader:` |
+| Async Python | `await reader.get()` | `await reader.get(timeout=2.0)` returns `None` | `async for message in reader:` |
 | JavaScript | `await reader.read()` | `await reader.read({ timeoutMs: 2000 })` resolves to `null` | `for await (const message of reader)` |
 | Go | `reader.Next(ctx)` | a context with a deadline, which returns `context.DeadlineExceeded` | `for message, err := range reader.All()` |
 | C | `pls_reader_next(reader, PLS_WAIT_FOREVER, …)` | `pls_reader_next(reader, 2000, …)` returns `PLS_READ_TIMEOUT` | a loop over `pls_reader_next` |
 | CLI | `follow` | `follow --timeout 2s` | `follow` |
 | MCP | `plasmite_follow` | `timeout_ms: 2000` | repeat with `next_seq` |
 
-Waits use each language's native unit, and every name that takes a bare number says its unit: `Duration` in Rust, float seconds named `timeout` in Python (as in `queue.Queue.get`), milliseconds named `timeoutMs` in JavaScript and `timeout_ms` in MCP, `context` deadlines in Go, milliseconds in C, and unit-bearing durations such as `2s` on the CLI.
+Waits use each language's native unit, and every name that takes a bare number says its unit: `Duration` in Rust, float seconds named `timeout` in Python, milliseconds named `timeoutMs` in JavaScript and `timeout_ms` in MCP, `context` deadlines in Go, milliseconds in C, and unit-bearing durations such as `2s` on the CLI. Python's `next(reader)` also works and waits like `reader.get()`.
 
-Options that select messages stay `since`, `last` and `tags`. Rust and Go take them through a builder or option functions, so the common case needs no options at all:
+Three options choose where a read starts, and a read takes at most one:
+
+- `since` starts at a sequence or a time, inclusive.
+- `after` starts just past a sequence: pass the last sequence you handled.
+- `last` starts with the N most recent messages.
+
+`tags` filters what the reader returns. Rust and Go take these through a builder or option functions, so the common case needs no options at all:
 
 ```rust
-let reader = pool.reader().since(42).tags(["deploy"]).follow()?;   // or .fetch()?
+let reader = pool.reader().after(checkpoint).tags(["deploy"]).follow()?;   // or .fetch()?
 ```
 
 ```go
-reader, err := pool.Follow(ctx, plasmite.Since(42), plasmite.Tags("deploy"))
+reader, err := pool.Follow(ctx, plasmite.After(checkpoint), plasmite.Tags("deploy"))
 ```
 
-Python and JavaScript take keyword or object options: `pool.follow(since=42, tags=["deploy"])` and `pool.follow({ since: 42n, tags: ["deploy"] })`.
+Python and JavaScript take keyword or object options: `pool.follow(after=checkpoint, tags=["deploy"])` and `pool.follow({ after: checkpoint, tags: ["deploy"] })`. C sets `start_kind` to `PLS_READ_AFTER`, the CLI takes `--after`, and HTTP takes an `after` query parameter. MCP results already return `next_seq`, which callers pass as `since`.
 
 ## Resume or wait for a reply
 
-Save sequence `n` after your application finishes handling it. On restart, open
-a follow at `n + 1`. If the pool reports `RetentionGap`, use pool info to see
-what remains. Advance to the first retained message only if your application
-can accept the gap. The examples below use an existing `pool` for `events`.
+Save sequence `n` after your application finishes handling it. On restart,
+open a follow `after` `n`. If the pool reports `RetentionGap`, use pool info
+to see what remains. Advance to the first retained message only if your
+application can accept the gap. The examples below use an existing `pool` for
+`events`.
 
-| Interface | Resume at the next sequence | Wait up to two seconds for one new message tagged `reply` |
+| Interface | Resume after the checkpoint | Wait up to two seconds for one new message tagged `reply` |
 | --- | --- | --- |
-| CLI | `plasmite follow events --since "$((n + 1))"` | `plasmite follow events --tag reply --one --timeout 2s` |
-| Rust | `pool.reader().since(n + 1).follow()?` | `pool.reader().tags(["reply"]).follow()?.recv_timeout(Duration::from_secs(2))?` |
-| Python | `pool.follow(since=n + 1)` | `with pool.follow(tags=["reply"]) as reader: message = reader.get(timeout=2)` |
-| Async Python | `await pool.follow(since=n + 1)` | `async with await pool.follow(tags=["reply"]) as reader: message = await reader.get(timeout=2)` |
-| JavaScript | `await pool.follow({ since: n + 1n })` | `await using reader = await pool.follow({ tags: ["reply"] }); const message = await reader.read({ timeoutMs: 2000 });` |
-| Go | `pool.Follow(ctx, plasmite.Since(n + 1))` | Open with `pool.Follow(ctx, plasmite.Tags("reply"))`. Give `reader.Next` a two-second context and check for `context.DeadlineExceeded`. |
-| C | Set `start_kind = PLS_READ_SEQUENCE` and `start_value = n + 1` in `pls_read_options_t`, then call `pls_pool_follow`. | Open with one tag span for `reply`. Call `pls_reader_next(reader, 2000, &message, &error)` and check for `PLS_READ_MESSAGE` or `PLS_READ_TIMEOUT`. |
+| CLI | `plasmite follow events --after "$n"` | `plasmite follow events --tag reply --one --timeout 2s` |
+| Rust | `pool.reader().after(n).follow()?` | `pool.reader().tags(["reply"]).follow()?.recv_timeout(Duration::from_secs(2))?` |
+| Python | `pool.follow(after=n)` | `with pool.follow(tags=["reply"]) as reader: message = reader.get(timeout=2)` |
+| Async Python | `pool.follow(after=n)` | `async with pool.follow(tags=["reply"]) as reader: message = await reader.get(timeout=2)` |
+| JavaScript | `await pool.follow({ after: n })` | `await using reader = await pool.follow({ tags: ["reply"] }); const message = await reader.read({ timeoutMs: 2000 });` |
+| Go | `pool.Follow(ctx, plasmite.After(n))` | Open with `pool.Follow(ctx, plasmite.Tags("reply"))`. Give `reader.Next` a two-second context and check for `context.DeadlineExceeded`. |
+| C | Set `start_kind = PLS_READ_AFTER` and `start_value = n` in `pls_read_options_t`, then call `pls_pool_follow`. | Open with one tag span for `reply`. Call `pls_reader_next(reader, 2000, &message, &error)` and check for `PLS_READ_MESSAGE` or `PLS_READ_TIMEOUT`. |
 
 Open the tagged reader before sending the request that can provoke a reply.
 The reader fixes its starting sequence during the open, so the reply can
 arrive before the first wait. The same start rule applies when resuming
 from a checkpoint.
+
+An async Python reader opens when its `async with` block starts. Awaiting
+`pool.follow(...)` without a block also opens it, for code that manages the
+reader's lifetime itself.
 
 ## Writing
 
@@ -393,29 +402,38 @@ from a checkpoint.
 | Go | `pool.Feed(ctx, value, plasmite.Tags("deploy"), plasmite.Flush)` |
 | CLI | `plasmite feed events --tag deploy --durability flush '{…}'` |
 
-The durability values are `fast` and `flush`, with enum spelling in typed interfaces. A Rust `writer()` keeps its options for repeated feeds, which suits a sensor loop. Rust `feed` takes `&self` and accepts any value that implements `Serialize`; `message.data::<T>()` decodes into a struct. Go accepts any value `encoding/json` can marshal. Go option names carry no `With` prefix: `plasmite.Tags` works for both reads and feeds, and `plasmite.Create()` and `plasmite.Flush` read as plain words.
+`feed` returns a receipt holding the committed `seq` and `time`, the same two fields MCP returns. The caller already holds the data, so the receipt doesn't copy it back. A UDP feed has no commit to report: Rust and Python return `None`, JavaScript returns `null`, Go returns a zero `Receipt`, and C leaves the receipt untouched. The CLI prints the receipt as one JSON line.
+
+The durability values are `fast` and `flush`, with enum spelling in typed interfaces. A Rust `writer()` keeps its options for repeated feeds, which suits a sensor loop. Rust `feed` takes `&self` and accepts any value that implements `Serialize`; `message.data::<T>()` decodes into a struct. Go accepts any value `encoding/json` can marshal. Go option names carry no `With` prefix, and options without arguments are plain values: `plasmite.Tags` works for both reads and feeds, and `plasmite.Create` and `plasmite.Flush` read as plain words.
 
 ## Messages
 
-Every message has `seq`, `time`, `meta` and `data`. `meta` holds `tags`, `sender` when a server verified the writer's access key, and `source` when the writer declared one.
+Every message has `seq`, `time`, `meta` and `data`. `meta` holds `tags`, `sender` when a server verified the writer's access key, `source` when the writer declared one, and `types` when `data` holds bytes.
 
+- **Sequences are native integers.** Rust, Go and C use `u64`. Python uses `int`. JavaScript uses `number`, so `JSON.stringify` and arithmetic work without `bigint`; a pool would need 285 years at a million messages a second to pass 2^53, and the binding throws rather than round if one ever does.
 - **Time stays lossless.** Use an integer of nanoseconds in Python, a `bigint` in JavaScript, and nanosecond-capable native types in Rust and Go. A coarser native conversion, such as Python's `message.datetime`, is a convenience beside the exact value. CLI JSON keeps its RFC 3339 spelling.
-- **Messages print as JSON.** Rust implements `Display`, Go implements `String`, Python's `str(message)` and JavaScript's `String(message)` give the same JSON line the CLI prints.
+- **Messages print as JSON.** Rust implements `Display`, Go implements `String`, Python's `str(message)` gives the JSON line, and a JavaScript message implements `toJSON`, so `JSON.stringify(message)` and `String(message)` give the same line the CLI prints.
 - **The stored JSON is available as is.** `message.json` (`message.json()` in Rust, `message.JSON()` in Go) returns the message's stored JSON without parsing it, and `feed_json` (`feedJson`, `FeedJSON`, `pls_pool_feed_json`) stores JSON text without building a value first. Applications that use their own JSON library or forward messages use these to skip a parse.
 - **Source.** `meta.source` is a short, self-declared name such as `claude:api` or `kitchen-pi`. A process sets it once through the `PLASMITE_SOURCE` environment variable, the CLI's `--source` option, or `source` when opening a pool. The MCP server uses the client's announced name when nothing else sets one. Forwarding keeps a message's source and replaces its sender. Anyone can claim any source; access keys provide trust.
 
-## Encodings
+## Bytes and encodings
 
-Every 2.0 pool stores its messages as plaintext JSON, one message per line. The interfaces offer no storage choice: `pool create` and `open_pool` take no format option, and "plaintext" names the file format in its specification, not an API term. JSON is the default encoding everywhere. Lite3 is the one binary encoding, offered at the edges for callers that want it. Plasmite converts between Lite3 and the stored JSON when a message enters or leaves a pool.
+Every 2.0 pool stores its messages as plaintext JSON, one message per line. The interfaces offer no storage choice: `pool create` and `open` take no format option, and "plaintext" names the file format in its specification, not an API term.
 
-| Choice | Proposed name | Meaning |
+**Bytes are ordinary values.** Feed `bytes` in Python, a `Buffer` or `Uint8Array` in JavaScript, `[]byte` in Go or `Vec<u8>` in Rust, and the reader gets the same type back. In the file and in every JSON line, a byte field is a Base64 string, and `meta.types` names the fields that hold bytes, so any JSON reader can recover them and a JSON pipe such as `plasmite follow a | plasmite feed b` keeps them as bytes.
+
+**Lite3 is an edge encoding, called `binary`.** JSON is the default everywhere. A caller who prefers Lite3 can hand Plasmite a Lite3 message and take one back; Plasmite converts at the boundary and never uses Lite3 inside a pool or between its own processes unless a caller asks for it.
+
+| Where | Name | Meaning |
 | --- | --- | --- |
-| One message's encoded payload | `binary` in a language format option, `message.to_binary()` for export | The Lite3 bytes of one message with data and metadata, converted from the stored JSON. |
-| CLI and HTTP framing | CLI `binary` for a stream, `binary-raw` for a single payload | `PLS2` frames on the CLI and the existing framing rules over HTTP. The HTTP media types should identify Lite3 precisely on the wire. Which framing each path uses by default depends on the network and pipe format decision; JSON lines may become the default for HTTP reads and pool-to-pool pipes. |
+| Library input | `feed_binary(payload)` (`feedBinary`, `FeedBinary`, `pls_pool_feed_binary`) | Store one Lite3 message's data and tags. |
+| Library output | `message.to_binary()` (`toBinary`, `Binary()`, `pls_message_to_binary`) | The Lite3 encoding of one message, converted from the stored JSON. |
+| CLI | `--format binary` for a stream, `binary-raw` for a single payload, and `--input-format binary` | Read or write Lite3 instead of JSON lines. |
+| HTTP | a Lite3 media type on request and response bodies | Send or receive Lite3 when the client asks for it. |
+| UDP | a Lite3 datagram payload | The listener accepts Lite3 datagrams beside JSON ones. |
 
-Each place that offers `binary` says once that Plasmite's binary encoding is Lite3, with a link. Before changing the C ABI or wire names, check one CLI-to-API forwarding path in each direction and a remote old-format failure. Update the spec and upgrade guide with the chosen names. The view types that read stored Lite3 without copying leave the public interface with binary storage.
+Each place that offers `binary` says once that Plasmite's binary encoding is Lite3, with a link. The view types that read stored Lite3 without copying leave the public interface with binary storage.
 
-## Open questions to settle by measurement
+## Open question to settle by measurement
 
-- **Feed receipts.** `feed` returns the full committed message, which copies data the caller already holds. Measure whether returning only `seq` and `time` saves enough to justify a second result type; MCP already returns only those two.
 - **JSON pass-through.** Measure the gain on retained reads through the existing fetch and follow APIs. Include starts by sequence and timestamp, and a follow that catches up before waiting for live messages.

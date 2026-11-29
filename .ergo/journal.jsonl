@@ -1562,3 +1562,11 @@
 {"version":1,"task_id":"35ODLL","kind":"created","at":"2026-11-29T01:26:11.828762Z"}
 {"version":1,"task_id":"UJIHOZ","kind":"created","at":"2026-11-29T01:26:11.828764Z"}
 {"version":1,"task_id":"ANFGBG","kind":"created","at":"2026-11-29T01:26:11.828766Z"}
+{"version":1,"task_id":"N3KKQ3","kind":"open","at":"2026-11-29T01:38:25.698294Z","text":"Brandon decided Lite3 stays at the edges only, Nov 28."}
+{"version":1,"task_id":"2WF4GK","kind":"created","at":"2026-11-29T01:38:25.800428Z"}
+{"version":1,"task_id":"KOPGLF","kind":"created","at":"2026-11-29T01:38:25.800447Z"}
+{"version":1,"task_id":"TYY2EM","kind":"created","at":"2026-11-29T01:38:25.800451Z"}
+{"version":1,"task_id":"7NAUQQ","kind":"created","at":"2026-11-29T01:38:25.800453Z"}
+{"version":1,"task_id":"REHHN6","kind":"created","at":"2026-11-29T01:38:25.800461Z"}
+{"version":1,"task_id":"2WF4GK","kind":"cancel","at":"2026-11-29T01:38:31.276777Z","text":"Tasks moved into the API epic ICBMNT."}
+{"version":1,"task_id":"ZPFOPR","kind":"open","at":"2026-11-29T01:38:39.364719Z","text":"Brandon approved the revised vocabulary on Nov 28. Now waits on the four revision tasks; hosted CI must still run the snippets."}
