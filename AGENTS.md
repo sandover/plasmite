@@ -44,49 +44,13 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
-├── performance/README.md                      — Read before scheduling a benchmark, reusing a result, or saving new evidence
-├── performance/strategy.md                    — Read when choosing workloads, load levels, platform coverage, or regression checks
-├── performance/local-load.md                  — Read when comparing local writer contention and live delivery under load
-├── performance/live-load-model.md              — Read when estimating local delivery for new writer and reader counts
-├── performance/retained-reads.md              — Read when timing sequence or timestamp fetch, catch-up, or the first live message
-├── performance/catalog.json                   — Read when locating saved results by workload, language, platform, or version
-├── performance/2.0-decision.md                — Read when deciding which pool format to ship or comparing 2.0 with 1.3
-├── performance/pool-formats/README.md         — Read when comparing plaintext and binary pools or reproducing the matched suite
-│   ├── layout-study.md                          — Read when comparing plaintext record layouts or planning large pools
-│   └── compression.py                          — Run when measuring compressed backups and JSON-line exports
-├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
-├── performance/results/                        — Read when evaluating plaintext trials and their recorded reports
-│   ├── 2.0-batches.md                           — Read when comparing local batch throughput or piped feed delay
-│   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
-│   ├── plaintext-stored-json.md                — Read when choosing a Python or Node decoder for plaintext reads
-│   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3
-├── performance/watcher-capacity/              — Read when measuring idle watchers, delivery or competing short requests
-├── performance/udp-transport.md               — Read when assessing UDP versus HTTP delivery, measured latency, or maximum datagram support
-├── performance/udp-transport-results/          — Read when checking the raw runs and host setup behind the UDP measurements
-├── performance/transport-comparison.md        — Measured transport throughput; read when comparing native API and MCP paths
-├── performance/1.0-release.md                  — Read when assessing 1.0 read costs, writer contention, or benchmark results
-├── performance/windows-access-1.0.md          — Read when comparing local, HTTP, and MCP access costs on Windows
-├── performance/consumer-latency.rs             — Read when reproducing the full-consumer latency measurements
-├── performance/language-interfaces.md          — Read when choosing owned views, native copies or explicit batches from measured complete paths
-├── performance/language-boundary-results/    — Read when reproducing per-binding ownership and conversion measurements
-│   ├── owned-views/README.md                 — Read when comparing owned views, local/UDP streams, forwarding, and runtime costs
-│   ├── owned-views/python/README.md          — Read when comparing Python views, native input, owned UDP streams, or wheel coverage
-│   │   ├── batches/README.md                — Read when comparing explicit Python batches, forwarding, paced costs, or owner retention
-│   │   └── callback-guards/README.md        — Read when checking Python callback closure and physical byte-buffer lengths
-│   ├── owned-views/go/README.md              — Read when assessing Go snapshot ownership, typed decoding, sizing, or cgo costs
-│   ├── owned-views/go/streams/README.md       — Read when measuring Go view-stream ownership, delivery, and forwarding
-│   ├── node-views/README.md                  — Read when assessing JavaScript view access, conversion costs, and native ABI checks
-│   ├── portable-views/README.md              — Read when measuring portable Node startup, sparse/full work, copies, or retained WebAssembly (Wasm) memory
-│   ├── http-views/README.md                  — Read when comparing HTTP owned views, retained append encodings, receipts, and client/server CPU
-│   ├── c-json/README.md                      — Read when assessing direct JSON reads and stored-float correctness
-│   ├── wakeups/README.md                     — Read when assessing shared-address waits and independent-reader wakeups
-│   ├── append-descriptors/README.md           — Read when assessing borrowed append locking and removed descriptor calls
-│   ├── encoding/README.md                     — Read when comparing parse-once encoding and structural size estimates
-│   ├── append-receipts/README.md              — Read when evaluating numeric receipts versus complete producer results
-│   ├── core-binary/README.md                  — Read when comparing binary validation and writer-handle measurements
-│   └── node-owned/README.md                   — Read when evaluating raw buffer transfer and JSON compaction
-├── performance/pipe-comparison.md              — Read when comparing a Python pipe with ordinary Plasmite calls
-├── performance/pipe-comparison-results/         — Read when checking the raw pipe runs and append timing evidence
+├── performance/README.md                      — Find scenario reports, runnable workloads, and archived instructions
+├── performance/strategy.md                    — Choose workloads, load levels, platforms, and checks
+├── performance/catalog.json                   — Find saved results and exact source revisions for historical runs
+├── performance/local-load.md                  — Compare writer contention, batch receipts, device bursts, and live delivery
+├── performance/retained-reads.md               — Compare log catch-up, time-based starts, and binding read costs
+├── performance/language-interfaces.md          — Compare the work that language bindings do to feed, read, and forward
+├── performance/2.0-decision.md                 — Review the historical format trials behind the 2.0 decision
 │
 │   Text-pool proposal
 │

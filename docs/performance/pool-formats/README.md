@@ -1,7 +1,8 @@
 # Python performance across pool formats
 
-Keep binary as the default for applications that already send large Lite3
-messages. On this Mac, 2.0 binary completed 16 KiB Lite3 round trips at 2.4×
+These historical measurements compare the binary and plaintext pool
+formats considered for 2.0. Plasmite 2.0 uses plaintext. On the test Mac,
+the binary candidate completed 16 KiB Lite3 round trips at 2.4×
 the 1.3.0 rate. Plaintext reached about 85% of 1.3.0. For small JSON readings, both
 2.0 formats were much faster than 1.3.0. At the same 1 MiB pool size,
 plaintext held over twice as many small readings and about 21% fewer 16 KiB
@@ -256,12 +257,13 @@ reconstructing the established Lite3 bytes could preserve exports. It
 would need a new way to mark and read those records, and would add work to
 binary reads.
 
-## Decision
+## What the first comparison favored
 
-Keep binary as the default. Offer plaintext as an opt-in if users
-value recovery and inspection with ordinary tools enough to support two file
-formats. The throughput and retention costs vary with the kind of data. At 250
-messages/s, every reader received every message on all three platforms.
+The first comparison favored retaining binary for large Lite3 transfers.
+The [2.0 format decision](../2.0-decision.md) weighs this alongside the
+JSON workloads and the value of readable pool files. Throughput and
+retention varied by payload. At 250 messages/s, every reader received
+every message on all three platforms.
 
 | Host | 2.0 binary vs 1.3, 16 KiB Lite3 | 2.0 plaintext vs 1.3, 16 KiB Lite3 |
 | --- | ---: | ---: |
@@ -288,7 +290,8 @@ include source revisions and library hashes.
 ```sh
 python3 scripts/benchmark_catalog.py show pool-formats
 python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-saved-mac
-python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
+python3 scripts/benchmark_catalog.py restore release-2.0-decision debian /tmp/plasmite-format-runner
+python3 /tmp/plasmite-format-runner/summary.py /tmp/plasmite-saved-mac
 ```
 
 ## Remove the extra scan on byte handoffs
@@ -467,8 +470,16 @@ revisions and raw samples under `mac-checked-rust-profile`.
 
 ## Reproduce
 
-The reference revisions are `v1.3.0` (`04db8c0`), `0038ae2` (2.0 binary),
-and `8e72329` (2.0 plaintext). Extract them into separate directories named
+Restore the original runner to a scratch directory. The four scripts
+match the files at Git revision `f965418d`, as recorded in the catalog.
+
+```sh
+python3 scripts/benchmark_catalog.py restore release-2.0-decision debian /tmp/plasmite-format-runner
+```
+
+Run the remaining commands from that directory. The reference revisions
+are `v1.3.0` (`04db8c0`), `0038ae2` (2.0 binary), and `8e72329`
+(2.0 plaintext). Extract them into separate directories named
 `1.3`, `binary`, and `text`. Put each full Git commit ID in a file named
 `revision` in that directory. Each sample records the OS, interpreter,
 architecture, source revision, and library hash.

@@ -12,7 +12,8 @@ SHA-256, so a restore checks the bytes before using them.
 python3 scripts/benchmark_catalog.py find Python Windows
 python3 scripts/benchmark_catalog.py show pool-formats
 python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-saved-mac
-python3 docs/performance/pool-formats/summary.py /tmp/plasmite-saved-mac
+python3 scripts/benchmark_catalog.py restore release-2.0-decision debian /tmp/plasmite-format-runner
+python3 /tmp/plasmite-format-runner/summary.py /tmp/plasmite-saved-mac
 ```
 
 `find` searches collection names, descriptions and labels. `show` lists the
@@ -32,15 +33,14 @@ can cost more for another.
 | Question | Read |
 | --- | --- |
 | What workloads, platforms and load levels should we measure? | [Performance strategy](strategy.md) |
-| How does local delivery change with more writers, readers, or different bindings? | [Local live load](local-load.md) |
+| Can a device hub or shell pipe keep up during bursts? | [Local live load](local-load.md) and [batch receipts](local-load.md#local-batches-and-piped-feeds) |
 | Can we estimate delivery for an untested count of writers and readers? | [Live load model](live-load-model.md) |
-| How quickly can I fetch retained history, then receive live messages? | [Reading retained history](retained-reads.md) |
-| How does current 2.0 compare with 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
+| How quickly can a CI log viewer catch up, then receive live messages? | [Reading retained history](retained-reads.md), including [binding comparisons](retained-reads.md#read-stored-json-through-language-bindings) |
+| What did the 2.0 candidates improve over 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
-| How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
 | How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) |
 | What does HTTP encoding and forwarding cost? | [HTTP views](language-boundary-results/http-views/README.md) |
-| How fast can Python publish over HTTPS? | [Async HTTPS publishing](async-https-feed.md) |
+| How fast can Python publish over HTTPS? | [Async HTTPS publishing](language-interfaces.md#python-async-publishing-over-https) |
 | How does portable JavaScript compare with JSON? | [Portable views](language-boundary-results/portable-views/README.md) |
 | How do plaintext and binary pools compare? | [Pool formats](pool-formats/README.md), [Cross-language plaintext trials](results/plaintext-cross-language.md) |
 | How does Plasmite compare with a Python pipe? | [Pipe comparison](pipe-comparison.md) |
@@ -57,10 +57,10 @@ new candidate or the missing workloads. Rerun a paired baseline when measurement
 conditions changed or when the comparison needs interleaved trials to control
 run-to-run variation.
 
-For the [pool-format suite](pool-formats/README.md), restore the named dataset
-into the output directory. When you run the same configuration there, the
-driver checks the archived settings and fixture bytes, fills in missing samples
-and prints how many it reused. Keep older runs with incomplete provenance for
+For the [historical pool-format suite](pool-formats/README.md#reproduce),
+restore the runner and the named dataset. Run the original configuration
+against the restored dataset. The driver checks the settings and fixture
+bytes, fills in missing samples and reports how many it reused. Keep older runs with incomplete provenance for
 historical reference. The `recovered-benchmarks` collection includes such runs.
 
 ## Measure a change
@@ -79,12 +79,10 @@ Runnable benchmarks live in [scripts](../../scripts/), [examples](../../examples
 These reports explain individual costs when changing the implementation:
 
 - [C JSON formatting](language-boundary-results/c-json/README.md).
-- [Stored JSON and native decoding in Python and Node](results/plaintext-stored-json.md).
 - [Notification waits](language-boundary-results/wakeups/README.md).
 - [Append locking](language-boundary-results/append-descriptors/README.md).
 - [Encoding and sizing](language-boundary-results/encoding/README.md).
 - [Append receipts](language-boundary-results/append-receipts/README.md).
-- [Local batches and piped feeds](results/2.0-batches.md).
 - [Binary validation](language-boundary-results/core-binary/README.md).
 - [Node buffer ownership](language-boundary-results/node-owned/README.md).
 

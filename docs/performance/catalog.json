@@ -18,6 +18,7 @@
       ],
       "report": "docs/performance/pool-formats/README.md",
       "evidence": [],
+      "historical_runner": "release-2.0-decision/debian",
       "datasets": [
         {
           "id": "alignment-arm64-mac",
@@ -968,7 +969,7 @@
         "feed",
         "latency"
       ],
-      "report": "docs/performance/async-https-feed.md",
+      "report": "docs/performance/language-interfaces.md",
       "evidence": [],
       "datasets": [
         {
@@ -1031,7 +1032,33 @@
           "id": "debian",
           "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "debian",
-          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
+          "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac",
+          "harnesses": [
+            {
+              "revision": "f965418d6a0c9b956f8dfbddef50750a2f60c0ec",
+              "path": "docs/performance/pool-formats/bench.py",
+              "archive_path": "bench.py",
+              "sha256": "742260188c1945006f40812b2eef74c90ed858c995a26cef9a77c88143f26e4f"
+            },
+            {
+              "revision": "f965418d6a0c9b956f8dfbddef50750a2f60c0ec",
+              "path": "docs/performance/pool-formats/measure.py",
+              "archive_path": "measure.py",
+              "sha256": "ff67c0abfad0f4d39c5bbba905f09aa88315486a353b87df959502844f46386c"
+            },
+            {
+              "revision": "f965418d6a0c9b956f8dfbddef50750a2f60c0ec",
+              "path": "docs/performance/pool-formats/summary.py",
+              "archive_path": "summary.py",
+              "sha256": "3b6a10c65e67c619427f3d502232c4bd990d481d51e77515fdb3a5b579fbd35d"
+            },
+            {
+              "revision": "f965418d6a0c9b956f8dfbddef50750a2f60c0ec",
+              "path": "docs/performance/pool-formats/build-unix.sh",
+              "archive_path": "build-unix.sh",
+              "sha256": "183f6c7d96d168880e362eafaccf70ab74352e33a1548e9440314669df88bf60"
+            }
+          ]
         },
         {
           "id": "debian-native",
@@ -1234,7 +1261,7 @@
         "handoff",
         "catch-up"
       ],
-      "report": "docs/performance/results/plaintext-stored-json.md",
+      "report": "docs/performance/retained-reads.md",
       "evidence": [],
       "datasets": [
         {
@@ -1270,7 +1297,7 @@
         "1.3.0",
         "2.0"
       ],
-      "report": "docs/performance/results/2.0-batches.md",
+      "report": "docs/performance/local-load.md",
       "evidence": [],
       "datasets": [
         {
