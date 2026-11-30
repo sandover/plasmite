@@ -437,40 +437,36 @@ impl ReadWorker {
                 }
                 continue;
             }
-            let mut batch = Vec::new();
-            let mut remaining = 32;
-            let ending = loop {
-                let wait = wait.min(self.timeout.saturating_sub(started.elapsed()));
-                if wait.is_zero() {
-                    break Ok(ReadStatus::Message(()));
+            let records = match reader.poll_json_batch(wait, 32, 128 * 1024) {
+                // Send a large record as its own chunk. The bounded poll leaves
+                // its sequence available for the next call.
+                Err(error) if error.kind() == ErrorKind::Usage => {
+                    reader.poll_json(wait).map(|status| match status {
+                        ReadStatus::Message(record) => ReadStatus::Message(vec![record]),
+                        ReadStatus::Waiting => ReadStatus::Waiting,
+                        ReadStatus::Complete => ReadStatus::Complete,
+                        ReadStatus::Cancelled => ReadStatus::Cancelled,
+                    })
                 }
-                match reader.poll_json(wait) {
-                    Ok(ReadStatus::Message(bytes)) => {
-                        append_record(&mut batch, bytes);
-                        remaining -= 1;
-                        if remaining == 0 || batch.len() >= 128 * 1024 {
-                            break Ok(ReadStatus::Message(()));
-                        }
-                    }
-                    Ok(ReadStatus::Waiting) => break Ok(ReadStatus::Waiting),
-                    Ok(ReadStatus::Complete) => break Ok(ReadStatus::Complete),
-                    Ok(ReadStatus::Cancelled) => break Ok(ReadStatus::Cancelled),
-                    Err(error) => break Err(error),
-                }
+                status => status,
             };
-            if !batch.is_empty() {
-                if self.revoked() {
-                    self.error(
-                        &Error::new(ErrorKind::Permission).with_message("access key revoked"),
-                    );
-                    return;
+            match records {
+                Ok(ReadStatus::Message(records)) => {
+                    if self.revoked() {
+                        self.error(
+                            &Error::new(ErrorKind::Permission).with_message("access key revoked"),
+                        );
+                        return;
+                    }
+                    let mut batch = Vec::new();
+                    for record in records {
+                        append_record(&mut batch, record);
+                    }
+                    if self.send.try_send(Bytes::from(batch)).is_err() {
+                        return;
+                    }
                 }
-                if self.send.try_send(Bytes::from(batch)).is_err() {
-                    return;
-                }
-            }
-            match ending {
-                Ok(ReadStatus::Message(()) | ReadStatus::Waiting) => {}
+                Ok(ReadStatus::Waiting) => {}
                 Ok(ReadStatus::Complete) => {
                     self.control(json!({"type":"complete"}));
                     return;

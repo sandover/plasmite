@@ -1035,6 +1035,8 @@ impl TailState {
         if !self.tags.is_empty() {
             // Filtering happens outside the file lock. Count matching records
             // toward the caller's limit and keep the byte budget for matches.
+            let start = Instant::now();
+            let finite_wait = wait.filter(|wait| self.upper.is_some() && !wait.is_zero());
             let remaining = std::cell::Cell::new(max_bytes);
             let select = |frame: FrameRef, tags: &[String]| {
                 let bytes = frame.payload.len();
@@ -1052,7 +1054,16 @@ impl TailState {
             };
             let mut items = vec![first];
             while items.len() < max_count && remaining.get() != 0 {
-                match self.next_wait_bounded(pool, Some(Duration::ZERO), remaining.get(), select) {
+                let wait = if let Some(budget) = finite_wait {
+                    let remaining = budget.saturating_sub(start.elapsed());
+                    if remaining.is_zero() {
+                        break;
+                    }
+                    remaining
+                } else {
+                    Duration::ZERO
+                };
+                match self.next_wait_bounded(pool, Some(wait), remaining.get(), select) {
                     Ok(TailOutcome::Item(item)) => items.push(item),
                     _ => break, // A later call reports any saved error.
                 }
@@ -1174,9 +1185,25 @@ impl Follow<'_> {
         max_count: usize,
         max_bytes: usize,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        self.0.poll_json_batch(wait, max_count, max_bytes)
+    }
+
+    pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
+        self.0
+            .next(|frame, tags| select_view(frame, tags).map(|view| view.map(Message::from_view)))
+    }
+}
+
+impl TailReader<'_> {
+    fn poll_json_batch(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
         Ok(
-            match self.0.state.next_batch_wait(
-                self.0.pool,
+            match self.state.next_batch_wait(
+                self.pool,
                 Some(wait),
                 max_count,
                 max_bytes,
@@ -1190,13 +1217,6 @@ impl Follow<'_> {
         )
     }
 
-    pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
-        self.0
-            .next(|frame, tags| select_view(frame, tags).map(|view| view.map(Message::from_view)))
-    }
-}
-
-impl TailReader<'_> {
     pub(crate) fn poll_selected<T>(
         &mut self,
         wait: Duration,
@@ -1229,6 +1249,16 @@ impl ViewFollow<'_> {
     #[doc(hidden)]
     pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
         self.poll_selected(wait, select_frame_json)
+    }
+
+    #[doc(hidden)]
+    pub fn poll_json_batch(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        self.0.poll_json_batch(wait, max_count, max_bytes)
     }
 
     pub(crate) fn poll_selected<T>(

@@ -505,6 +505,9 @@ fn remote_fetch_and_follow_reject_corrupted_records() -> TestResult<()> {
     let pool_dir = temp_dir.path();
     let pool_path = pool_dir.join("bad-record.plasmite");
     let mut raw_pool = Pool::create(&pool_path, PoolOptions::new(1024 * 1024))?;
+    let large = "x".repeat(160 * 1024);
+    raw_pool.feed(&json!({"id": "valid prefix"}), Feed::default())?;
+    raw_pool.feed(&json!({"padding": large}), Feed::default())?;
     raw_pool.feed(&json!({"id": "unique record body"}), Feed::default())?;
     drop(raw_pool);
     let mut bytes = std::fs::read(&pool_path)?;
@@ -521,10 +524,19 @@ fn remote_fetch_and_follow_reject_corrupted_records() -> TestResult<()> {
     let pool_ref = PoolRef::name("bad-record");
     let pool = client.open_pool(&pool_ref, false)?;
 
-    let err = fetch_message(&pool, 1).expect_err("corrupt record");
+    let err = fetch_message(&pool, 3).expect_err("corrupt record");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
 
-    let options = ReadOptions::since(Since::Seq(1));
+    let mut fetch = pool.fetch(ReadOptions::after(0))?;
+    let first = fetch.next_message()?.expect("valid prefix");
+    assert_eq!(first.seq, 1);
+    let second = fetch.next_message()?.expect("record above batch budget");
+    assert_eq!(second.seq, 2);
+    assert_eq!(second.data()?["padding"].as_str(), Some(large.as_str()));
+    let err = fetch.next_message().expect_err("corrupt suffix");
+    assert_eq!(err.kind(), ErrorKind::Corrupt);
+
+    let options = ReadOptions::since(Since::Seq(3));
     let err = pool
         .follow(options)?
         .next_message()
