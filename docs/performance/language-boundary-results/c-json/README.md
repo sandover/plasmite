@@ -99,7 +99,7 @@ Small/large readers take 17%/17% less elapsed time; wide readers take 27% less.
 Their CPU falls by similar amounts. Raw reports: [small](#archived-evidence "reader.raw.json"),
 [large](#archived-evidence "reader-large.raw.json"), [wide](#archived-evidence "reader-wide.raw.json").
 
-The concurrent [pipeline harness](bench.py) includes producer encoding, committed
+The [shared pipe runner](../../../../scripts/bench_pipe_comparison.py) includes producer encoding, committed
 receipts, native reads and complete consumer decoding/verification. Small runs
 use 100,000 messages; large/wide use 10,000/20,000. Numeric small uses seven
 alternating repeats; other modes use five. Fast durability, sufficient retained
@@ -157,12 +157,13 @@ For the baseline, archive `a0735d8`, enable only serde_json's `float_roundtrip`
 feature, and build in another target directory. Use one common Python binding.
 The source snapshots and raw files preserve the exact workload and library hashes.
 
-Run `bench.py` with both library directories and `--bindings bindings/python`.
+Run `scripts/bench_pipe_comparison.py` with both library directories and the
+Python binding from `68953fe7`.
 Use `--receipt identity --baseline-receipt identity` for numeric receipts,
 `--binary` for the raw control, and defaults for complete receipts. Large records
 set `PLASMITE_BENCH_NOTE_BYTES=16384`; wide records set
 `PLASMITE_BENCH_EXTRA_FIELDS=200`. Pass the same directories, bindings and
-`--harness bench.py` to `reader.py`. Compile the allocation probe with
+`--harness scripts/bench_pipe_comparison.py` to `reader.py`. Compile the allocation probe with
 `cc -dynamiclib -std=gnu11 -O2 -Wall -Wextra` and add `--native-counts` only for
 separate diagnostics.
 
@@ -184,3 +185,5 @@ python3 scripts/benchmark_catalog.py restore c-json historical-samples /tmp/plas
 ```
 
 See the [evidence store guide](../../README.md) for archive checks and setup.
+The `c-json` catalog entry identifies the original pipe script by revision
+and checksum.

@@ -321,10 +321,9 @@ with `cc -dynamiclib -std=gnu11 -O2 -Wall -Wextra -o PROBE.dylib`, then run the
 benchmark with `--native-counts PROBE.dylib --compare-pipe-flush --receipt identity`.
 The probe uses dyld interposition only inside these benchmark processes and
 records its library hash. An independent pipe read/write/close smoke verified
-its hooks before the diagnostic. [operation-bench.py](pipe-comparison-results/operation-bench.py)
-preserves the exact measured script. Pass `--bindings` explicitly when running
-that saved copy; its default assumes the repository scripts directory. Omit
-`--native-counts` for timing. The script also now alternates two-lane runs
+its hooks before the diagnostic. Use the [shared pipe runner](../../scripts/bench_pipe_comparison.py)
+with the Python binding for the build under test. Omit `--native-counts` for
+timing. The script also now alternates two-lane runs
 instead of allowing rotation and reversal to cancel each other.
 
 Historical source snapshots and full build logs stay outside Git. This report
@@ -340,3 +339,5 @@ python3 scripts/benchmark_catalog.py restore python-pipe historical-samples /tmp
 ```
 
 See the [evidence store guide](README.md) for archive checks and setup.
+The `python-pipe` catalog entry identifies the original diagnostic script
+by revision and checksum.

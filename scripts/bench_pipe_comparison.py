@@ -68,10 +68,12 @@ def worker(args):
         if args.native_counts:
             import ctypes
             probe = ctypes.CDLL(str(args.native_counts))
-            probe.pls_bench_probe_begin.argtypes = []
-            probe.pls_bench_probe_begin.restype = None
-            probe.pls_bench_probe_end.argtypes = []
-            probe.pls_bench_probe_end.restype = ctypes.c_char_p
+            probe_begin = getattr(probe, "pls_bench_probe_begin", None) or probe.plsm_bench_probe_begin
+            probe_end = getattr(probe, "pls_bench_probe_end", None) or probe.plsm_bench_probe_end
+            probe_begin.argtypes = []
+            probe_begin.restype = None
+            probe_end.argtypes = []
+            probe_end.restype = ctypes.c_char_p
         value = record()
         fixture = (Path(args.directory) / "fixture.lite3").read_bytes() if args.binary else None
         if args.role == "writer" and args.receipt == "native-view":
@@ -112,7 +114,7 @@ def worker(args):
             profile.enable()
         from_current_vocabulary = pool is not None and hasattr(plasmite.Message, "to_binary")
         if probe:
-            probe.pls_bench_probe_begin()
+            probe_begin()
         checksum = 0
         latencies = []
         if args.role == "writer":
@@ -170,20 +172,20 @@ def worker(args):
                         yield message if args.binary else message.data
 
                 incoming = records()
+            elif pool is None:
+                incoming = (json.loads(line) for line in sys.stdin.buffer)
+            elif batch is not None:
+                incoming = batch.data(plasmite, pool, args.messages, args.reader_batch_count,
+                                      args.reader_batch_bytes, args.reader_view_conversion)
             else:
-                incoming = pool.open_lite3_follow(
-                    start=plasmite.FollowStart.sequence(1), max_messages=args.messages, timeout_ms=120_000, error_on_gap=True,
-                ) if args.binary else (
-                    (json.loads(line) for line in sys.stdin.buffer)
-                    if pool is None else
-                    batch.data(plasmite, pool, args.messages, args.reader_batch_count,
-                               args.reader_batch_bytes, args.reader_view_conversion)
-                    if batch is not None else
-                    (message.data for message in pool.follow(
-                        start=plasmite.FollowStart.sequence(1), max_messages=args.messages,
-                        timeout_ms=120_000, error_on_gap=True,
-                    ))
-                )
+                options = {"max_messages": args.messages, "timeout_ms": 120_000, "error_on_gap": True}
+                if hasattr(pool, "tail"):
+                    follow = pool.open_lite3_stream if args.binary else pool.tail
+                    stream = follow(since_seq=1, **options)
+                else:
+                    follow = pool.open_lite3_follow if args.binary else pool.follow
+                    stream = follow(start=plasmite.FollowStart.sequence(1), **options)
+                incoming = stream if args.binary else (message.data for message in stream)
             count = 0
             for item in incoming:
                 if args.interval_ms:
@@ -217,7 +219,7 @@ def worker(args):
                   "peak_rss_bytes": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
                       * (1 if sys.platform == "darwin" else 1024)}
         if probe:
-            result["native_operations"] = json.loads(probe.pls_bench_probe_end())
+            result["native_operations"] = json.loads(probe_end())
         if args.binary:
             result["fixture_sha256"] = hashlib.sha256(fixture).hexdigest()
         print(json.dumps(result), file=sys.stderr, flush=True)

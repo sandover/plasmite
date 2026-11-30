@@ -96,17 +96,18 @@ size classes or the application's total retained-memory behavior.
 
 ## Reproduction and checks
 
-[bench.py](bench.py) preserves the exact measured harness. Prefer the repository
-script, or pass `--bindings` when running this saved copy. Compare saved optimized
-library directories with `--library CANDIDATE --baseline-library BASELINE`.
+Use the [shared pipe runner](../../../../scripts/bench_pipe_comparison.py)
+with the Python binding from `f56bbdcc`. Compare saved optimized library directories
+with `--library CANDIDATE --baseline-library BASELINE`.
 Use the records/repeats in the table. Set `PLASMITE_BENCH_EXTRA_FIELDS=200` for
 wide and `PLASMITE_BENCH_NOTE_BYTES=65536` for large. For the numeric control,
 set both `--receipt identity --baseline-receipt identity`. No build or other
 benchmark runs concurrently with timed trials. Raw files record exact library,
 binding and script hashes.
 
-For allocation diagnostics, build the candidate library, then link the C program
-and `c/lite3_shim.c` with its `liblite3.a` from
+For allocation diagnostics, build `f56bbdcc` in a separate checkout. Its
+parser names and Lite3 build match this fixture. Link the C program
+and `c/lite3_shim.c` with that checkout's `liblite3.a` from
 `target/release/build/plasmite-*/out/`. Include `c`, `vendor/lite3/include` and
 `vendor/lite3/lib`; use `cc -std=gnu11 -O2`. On this macOS host it uses
 `malloc_size`. Run with a fixture path and cap: 268435456 normally, 65536 for
@@ -129,3 +130,5 @@ python3 scripts/benchmark_catalog.py restore encoding historical-samples /tmp/pl
 ```
 
 See the [evidence store guide](../../README.md) for archive checks and setup.
+The `encoding` catalog entry identifies the original pipe script by revision
+and checksum.

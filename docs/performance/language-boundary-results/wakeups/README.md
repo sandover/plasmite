@@ -274,8 +274,10 @@ listed API entries; it does not trace every kernel operation.
 ## Reproduction and validation
 
 Build the candidate from the commit titled `Wake macOS readers through the
-committed sequence word` in its own Cargo target directory. Preserve the previous library and use the exact harness snapshot
-[bench.py](../c-json/bench.py), with `--bindings bindings/python` when invoking the snapshot.
+committed sequence word` in its own Cargo target directory. Preserve the
+previous library and use the [shared pipe runner](../../../../scripts/bench_pipe_comparison.py)
+with the historical Python binding. The `wakeups` catalog entry identifies
+the original script.
 Use `--receipt identity --baseline-receipt identity` for numeric runs, `--binary`
 for forwarding, and `--messages 150 --interval-ms 20 --repeats 5` for paced runs.
 Pass the two library directories to `fanout.py` with `--bindings bindings/python`.

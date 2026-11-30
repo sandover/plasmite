@@ -20,6 +20,11 @@ report, original evidence paths and any named datasets. Omit search terms to
 list every collection. `restore` checks the archive and leaves existing samples
 in place if they match.
 
+When a shared runner replaces an earlier script, the catalog records the
+original path, source revision and SHA-256. Use that revision to repeat a
+historical measurement, or use the report's shared runner with a matching
+library and binding to exercise the same workload.
+
 Start with the result your application needs. Sparse field access, full native
 objects and unchanged forwarding perform different work; a faster route for one
 can cost more for another.
@@ -90,7 +95,14 @@ These reports explain individual costs when changing the implementation:
 - [Plasmite 1.0 release measurements](1.0-release.md) compares 1.0 with 0.8.0 on macOS.
 - [Plasmite 1.0 on Windows](windows-access-1.0.md) compares local and remote access in a Windows VM.
 
-## Local live-load workload
+## Shared workloads
+
+Use the workload profiles for measurements of agent teams, CI log catch-up,
+small binary messages, image handoff and device hubs. The
+[performance strategy](strategy.md) names the relevant measurements and links
+each profile. The local-load runner drives new messages through a pool, and
+the retained-read runner checks a saved range and the first live receipt.
+Use the scenario report to recover the runner and build for an older result.
 
 ### Workload and result format
 

@@ -68,10 +68,11 @@ matches its required lifetime: the Pool keeps the file alive throughout append.
 
 Build the candidate from the accompanying implementation patch against commit
 `cb8342e` in its own `CARGO_TARGET_DIR`. Save its optimized library and compare
-with the preceding library. [operation-bench.py](../../pipe-comparison-results/operation-bench.py) preserves the exact harness;
-pass `--bindings` when running the saved copy outside the repository scripts
-folder. Use 100,000 messages and seven repeats. Default mode requests full
-receipts; use `--receipt identity --baseline-receipt identity` for numeric,
+with the preceding library. Use the [shared pipe runner](../../../../scripts/bench_pipe_comparison.py)
+with `--bindings` pointing to the historical Python binding. The
+`append-descriptors` catalog entry identifies the original script. Use
+100,000 messages and seven repeats. Default mode requests full receipts.
+Use `--receipt identity --baseline-receipt identity` for numeric receipts,
 and `--binary` for opaque forwarding. Use `--native-counts` only for the separate
 count diagnostic, with the macOS operation probe from the pipe evidence folder.
 

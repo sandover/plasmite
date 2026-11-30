@@ -71,18 +71,16 @@ records. The pipe retains no history. These results establish one Python
 producer/consumer workload on one host; they do not establish other bindings'
 performance or a universal transport comparison.
 
-[Small samples](#archived-evidence "small.raw.json") and [large samples](#archived-evidence "large.raw.json") record every
-worker's counts, checksum, CPU, repeat order and build fingerprints. [bench.py](bench.py)
-preserves the exact measured harness. When running that saved copy, pass
-`--bindings /absolute/path/to/plasmite/bindings/python`; its normal default assumes
-the script sits under the repository's scripts directory. The large workload
-sets `PLASMITE_BENCH_NOTE_BYTES=65536`. Both libraries in the command below point
-to the same optimized build that includes numeric receipts.
+[Small samples](#archived-evidence "small.raw.json") and [large samples](#archived-evidence "large.raw.json")
+record every worker's counts, checksum, CPU, repeat order and build fingerprints.
+The shared pipe runner checks both receipt paths with the Python binding and
+optimized library from `f9a86865`. Set `PLASMITE_BENCH_NOTE_BYTES=65536` and
+use 5,000 messages and five repeats for the large workload.
 
 ```sh
 python3 scripts/bench_pipe_comparison.py --messages 100000 --repeats 7 \
   --receipt identity --baseline-receipt full \
-  --library LIBRARY --baseline-library LIBRARY --output RESULT
+  --bindings HISTORICAL_BINDINGS --library LIBRARY --baseline-library LIBRARY --output RESULT
 ```
 
 No retained-memory or operating-system-wide claim follows from these timing and
@@ -100,3 +98,5 @@ python3 scripts/benchmark_catalog.py restore append-receipts historical-samples 
 ```
 
 See the [evidence store guide](../../README.md) for archive checks and setup.
+The `append-receipts` catalog entry identifies the original script by revision
+and checksum.

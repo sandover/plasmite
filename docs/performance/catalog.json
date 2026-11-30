@@ -384,7 +384,16 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "python-pipe",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "a99dae07ea39312d498a0d83940b5d62fcba5c52",
+            "path": "docs/performance/pipe-comparison-results/operation-bench.py",
+            "sha256": "cf2c1cd3a219c83ec468b801dd934e46cc0116ecc2e155f62c5725a345a8462d",
+            "samples": [
+              "native-operations.raw.json",
+              "pipe-batching.raw.json"
+            ]
+          }
         }
       ]
     },
@@ -420,7 +429,24 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "c-json",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "68953fe7514884bbbbcfee9cece87469787cb5ad",
+            "path": "docs/performance/language-boundary-results/c-json/bench.py",
+            "sha256": "dc244df8eab3ae3da6b70a91a2b465a65e3a01dd43fa095270fc1385eec58267",
+            "samples": [
+              "allocations-wide.raw.json",
+              "allocations.raw.json",
+              "binary.raw.json",
+              "full.raw.json",
+              "identity.raw.json",
+              "large.raw.json",
+              "reader-large.raw.json",
+              "reader-wide.raw.json",
+              "reader.raw.json",
+              "wide.raw.json"
+            ]
+          }
         }
       ]
     },
@@ -440,7 +466,18 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "append-descriptors",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "a99dae07ea39312d498a0d83940b5d62fcba5c52",
+            "path": "docs/performance/pipe-comparison-results/operation-bench.py",
+            "sha256": "cf2c1cd3a219c83ec468b801dd934e46cc0116ecc2e155f62c5725a345a8462d",
+            "samples": [
+              "binary.raw.json",
+              "full.raw.json",
+              "identity.raw.json",
+              "operations.raw.json"
+            ]
+          }
         }
       ]
     },
@@ -461,7 +498,16 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "append-receipts",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "f9a86865a0023cac8ddc70ea145143d696a821e7",
+            "path": "docs/performance/language-boundary-results/append-receipts/bench.py",
+            "sha256": "1028bb127fc0d56318da635112291303a0f2b764c1c924c73575ab421d693ba6",
+            "samples": [
+              "large.raw.json",
+              "small.raw.json"
+            ]
+          }
         }
       ]
     },
@@ -506,7 +552,22 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "encoding",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "f56bbdcca60f90e7131a56e2b589c8dd56bc069f",
+            "path": "docs/performance/language-boundary-results/encoding/bench.py",
+            "sha256": "1db644ad8ae23821c0e91e97cf4328c1e558524c134ae62bcc1a9ba163c51e08",
+            "samples": [
+              "parse-once-large.raw.json",
+              "parse-once-small.raw.json",
+              "parse-once-wide.raw.json",
+              "parse-sized-identity.raw.json",
+              "parse-sized-large.raw.json",
+              "parse-sized-small.raw.json",
+              "parse-sized-wide.raw.json",
+              "sizing-small.raw.json"
+            ]
+          }
         }
       ]
     },
@@ -606,7 +667,20 @@
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "wakeups",
-          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6",
+          "harness": {
+            "revision": "68953fe7514884bbbbcfee9cece87469787cb5ad",
+            "path": "docs/performance/language-boundary-results/c-json/bench.py",
+            "sha256": "dc244df8eab3ae3da6b70a91a2b465a65e3a01dd43fa095270fc1385eec58267",
+            "samples": [
+              "binary.raw.json",
+              "full.raw.json",
+              "identity.raw.json",
+              "operations.raw.json",
+              "paced-operations.raw.json",
+              "paced.raw.json"
+            ]
+          }
         }
       ]
     },
