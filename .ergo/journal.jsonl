@@ -1697,3 +1697,4 @@
 {"version":1,"task_id":"DWZP47","kind":"result","at":"2026-11-30T23:05:56.201006Z","text":"Aligned pools passed 24 writer kills on macOS, Debian and Windows ARM64, plus LazyFS and mixed-sector recovery."}
 {"version":1,"task_id":"DWZP47","kind":"done","at":"2026-11-30T23:05:56.229618Z","text":"Verified process, power-loss and damaged-file handling. CI runs the recovery and seeded fuzz fixtures."}
 {"version":1,"task_id":"TAPEZV","kind":"result","at":"2026-11-30T23:06:30.610691Z","text":"Moved 117 historical sample files to 15 catalog datasets and compared every restored file. Older harnesses remain."}
+{"version":1,"task_id":"TAPEZV","kind":"result","at":"2026-11-30T23:08:15.563832Z","text":"Archived 61 additional run logs and UDP CSV files. The catalog verifies 105 datasets; reports link to restore commands."}

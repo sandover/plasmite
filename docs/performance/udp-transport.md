@@ -11,7 +11,7 @@ The measured Rust client used `UdpPool::send_lite3`, which returned when the ope
 
 ## Measured results
 
-Each row covers three runs of 200 sends. A four-follower row expects 2,400 copies; a one-follower row expects 600. Rates and latency percentiles are medians of the per-follower rows in [the raw CSV](udp-transport-results/loopback.csv). Each follower's rate equals its received count divided by the interval from the first send to its last receipt. Latencies use the local monotonic clock. The table shows the 50th, 95th, and 99th percentiles of send-start-to-follower-receipt time in milliseconds.
+Each row covers three runs of 200 sends. A four-follower row expects 2,400 copies; a one-follower row expects 600. Rates and latency percentiles are medians of the per-follower rows in [the raw CSV](#archived-evidence "loopback.csv"). Each follower's rate equals its received count divided by the interval from the first send to its last receipt. Latencies use the local monotonic clock. The table shows the 50th, 95th, and 99th percentiles of send-start-to-follower-receipt time in milliseconds.
 
 | Data blob | Followers | Transport | Received / expected | Gaps | Useful messages/s | Receipt p50 / p95 / p99 ms |
 | ---: | ---: | --- | ---: | ---: | ---: | ---: |
@@ -40,7 +40,7 @@ The host was a `Mac17,9` with 15 logical CPUs, arm64, macOS 26.6.2 (25G83), Rust
 
 ## Socket-size check
 
-The first release build used macOS's default UDP send buffer. This host reports `net.inet.udp.maxdgram: 9216`; every 16 KiB UDP send failed with `EMSGSIZE` even though the protocol allows larger packets. [The pre-fix CSV](udp-transport-results/pre-fix.csv) preserves that discovery. The client and server now set 128 KiB UDP send and receive buffers. The final matrix above uses a rebuilt release binary with that fix.
+The first release build used macOS's default UDP send buffer. This host reports `net.inet.udp.maxdgram: 9216`; every 16 KiB UDP send failed with `EMSGSIZE` even though the protocol allows larger packets. [The pre-fix CSV](#archived-evidence "pre-fix.csv") preserves that discovery. The client and server now set 128 KiB UDP send and receive buffers. The final matrix above uses a rebuilt release binary with that fix.
 
 The [maximum-packet probe](udp-transport-results/max-probe.txt) sent one valid 65,467-byte Lite3 attachment and received the exact bytes through UDP follow. Its 40-byte data header made a 65,507-byte packet, the protocol maximum. The client rejected the next, 65,468-byte attachment before sending. This checks the actual socket path as well as the size guard; it does not guarantee that every host permits the same packet size.
 
@@ -61,3 +61,14 @@ rustc --edition=2024 -O docs/performance/udp-transport-bench.rs \
 ```
 
 The CSV contains three runs for every combination of 128 B, 1 KiB, and 16 KiB blobs, one or four followers, and UDP or HTTP. The maximum-packet probe runs separately so its single datagram does not affect the paced comparison.
+
+## Archived evidence
+
+Restore the saved runs into an empty directory. The archive preserves the
+original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore udp historical-runs /tmp/plasmite-udp
+```
+
+See the [evidence store guide](README.md) for archive checks and setup.

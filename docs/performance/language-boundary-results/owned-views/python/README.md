@@ -38,8 +38,8 @@ reads take 8.44 µs versus the existing API's 4.30 µs; wide full-native convers
 takes 1.49 ms versus 68.76 µs. It provides runtime compatibility, not native
 extension performance. Its direct JSON route still avoids a Python data tree.
 
-Separate [native](native.allocations.json) and
-[fallback](fallback.allocations.json) diagnostics report Python tracemalloc
+Separate [native](#archived-evidence "native.allocations.json") and
+[fallback](#archived-evidence "fallback.allocations.json") diagnostics report Python tracemalloc
 peaks with **null timings**. They exclude C/Rust allocation and mapped storage;
 they do not establish total bytes or allocations per operation. Retained-child
 and readonly-buffer checks survive pool closure. Encoded byte lengths identify
@@ -133,6 +133,12 @@ preserves the original paths under `docs/performance`.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore owned-views-python historical-samples /tmp/plasmite-owned-views-python
+```
+
+Restore the additional run logs with this command.
+
+```sh
+python3 scripts/benchmark_catalog.py restore owned-views-python historical-runs /tmp/plasmite-owned-views-python
 ```
 
 See the [evidence store guide](../../../README.md) for archive checks and setup.

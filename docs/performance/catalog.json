@@ -333,6 +333,14 @@
       "report": "docs/performance/udp-transport.md",
       "evidence": [
         "docs/performance/udp-transport-results/**/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-runs",
+          "archive": "plasmite-historical-run-evidence.tar.gz",
+          "prefix": "udp",
+          "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
+        }
       ]
     },
     {
@@ -350,6 +358,14 @@
       "report": "docs/performance/watcher-capacity/README.md",
       "evidence": [
         "docs/performance/watcher-capacity/**/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-runs",
+          "archive": "plasmite-historical-run-evidence.tar.gz",
+          "prefix": "watchers",
+          "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
+        }
       ]
     },
     {
@@ -636,6 +652,12 @@
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "owned-views-python",
           "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        },
+        {
+          "id": "historical-runs",
+          "archive": "plasmite-historical-run-evidence.tar.gz",
+          "prefix": "owned-views-python",
+          "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
         }
       ]
     },
@@ -649,8 +671,15 @@
       "report": "docs/performance/language-boundary-results/owned-views/python/batches/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/owned-views/python/batches/*",
-        "docs/performance/language-boundary-results/owned-views/python/batches/central-confirmation/*",
         "docs/performance/language-boundary-results/owned-views/python/batches/json-prototype/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-runs",
+          "archive": "plasmite-historical-run-evidence.tar.gz",
+          "prefix": "owned-views-python-batches",
+          "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
+        }
       ]
     },
     {
@@ -663,6 +692,14 @@
       "report": "docs/performance/language-boundary-results/owned-views/python/callback-guards/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/owned-views/python/callback-guards/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-runs",
+          "archive": "plasmite-historical-run-evidence.tar.gz",
+          "prefix": "owned-views-python-callback-guards",
+          "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
+        }
       ]
     },
     {

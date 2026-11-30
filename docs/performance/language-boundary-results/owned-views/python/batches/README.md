@@ -42,8 +42,8 @@ Timing ran without competing builds or benchmarks.
 | message-json | 70,945 | 120,865 | +70.4% | 87.407 | 71.957 | -17.7% |
 | native | 102,241 | 134,932 | +32.0% | 67.997 | 60.480 | -11.1% |
 
-[Whole-message JSON/dataclass raw runs](central-confirmation/message-json.json)
-and [native-data raw runs](central-confirmation/native.json) record source,
+[Whole-message JSON/dataclass raw runs](#archived-evidence "message-json.json")
+and [native-data raw runs](#archived-evidence "native.json") record source,
 backend and library hashes. They use library
 `2a1dee2cbb01805551dae8960eb35b60fe576f53ba723e55237c117d975b6160`.
 The reproduction command below selects `message-json`; change
@@ -69,8 +69,19 @@ and forwarding; set `PYTHONPATH` and `PLASMITE_LIB_DIR` to the matching package
 and library.
 
 An idle reader pays batch bookkeeping without amortizing it. Larger batches keep
-more independently owned messages alive. [Paced runs](paced-count-16.json),
-[owner retention](retention.json), and [forwarding](forwarding.json) preserve
+more independently owned messages alive. [Paced runs](#archived-evidence "paced-count-16.json"),
+[owner retention](retention.json), and [forwarding](#archived-evidence "forwarding.json") preserve
 those controls. The byte bound measures encoded payloads, not total process
 memory. Do not infer sparse-read gains from a comparison that requests different
 consumer conversions.
+
+## Archived evidence
+
+Restore the saved runs into an empty directory. The archive preserves the
+original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore owned-views-python-batches historical-runs /tmp/plasmite-owned-views-python-batches
+```
+
+See the [evidence store guide](../../../../README.md) for archive checks and setup.
