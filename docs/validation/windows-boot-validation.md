@@ -60,6 +60,13 @@ These results do not establish native Windows ARM64 artifact support, older Wind
 
 ## November 30, 2026. ARM64 service installation
 
+Source `372cad2c` passed the service-registry filter test and the
+parent-access test under native Rust 1.99.1 for `aarch64-pc-windows-msvc`.
+The registry test confirms that installation ignores an unrelated saved
+server without connecting to it. The parent-access test checks that a
+restricted service token can pin the parent directory without write access.
+The tests ran over SSH while the console session stayed active.
+
 Windows 11 ARM64 in VMware Fusion reproduced an install stall from an
 elevated SSH session. The foreground registry contained 92 entries.
 The installer now checks only entries for the selected pool before
