@@ -1125,8 +1125,8 @@ impl PlasmiteMcpHandler {
                 return api_error_tool_result(tool, with_missing_pool_hint(err, &pool, false));
             }
         };
-        match read_batch(&opened, options, live, count, wait) {
-            Ok(payload) => payload.tool_result(&pool, include_time),
+        match read_batch(&opened, options, live, count, wait, include_time) {
+            Ok(payload) => payload.tool_result(&pool),
             Err(error) => api_error_tool_result(tool, error),
         }
     }
@@ -1307,7 +1307,7 @@ impl HostedFollow {
         while remaining != 0 {
             let status = self.reader.turn_selected(&mut remaining, |frame, tags| {
                 // A skipped record still counts against the scan limit.
-                select_mcp_message(frame, tags).map(Some)
+                select_mcp_message(frame, tags, self.include_time).map(Some)
             });
             self.batch.next_seq = self.reader.position();
             match status {
@@ -1345,7 +1345,7 @@ impl HostedFollow {
     }
 
     pub fn finish(self) -> ToolCallResult {
-        self.batch.tool_result(&self.name, self.include_time)
+        self.batch.tool_result(&self.name)
     }
 
     pub fn error(error: Error) -> ToolCallResult {
@@ -1539,8 +1539,15 @@ impl McpHandler for PlasmiteMcpHandler {
         if let Some(cancel) = &self.cancel {
             options = options.cancel(cancel.clone());
         }
-        let payload = read_batch(&opened, options, false, DEFAULT_READ_COUNT, Duration::ZERO)
-            .map_err(api_error_jsonrpc)?;
+        let payload = read_batch(
+            &opened,
+            options,
+            false,
+            DEFAULT_READ_COUNT,
+            Duration::ZERO,
+            true,
+        )
+        .map_err(api_error_jsonrpc)?;
         let text = serde_json::to_string(&payload)
             .map_err(|_| JsonRpcError::internal_error("failed to encode resource payload"))?;
         Ok(ResourceReadResult {
@@ -1942,14 +1949,24 @@ fn pool_info_json_value(pool_ref: &str, info: &PoolInfo) -> Value {
 fn select_mcp_message(
     frame: crate::api::FrameRef,
     tags: &[String],
+    include_time: bool,
 ) -> Result<Option<Box<RawValue>>, Error> {
     crate::api::select_frame_json(frame, tags)?
-        .map(|json| {
-            let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid message JSON");
-            let line = String::from_utf8(json).map_err(|err| corrupt().with_source(err))?;
-            RawValue::from_string(line).map_err(|err| corrupt().with_source(err))
-        })
+        .map(|json| mcp_message_json(json, include_time))
         .transpose()
+}
+
+fn mcp_message_json(json: Vec<u8>, include_time: bool) -> Result<Box<RawValue>, Error> {
+    let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid message JSON");
+    let mut line = String::from_utf8(json).map_err(|err| corrupt().with_source(err))?;
+    // Tool results omit message times by default to keep their envelopes small.
+    if !include_time
+        && let Some((seq, tail)) = line.split_once(",\"time\":")
+        && let Some((time, _)) = tail.split_once(",\"meta\":")
+    {
+        line.replace_range(seq.len()..seq.len() + ",\"time\":".len() + time.len(), "");
+    }
+    RawValue::from_string(line).map_err(|err| corrupt().with_source(err))
 }
 
 #[derive(Serialize)]
@@ -1968,11 +1985,11 @@ fn read_result_keeps_the_stored_data_spelling() {
     );
     for include_time in [false, true] {
         let batch = ReadBatch {
-            messages: vec![RawValue::from_string(raw.clone()).unwrap()],
+            messages: vec![mcp_message_json(raw.clone().into_bytes(), include_time).unwrap()],
             next_seq: Some(2),
             ended: "complete",
         };
-        let tool = batch.tool_result("events", include_time);
+        let tool = batch.tool_result("events");
         let result = encode_tool_result(tool, Some(&ServerMetadata::default())).unwrap();
         let response = JsonRpcResponse::success(JsonRpcId::Number(1), result);
         let body = serde_json::to_string(&response).unwrap();
@@ -1982,22 +1999,7 @@ fn read_result_keeps_the_stored_data_spelling() {
 }
 
 impl ReadBatch {
-    /// Message times cost agents about half the tokens of each envelope, so
-    /// tool results leave them out unless the caller asks.
-    fn tool_result(mut self, pool: &str, include_time: bool) -> ToolCallResult {
-        if !include_time {
-            for message in &mut self.messages {
-                let line = message.get();
-                let Some((seq, tail)) = line.split_once(",\"time\":") else {
-                    continue;
-                };
-                let Some((_, body)) = tail.split_once(",\"meta\":") else {
-                    continue;
-                };
-                *message = RawValue::from_string(format!("{seq},\"meta\":{body}"))
-                    .expect("stored messages have a checked JSON envelope");
-            }
-        }
+    fn tool_result(self, pool: &str) -> ToolCallResult {
         ToolCallResult::success_with_json(
             format!("Read {} message(s) from `{pool}`.", self.messages.len()),
             to_raw_value(&self).expect("read batch contains checked JSON"),
@@ -2011,6 +2013,7 @@ fn read_batch(
     live: bool,
     count: usize,
     wait: Duration,
+    include_time: bool,
 ) -> Result<ReadBatch, Error> {
     let mut reader = if live {
         pool.follow_view(options)?
@@ -2021,7 +2024,7 @@ fn read_batch(
     collect_batch(count, wait, upper, |remaining| {
         let result = reader.poll_selected(remaining, |frame, tags| {
             // Even a filtered record counts against the per-call scan limit.
-            select_mcp_message(frame, tags).map(Some)
+            select_mcp_message(frame, tags, include_time).map(Some)
         });
         (result, reader.position().0)
     })
@@ -3197,8 +3200,15 @@ mod tests {
         let invalid = br#"{"meta":{"tags":[]},"data":[]}"#;
         pool.append_stored(invalid, AppendOptions::new(10, Durability::Fast))
             .unwrap();
-        let batch =
-            super::read_batch(&pool, Read::new(), false, 20, std::time::Duration::ZERO).unwrap();
+        let batch = super::read_batch(
+            &pool,
+            Read::new(),
+            false,
+            20,
+            std::time::Duration::ZERO,
+            false,
+        )
+        .unwrap();
         assert_eq!(batch.messages.len(), 1);
         assert_eq!(batch.next_seq, Some(2));
         let error = super::read_batch(
@@ -3207,6 +3217,7 @@ mod tests {
             false,
             20,
             std::time::Duration::ZERO,
+            false,
         )
         .err()
         .unwrap();
