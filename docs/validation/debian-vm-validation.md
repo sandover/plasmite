@@ -53,6 +53,15 @@ both directions with the 64-byte record alignment. It confirmed the
 32-bit mapping limit. The QEMU process ran with a 25% CPU quota and a
 512 MiB memory limit in the Debian guest.
 
+The constrained ARMv7 build also held 2,048 pending TLS handshakes and
+closed the 2,049th connection before its handshake. With a separate
+server process limited to 97 descriptors, it held 48 and closed the
+49th. In both cases a verified HTTPS request succeeded after a slot
+freed. On native ARM64 and emulated ARMv7, the host accepted a
+255-byte filename including `.plasmite` and returned its file error
+at 256 bytes. Separate 31-descriptor processes reached the host's open
+file ceiling and opened another pool after releasing one handle.
+
 ## Plaintext recovery on Debian ARM64
 
 On November 30, source revision `ad017ef` passed the recovery checks in the
