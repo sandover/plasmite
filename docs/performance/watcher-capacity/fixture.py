@@ -20,7 +20,7 @@ def loopback_port():
 
 @contextmanager
 def running(binary, pools, ready, access, origin, port, extra_args):
-    env = {**os.environ, "PLASMITE_SERVE_READY_FILE": str(ready), "PLASMITE_ACCESS_HOME": str(access)}
+    env = {**os.environ, "PLASMITE_SERVE_READY_FILE": str(ready), "HOME": str(access), "APPDATA": str(access), "XDG_CONFIG_HOME": str(access / ".config")}
     executable = [str(binary.resolve()), "--dir", str(pools)]
     command = [
         *executable, "serve", *extra_args,

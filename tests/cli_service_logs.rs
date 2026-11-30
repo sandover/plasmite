@@ -75,7 +75,8 @@ impl Fixture {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plasmite"));
         command
             .env("HOME", &self.home)
-            .env("PLASMITE_ACCESS_HOME", &self.home)
+            .env("APPDATA", &self.home)
+            .env_remove("XDG_CONFIG_HOME")
             .arg("--dir")
             .arg(&self.pools)
             .args(["--format", format, "serve", "logs", "--tail", "2"]);

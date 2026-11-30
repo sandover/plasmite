@@ -678,7 +678,8 @@ class BindingTests(unittest.TestCase):
                 env = {
                     **os.environ,
                     "HOME": str(home),
-                    "PLASMITE_ACCESS_HOME": str(home),
+                    "APPDATA": str(home),
+                    "XDG_CONFIG_HOME": str(home / ".config"),
                     "PLASMITE_SERVE_READY_FILE": str(ready),
                 }
                 server = subprocess.Popen(

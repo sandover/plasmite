@@ -9,7 +9,10 @@ use std::process::{Command, Output, Stdio};
 
 fn command(home: &Path) -> Command {
     let mut command = Command::new(env!("CARGO_BIN_EXE_plasmite"));
-    command.env("PLASMITE_ACCESS_HOME", home);
+    command
+        .env("HOME", home)
+        .env("APPDATA", home)
+        .env_remove("XDG_CONFIG_HOME");
     command
 }
 
@@ -72,11 +75,20 @@ fn empty_access_list_defaults_to_json_when_redirected_and_does_not_create_store(
 }
 
 #[cfg(unix)]
+fn store_dir(home: &Path) -> std::path::PathBuf {
+    #[cfg(target_os = "macos")]
+    return home.join("Library/Application Support/Plasmite");
+    #[cfg(not(target_os = "macos"))]
+    return home.join(".config/plasmite");
+}
+
+#[cfg(unix)]
 fn saved_fixture(home: &Path, value: Value) {
     use std::os::unix::fs::PermissionsExt;
-    std::fs::create_dir(home).unwrap();
-    std::fs::set_permissions(home, std::fs::Permissions::from_mode(0o700)).unwrap();
-    let file = home.join("connections.json");
+    let store = store_dir(home);
+    std::fs::create_dir_all(&store).unwrap();
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let file = store.join("connections.json");
     std::fs::write(&file, serde_json::to_vec(&value).unwrap()).unwrap();
     std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o600)).unwrap();
 }
@@ -124,13 +136,49 @@ fn access_list_is_sorted_offline_and_never_decodes_or_prints_credentials() {
 
 #[cfg(unix)]
 #[test]
+fn access_list_names_the_directory_and_shows_the_permission_fix() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let home = temp.path().join("my 'home'");
+    saved_fixture(&home, json!({"version": 1, "connections": {}}));
+    let store = store_dir(&home);
+    std::fs::set_permissions(&store, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    let list = || {
+        command(&home)
+            .args(["access", "list", "--format", "json"])
+            .output()
+            .unwrap()
+    };
+    let output = list();
+    assert!(!output.status.success());
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "Permission");
+    assert_eq!(error["error"]["path"], store.to_str().unwrap());
+    let repair = error["error"]["hint"].as_str().unwrap();
+    assert!(repair.starts_with("chmod 700 "));
+    assert!(
+        Command::new("sh")
+            .args(["-c", repair])
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert_eq!(success(list()).stdout, b"[]\n");
+}
+
+#[cfg(unix)]
+#[test]
 fn access_list_rejects_symlinked_store_and_file() {
     use std::os::unix::fs::symlink;
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path().join("access");
     let target = temp.path().join("target");
     saved_fixture(&target, json!({"version": 1, "connections": {}}));
-    symlink(&target, &home).unwrap();
+    let store = store_dir(&home);
+    std::fs::create_dir_all(store.parent().unwrap()).unwrap();
+    let target_store = store_dir(&target);
+    symlink(&target_store, &store).unwrap();
     let output = command(&home)
         .args(["access", "list", "--format", "json"])
         .output()
@@ -139,11 +187,12 @@ fn access_list_rejects_symlinked_store_and_file() {
     assert!(output.stdout.is_empty());
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
     assert_eq!(error["error"]["kind"], "Permission");
-    std::fs::remove_file(&home).unwrap();
-    std::fs::create_dir(&home).unwrap();
+    std::fs::remove_file(&store).unwrap();
+    saved_fixture(&home, json!({"version": 1, "connections": {}}));
+    std::fs::remove_file(store.join("connections.json")).unwrap();
     symlink(
-        target.join("connections.json"),
-        home.join("connections.json"),
+        target_store.join("connections.json"),
+        store.join("connections.json"),
     )
     .unwrap();
     let output = command(&home)
@@ -336,7 +385,9 @@ fn explicit_access_json_remains_parseable_in_terminal_with_forced_color() {
     let home = temp.path().join("access");
     let exe = env!("CARGO_BIN_EXE_plasmite");
     let mut cmd = Command::new("script");
-    cmd.env("PLASMITE_ACCESS_HOME", &home);
+    cmd.env("HOME", &home)
+        .env("APPDATA", &home)
+        .env_remove("XDG_CONFIG_HOME");
     #[cfg(target_os = "linux")]
     {
         let quoted_exe = format!("'{}'", exe.replace('\'', "'\\''"));

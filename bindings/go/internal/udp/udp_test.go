@@ -100,7 +100,8 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	)
 	server.Env = append(os.Environ(),
 		"HOME="+home,
-		"PLASMITE_ACCESS_HOME="+home,
+		"APPDATA="+home,
+		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
 		"PLASMITE_SERVE_READY_FILE="+ready,
 	)
 	server.Stderr = &stderr

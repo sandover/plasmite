@@ -18,7 +18,17 @@ fn native_key_connects_and_reuses_server_identity()
     let pool_dir = temp.path().join("pools");
     let client_home = temp.path().join("client");
     // This target has one test, so its process-wide override has no competing user.
-    unsafe { std::env::set_var("PLASMITE_ACCESS_HOME", &client_home) };
+    unsafe {
+        std::env::set_var("HOME", &client_home);
+        std::env::set_var("APPDATA", &client_home);
+        std::env::remove_var("XDG_CONFIG_HOME");
+    }
+    #[cfg(target_os = "macos")]
+    let credentials = client_home.join("Library/Application Support/Plasmite/connections.json");
+    #[cfg(windows)]
+    let credentials = client_home.join("Plasmite/connections.json");
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let credentials = client_home.join(".config/plasmite/connections.json");
 
     let server = TestServer::start_with_args_and_scheme(&pool_dir, &[], "https");
     let url = server.base_url.clone();
@@ -65,9 +75,8 @@ fn native_key_connects_and_reuses_server_identity()
     let saved_client = RemoteClient::new(&url)?;
     let original_key_snapshot = RemoteClient::with_access_key(&url, key)?;
     access::connect(&url, key)?;
-    let saved_connections: Value =
-        serde_json::from_slice(&std::fs::read(client_home.join("connections.json"))?)?;
-    let saved_before_reconnect = std::fs::read(client_home.join("connections.json"))?;
+    let saved_connections: Value = serde_json::from_slice(&std::fs::read(&credentials)?)?;
+    let saved_before_reconnect = std::fs::read(&credentials)?;
     assert_eq!(
         saved_connections["connections"].as_object().unwrap().len(),
         1
@@ -79,10 +88,7 @@ fn native_key_connects_and_reuses_server_identity()
     assert!(hint.contains("MagicDNS"));
     assert!(hint.contains("--front-cert"));
     assert!(hint.contains("withheld"));
-    assert_eq!(
-        std::fs::read(client_home.join("connections.json"))?,
-        saved_before_reconnect
-    );
+    assert_eq!(std::fs::read(&credentials)?, saved_before_reconnect);
     let bad_secret = format!("pk1.{}.{}", &key[4..68], "0".repeat(64));
     assert!(access::connect(&url, &bad_secret).is_err());
     let unauthorised = RemoteClient::with_access_key(&url, &bad_secret)?;
@@ -109,21 +115,21 @@ fn native_key_connects_and_reuses_server_identity()
     let replacement_key = replacement_reply["access_key"]
         .as_str()
         .ok_or("missing replacement access key")?;
-    let lock_path = client_home.join("connections.lock");
+    let lock_path = credentials.with_file_name("connections.lock");
     std::fs::remove_file(&lock_path)?;
     std::fs::create_dir(&lock_path)?;
     let failed_save = access::connect(&url, replacement_key);
     std::fs::remove_dir(&lock_path)?;
     assert!(failed_save.is_err());
     assert_eq!(
-        std::fs::read(client_home.join("connections.json"))?,
+        std::fs::read(&credentials)?,
         saved_before_reconnect,
         "failed credential storage must preserve the previous connection"
     );
     assert_eq!(access::status(&url)?.accepted, Some(true));
     access::connect(&url, replacement_key)?;
     assert_ne!(
-        std::fs::read(client_home.join("connections.json"))?,
+        std::fs::read(&credentials)?,
         saved_before_reconnect,
         "successful connection should replace the saved credential"
     );
@@ -213,7 +219,9 @@ fn native_key_connects_and_reuses_server_identity()
     access::disconnect(&url)?;
     let cli_disconnect = std::process::Command::new(env!("CARGO_BIN_EXE_plasmite"))
         .args(["access", "disconnect", &url])
-        .env("PLASMITE_ACCESS_HOME", &client_home)
+        .env("HOME", &client_home)
+        .env("APPDATA", &client_home)
+        .env_remove("XDG_CONFIG_HOME")
         .args(["--format", "json"])
         .output()?;
     assert!(

@@ -505,7 +505,9 @@ fn remote_feed_creates_missing_pool_and_copies_a_message() {
     let access_home = temp.path().join("access-home");
     let mut connect = cmd()
         .args(["access", "connect", &server.remote_url])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .stdin(std::process::Stdio::piped())
         .args(["--format", "json"])
         .spawn()
@@ -531,7 +533,9 @@ fn remote_feed_creates_missing_pool_and_copies_a_message() {
             "--tag",
             "ping",
         ])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .args(["--format", "json"])
         .output()
         .expect("feed");
@@ -545,7 +549,9 @@ fn remote_feed_creates_missing_pool_and_copies_a_message() {
     );
     let copied = cmd()
         .args(["feed", &pool_url, &value.to_string(), "--format", "json"])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .expect("copy remote message");
     assert!(

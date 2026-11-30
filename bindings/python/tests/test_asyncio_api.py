@@ -217,7 +217,9 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.pool_dir.mkdir()
         access = directory / "access"
         access.mkdir()
-        scope.enter_context(patch.dict(os.environ, {"PLASMITE_ACCESS_HOME": str(access)}))
+        scope.enter_context(patch.dict(os.environ, {
+            "HOME": str(access), "APPDATA": str(access), "XDG_CONFIG_HOME": str(access / ".config"),
+        }))
         self.client = await scope.enter_async_context(aio.Client(str(self.pool_dir)))
         self.local = await scope.enter_async_context(self.client.create_pool("events", 65536))
         ready = directory / "ready"

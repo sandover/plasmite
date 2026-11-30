@@ -6,7 +6,9 @@ use support::cli::*;
 fn connect_to_server(server: &ServeProcess, home: &std::path::Path) {
     let mut connect = cmd()
         .args(["access", "connect", &server.remote_url])
-        .env("PLASMITE_ACCESS_HOME", home)
+        .env("HOME", home)
+        .env("APPDATA", home)
+        .env_remove("XDG_CONFIG_HOME")
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .spawn()
@@ -947,7 +949,9 @@ fn follow_remote_url_happy_path_reads_recent_messages() {
         .args([
             "follow", &pool_url, "--last", "1", "--one", "--format", "json",
         ])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .expect("follow");
     assert!(
@@ -1001,7 +1005,9 @@ fn follow_remote_url_supports_tag_filter() {
         .args([
             "follow", &pool_url, "--last", "10", "--format", "json", "--tag", "keep",
         ])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .stdout(Stdio::piped())
         .spawn()
         .expect("follow");
@@ -1058,7 +1064,9 @@ fn fetch_remote_by_time() {
     let pool_url = format!("{}/demo", server.remote_url);
     let since = cmd()
         .args(["fetch", &pool_url, "--since", "5m", "--format", "json"])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .expect("follow");
     assert!(
@@ -1078,7 +1086,9 @@ fn fetch_remote_by_time() {
             "--format",
             "json",
         ])
-        .env("PLASMITE_ACCESS_HOME", &access_home)
+        .env("HOME", &access_home)
+        .env("APPDATA", &access_home)
+        .env_remove("XDG_CONFIG_HOME")
         .output()
         .expect("future follow");
     assert!(future.status.success());
@@ -1111,7 +1121,9 @@ fn duplex_remote_url_accepts_future_since() {
                 "--format",
                 "json",
             ])
-            .env("PLASMITE_ACCESS_HOME", &access_home)
+            .env("HOME", &access_home)
+            .env("APPDATA", &access_home)
+            .env_remove("XDG_CONFIG_HOME")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -1180,7 +1192,9 @@ fn duplex_https_sends_complete_messages_and_receives_after_eof() {
     let mut child = KillOnDrop(
         cmd()
             .args(["duplex", &target, "--last", "1", "--format", "json"])
-            .env("PLASMITE_ACCESS_HOME", &access_home)
+            .env("HOME", &access_home)
+            .env("APPDATA", &access_home)
+            .env_remove("XDG_CONFIG_HOME")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

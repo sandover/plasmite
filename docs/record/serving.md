@@ -253,7 +253,20 @@ The server keeps its identity, key records, browser sessions and MCP grants in `
 
 On Windows, use a file system with access control lists, such as NTFS. Plasmite restricts private state to your account, SYSTEM, administrators and the installed service's virtual account. It refuses state with unsafe permissions, hard links, junctions or other reparse points, and it may record the names of the pool path's parent folders so Windows can stop them from moving while the server runs.
 
-Saved client connections live under `%APPDATA%\Plasmite` on Windows, encrypted for your account. `PLASMITE_ACCESS_HOME` selects another directory. If Plasmite reports unsafe ownership or permissions and you cannot confirm the directory's integrity, use a fresh private directory and connect again.
+Plasmite stores saved client connections in these directories.
+
+| Platform | Directory |
+| --- | --- |
+| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/plasmite` |
+| macOS | `~/Library/Application Support/Plasmite` |
+| Windows | `%APPDATA%\Plasmite`, with credentials encrypted for your account |
+
+If Plasmite reports unsafe permissions, it names the directory and prints the
+repair command. On Linux and macOS, run `chmod 700` on that directory. On Windows,
+run the PowerShell command in the error to give your account, SYSTEM and
+Administrators access and turn off inherited access. Run it from the account
+that uses the saved connections. If the path is a symlink or junction, restore
+the real directory first.
 
 ### Use Tailscale
 

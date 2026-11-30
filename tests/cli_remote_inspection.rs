@@ -16,7 +16,9 @@ fn create_pool(directory: &Path, name: &str) {
 
 fn inspect(home: &Path, args: &[&str]) -> std::process::Output {
     cmd()
-        .env("PLASMITE_ACCESS_HOME", home)
+        .env("HOME", home)
+        .env("APPDATA", home)
+        .env_remove("XDG_CONFIG_HOME")
         .args(args)
         .output()
         .expect("inspection command")
@@ -37,7 +39,9 @@ fn report(output: &std::process::Output) -> Value {
 
 fn connect(home: &Path, server: &ServeProcess) {
     let mut child = cmd()
-        .env("PLASMITE_ACCESS_HOME", home)
+        .env("HOME", home)
+        .env("APPDATA", home)
+        .env_remove("XDG_CONFIG_HOME")
         .args(["access", "connect", &server.remote_url, "--format", "json"])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

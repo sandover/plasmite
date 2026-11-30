@@ -16,7 +16,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   const { RemoteClient, toNative } = require(path.join(root, "advanced"));
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-http-views-'));
   const server = spawn(binary, ['--dir', directory, 'serve', '--bind', '127.0.0.1:0', '--remote-bind', '127.0.0.1:0'], {
-    env: { ...process.env, PLASMITE_ACCESS_HOME: path.join(directory, 'access') }, stdio: ['ignore', 'ignore', 'pipe'],
+    env: { ...process.env, HOME: directory, APPDATA: directory, XDG_CONFIG_HOME: path.join(directory, '.config') }, stdio: ['ignore', 'ignore', 'pipe'],
   });
   let stderr = '';
   server.stderr.on('data', value => { stderr += value; });

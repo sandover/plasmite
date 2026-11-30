@@ -35,7 +35,8 @@ fn udp_cli_feed_and_finite_follow_keep_send_receipt_free() -> Result<(), Box<dyn
     let command = || {
         let mut cmd = Command::new(bin);
         cmd.env("HOME", &home)
-            .env("PLASMITE_ACCESS_HOME", &home)
+            .env("APPDATA", &home)
+            .env_remove("XDG_CONFIG_HOME")
             .arg("--dir")
             .arg(&pools);
         cmd
@@ -346,7 +347,8 @@ fn udp_cli_preserves_arrival_order_and_reports_only_server_skips()
         let mut command = Command::new(env!("CARGO_BIN_EXE_plasmite"));
         command
             .env("HOME", temp.path())
-            .env("PLASMITE_ACCESS_HOME", temp.path())
+            .env("APPDATA", temp.path())
+            .env_remove("XDG_CONFIG_HOME")
             .args([
                 "fetch",
                 &format!("udp://{address}/sensors"),
@@ -465,7 +467,8 @@ fn udp_cli_resumes_a_reported_gap_and_requires_an_exact_fetch_sequence()
         let mut command = Command::new(env!("CARGO_BIN_EXE_plasmite"));
         command
             .env("HOME", temp.path())
-            .env("PLASMITE_ACCESS_HOME", temp.path());
+            .env("APPDATA", temp.path())
+            .env_remove("XDG_CONFIG_HOME");
         let pool = format!("udp://{address}/sensors");
         if live {
             command.args(["follow", &pool, "--since", "7", "--one"]);

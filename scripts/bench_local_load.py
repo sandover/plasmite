@@ -252,7 +252,8 @@ def await_ready(workers):
 
 
 def start_network(stack, cli, scratch, *, https, udp, udp_follow):
-    access = {"PLASMITE_ACCESS_HOME": str(scratch / "access")}
+    home = scratch / "home"
+    access = {"HOME": str(home), "APPDATA": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
     environment = {**os.environ, **access}
     ready = scratch / "server-ready"
     log_path = scratch / "server.log"

@@ -885,7 +885,8 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
       env: {
         ...process.env,
         HOME: home,
-        PLASMITE_ACCESS_HOME: home,
+        APPDATA: home,
+        XDG_CONFIG_HOME: path.join(home, ".config"),
         PLASMITE_SERVE_READY_FILE: ready,
       },
       stdio: ["ignore", "ignore", "pipe"],
@@ -1247,7 +1248,7 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
   const server = childProcess.spawn(binary, [
     "--dir", directory, "serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0",
   ], {
-    env: { ...process.env, PLASMITE_ACCESS_HOME: path.join(directory, "access") },
+    env: { ...process.env, HOME: directory, APPDATA: directory, XDG_CONFIG_HOME: path.join(directory, ".config") },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";

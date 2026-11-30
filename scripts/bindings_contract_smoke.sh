@@ -15,8 +15,8 @@ trap cleanup EXIT
 bin="$root/target/debug/plasmite"
 lib="$root/target/debug"
 export PLASMITE_LIB_DIR="$lib"
-export PLASMITE_ACCESS_HOME="$work/access"
-mkdir -p "$work/pools" "$PLASMITE_ACCESS_HOME"
+export HOME="$work/home" APPDATA="$work/home" XDG_CONFIG_HOME="$work/home/.config"
+mkdir -p "$work/pools" "$HOME"
 export PLASMITE_SERVE_READY_FILE="$work/address"
 "$bin" --dir "$work/pools" serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0 \
   --shared-address https://localhost:9743 >"$work/server.log" 2>&1 &

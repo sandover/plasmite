@@ -168,15 +168,7 @@ impl StorePaths {
     }
 
     fn new() -> Result<Self, Error> {
-        let dir = if let Some(path) = std::env::var_os("PLASMITE_ACCESS_HOME") {
-            if path.is_empty() {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("PLASMITE_ACCESS_HOME must name a directory"));
-            }
-            PathBuf::from(path)
-        } else {
-            default_store_dir()?
-        };
+        let dir = default_store_dir()?;
         Ok(Self {
             file: dir.join("connections.json"),
             lock: dir.join("connections.lock"),
@@ -186,39 +178,66 @@ impl StorePaths {
 
     fn prepare_dir(&self) -> Result<DirectoryGuard, Error> {
         #[cfg(windows)]
-        let directory = crate::windows_private::create_dir_all(&self.dir).map_err(|error| {
-            store_io_error("failed to create private saved connection directory", error)
-        })?;
-        #[cfg(not(windows))]
-        fs::create_dir_all(&self.dir).map_err(|error| {
-            store_io_error("failed to create saved connection directory", error)
-        })?;
-        let metadata = fs::symlink_metadata(&self.dir).map_err(|error| {
-            store_io_error("failed to inspect saved connection directory", error)
-        })?;
-        if metadata.file_type().is_symlink() || !metadata.is_dir() {
-            return Err(Error::new(ErrorKind::Permission)
-                .with_message("saved connection path must be a real directory"));
+        {
+            let metadata = fs::symlink_metadata(&self.dir);
+            if let Ok(metadata) = metadata {
+                use std::os::windows::fs::MetadataExt;
+                use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+                if !metadata.is_dir()
+                    || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+                {
+                    return Err(invalid_store_directory(&self.dir));
+                }
+            }
+            crate::windows_private::create_dir_all(&self.dir).map_err(|source| {
+                let error = store_io_error(
+                    "failed to open the private saved connections directory",
+                    source,
+                )
+                .with_path(&self.dir);
+                if error.kind() == ErrorKind::Permission {
+                    error.with_hint(directory_permissions_hint(&self.dir))
+                } else {
+                    error
+                }
+            })
         }
         #[cfg(unix)]
         {
-            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            use std::os::unix::fs::{DirBuilderExt, MetadataExt};
+            fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(&self.dir)
+                .map_err(|source| {
+                    store_io_error("failed to create the saved connections directory", source)
+                        .with_path(&self.dir)
+                })?;
+            let metadata = fs::symlink_metadata(&self.dir).map_err(|source| {
+                store_io_error("failed to inspect the saved connections directory", source)
+                    .with_path(&self.dir)
+            })?;
+            if !metadata.is_dir() {
+                return Err(invalid_store_directory(&self.dir));
+            }
             if metadata.uid() != unsafe { libc::geteuid() } {
                 return Err(Error::new(ErrorKind::Permission)
-                    .with_message("saved connection directory is owned by another user"));
+                    .with_message("saved connections directory belongs to another user")
+                    .with_path(&self.dir)
+                    .with_hint(format!("If this directory belongs to your account, run sudo chown \"$(id -u)\" {}. Then run {}.",
+                        shell_path(&self.dir), directory_permissions_hint(&self.dir))));
             }
-            fs::set_permissions(&self.dir, fs::Permissions::from_mode(0o700)).map_err(|error| {
-                store_io_error("failed to protect saved connection directory", error)
-            })?;
-        }
-        #[cfg(windows)]
-        {
-            Ok(directory)
-        }
-        #[cfg(not(windows))]
-        {
+            if metadata.mode() & 0o777 != 0o700 {
+                return Err(Error::new(ErrorKind::Permission)
+                    .with_message("saved connections directory needs owner-only permissions")
+                    .with_path(&self.dir)
+                    .with_hint(directory_permissions_hint(&self.dir)));
+            }
             Ok(())
         }
+        #[cfg(not(any(unix, windows)))]
+        Err(Error::new(ErrorKind::Usage)
+            .with_message("saved connections are not supported on this platform"))
     }
 
     fn open_lock(&self) -> Result<File, Error> {
@@ -341,6 +360,32 @@ impl StorePaths {
         }
         result
     }
+}
+
+#[cfg(any(unix, windows))]
+fn invalid_store_directory(path: &Path) -> Error {
+    Error::new(ErrorKind::Permission)
+        .with_message("saved connections path must be a real directory")
+        .with_path(path)
+        .with_hint("Restore a real directory at this path before using saved connections.")
+}
+
+#[cfg(unix)]
+fn shell_path(path: &Path) -> String {
+    format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
+}
+
+#[cfg(unix)]
+fn directory_permissions_hint(path: &Path) -> String {
+    format!("chmod 700 {}", shell_path(path))
+}
+
+#[cfg(windows)]
+fn directory_permissions_hint(path: &Path) -> String {
+    let path = path.display().to_string().replace('\'', "''");
+    format!(
+        r#"$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value; $acl = [System.Security.AccessControl.DirectorySecurity]::new(); $acl.SetSecurityDescriptorSddlForm("O:${{sid}}D:P(A;OICI;FA;;;${{sid}})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)"); Set-Acl -LiteralPath '{path}' -AclObject $acl"#
+    )
 }
 
 #[cfg(target_os = "macos")]

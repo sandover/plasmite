@@ -325,7 +325,8 @@ def main():
         "setup_ms": {}, "runs": []}
     clients = {}
     access_home = tempfile.TemporaryDirectory(prefix="plasmite-access-bench-")
-    os.environ["PLASMITE_ACCESS_HOME"] = str(Path(access_home.name) / "credentials")
+    home = Path(access_home.name)
+    os.environ.update(HOME=str(home), APPDATA=str(home), XDG_CONFIG_HOME=str(home / ".config"))
     result["configuration"]["credential_store"] = "Fresh private directory for this run; removed after all clients stop. Existing saved connections remain untouched."
     try:
         for lane in lanes:

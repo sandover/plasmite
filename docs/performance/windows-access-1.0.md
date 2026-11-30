@@ -160,7 +160,7 @@ the main remote comparison. With `--lanes direct_https_mcp`, the runner needs
 only Python and a running server. Its argument parser still requires the
 unused pool directory and local server values.
 
-The batch runner uses the current saved-connection store. Point `PLASMITE_ACCESS_HOME` at a disposable directory, run `plasmite access connect $SecureServer` with the test key, and then run:
+The batch runner uses the current saved-connection store. Set `APPDATA` to a disposable directory for the benchmark process, run `plasmite access connect $SecureServer` with the test key, and then run:
 
 ```powershell
 python scripts\bench_access_streaming.py `

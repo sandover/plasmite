@@ -20,7 +20,7 @@ KEEP_WORKDIR="${KEEP_WORKDIR:-0}"
 RUN_ID="$(date -u +%Y%m%dT%H%M%SZ)-$$"
 WORK_DIR="${REPO_ROOT}/tmp/cli-ux-tour-${RUN_ID}"
 POOL_DIR="${WORK_DIR}/pools"
-export PLASMITE_ACCESS_HOME="${WORK_DIR}/access"
+export HOME="${WORK_DIR}/home" APPDATA="${WORK_DIR}/home" XDG_CONFIG_HOME="${WORK_DIR}/home/.config"
 
 POOL_MAIN="tour-main"
 POOL_AUX="tour-aux"

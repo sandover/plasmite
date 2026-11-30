@@ -114,7 +114,8 @@ impl TestServer {
             .envs(limits.iter().copied())
             .env("PLASMITE_SERVE_READY_FILE", &ready_path)
             .env("HOME", &home)
-            .env("PLASMITE_ACCESS_HOME", &home)
+            .env("APPDATA", &home)
+            .env_remove("XDG_CONFIG_HOME")
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = command.spawn()?;
@@ -154,7 +155,8 @@ impl TestServer {
                             "json",
                         ])
                         .env("HOME", &home)
-                        .env("PLASMITE_ACCESS_HOME", &home)
+                        .env("APPDATA", &home)
+                        .env_remove("XDG_CONFIG_HOME")
                         .output()?;
                     if !invite.status.success() {
                         return Err(format!(

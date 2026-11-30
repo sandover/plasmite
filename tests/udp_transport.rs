@@ -55,7 +55,8 @@ impl Server {
         let mut command = Command::new(env!("CARGO_BIN_EXE_plasmite"));
         command
             .env("HOME", &home)
-            .env("PLASMITE_ACCESS_HOME", &home)
+            .env("APPDATA", &home)
+            .env_remove("XDG_CONFIG_HOME")
             .env("PLASMITE_SERVE_READY_FILE", &ready)
             .arg("--dir")
             .arg(&pools)
