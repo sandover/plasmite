@@ -87,28 +87,6 @@ impl MessageView {
         .map_err(CodecError::usage)?;
         builder.finish(tags, source)
     }
-
-    #[cfg(test)]
-    pub(crate) fn encode_legacy_value(
-        data: &serde_json::Value,
-        tags: &[&str],
-    ) -> Result<Self, Error> {
-        // Use the same checked writer with the legacy generation convention.
-        unsafe { Self::build(data, tags)?.finish_legacy() }
-    }
-
-    #[cfg(test)]
-    fn build<T: Serialize + ?Sized>(data: &T, tags: &[&str]) -> Result<Builder, Error> {
-        let mut builder = Builder::new_without_data(tags)?;
-        data.serialize(Writer {
-            builder: &mut builder,
-            parent: 0,
-            key: Some("data"),
-            depth: 1,
-        })
-        .map_err(CodecError::usage)?;
-        Ok(builder)
-    }
 }
 impl Serialize for ValueRef<'_> {
     fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {

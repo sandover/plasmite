@@ -53,21 +53,6 @@ impl FrameRef {
     pub(crate) fn into_view(self) -> Result<crate::view::MessageView, Error> {
         crate::view::MessageView::from_text_line(self.payload, self.seq, self.time, self.flags)
     }
-
-    #[cfg(test)]
-    pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
-        if self.flags & TEXT_FRAME != 0 {
-            let view = crate::view::MessageView::from_text_line(
-                self.payload,
-                self.seq,
-                self.time,
-                self.flags,
-            )?;
-            self.payload = view.to_lite3()?.to_vec();
-            self.flags &= !(TEXT_FRAME | CANONICAL_TEXT);
-        }
-        Ok(self)
-    }
 }
 
 #[derive(Debug, Clone)]

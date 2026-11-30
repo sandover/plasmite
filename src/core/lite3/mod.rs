@@ -1007,7 +1007,7 @@ mod tests {
 
     #[test]
     fn malformed_child_append_leaves_pool_unchanged() {
-        use crate::api::{AppendOptions, Durability, ErrorKind, Pool, PoolApiExt, PoolOptions};
+        use crate::api::{AppendOptions, Durability, ErrorKind, Pool, PoolOptions};
 
         let payload = encode_message(&[], &json!({"x": true})).expect("encode");
         let data = payload.as_doc().key_offset("data").unwrap();
@@ -1022,12 +1022,14 @@ mod tests {
         let before = pool.info().unwrap().bounds;
         let options = AppendOptions::new(123, Durability::Fast);
         assert_eq!(
-            pool.append_lite3(&bytes, options).unwrap_err().kind(),
+            pool.append_with_options(&bytes, options)
+                .unwrap_err()
+                .kind(),
             ErrorKind::Corrupt
         );
         assert_eq!(pool.info().unwrap().bounds, before);
         let appended = pool
-            .append_lite3(payload.as_slice(), options)
+            .append_with_options(payload.as_slice(), options)
             .expect("valid append after rejection");
         assert_eq!(appended, 1);
     }
@@ -1174,7 +1176,7 @@ mod tests {
 
     #[test]
     fn unreadable_nested_data_is_rejected_before_append() {
-        use crate::api::{AppendOptions, Durability, ErrorKind, Pool, PoolApiExt, PoolOptions};
+        use crate::api::{AppendOptions, Durability, ErrorKind, Pool, PoolOptions};
 
         let payload = encode_message(&[], &json!({"x": "y"})).expect("encode");
         let doc = payload.as_doc();
@@ -1192,7 +1194,7 @@ mod tests {
         .expect("create");
         let before = pool.info().expect("info").bounds;
         let err = pool
-            .append_lite3(&bytes, AppendOptions::new(123, Durability::Fast))
+            .append_with_options(&bytes, AppendOptions::new(123, Durability::Fast))
             .expect_err("invalid UTF-8 must not append");
         assert_eq!(err.kind(), ErrorKind::Corrupt);
         assert_eq!(pool.info().expect("info").bounds, before);

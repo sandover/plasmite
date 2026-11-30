@@ -579,17 +579,6 @@ impl Pool {
             .map(Message::from_view)
     }
 
-    #[cfg(test)]
-    pub(crate) fn append_prepared(
-        &mut self,
-        payload: &[u8],
-        durability: Durability,
-    ) -> Result<FeedReceipt, Error> {
-        let time = now_ns()?;
-        let seq = self.append_with_options(payload, AppendOptions::new(time, durability))?;
-        Ok(FeedReceipt { seq, time })
-    }
-
     pub(crate) fn feed_prepared_json(
         &mut self,
         data: &[u8],
@@ -1368,40 +1357,21 @@ fn wait_interval(deadline: Option<Instant>, poll_interval: Duration) -> Duration
 
 #[cfg(test)]
 pub(crate) trait PoolApiExt {
-    /// Forward a checked snapshot with a fresh identity and system timestamp.
-    #[cfg(test)]
     fn append_value<T: serde::Serialize + ?Sized>(
         &mut self,
         data: &T,
         tags: &[&str],
         options: AppendOptions,
-    ) -> Result<crate::view::MessageView, Error>
-    where
-        Self: Sized,
-    {
-        let view = crate::view::MessageView::encode(data, tags)?;
-        self.append_view(&view, options)
-    }
+    ) -> Result<crate::view::MessageView, Error>;
 
-    /// Forward an immutable payload, assigning a fresh destination identity.
-    #[cfg(test)]
     fn append_view(
         &mut self,
         view: &crate::view::MessageView,
         options: AppendOptions,
-    ) -> Result<crate::view::MessageView, Error> {
-        let seq = self.append_lite3(view.to_lite3()?, options)?;
-        Ok(view.with_identity(seq, options.timestamp_ns, 0))
-    }
+    ) -> Result<crate::view::MessageView, Error>;
 
-    /// Copy one snapshot and validate it once, retaining its encoded bytes.
-    #[cfg(test)]
-    fn get_view(&self, seq: u64) -> Result<crate::view::MessageView, Error> {
-        let frame = self.get_lite3(seq)?;
-        crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, frame.flags)
-    }
+    fn get_view(&self, seq: u64) -> Result<crate::view::MessageView, Error>;
 
-    #[cfg(test)]
     fn append_json(
         &mut self,
         data: &Value,
@@ -1416,93 +1386,46 @@ pub(crate) trait PoolApiExt {
         durability: Durability,
     ) -> Result<MessageEnvelope, Error>;
 
-    /// Append and return only the committed sequence and Unix timestamp in nanoseconds.
-    /// The identity comes from this commit; it never requires a later pool read.
-    #[cfg(test)]
-    fn append_json_identity(
-        &mut self,
-        data: &Value,
-        tags: &[String],
-        options: AppendOptions,
-    ) -> Result<(u64, u64), Error> {
-        let seq = self.append_json(data, tags, options)?.seq;
-        Ok((seq, options.timestamp_ns))
-    }
-
-    /// Append validated binary input and return its committed numeric identity.
-    #[cfg(test)]
-    fn append_lite3_identity(
-        &mut self,
-        payload: &[u8],
-        options: AppendOptions,
-    ) -> Result<(u64, u64), Error> {
-        let seq = self.append_lite3(payload, options)?;
-        Ok((seq, options.timestamp_ns))
-    }
-
-    /// Validate and append a pre-encoded Lite3 payload without re-encoding it.
-    #[cfg(test)]
-    fn append_lite3(&mut self, payload: &[u8], options: AppendOptions) -> Result<u64, Error>;
-
-    /// Append the original Lite3 bytes and return a receipt prepared from input.
-    /// A concurrent overwrite cannot remove the receipt after a successful append.
-    #[cfg(test)]
-    fn append_lite3_with_receipt(
-        &mut self,
-        payload: &[u8],
-        options: AppendOptions,
-    ) -> Result<MessageEnvelope, Error>;
-
-    /// Append with a generated timestamp and a receipt prepared from input.
-    #[cfg(test)]
     fn get_message(&self, seq: u64) -> Result<MessageEnvelope, Error>;
-
-    /// Fetch the raw Lite3 payload for a sequence number.
-    #[cfg(test)]
-    fn get_lite3(&self, seq: u64) -> Result<FrameRef, Error>;
 }
 
 #[cfg(test)]
 impl PoolApiExt for Pool {
-    #[cfg(test)]
+    fn append_value<T: serde::Serialize + ?Sized>(
+        &mut self,
+        data: &T,
+        tags: &[&str],
+        options: AppendOptions,
+    ) -> Result<crate::view::MessageView, Error> {
+        let view = crate::view::MessageView::encode(data, tags)?;
+        self.append_view(&view, options)
+    }
+
     fn append_view(
         &mut self,
         view: &crate::view::MessageView,
         options: AppendOptions,
     ) -> Result<crate::view::MessageView, Error> {
-        let seq = self.append_with_options(view.to_lite3()?, options)?;
-        Ok(view.with_identity(seq, options.timestamp_ns, 0))
+        let seq = self.append_view_with_options(view, options)?;
+        Ok(view.with_identity(
+            seq,
+            options.timestamp_ns,
+            crate::core::cursor::CANONICAL_TEXT,
+        ))
     }
 
-    #[cfg(test)]
-    fn append_json_identity(
-        &mut self,
-        data: &Value,
-        tags: &[String],
-        options: AppendOptions,
-    ) -> Result<(u64, u64), Error> {
-        let payload = crate::core::lite3::encode_message(tags, data)?;
-        let seq = self.append_with_options(payload.as_slice(), options)?;
-        Ok((seq, options.timestamp_ns))
+    fn get_view(&self, seq: u64) -> Result<crate::view::MessageView, Error> {
+        self.get(seq)?.into_view()
     }
 
-    #[cfg(test)]
     fn append_json(
         &mut self,
         data: &Value,
         tags: &[String],
         options: AppendOptions,
     ) -> Result<MessageEnvelope, Error> {
-        let labels: Vec<_> = tags.iter().map(String::as_str).collect();
-        let seq = match crate::view::MessageView::encode_legacy_value(data, &labels) {
-            Ok(view) => self.append_with_options(view.bytes(), options)?,
-            Err(_) => {
-                // The older JSON encoder also accepts values outside the
-                // native view writer's domain, including large unsigned ints.
-                let payload = crate::core::lite3::encode_message(tags, data)?;
-                self.append_with_options(payload.as_slice(), options)?
-            }
-        };
+        let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
+        let seq = self.append_value(data, &labels, options)?.seq;
         Ok(MessageEnvelope {
             seq,
             time: options.timestamp_ns,
@@ -1521,66 +1444,21 @@ impl PoolApiExt for Pool {
         tags: &[String],
         durability: Durability,
     ) -> Result<MessageEnvelope, Error> {
-        let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
-        let (receipt, data) = match crate::view::MessageView::encode_legacy_value(data, &labels) {
-            Ok(view) => (
-                self.append_prepared(view.bytes(), durability)?,
-                data.clone(),
-            ),
-            Err(_) => {
-                let payload = crate::core::lite3::encode_message(tags, data)?;
-                let (_, stored_data) = decode_payload(payload.as_slice())?;
-                (
-                    self.append_prepared(payload.as_slice(), durability)?,
-                    stored_data,
-                )
-            }
-        };
-        let FeedReceipt { seq, time } = receipt;
-        Ok(MessageEnvelope {
-            seq,
-            time,
-            meta: Meta {
-                tags: tags.to_vec(),
-                sender: None,
-                source: None,
-            },
-            data,
-        })
+        self.append_json(data, tags, AppendOptions::new(now_ns()?, durability))
     }
 
-    #[cfg(test)]
-    fn append_lite3(&mut self, payload: &[u8], options: AppendOptions) -> Result<u64, Error> {
-        crate::view::MessageView::from_feed_bytes(payload)?;
-        self.append_with_options(payload, options)
-    }
-
-    #[cfg(test)]
-    fn append_lite3_with_receipt(
-        &mut self,
-        payload: &[u8],
-        options: AppendOptions,
-    ) -> Result<MessageEnvelope, Error> {
-        crate::view::MessageView::from_feed_bytes(payload)?;
-        let (meta, data) = decode_payload(payload)?;
-        let seq = self.append_with_options(payload, options)?;
-        Ok(MessageEnvelope {
-            seq,
-            time: options.timestamp_ns,
-            meta,
-            data,
-        })
-    }
-
-    #[cfg(test)]
     fn get_message(&self, seq: u64) -> Result<MessageEnvelope, Error> {
-        let frame = self.get(seq)?.into_message_frame()?;
-        message_from_frame(&frame)
-    }
-
-    #[cfg(test)]
-    fn get_lite3(&self, seq: u64) -> Result<FrameRef, Error> {
-        self.get(seq)?.into_message_frame()
+        let view = self.get_view(seq)?;
+        Ok(MessageEnvelope {
+            seq,
+            time: view.time,
+            meta: Meta {
+                tags: view.tags()?.into_iter().map(str::to_owned).collect(),
+                sender: view.sender().map(str::to_owned),
+                source: view.source().map(str::to_owned),
+            },
+            data: view.decoded_data()?.clone(),
+        })
     }
 }
 
@@ -2473,19 +2351,19 @@ mod tests {
             workers.push(std::thread::spawn(move || {
                 let mut pool = Pool::open(path).unwrap();
                 let data = json!({"writer": writer, "padding": "x".repeat(4096)});
-                let payload = encode_message(&[], &data).unwrap();
+                let view = crate::view::MessageView::encode(&data, &[]).unwrap();
                 (0..32_u64)
                     .map(|i| {
                         let timestamp = u64::MAX - writer * 32 - i;
                         let options = AppendOptions::new(timestamp, Durability::Fast);
-                        let identity = if i % 2 == 0 {
-                            pool.append_json_identity(&data, &[], options)
+                        let seq = if i % 2 == 0 {
+                            let receipt = pool.append_json(&data, &[], options).unwrap();
+                            assert_eq!(receipt.time, timestamp);
+                            receipt.seq
                         } else {
-                            pool.append_lite3_identity(payload.as_slice(), options)
-                        }
-                        .unwrap();
-                        assert_eq!(identity.1, timestamp);
-                        (identity, writer)
+                            pool.append_view_with_options(&view, options).unwrap()
+                        };
+                        ((seq, timestamp), writer)
                     })
                     .collect::<Vec<_>>()
             }));
@@ -2498,10 +2376,10 @@ mod tests {
         let mut overwritten = 0;
         for (index, ((seq, timestamp), writer)) in receipts.into_iter().enumerate() {
             assert_eq!(seq, index as u64 + 1);
-            match pool.get_lite3(seq) {
-                Ok(frame) => {
-                    assert_eq!(frame.time, timestamp);
-                    assert_eq!(message_from_frame(&frame).unwrap().data["writer"], writer);
+            match pool.get_message(seq) {
+                Ok(message) => {
+                    assert_eq!(message.time, timestamp);
+                    assert_eq!(message.data["writer"], writer);
                 }
                 Err(error) => {
                     assert_eq!(error.kind(), ErrorKind::NotFound);
@@ -2513,7 +2391,7 @@ mod tests {
     }
 
     #[test]
-    fn lite3_receipt_keeps_input_and_exact_identity_after_overwrite() {
+    fn receipt_keeps_input_and_exact_identity_after_overwrite() {
         let dir = tempdir().expect("tempdir");
         let mut pool = Pool::create(
             dir.path().join("receipt.plasmite"),
@@ -2522,10 +2400,10 @@ mod tests {
         .expect("create");
         let tags = vec!["original".to_string()];
         let data = json!({"text": "x".repeat(4096)});
-        let payload = encode_message(&tags, &data).expect("encode");
         let receipt = pool
-            .append_lite3_with_receipt(
-                payload.as_slice(),
+            .append_json(
+                &data,
+                &tags,
                 crate::core::pool::AppendOptions::new(123, Durability::Fast),
             )
             .expect("append with receipt");
