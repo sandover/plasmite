@@ -174,3 +174,47 @@ pub fn legacy_upgrade(packet: &[u8], valid_pool: impl FnOnce(&str) -> bool) -> O
     response.extend_from_slice(br#"{"kind":"Usage","message":"This server speaks UDP version 2. Upgrade your Plasmite client."}"#);
     (response.len() <= packet.len()).then_some(response)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn data_limit_counts_header_and_line_feed() {
+        let id = [1; 16];
+        let mut line = vec![b'a'; MAX_DATAGRAM - HEADER - 1];
+        let mut packet = data(id, &line).expect("maximum-size datagram");
+        assert_eq!(packet.len(), MAX_DATAGRAM);
+        let (op, parsed_id, body) = parse(&packet).expect("parse maximum datagram");
+        assert_eq!((op, parsed_id), (DATA, id));
+        assert_eq!(body.strip_suffix(b"\n"), Some(line.as_slice()));
+
+        packet.push(b' ');
+        assert!(parse(&packet).is_none());
+        line.push(b'a');
+        assert!(data(id, &line).is_none());
+    }
+
+    #[test]
+    fn control_limit_counts_header_and_json_delimiters() {
+        let id = [1; 16];
+        let mut failure = Failure {
+            kind: "Usage".into(),
+            message: String::new(),
+            missing: None,
+            next_seq: None,
+        };
+        let overhead = serde_json::to_vec(&failure).unwrap().len() + HEADER;
+        failure.message = "x".repeat(MAX_CONTROL - overhead);
+        let packet = control(ERROR, id, &failure).expect("maximum-size control packet");
+        assert_eq!(packet.len(), MAX_CONTROL);
+        let (_, _, body) = parse(&packet).expect("parse control header");
+        assert_eq!(decode::<Failure>(body).unwrap().message, failure.message);
+
+        failure.message.push('x');
+        assert!(control(ERROR, id, &failure).is_none());
+        let mut extended = body.to_vec();
+        extended.push(b' ');
+        assert!(decode::<Failure>(&extended).is_none());
+    }
+}

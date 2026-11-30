@@ -166,4 +166,50 @@ mod tests {
         }
         assert!(matches!(decoder.push(0), Some(SerialEvent::Discarded)));
     }
+
+    #[test]
+    fn serial_inbound_limit_counts_decoded_payload_before_checksum() {
+        let mut payload = vec![0; MAX_PAYLOAD + 1];
+        let oversized = frame(&payload);
+        payload.pop();
+        // Decoded length can exceed its limit before the encoded buffer fills.
+        assert!(oversized.len() < MAX_ENCODED);
+        let mut decoder = SerialDecoder::default();
+        assert!(matches!(
+            oversized.into_iter().find_map(|byte| decoder.push(byte)),
+            Some(SerialEvent::Discarded)
+        ));
+        assert!(matches!(
+            frame(&payload).into_iter().find_map(|byte| decoder.push(byte)),
+            Some(SerialEvent::Body(body)) if body == payload
+        ));
+    }
+
+    #[test]
+    fn serial_outbound_limit_counts_checksum_cobs_and_delimiter() {
+        fn record(line: &[u8]) -> FrameRef {
+            FrameRef {
+                seq: 1,
+                time: 0,
+                flags: crate::core::cursor::TEXT_FRAME,
+                payload: line.to_vec(),
+            }
+        }
+        let json = br#"{"seq":1,"time":"1970-01-01T00:00:00.000000000Z","meta":{"tags":[]},"data":{"value":1}}"#;
+        let raw = br#"{"seq":1,"time":"1970-01-01T00:00:00.000000000Z","meta":{"tags":[],"types":{"/data/bytes":"bytes/base64"}},"data":{"bytes":"3q0="}}"#;
+        for (line, payload) in [
+            (json.as_slice(), [json.as_slice(), b"\n"].concat()),
+            (raw.as_slice(), vec![0, 0xde, 0xad]),
+        ] {
+            let expected = frame(&payload);
+            assert_eq!(
+                encode_command(record(line), expected.len()).unwrap(),
+                Some(expected.clone())
+            );
+            assert_eq!(
+                encode_command(record(line), expected.len() - 1).unwrap(),
+                None
+            );
+        }
+    }
 }

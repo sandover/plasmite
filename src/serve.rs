@@ -573,6 +573,10 @@ async fn prepare_server_with_access(
     app = app
         .layer(DefaultBodyLimit::max(max_body_bytes))
         .layer(RequestBodyTimeoutLayer::new(REQUEST_BODY_TIMEOUT))
+        .layer(middleware::from_fn_with_state(
+            max_body_bytes,
+            report_body_limit,
+        ))
         .layer(middleware::map_response(|mut response: Response| async {
             response
                 .headers_mut()
@@ -581,6 +585,35 @@ async fn prepare_server_with_access(
         }));
 
     Ok(PreparedServer { app, tls_config })
+}
+
+async fn report_body_limit(
+    State(limit): State<usize>,
+    request: Request<Body>,
+    next: Next,
+) -> Response {
+    let length = request
+        .headers()
+        .get(header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse::<u64>().ok());
+    let response = next.run(request).await;
+    if response.status() != StatusCode::PAYLOAD_TOO_LARGE {
+        return response;
+    }
+    let message = match length {
+        Some(length) if length > limit as u64 => {
+            format!("request declares {length} bytes and the limit is {limit} bytes")
+        }
+        _ => format!(
+            "request body uses at least {} bytes and the limit is {limit} bytes",
+            limit.saturating_add(1)
+        ),
+    };
+    error_response_with_status(
+        Error::new(ErrorKind::Usage).with_message(message),
+        StatusCode::PAYLOAD_TOO_LARGE,
+    )
 }
 
 async fn observe_activity(
@@ -798,8 +831,11 @@ fn validate_config(config: &ServeConfig) -> Result<(), Error> {
         );
     }
     if config.max_body_bytes == 0 || config.max_body_bytes > usize::MAX as u64 {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("--max-body-bytes must fit in memory and be greater than zero"));
+        return Err(Error::new(ErrorKind::Usage).with_message(format!(
+            "--max-body-bytes {} must be greater than zero and at most {}",
+            config.max_body_bytes,
+            usize::MAX
+        )));
     }
     if config.max_tail_timeout_ms == 0 {
         return Err(
@@ -2742,8 +2778,8 @@ mod tests {
                     &[],
                 )
                 .unwrap();
-                pool.append_with_options(
-                    view.to_lite3().unwrap(),
+                pool.append_view_with_options(
+                    &view,
                     AppendOptions::new(1_000_000_000, Durability::Fast),
                 )
                 .unwrap();
@@ -3015,6 +3051,9 @@ mod tests {
 
     #[tokio::test(flavor = "current_thread")]
     async fn saturated_storage_keeps_health_and_mcp_responsive() {
+        use super::{FETCH_LIMIT, MCP_REQUEST_LIMIT, SHORT_STORAGE_LIMIT};
+        use tower_service::Service;
+
         let temp = tempfile::tempdir().unwrap();
         let state = Arc::new(AppState {
             client: LocalClient::new().with_pool_dir(temp.path()),
@@ -3024,13 +3063,20 @@ mod tests {
             local_admin: true,
             max_tail_timeout_ms: 30_000,
             tail_semaphore: Arc::new(Semaphore::new(1)),
-            mcp_semaphore: Arc::new(Semaphore::new(1)),
-            fetch_semaphore: Arc::new(Semaphore::new(1)),
-            storage_executor: StorageExecutor::new(1),
+            mcp_semaphore: Arc::new(Semaphore::new(MCP_REQUEST_LIMIT)),
+            fetch_semaphore: Arc::new(Semaphore::new(FETCH_LIMIT)),
+            storage_executor: StorageExecutor::new(SHORT_STORAGE_LIMIT),
             pool_waiters: PoolWaiters::default(),
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
+        // Reserve all but the last storage slot without starting 63 workers.
+        let _reserved_storage = state
+            .storage_executor
+            .permits
+            .clone()
+            .try_acquire_many_owned((SHORT_STORAGE_LIMIT - 1) as u32)
+            .unwrap();
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
         let active = {
@@ -3075,10 +3121,14 @@ mod tests {
         })
         .await
         .unwrap();
-        let _mcp_permit = state.mcp_semaphore.clone().try_acquire_owned().unwrap();
+        let _mcp_permits = state
+            .mcp_semaphore
+            .clone()
+            .try_acquire_many_owned(MCP_REQUEST_LIMIT as u32)
+            .unwrap();
         assert_eq!(
             mcp_post(
-                State(state),
+                State(state.clone()),
                 axum::Extension(tokio::sync::watch::channel(false).1),
                 "/mcp".parse().unwrap(),
                 headers,
@@ -3091,6 +3141,21 @@ mod tests {
         );
         release_tx.send(()).unwrap();
         active.await.unwrap().unwrap();
+
+        let _fetch_permits = state
+            .fetch_semaphore
+            .clone()
+            .try_acquire_many_owned(FETCH_LIMIT as u32)
+            .unwrap();
+        let mut http =
+            super::http_v2::routes(tokio::sync::watch::channel(false).1).with_state(state);
+        let request = axum::http::Request::get("/pools/events/fetch")
+            .body(axum::body::Body::empty())
+            .unwrap();
+        assert_eq!(
+            http.call(request).await.unwrap().status(),
+            axum::http::StatusCode::LOCKED
+        );
     }
 
     #[tokio::test]
@@ -3183,7 +3248,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: true,
             max_tail_timeout_ms: 30_000,
-            tail_semaphore: Arc::new(Semaphore::new(2)),
+            tail_semaphore: Arc::new(Semaphore::new(LIVE_READ_LIMIT)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
             fetch_semaphore: Arc::new(Semaphore::new(1)),
             storage_executor: StorageExecutor::new(1),
@@ -3191,6 +3256,11 @@ mod tests {
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
+        let reserved = state
+            .tail_semaphore
+            .clone()
+            .try_acquire_many_owned((LIVE_READ_LIMIT - 2) as u32)
+            .unwrap();
         let call = json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{
             "name":"plasmite_follow","arguments":{"pool":"events","since":1,"count":1,"timeout_ms":3000}
         }});
@@ -3259,6 +3329,8 @@ mod tests {
             );
         }
         assert_eq!(state.tail_semaphore.available_permits(), 2);
+        drop(reserved);
+        assert_eq!(state.tail_semaphore.available_permits(), LIVE_READ_LIMIT);
     }
 
     #[test]

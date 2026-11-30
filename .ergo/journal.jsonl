@@ -1702,3 +1702,4 @@
 {"version":1,"task_id":"ZJQFWJ","kind":"result","at":"2026-11-30T23:12:24.08082Z","text":"Updated 2.0 recipes, receipts and batch guides. Cookbook smoke and Rust, Go, Python and Node examples passed."}
 {"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-30T23:13:27.282023Z","text":"Rust reads and notifications now use stored JSON. Ported six integration suites to JSON and all 63 cases passed."}
 {"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-30T23:14:04.464163Z","text":"ARM64 candidate validators pass. VM has native Node and CLI, and still needs native Python and staged packages."}
+{"version":1,"task_id":"BTFKTW","kind":"result","at":"2026-11-30T23:15:26.69964Z","text":"Verified real HTTP and UDP admission counts and framing, numeric, and body-size boundaries on native and ARMv7 builds."}

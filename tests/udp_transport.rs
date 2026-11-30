@@ -31,11 +31,15 @@ struct Server {
 }
 impl Server {
     fn start(follow: bool, capacity: usize) -> Result<Self, Box<dyn std::error::Error>> {
-        Self::start_on(follow, capacity, SocketAddr::from(([127, 0, 0, 1], 0)))
+        Self::start_on(
+            follow,
+            Some(capacity),
+            SocketAddr::from(([127, 0, 0, 1], 0)),
+        )
     }
     fn start_on(
         follow: bool,
-        capacity: usize,
+        capacity: Option<usize>,
         udp_bind: SocketAddr,
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let temp = tempfile::tempdir()?;
@@ -68,9 +72,13 @@ impl Server {
             .arg("--ready-file")
             .arg(&ready)
             .arg(format!("--udp={udp_bind}"))
-            .env("PLASMITE_TEST_UDP_SUBSCRIPTION_LIMIT", capacity.to_string())
             .stdout(Stdio::null())
             .stderr(fs::File::create(&log)?);
+        if let Some(capacity) = capacity {
+            command.env("PLASMITE_TEST_UDP_SUBSCRIPTION_LIMIT", capacity.to_string());
+        } else {
+            command.env_remove("PLASMITE_TEST_UDP_SUBSCRIPTION_LIMIT");
+        }
         if follow {
             command.arg("--udp-follow");
         }
@@ -168,7 +176,7 @@ fn localhost_uses_ipv4_and_explicit_ipv6_supports_udp_feed_and_follow() -> TestR
     assert_eq!(*frame(&mut stream)?.data()?, ipv4_value);
 
     let bind = SocketAddr::from(([0, 0, 0, 0, 0, 0, 0, 1], 0));
-    let ipv6 = match Server::start_on(true, 64, bind) {
+    let ipv6 = match Server::start_on(true, None, bind) {
         Ok(server) => server,
         Err(err)
             if err.downcast_ref::<std::io::Error>().is_some_and(|error| {
@@ -392,6 +400,27 @@ fn input_only_server_refuses_reads_and_verified_capacity_is_bounded() -> TestRes
     }
     Ok(())
 }
+
+#[test]
+fn udp_default_capacity_accepts_sixty_four_subscriptions() -> TestResult {
+    let server = Server::start_on(true, None, SocketAddr::from(([127, 0, 0, 1], 0)))?;
+    let pool = server.udp()?;
+    let mut active = Vec::with_capacity(64);
+    for _ in 0..64 {
+        active.push(pool.follow(Read::new())?);
+    }
+
+    let Err(error) = pool.follow(Read::new()) else {
+        panic!("server accepted the 65th subscription");
+    };
+    assert_eq!(error.kind(), ErrorKind::Busy);
+
+    for mut subscription in active {
+        subscription.close();
+    }
+    Ok(())
+}
+
 #[test]
 fn since_handles_nonmonotone_timestamps_and_oversized_stored_messages() -> TestResult {
     let server = Server::start(true, 64)?;

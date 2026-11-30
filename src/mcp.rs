@@ -1162,31 +1162,20 @@ fn read_arguments(
         Ok(name) => name,
         Err(detail) => return Err(invalid_argument_result(tool, "pool", detail)),
     };
-    let count = match optional_usize_arg(args, "count") {
-        Ok(None) => DEFAULT_READ_COUNT,
-        Ok(Some(count)) if (1..=MAX_READ_COUNT).contains(&count) => count,
-        Ok(Some(_)) => {
-            return Err(invalid_argument_result(
-                tool,
-                "count",
-                format!("must be between 1 and {MAX_READ_COUNT}"),
-            ));
-        }
-        Err(detail) => return Err(invalid_argument_result(tool, "count", detail)),
-    };
-    let wait_ms = match optional_u64_arg(args, "timeout_ms") {
-        Ok(None) if live => DEFAULT_WAIT_TIMEOUT_MS,
-        Ok(None) => 0,
-        Ok(Some(value)) if value <= MAX_WAIT_TIMEOUT_MS => value,
-        Ok(Some(_)) => {
-            return Err(invalid_argument_result(
-                tool,
-                "timeout_ms",
-                format!("must be at most {MAX_WAIT_TIMEOUT_MS}"),
-            ));
-        }
-        Err(detail) => return Err(invalid_argument_result(tool, "timeout_ms", detail)),
-    };
+    let count = bounded_read_arg(
+        tool,
+        args,
+        "count",
+        1..=MAX_READ_COUNT as u64,
+        DEFAULT_READ_COUNT as u64,
+    )? as usize;
+    let wait_ms = bounded_read_arg(
+        tool,
+        args,
+        "timeout_ms",
+        0..=MAX_WAIT_TIMEOUT_MS,
+        if live { DEFAULT_WAIT_TIMEOUT_MS } else { 0 },
+    )?;
     let options = match read_selection(args) {
         Ok(options) => options,
         Err((field, detail)) => return Err(invalid_argument_result(tool, field, detail)),
@@ -1870,13 +1859,33 @@ fn optional_u64_arg(args: &Map<String, Value>, key: &str) -> Result<Option<u64>,
     }
 }
 
-fn optional_usize_arg(args: &Map<String, Value>, key: &str) -> Result<Option<usize>, String> {
-    match optional_u64_arg(args, key)? {
-        Some(value) => usize::try_from(value)
-            .map(Some)
-            .map_err(|_| format!("`{key}` is too large")),
-        None => Ok(None),
-    }
+fn bounded_read_arg(
+    tool: &str,
+    args: &Map<String, Value>,
+    key: &str,
+    range: std::ops::RangeInclusive<u64>,
+    default: u64,
+) -> Result<u64, ToolCallResult> {
+    let Some(value) = args.get(key) else {
+        return Ok(default);
+    };
+    value
+        .as_u64()
+        .filter(|count| range.contains(count))
+        .ok_or_else(|| {
+            let actual = value
+                .as_number()
+                .map_or_else(|| "a non-integer value".to_owned(), ToString::to_string);
+            invalid_argument_result(
+                tool,
+                key,
+                format!(
+                    "expected an integer from {} to {}, got {actual}",
+                    range.start(),
+                    range.end()
+                ),
+            )
+        })
 }
 
 fn optional_bool_arg(args: &Map<String, Value>, key: &str) -> Result<Option<bool>, String> {
@@ -3301,7 +3310,7 @@ mod tests {
         let mut handler = PlasmiteMcpHandler::new(tmp.path());
         seed_pool_with_messages(&mut handler, "events", 1, 1_700_000_000_000_000_000);
 
-        for count in [0, 201] {
+        for count in [-1_i64, 0, 201, 4_294_967_296] {
             let read_result = handler
                 .call_tool(ToolCallRequest {
                     name: "plasmite_fetch".to_string(),
@@ -3312,13 +3321,40 @@ mod tests {
                 })
                 .expect("read");
             assert!(read_result.is_error);
+            let structured = read_result.structured().expect("structured count error");
+            assert_eq!(structured["field"], "count");
+            assert_eq!(structured["error_kind"], "Usage");
             assert_eq!(
-                read_result
-                    .structured()
-                    .as_ref()
-                    .and_then(|value| value.get("field"))
-                    .and_then(Value::as_str),
-                Some("count")
+                structured["detail"],
+                format!("expected an integer from 1 to 200, got {count}")
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_read_argument_bounds_are_inclusive() {
+        for (count, timeout_ms) in [(1, 0), (200, 60_000)] {
+            let args = map_args(json!({
+                "pool": "events",
+                "count": count,
+                "timeout_ms": timeout_ms,
+            }));
+            let (_, _, _, actual_count, wait, _) =
+                super::read_arguments(&args, true).expect("valid read bounds");
+            assert_eq!(actual_count, count);
+            assert_eq!(wait, std::time::Duration::from_millis(timeout_ms));
+        }
+        for timeout_ms in [-1, 60_001] {
+            let args = map_args(json!({"pool": "events", "timeout_ms": timeout_ms}));
+            let Err(error) = super::read_arguments(&args, true) else {
+                panic!("accepted out-of-range timeout {timeout_ms}");
+            };
+            let structured = error.structured().expect("structured timeout error");
+            assert_eq!(structured["field"], "timeout_ms");
+            assert_eq!(structured["error_kind"], "Usage");
+            assert_eq!(
+                structured["detail"],
+                format!("expected an integer from 0 to 60000, got {timeout_ms}")
             );
         }
     }

@@ -109,7 +109,7 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
     let directory = tempfile::tempdir()?;
     let path = directory.path().join("batched.plasmite");
     drop(Pool::create(&path, PoolOptions::new(65536))?);
-    let server = TestServer::try_start(directory.path())?;
+    let server = TestServer::start_with_args(directory.path(), &["--max-body-bytes", "256"]);
     let state = directory.path().join(".plasmite-serve");
     let identity: Value = serde_json::from_slice(&std::fs::read(state.join("identity.json"))?)?;
     let file = state.join(identity["cert_file"].as_str().ok_or("certificate file")?);
@@ -133,6 +133,26 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
             .set("Authorization", &format!("Bearer {}", key.secret_hex()))
             .set("Content-Type", "application/json")
     };
+    let small_batch = r#"{"messages":[{"data":{"oversized":true}}]}"#;
+    let oversized = format!("{small_batch:257}");
+    for (reply, message) in [
+        (
+            batch().send_string(&oversized),
+            "request declares 257 bytes and the limit is 256 bytes",
+        ),
+        (
+            batch().send(oversized.as_bytes()),
+            "request body uses at least 257 bytes and the limit is 256 bytes",
+        ),
+    ] {
+        let Err(ureq::Error::Status(413, response)) = reply else {
+            panic!("expected an oversized request error");
+        };
+        assert_eq!(response.header("plasmite-version"), Some("2"));
+        let body: Value = response.into_json()?;
+        assert_eq!(body["error"]["kind"], "Usage");
+        assert_eq!(body["error"]["message"], message);
+    }
     let bad = batch().send_string(
         r#"{"messages":[{"data":{"ok":true}},{"data":{"a/b":[-9223372036854775809]}}]}"#,
     );
@@ -152,9 +172,10 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
         .open_pool(&PoolRef::name("batched"), false)?;
     assert!(remote.fetch(ReadOptions::new())?.next_message()?.is_none());
 
-    let reply: Value = batch().send_string(
-        r#"{"messages":[{"data":{"native":"AP8="},"tags":["test"],"source":"cam","meta":{"types":{"/data/native":"bytes/base64"}}},{"data":{"n":9223372036854775807}}],"durability":"flush"}"#,
-    )?.into_json()?;
+    let at_limit = r#"{"messages":[{"data":{"native":"AP8="},"tags":["test"],"source":"cam","meta":{"types":{"/data/native":"bytes/base64"}}},{"data":{"n":9223372036854775807}}],"durability":"flush"}"#;
+    let reply: Value = batch()
+        .send_string(&format!("{at_limit:256}"))?
+        .into_json()?;
     let receipts = reply["receipts"].as_array().ok_or("batch needs receipts")?;
     assert_eq!(receipts.len(), 2);
     assert_eq!(receipts[0].as_object().unwrap().len(), 2);
@@ -170,6 +191,34 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
     assert_eq!(first["time"], receipts[0]["time"]);
     assert_eq!(second["time"], receipts[1]["time"]);
     assert_eq!(second["data"]["n"], i64::MAX);
+    Ok(())
+}
+
+#[test]
+fn default_http_request_body_limit_is_inclusive() -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    drop(Pool::create(
+        directory.path().join("events.plasmite"),
+        PoolOptions::new(65536),
+    )?);
+    let server = TestServer::try_start(directory.path())?;
+    let url = format!("{}/pools/events/feed", server.local_url);
+    let request = || ureq::post(&url).set("Content-Type", "application/json");
+
+    let mut body = br#"{"data":{"ok":true}}"#.to_vec();
+    body.resize(1024 * 1024 + 1, b' ');
+    let Err(ureq::Error::Status(413, response)) = request().send_bytes(&body) else {
+        panic!("the default body limit must reject 1 MiB plus one byte");
+    };
+    let error: Value = response.into_json()?;
+    assert_eq!(error["error"]["kind"], "Usage");
+    assert_eq!(
+        error["error"]["message"],
+        "request declares 1048577 bytes and the limit is 1048576 bytes"
+    );
+    body.pop();
+    let receipt: Value = request().send_bytes(&body)?.into_json()?;
+    assert_eq!(receipt["seq"], 1);
     Ok(())
 }
 
