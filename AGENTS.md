@@ -29,7 +29,9 @@ Plasmite is easy interprocess communication for programs, people and agents: nam
 
 ## Ergo tasks
 
-Write tasks for someone who hasn't read the planning discussion: the goal, why it matters, and how to tell it's done. Replace shorthand from the conversation before saving.
+Write tasks for someone who hasn't read the planning discussion: the goal, why it matters, and how to tell it's done. Replace shorthand from the conversation before saving. Separate what Brandon decided from what the writer suggests, and label suggested numbers and approaches as starting points.
+
+When you carry out a task, treat Brandon's decisions and the done criteria as binding. Treat approaches, examples, file names and numbers that a task offers as suggestions: if something else serves the stated goal better, do that and say why. If a decision itself looks wrong once you have evidence, bring the evidence to Brandon instead of working around it.
 
 ## Project Docs Map
 ```
