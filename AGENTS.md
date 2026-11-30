@@ -1,11 +1,34 @@
-This repository adds Plasmite-specific instructions to the shared global policy
-in `~/.config/AGENTS.md`.
+This repository adds Plasmite-specific guidance to the shared global policy in `~/.config/AGENTS.md`.
 
-## Ergo task writing
+## What we're building
 
-Write Ergo tasks for someone who hasn’t read the planning discussion. Say what
-should happen and how to verify it. Before saving, replace any shorthand that
-only makes sense in the original conversation.
+Plasmite is easy interprocess communication for programs, people and agents: named, bounded pools of JSON messages on disk, with the same three verbs (`feed`, `fetch`, `follow`) in the CLI and every language. [docs/record/vision.md](docs/record/vision.md) holds the scope and principles. When choices pull in different directions, favor:
+
+- **Approachable and transparent.** A person should understand a pool with `grep`, `jq` and `pls follow`, and a newcomer should grasp the model in a minute.
+- **Simple over easy,** in Rich Hickey's sense: few concepts that don't braid together. Add an abstraction or option only when it pays for its complexity now.
+- **Fast enough, measured.** Performance claims rest on measurements of the named scenarios in [docs/performance/strategy.md](docs/performance/strategy.md), not on intuition or a single microbenchmark.
+- **Built to last.** File formats, wire formats, public names and error kinds become permanent at release. Change them deliberately, with Brandon's approval, before release rather than after.
+- **A good citizen everywhere.** macOS, Linux (including ARM) and Windows behave alike and follow each platform's conventions.
+
+## Hazards
+
+- **The repository is public.** Commits, docs and the Ergo backlog are published when pushed. Keep secrets, private correspondence and personal details about users out of them; describe a user's workload, not their life.
+- **Pushed files are forever.** Every clone carries every file ever pushed. Keep archives, raw sample dumps, recordings and build output out of the repository. Raw benchmark evidence belongs in the evidence store, with its checksum in the catalog ([docs/performance/README.md](docs/performance/README.md)). A file that trips the size check in `just check` is almost always in the wrong place.
+- **Claims without evidence.** A speedup or a "works on X" needs a reproducible check that records the build, host and settings, and says what it ran on: a VM or emulator is not the hardware it imitates.
+- **Other people's work.** Several agents may work in this checkout. Commit only your own change, keep unrelated edits, never discard uncommitted work, and keep release evidence and active Ergo state when cleaning up.
+- **Silent scope growth.** Speculative robustness, extra configuration and new layers cost every future reader. Before adding them, explain the concrete failure they prevent and how likely it is.
+
+## Working practices
+
+- **Keep main green.** `just check` covers formatting, Clippy with warnings denied, the tests and the repository checks; run it before pushing, and run `just release-gate` before merging release work. Justify any new `#[allow(clippy::…)]` in the commit body.
+- **Reuse before you measure.** Search the benchmark catalog first. When you do measure, compare builds in matched, alternating rounds on the same host, check every delivered message, and report the spread as well as the median.
+- **Clean up after yourself.** Put scratch output in `.scratch/` or `tmp/` and remove it once it has served its purpose. `just check` trims `target/` when it grows past 2 GB.
+- **One coherent change per commit,** with a message that says what changed and why.
+- **Python tooling uses `uv`,** never `pip`.
+
+## Ergo tasks
+
+Write tasks for someone who hasn't read the planning discussion: the goal, why it matters, and how to tell it's done. Replace shorthand from the conversation before saving.
 
 ## Project Docs Map
 ```
@@ -102,34 +125,6 @@ spec/
 
 ## Maintaining the Docs Map
 
-Documentation should help readers use or change the current system. Keep lasting
-design decisions with the architecture, exact behavior in specifications, and
-performance claims beside useful measurements and runnable benchmarks. Git
-history preserves superseded plans and investigation diaries.
-When you add, rename, move, or delete a doc in `docs/` or `spec/`, update the tree above.
+Documentation should help readers use or change the current system. Lasting design decisions belong with the architecture, exact behavior in the specifications, and performance claims beside the measurements and runnable benchmarks that support them. Git history preserves superseded plans and investigation diaries, so docs needn't.
 
-- Descriptions must answer “read this when…”, not restate the filename.
-- Spell out acronyms on first use.
-
-# CI hygiene (required before pushing code)
-- Run `cargo fmt --all`.
-- Run `cargo clippy --all-targets -- -D warnings`.
-- Before push, run and pass `just check`; before merge/release, run and pass `just release-gate`.
-- Do not add new `#[allow(clippy::...)]` without explicit justification in the commit body.
-
-# Build hygiene
-- Keep current debug artifacts during active development.
-- Ensure scratch directories are removed after successful tests.
-- Run `cargo clean` after release work. `just check` cleans `target/` itself when it exceeds 2 GB.
-- Preserve release evidence, active Ergo state, and all source changes during cleanup.
-
-# Git hygiene
-- Keep the repository small, readable, and useful to future contributors.
-- Use Git history to preserve source versions. Keep disposable experiment and build output outside the repository.
-- Performance evidence should support review and reproduction through runnable benchmarks, concise measurements, and source revision references.
-- Never commit archives, raw sample dumps, build output, recordings or other bulky artifacts. Raw benchmark archives go in the evidence store outside the repository and are registered by checksum in docs/performance/catalog.json (see docs/performance/README.md). `just check` rejects archives and files over 256 KiB not on the allowlist in scripts/check_repo_files.py; don't extend the allowlist without Brandon's OK.
-- Check the benchmark catalog before rerunning a workload. Reuse matching results and register new evidence there.
-- Each commit should express one coherent change and preserve unrelated work.
-
-# Guidance
-- no pip in this project -- uv only
+Keep the tree above current when docs in `docs/` or `spec/` come and go. Each description tells a reader when to open the doc rather than restating its name, and spells out acronyms on first use.

@@ -11,6 +11,17 @@ Honor any requested review or publication hold. A hosted rehearsal needs an
 existing remote release tag and a successful build for it. If the candidate has
 no tag and the dry run must leave remote refs unchanged, stop after local checks.
 
+## Principles
+
+The steps below are the current mechanics. When a situation doesn't fit them, these decide:
+
+- **Ship exactly what was reviewed.** Every artifact traces to one reviewed commit with green CI. Any change afterward makes a new candidate.
+- **Fail closed.** A missing check, an unverifiable artifact or an ambiguous registry state stops progress until it is understood. Guessing is how releases go wrong.
+- **Published versions are immutable.** Never overwrite, move or re-tag something users may already have; fix forward with a new version.
+- **Verify what users will get,** from the public download, against the build's checksums, not only what CI produced.
+- **A partial release is not a release.** Every channel the release promises must pass before it counts as done.
+- **Leave a trail.** Record targets, source SHA and run IDs as you go, so anyone can resume or audit without relying on the newest workflow run.
+
 ## Prepare the exact candidate
 
 1. Check `gh auth status` and access to GitHub Actions artifacts. Keep a clean

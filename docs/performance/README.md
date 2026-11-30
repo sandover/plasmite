@@ -67,20 +67,7 @@ from ordinary timing. Report slower cases, retained memory and noisy controls
 alongside improvements. The [testing guide](../record/testing.md) covers checks;
 each report links its harness and readable results.
 
-Runnable benchmarks live in [scripts](../../scripts/),
-[examples](../../examples/), and the language bindings. After a run that informs
-a decision, keep the individual samples, harness revision and command, workload,
-builds, and environment together. Link the report and the evidence in an
-existing catalog collection or add one if the workload is new. Keep one copy of
-each dataset. In the repository, keep only what a reader needs: the report with
-its tables and conclusions, the runnable harness, and small summaries. Put raw
-samples in a compressed archive in the evidence store, commit the archive there,
-and register its file name, SHA-256 and the directory prefix of each dataset in
-the catalog. Never add archives or bulky raw files to this repository; `just
-check` rejects archives and any file over 256 KiB that isn't on its short
-allowlist. Run `python3 scripts/benchmark_catalog.py verify` to check that the
-catalog covers the evidence; with the store present, it also checks every
-archive.
+Runnable benchmarks live in [scripts](../../scripts/), [examples](../../examples/), and the language bindings. A result is worth keeping when it informs a decision, and it is only useful if someone can trust and reproduce it: keep the samples together with the harness revision, command, workload, builds and environment, and register them in the catalog under an existing collection or a new one. The repository keeps what a reader needs, the report with its tables and conclusions, the runnable harness and small summaries. Raw samples go in a compressed archive in the evidence store, registered in the catalog by file name, SHA-256 and the directory prefix of each dataset. `python3 scripts/benchmark_catalog.py verify` checks that the catalog covers the evidence, and checks every archive when the store is present.
 
 ## Focused measurements
 
