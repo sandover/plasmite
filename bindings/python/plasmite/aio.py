@@ -470,7 +470,7 @@ async def _feed_http(pool, value, tags, durability, format):
         tags = None if tags is None else list(tags)
         durability = int(durability)
         try:
-            payload = _append_native(backend, None, value, tags, durability)._json().encode("utf-8")
+            payload = _append_native(backend.append, None, value, tags, durability)._json().encode("utf-8")
             kind, tags = 3, None
         except TypeError:
             # Match the synchronous feed for JSON-compatible subclasses.

@@ -4,6 +4,10 @@
 use crate::abi::{borrow_pool, pls_pool};
 use crate::abi::{fail, pls_error};
 #[cfg(not(target_arch = "wasm32"))]
+use crate::abi::{pls_feed_options, pls_feed_receipt};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::abi_remote::PoolHandle;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::json::sys;
@@ -17,11 +21,13 @@ pub struct pls_builder {
 }
 impl pls_builder {
     pub(crate) fn take_view(&mut self) -> Result<crate::view::MessageView, Error> {
-        let builder = self
-            .value
+        self.take()?.finish()
+    }
+
+    fn take(&mut self) -> Result<Builder, Error> {
+        self.value
             .take()
-            .ok_or_else(|| usage("builder already finished"))?;
-        builder.finish()
+            .ok_or_else(|| usage("builder already finished"))
     }
 }
 #[repr(C)]
@@ -112,6 +118,12 @@ impl Builder {
     }
 
     fn finish(self) -> Result<MessageView, Error> {
+        let output = self.serialize()?;
+        let tags = self.tags.iter().map(String::as_str).collect::<Vec<_>>();
+        output.finish(&tags, None)
+    }
+
+    fn serialize(&self) -> Result<JsonWriter, Error> {
         let mut output = JsonWriter::default();
         let data = output
             .open(0, Some("data"), false)
@@ -119,8 +131,7 @@ impl Builder {
         self.write_children(Self::DATA, &mut output, data)
             .map_err(CodecError::usage)?;
         output.close(data).map_err(CodecError::usage)?;
-        let tags = self.tags.iter().map(String::as_str).collect::<Vec<_>>();
-        output.finish(&tags, None)
+        Ok(output)
     }
 
     fn write_children(
@@ -400,6 +411,57 @@ pub extern "C" fn pls_pool_feed_builder_view(
         err,
     )
 }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_pool_feed_builder_receipt(
+    pool: *mut pls_pool,
+    builder: *mut pls_builder,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    err: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() || builder.is_null() {
+        return fail(err, usage("null append argument"));
+    }
+    let pool = match borrow_pool(pool, err) {
+        Ok(pool) => pool,
+        Err(code) => return code,
+    };
+    finish(
+        (|| {
+            let feed = crate::abi::parse_feed(options)?;
+            let durability = feed.encoded_durability()?;
+            let builder = unsafe { &mut *builder }.take()?;
+            let receipt = match &mut pool.pool {
+                PoolHandle::Local(pool) => {
+                    let body = builder
+                        .serialize()?
+                        .finish_builder_body(builder.tags, pool.source.as_deref())?;
+                    pool.append_prepared_text(&body, durability)?
+                }
+                PoolHandle::Remote(_) => {
+                    let view = pool
+                        .pool
+                        .feed_prepared_view(builder.finish()?, durability)?;
+                    crate::api::FeedReceipt {
+                        seq: view.seq,
+                        time: view.time,
+                    }
+                }
+            };
+            unsafe {
+                out.write(pls_feed_receipt {
+                    seq: receipt.seq,
+                    time: receipt.time,
+                })
+            };
+            Ok(())
+        })(),
+        err,
+    )
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_builder_finish(

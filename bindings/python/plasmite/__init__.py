@@ -863,9 +863,9 @@ class Client:
         self.close()
 
 
-def _append_native(backend, address, value, tags, durability):
+def _append_native(append, address, value, tags, durability):
     try:
-        return backend.append(address, value, tags, durability)
+        return append(address, value, tags, durability)
     except OverflowError:
         def oversized(item, path, active):
             if type(item) is int and not -(1 << 63) <= item < 1 << 63:
@@ -924,8 +924,7 @@ class Pool:
         *, format: FeedFormat | None = None,
     ) -> Receipt:
         """Store a message and return its assigned sequence and time."""
-        message = self._feed_message(value, tags, durability, format=format)
-        return Receipt(message.seq, message.time)
+        return self._feed_receipt(value, tags, durability, format=format)
 
     @_serialized_handle
     def feed_many(
@@ -941,9 +940,11 @@ class Pool:
             if not isinstance(value, dict):
                 raise UsageError(ErrorKind.USAGE, "batch values must be objects")
             try:
-                body = _append_native(self._backend, None, value, labels, policy)
+                body = _append_native(self._backend.append, None, value, labels, policy)
             except TypeError:
-                body = _append_native(self._backend, None, json.loads(json.dumps(value)), labels, policy)
+                body = _append_native(
+                    self._backend.append, None, json.loads(json.dumps(value)), labels, policy
+                )
             bodies.append(body._json().encode("utf-8"))
         if not bodies:
             return []
@@ -962,11 +963,11 @@ class Pool:
         return [Receipt(receipt.seq, receipt.time) for receipt in receipts]
 
     @_serialized_handle
-    def _feed_message(
+    def _feed_receipt(
         self, value: FeedValue, tags: Iterable[str] | None = None,
         durability: FeedDurability = Durability.FAST,
         *, format: FeedFormat | None = None,
-    ) -> Message:
+    ) -> Receipt:
         """Store an object or forward a message with a new sequence and time."""
         _require_open(self._ptr, "pool")
         if type(value) is not dict or format is not None:
@@ -977,9 +978,18 @@ class Pool:
         if format is None:
             _require_open(self._ptr, "pool")
             if isinstance(value, Message):
-                return Message(self._backend.append(self._address, value._view, None, durability_code))
+                view = self._backend.append(self._address, value._view, None, durability_code)
+                return Receipt(view.seq, view.time)
             try:
-                return Message(_append_native(self._backend, self._address, value, tags, durability_code))
+                append_receipt = getattr(self._backend, "append_receipt", None)
+                if type(value) is dict and append_receipt is not None:
+                    return Receipt(*_append_native(
+                        append_receipt, self._address, value, tags, durability_code
+                    ))
+                view = _append_native(
+                    self._backend.append, self._address, value, tags, durability_code
+                )
+                return Receipt(view.seq, view.time)
             except TypeError:
                 # The native builder uses exact builtins. Python's JSON encoder
                 # also accepts subclasses that feed has always supported.
@@ -992,7 +1002,8 @@ class Pool:
         if _LIB.pls_internal_pool_feed(self._ptr, 1, c_char_p(value), len(value),
                                byref(options), byref(owner), byref(error)):
             raise _take_error(error)
-        return Message(self._backend.adopt_owner(owner.value))
+        view = self._backend.adopt_owner(owner.value)
+        return Receipt(view.seq, view.time)
 
     @_serialized_handle
     def _open_reader(self, open_native, since, after, last, tags, cancel):

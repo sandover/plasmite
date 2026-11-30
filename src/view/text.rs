@@ -61,6 +61,36 @@ pub(super) struct StoredMetadata {
     types: BTreeMap<String, String>,
 }
 
+fn begin_text_body(meta: &StoredMetadata, data_len: usize) -> Result<Vec<u8>, Error> {
+    let mut body = Vec::with_capacity(data_len + 64);
+    body.extend_from_slice(br#"{"meta":"#);
+    serde_json::to_writer(&mut body, meta).map_err(|_| corrupt())?;
+    body.extend_from_slice(br#","data":"#);
+    Ok(body)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn builder_text_body(
+    data: &[u8],
+    tags: Vec<String>,
+    source: Option<&str>,
+    types: BTreeMap<String, String>,
+) -> Result<Vec<u8>, Error> {
+    if let Some(source) = source {
+        super::validate_source(source)?;
+    }
+    let meta = StoredMetadata {
+        tags,
+        source: source.map(str::to_owned),
+        sender: None,
+        types,
+    };
+    let mut body = begin_text_body(&meta, data.len())?;
+    body.extend_from_slice(data);
+    body.push(b'}');
+    Ok(body)
+}
+
 pub(super) struct TextSnapshot {
     pub(super) body: Vec<u8>,
     pub(super) json_data: Range<usize>,
@@ -374,10 +404,7 @@ impl MessageView {
             source,
             types,
         };
-        let mut body = Vec::with_capacity(raw.len() + 64);
-        body.extend_from_slice(br#"{"meta":"#);
-        serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
-        body.extend_from_slice(br#","data":"#);
+        let mut body = begin_text_body(&meta, raw.len())?;
         if memchr::memchr2(b'\r', b'\n', raw).is_some() {
             // JSON strings cannot contain literal line breaks. Keep each
             // other byte, including key order and explicit float spelling.

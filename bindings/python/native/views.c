@@ -58,6 +58,8 @@ static int (*builder_put)(pls_builder_t *, size_t, const uint8_t *, size_t,
                           const pls_view_value_t *, size_t *, pls_error_t **);
 static int (*append_builder)(pls_pool_t *, pls_builder_t *, const pls_feed_options_t *,
                              const pls_message_view_t **, pls_error_t **);
+static int (*append_builder_receipt)(pls_pool_t *, pls_builder_t *, const pls_feed_options_t *,
+                                     pls_feed_receipt_t *, pls_error_t **);
 static void (*builder_free)(pls_builder_t *);
 static int (*copy_value)(pls_builder_t *, size_t, const uint8_t *, size_t, pls_value_ref_t,
                          pls_error_t **);
@@ -784,8 +786,7 @@ static int write_python(pls_builder_t *builder, size_t parent, const uint8_t *ke
         return fail(error);
     return container ? write_container(builder, node, value, parents) : 0;
 }
-static PyObject *append_python(PyObject *module, PyObject *args) {
-    (void)module;
+static PyObject *append_python_input(PyObject *args, bool receipt_only) {
     if (!configured_handle) {
         PyErr_SetString(PyExc_RuntimeError, "view backend is not configured");
         return NULL;
@@ -799,6 +800,10 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
         return NULL;
     if (address != Py_None && !pool) {
         PyErr_SetString(PyExc_ValueError, "null pool handle");
+        return NULL;
+    }
+    if (receipt_only && (!pool || !PyDict_CheckExact(data))) {
+        PyErr_SetString(PyExc_TypeError, "a feed receipt requires a pool and an exact dict");
         return NULL;
     }
     const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = durability};
@@ -871,17 +876,41 @@ static PyObject *append_python(PyObject *module, PyObject *args) {
         }
     }
     const pls_message_view_t *view = NULL;
+    pls_feed_receipt_t receipt = {0};
     /* Input access has finished; the builder now owns all bytes. */
     Py_BEGIN_ALLOW_THREADS
-    rc = pool ? append_builder(pool, builder, &options, &view, &error)
-              : builder_finish(builder, &view, &error);
+    if (receipt_only && append_builder_receipt) {
+        rc = append_builder_receipt(pool, builder, &options, &receipt, &error);
+    } else {
+        rc = pool ? append_builder(pool, builder, &options, &view, &error)
+                  : builder_finish(builder, &view, &error);
+    }
     builder_free(builder);
     Py_END_ALLOW_THREADS
     if (rc) {
         fail(error);
         return NULL;
     }
+    if (receipt_only) {
+        if (view) {
+            receipt.seq = view_seq(view);
+            receipt.time = view_time(view);
+            release_view(view);
+        }
+        return Py_BuildValue("(KK)", (unsigned long long)receipt.seq,
+                            (unsigned long long)receipt.time);
+    }
     return snapshot_from_owner(view);
+}
+
+static PyObject *append_python(PyObject *module, PyObject *args) {
+    (void)module;
+    return append_python_input(args, false);
+}
+
+static PyObject *append_python_receipt(PyObject *module, PyObject *args) {
+    (void)module;
+    return append_python_input(args, true);
 }
 
 static PyObject *configure(PyObject *module, PyObject *args) {
@@ -942,6 +971,7 @@ static PyObject *configure(PyObject *module, PyObject *args) {
     LOAD(builder_new, "pls_builder_new");
     LOAD(builder_put, "pls_builder_put");
     LOAD(append_builder, "pls_internal_pool_feed_builder_view");
+    append_builder_receipt = (void *)SYMBOL("pls_internal_pool_feed_builder_receipt");
     LOAD(builder_free, "pls_builder_free");
     LOAD(builder_finish, "pls_internal_builder_finish");
     LOAD(copy_value, "pls_builder_copy_value");
@@ -961,6 +991,7 @@ static PyObject *configure(PyObject *module, PyObject *args) {
 static PyMethodDef module_methods[] = {{"_configure", configure, METH_VARARGS, NULL},
                                        {"adopt_owner", adopt_owner, METH_O, NULL},
                                        {"append", append_python, METH_VARARGS, NULL},
+                                       {"append_receipt", append_python_receipt, METH_VARARGS, NULL},
                                        {"from_bytes", bytes_snapshot, METH_VARARGS, NULL},
                                        {"next_message", next_snapshot, METH_VARARGS, NULL},
                                        {"next_batch", next_snapshots, METH_VARARGS, NULL},

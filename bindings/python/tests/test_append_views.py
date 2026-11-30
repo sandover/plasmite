@@ -66,6 +66,32 @@ class AppendViews(unittest.TestCase):
             b"ac",
         )
 
+    def test_feed_receipt_preserves_typed_body_and_source(self):
+        with self.client.open("producer", source="python:fixture") as writer:
+            mutable = bytearray(b"owned")
+            data = {"a/~": [memoryview(b"abcd")[::2], {"raw": mutable}], "zero": -0.0}
+            receipt = writer.feed(data, ["nul\0tag"], durability=plasmite.Durability.FLUSH)
+        mutable[:] = b"other"
+        with self.pool.fetch(since=receipt.seq) as reader:
+            message = next(reader)
+        self.assertEqual((receipt.seq, receipt.time), (message.seq, message.time))
+        self.assertEqual(message.source, "python:fixture")
+        self.assertEqual(message.tags, ["nul\0tag"])
+        self.assertEqual(message.data["a/~"], [b"ac", {"raw": b"owned"}])
+        self.assertEqual(math.copysign(1, message.data["zero"]), -1)
+
+    def test_feed_receipt_rejects_invalid_native_inputs_before_publish(self):
+        cycle = []
+        cycle.append(cycle)
+        first = self.pool.feed({}).seq
+        with self.assertRaisesRegex(plasmite.UsageError, r"9223372036854775808.*\/data\/nested\/0"):
+            self.pool.feed({"nested": [1 << 63]})
+        with self.assertRaises(plasmite.UsageError):
+            self.pool.feed({"not-finite": float("inf")})
+        with self.assertRaises(ValueError):
+            self.pool.feed({"cycle": cycle})
+        self.assertEqual(self.pool.feed({}).seq, first + 1)
+
     def test_forwarding_and_logical_slices(self):
         original = self.append_view(
             {

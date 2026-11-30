@@ -95,8 +95,8 @@ pub struct pls_buf {
 #[repr(C)]
 #[derive(Default)]
 pub struct pls_feed_receipt {
-    seq: u64,
-    time: u64,
+    pub(crate) seq: u64,
+    pub(crate) time: u64,
 }
 
 #[repr(C)]

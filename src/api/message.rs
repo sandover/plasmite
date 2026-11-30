@@ -580,8 +580,6 @@ impl Pool {
         view: crate::view::MessageView,
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
-        let time = now_ns()?;
-        let options = AppendOptions::new(time, durability);
         let view = if view.text_body().is_some() {
             view
         } else {
@@ -590,8 +588,18 @@ impl Pool {
         let body = view.text_body().ok_or_else(|| {
             Error::new(ErrorKind::Internal).with_message("plaintext feed has no encoded body")
         })?;
-        let seq = self.append_stored(body, options)?;
+        let FeedReceipt { seq, time } = self.append_prepared_text(body, durability)?;
         Ok(view.with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT))
+    }
+
+    pub(crate) fn append_prepared_text(
+        &mut self,
+        body: &[u8],
+        durability: Durability,
+    ) -> Result<FeedReceipt, Error> {
+        let time = now_ns()?;
+        let seq = self.append_stored(body, AppendOptions::new(time, durability))?;
+        Ok(FeedReceipt { seq, time })
     }
 
     /// Open a reader on new messages unless the caller explicitly selects history.

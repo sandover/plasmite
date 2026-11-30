@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 96035,
-  "sha256": "5e82f639b0157f6455c3a72bc00df33f0f3988ded9ca04b86c2ef5de05b8e341",
+  "bytes": 96248,
+  "sha256": "af4b963de715794e7e102094c351ce504da5bc0cdc7206b53004ce58c8606528",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
@@ -12,7 +12,7 @@
     "bindings/node/portable-core/src/lib.rs": "03ee8296c86e4f79eaf686cab949929ef2f584bd8142b67ea1b9ad1f1bcab140",
     "bindings/node/portable-core/src/core.rs": "b18ecbf07009e5fd7d578182848deaf7ab8e5bc3a06ea8f3e797b1f1d58adcac",
     "src/core/error.rs": "18a0b4b925735dd9aee2986d0a40cf37323662a4fa12d162258cd718443ffdd1",
-    "src/abi_builder.rs": "d03ae484ea3256ec14351c6b239a13335f89b62c40a48fad1954dc8bdca7fd5d",
+    "src/abi_builder.rs": "db48043783d63ec49889ef8ff052823aef6d403c81732a16f4d603d756a70d14",
     "src/api/feed_numbers.rs": "13158e9e92069e0d02d02a1478ea3faee0e7e67e71e3a703a6d952c9c9ad5777",
     "src/view.rs": "cf12e050ac105aa5635f920d82170d0e3057fabb4e60230aed83a953079b47db",
     "src/interface_wire.rs": "99239811fe60f1a5394d8475800ed7a356a920ed5127c06cab79d923d7b865cb",
@@ -25,8 +25,8 @@
     "src/view/de.rs": "ccad7dd146a88ee4cad137ef84e429f25be904d6b274eaa05690b4011782082c",
     "src/view/json.rs": "b07eb2a4f454943085ec61a730b33b90682d15bedfc1e92b7768880c1f613860",
     "src/view/owned.rs": "d1e7d4d41d8533a9e2271eb6d0b43d6f409f6ecf63cc413e11ac3788158b05b9",
-    "src/view/ser.rs": "79de2380a86bd1604c8a1c1291bcfd0756469b5ee4ec76fac6cefa3b35002202",
-    "src/view/text.rs": "934b6e7f7aa851d4dc31373fd332b7f6dca6c90f7e1ae0e377aa5d16c5409de8",
+    "src/view/ser.rs": "dcb111b55c758ba52e56204fe319b4ffa53b1784cfcffe2b746ff310547a4b42",
+    "src/view/text.rs": "96ea161ec5ab9cf5a61330a1db3581b049bb2baadba4e8d15703844dfbc27a92",
     "vendor/yyjson/yyjson.c": "c329032b706ea07f9390f32178097d42d0f4c2783d37b41f9db2cd4bb31515fb",
     "vendor/yyjson/yyjson.h": "ae5d284346ca19399ce02a66e2de3466ca29600a1c222921ab8263c16db4ad6f"
   }

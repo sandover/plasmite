@@ -12,7 +12,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from plasmite import BusyError, Message, NotFoundError, PermissionDeniedError, RetentionGapError, UsageError, aio
+from plasmite import BusyError, Client, Message, NotFoundError, PermissionDeniedError, RetentionGapError, UsageError, aio
 
 
 class AsyncReadDeadlineTests(unittest.IsolatedAsyncioTestCase):
@@ -345,6 +345,19 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
                 self.assertTrue(all(m.meta["source"] == "async:writer" for m in messages))
                 self.assertEqual(await reader.get_many(max=3), [])
 
+            def feed_synchronously():
+                with Client(str(self.pool_dir)) as client:
+                    with client.open(self.origin + "/events", source="sync:writer") as writer:
+                        return writer.feed({"value": b"native receipt"})
+
+            sync_receipt = await asyncio.to_thread(feed_synchronously)
+            async with self.local.fetch(since=sync_receipt.seq) as reader:
+                synchronous = await reader.get()
+                self.assertEqual((synchronous.seq, synchronous.time), (sync_receipt.seq, sync_receipt.time))
+                self.assertEqual(synchronous.data, {"value": b"native receipt"})
+                self.assertEqual(synchronous.source, "sync:writer")
+                self.assertEqual(synchronous.sender, "async-test")
+
             # The TLS connection stays open while the server revokes this credential.
             keys = await asyncio.create_subprocess_exec(
                 self.binary, "--dir", str(self.pool_dir), "access", "keys", "--format", "json",
@@ -361,7 +374,7 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(revoke.returncode, 0, error.decode())
             with self.assertRaises(PermissionDeniedError):
                 await pool.feed({"denied": True})
-            self.assertEqual([m.seq async for m in await self.local.fetch(last=1)], [receipts[-1].seq])
+            self.assertEqual([m.seq async for m in await self.local.fetch(last=1)], [sync_receipt.seq])
 
     async def test_udp_feed_follow_and_finite_fetch(self):
         async with await aio.open(f"udp://127.0.0.1:{self.udp}/events") as pool:

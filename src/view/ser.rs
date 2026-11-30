@@ -148,6 +148,20 @@ struct JsonContainer {
 }
 
 impl JsonWriter {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn finish_builder_body(
+        self,
+        tags: Vec<String>,
+        source: Option<&str>,
+    ) -> Result<Vec<u8>, Error> {
+        if !self.containers.is_empty() || !self.path.is_empty() || !self.data.starts_with(b"{") {
+            return Err(CodecError::Other("builder did not finish a JSON object".into()).usage());
+        }
+        // The typed builder bounds depth and accepts only supported scalars.
+        // This writer escapes strings and generates the byte paths and Base64.
+        super::text::builder_text_body(&self.data, tags, source, self.types)
+    }
+
     pub(crate) fn finish(self, tags: &[&str], source: Option<&str>) -> Result<MessageView, Error> {
         let raw: &serde_json::value::RawValue = serde_json::from_slice(&self.data)
             .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
