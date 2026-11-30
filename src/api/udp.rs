@@ -46,13 +46,6 @@ pub struct UdpPool {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UdpFrame {
-    pub seq: u64,
-    pub time: u64,
-    pub payload: Vec<u8>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum UdpStreamEvent<F> {
     Frame(F),
     /// A range the server explicitly skipped.
@@ -73,10 +66,8 @@ pub enum UdpStreamEvent<F> {
 pub type UdpViewEvent = UdpStreamEvent<crate::view::MessageView>;
 
 pub type UdpEvent = UdpStreamEvent<Message>;
-pub type UdpRawEvent = UdpStreamEvent<UdpFrame>;
 
 pub struct UdpFollow(FollowReader<Message>);
-pub struct UdpRawFollow(FollowReader<UdpFrame>);
 pub struct UdpViewFollow(FollowReader<crate::view::MessageView>);
 
 struct FollowReader<F> {
@@ -217,14 +208,6 @@ impl UdpPool {
     /// Open a finite UDP subscription over retained history.
     pub fn fetch(&self, read: Read) -> Result<UdpFollow, Error> {
         self.open_read(read, false, admit_message).map(UdpFollow)
-    }
-
-    pub(crate) fn follow_raw(&self, read: Read) -> Result<UdpRawFollow, Error> {
-        self.open_read(read, true, admit_frame).map(UdpRawFollow)
-    }
-
-    pub(crate) fn fetch_raw(&self, read: Read) -> Result<UdpRawFollow, Error> {
-        self.open_read(read, false, admit_frame).map(UdpRawFollow)
     }
 
     fn open_read<F>(
@@ -799,14 +782,6 @@ fn decode_data(body: &[u8]) -> Result<crate::view::MessageView, Error> {
     )
 }
 
-fn admit_frame(view: crate::view::MessageView) -> Result<UdpFrame, Error> {
-    Ok(UdpFrame {
-        seq: view.seq,
-        time: view.time,
-        payload: view.to_lite3()?.to_vec(),
-    })
-}
-
 fn admit_message(view: crate::view::MessageView) -> Result<Message, Error> {
     Ok(Message::from_view(view))
 }
@@ -840,7 +815,6 @@ macro_rules! follow_adapter {
     };
 }
 follow_adapter!(UdpFollow, UdpEvent);
-follow_adapter!(UdpRawFollow, UdpRawEvent);
 follow_adapter!(UdpViewFollow, UdpViewEvent);
 
 impl UdpFollow {

@@ -8,7 +8,7 @@
 use crate::api::notify::{NotifyHandle, open_for_pool};
 use crate::core::cursor::{Cursor, CursorResult, FrameRef};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, sys, validate_bytes};
+use crate::core::lite3::{Lite3DocRef, sys};
 use crate::core::notify::{NotifyError, WaitOutcome};
 use crate::core::pool::{AppendOptions, Durability, Pool};
 use serde_json::Value;
@@ -1758,17 +1758,6 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
     wire.to_json_bytes(frame.payload.len())
         .map(Some)
         .map_err(payload_json_error)
-}
-
-pub(crate) fn message_from_udp_payload(
-    seq: u64,
-    timestamp_ns: u64,
-    payload: &[u8],
-) -> Result<MessageEnvelope, Error> {
-    // The Lite3 reader expects its document to start at an aligned address.
-    let aligned = payload.to_vec();
-    validate_bytes(&aligned)?;
-    MessageEnvelope::from_lite3(seq, timestamp_ns, &aligned)
 }
 
 #[cfg(test)]

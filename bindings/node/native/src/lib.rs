@@ -282,12 +282,15 @@ unsafe extern "C" {
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_udp_pool_free(pool: *mut pls_udp_pool_t);
-    #[link_name = "pls_internal_udp_pool_read"]
-    fn pls_udp_pool_read(
+    fn pls_udp_pool_follow(
         pool: *mut pls_udp_pool_t,
         options: *const pls_read_options_t,
-        live: u32,
-        views: u32,
+        out: *mut *mut pls_udp_follow_t,
+        error: *mut *mut pls_error_t,
+    ) -> c_int;
+    fn pls_udp_pool_fetch(
+        pool: *mut pls_udp_pool_t,
+        options: *const pls_read_options_t,
         out: *mut *mut pls_udp_follow_t,
         error: *mut *mut pls_error_t,
     ) -> c_int;
@@ -304,22 +307,8 @@ unsafe extern "C" {
         len: usize,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    #[link_name = "pls_internal_udp_follow_next"]
-    fn pls_udp_follow_next(
-        follow: *mut pls_udp_follow_t,
-        timeout_ms: u64,
-        out_event: *mut pls_udp_event_t,
-        out_err: *mut *mut pls_error_t,
-    ) -> c_int;
     fn pls_udp_follow_cancel(follow: *mut pls_udp_follow_t);
     fn pls_udp_follow_free(follow: *mut pls_udp_follow_t);
-    fn pls_udp_event_free(event: *mut pls_udp_event_t);
-    #[link_name = "pls_internal_udp_event_message"]
-    fn pls_udp_event_message(
-        event: *const pls_udp_event_t,
-        out_message: *mut pls_buf_t,
-        out_err: *mut *mut pls_error_t,
-    ) -> c_int;
 }
 
 #[napi]
@@ -925,7 +914,6 @@ impl Drop for Pool {
 enum StreamPointer {
     Json(*mut pls_reader_t),
     Udp(*mut pls_udp_follow_t),
-    UdpView(*mut pls_udp_follow_t),
     View(*mut pls_reader_t),
 }
 
@@ -949,7 +937,7 @@ impl StreamHandle {
         unsafe {
             match self.pointer {
                 StreamPointer::Json(ptr) | StreamPointer::View(ptr) => pls_reader_cancel(ptr),
-                StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => pls_udp_follow_cancel(ptr),
+                StreamPointer::Udp(ptr) => pls_udp_follow_cancel(ptr),
             }
         }
     }
@@ -960,7 +948,7 @@ impl Drop for StreamHandle {
         unsafe {
             match self.pointer {
                 StreamPointer::Json(ptr) | StreamPointer::View(ptr) => pls_reader_free(ptr),
-                StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => pls_udp_follow_free(ptr),
+                StreamPointer::Udp(ptr) => pls_udp_follow_free(ptr),
             }
         }
     }
@@ -1142,7 +1130,7 @@ pub struct StreamReadTask {
 
 enum StreamPayload {
     Json(Vec<u8>),
-    Udp(Box<UdpOutput>),
+    Udp(Box<UdpEvent>),
     View(views::Owned),
     Views(Vec<views::Owned>),
 }
@@ -1205,11 +1193,7 @@ fn schedule_stream_read(
         channel
     };
     let (deferred, promise) = channel.promise(env)?;
-    let probe = timeout_ms == 0
-        || !matches!(
-            read.handle.pointer,
-            StreamPointer::Udp(_) | StreamPointer::UdpView(_)
-        );
+    let probe = timeout_ms == 0 || !matches!(read.handle.pointer, StreamPointer::Udp(_));
     let mut state = Some((
         deferred,
         StreamReadTask {
@@ -1276,12 +1260,8 @@ impl Task for StreamReadTask {
     type JsValue = StreamWait;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        if let StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) = self.read.handle.pointer {
-            return read_udp(
-                ptr,
-                self.timeout_ms,
-                matches!(self.read.handle.pointer, StreamPointer::UdpView(_)),
-            );
+        if let StreamPointer::Udp(ptr) = self.read.handle.pointer {
+            return read_udp(ptr, self.timeout_ms);
         }
         if let StreamPointer::View(ptr) = self.read.handle.pointer {
             if self.count > 1 {
@@ -1384,15 +1364,7 @@ impl Task for StreamReadTask {
                             .collect::<Result<Vec<_>>>()?,
                     );
                 }
-                StreamPayload::Udp(mut value) => {
-                    if let Some(payload) = value.payload.take() {
-                        value.event.payload = Some(Buffer::from(payload.copy_bytes()));
-                    }
-                    if let Some(message) = value.message.take() {
-                        value.event.message = Some(Buffer::from(message.copy_bytes()));
-                    }
-                    result.event = Some(value.event);
-                }
+                StreamPayload::Udp(event) => result.event = Some(*event),
             }
         }
         Ok(result)
@@ -1538,12 +1510,10 @@ impl UdpPool {
         start_kind: u32,
         start_value: Either<u32, BigInt>,
         live: bool,
-        owned: bool,
         tags: Vec<String>,
     ) -> Result<AsyncTask<UdpFollowTask>> {
         let start_value = to_u64(start_value, "start_value")?;
         Ok(AsyncTask::new(UdpFollowTask {
-            owned,
             pool: self
                 .handle
                 .as_ref()
@@ -1563,7 +1533,6 @@ impl UdpPool {
 }
 
 pub struct UdpFollowTask {
-    owned: bool,
     pool: Arc<UdpPoolHandle>,
     start_kind: u32,
     start_value: u64,
@@ -1605,16 +1574,12 @@ impl Task for UdpFollowTask {
             tags: c_tags.as_ptr(),
             tags_len: self.tags.len(),
         };
-        let status = unsafe {
-            pls_udp_pool_read(
-                self.pool.ptr,
-                &options,
-                u32::from(self.live),
-                u32::from(self.owned),
-                &mut follow,
-                &mut err,
-            )
+        let open = if self.live {
+            pls_udp_pool_follow
+        } else {
+            pls_udp_pool_fetch
         };
+        let status = unsafe { open(self.pool.ptr, &options, &mut follow, &mut err) };
         Ok(UdpFollowOpenResult {
             status,
             follow: follow as usize,
@@ -1629,11 +1594,7 @@ impl Task for UdpFollowTask {
         }
         let follow = std::mem::replace(&mut output.follow, 0);
         Ok(UdpFollow {
-            state: stream_state(if self.owned {
-                StreamPointer::UdpView(follow as *mut pls_udp_follow_t)
-            } else {
-                StreamPointer::Udp(follow as *mut pls_udp_follow_t)
-            }),
+            state: stream_state(StreamPointer::Udp(follow as *mut pls_udp_follow_t)),
         })
     }
 }
@@ -1748,58 +1709,18 @@ impl Drop for UdpFollow {
     }
 }
 
-struct UdpOutput {
-    event: UdpEvent,
-    payload: Option<NativeBuf>,
-    message: Option<NativeBuf>,
-}
-
-fn read_udp(ptr: *mut pls_udp_follow_t, timeout: u64, owned: bool) -> Result<StreamReadOutput> {
+fn read_udp(ptr: *mut pls_udp_follow_t, timeout: u64) -> Result<StreamReadOutput> {
     let mut event: pls_udp_event_t = unsafe { std::mem::zeroed() };
     let mut error = ptr::null_mut();
     let mut owner = ptr::null();
-    let mut status = unsafe {
-        if owned {
-            pls_udp_follow_next_view(ptr, timeout, &mut event, &mut owner, &mut error)
-        } else {
-            pls_udp_follow_next(ptr, timeout, &mut event, &mut error)
-        }
-    };
-    let mut message = pls_buf_t {
-        data: ptr::null_mut(),
-        len: 0,
-    };
-    if !owned
-        && status == 1
-        && event.kind == 1
-        && unsafe { pls_udp_event_message(&event, &mut message, &mut error) } != 0
-    {
-        status = -1;
-    }
-    let bytes = if status == 1 && !owner.is_null() {
-        // Owned DATA uses the same representation as a local owned message.
-        Some(StreamPayload::View(views::Owned::new(owner)))
-    } else if status == 1 {
-        match udp_metadata(&event) {
-            Ok(parsed) => Some(StreamPayload::Udp(Box::new(UdpOutput {
-                event: parsed,
-                payload: (!owned && event.kind == 1).then_some(NativeBuf(event.payload)),
-                message: (!owned && event.kind == 1).then_some(NativeBuf(message)),
-            }))),
-            Err(error) => {
-                unsafe {
-                    pls_udp_event_free(&mut event);
-                    pls_buf_free(&mut message);
-                }
-                return Err(error);
-            }
-        }
-    } else {
-        unsafe {
-            pls_udp_event_free(&mut event);
-            pls_buf_free(&mut message);
-        }
+    let status =
+        unsafe { pls_udp_follow_next_view(ptr, timeout, &mut event, &mut owner, &mut error) };
+    let bytes = if status != 1 {
         None
+    } else if owner.is_null() {
+        Some(StreamPayload::Udp(Box::new(udp_metadata(&event)?)))
+    } else {
+        Some(StreamPayload::View(views::Owned::new(owner)))
     };
     Ok(StreamReadOutput {
         status,

@@ -48,15 +48,14 @@ pub use message::{
     message_json_from_frame,
 };
 pub(crate) use message::{
-    TailOutcome, TailState, format_ts, message_from_udp_payload, select_frame_json,
-    select_lite3_frame, select_view,
+    TailOutcome, TailState, format_ts, select_frame_json, select_lite3_frame, select_view,
 };
 pub(crate) use remote::{AsyncRead as AsyncHttpRead, stream_runtime};
 pub use remote::{RemoteClient, RemotePool, RemoteRead};
 pub(crate) use udp::AsyncUdpRead;
 pub use udp::{UdpClient, UdpEvent, UdpFollow, UdpPool, UdpSkipReason, UdpStart, UdpStreamEvent};
 #[doc(hidden)]
-pub use udp::{UdpFrame, UdpRawEvent, UdpRawFollow, UdpViewEvent, UdpViewFollow};
+pub use udp::{UdpViewEvent, UdpViewFollow};
 pub use validation::{
     ValidationIssue, ValidationMessageStats, ValidationObservation, ValidationReport,
     ValidationStatus,

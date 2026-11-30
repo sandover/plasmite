@@ -87,13 +87,8 @@ pub struct pls_udp_pool {
 
 #[repr(C)]
 pub struct pls_udp_follow {
-    follow: Mutex<UdpFollower>,
+    follow: Mutex<crate::api::UdpViewFollow>,
     cancelled: AtomicBool,
-}
-
-enum UdpFollower {
-    Raw(crate::api::UdpRawFollow),
-    Views(crate::api::UdpViewFollow),
 }
 
 #[repr(C)]
@@ -531,60 +526,6 @@ pub extern "C" fn pls_udp_pool_free(pool: *mut pls_udp_pool) {
     }
 }
 
-/// Returns 1 for an event, 0 when the wait expires, 2 when the stream ends,
-/// 3 when a concurrent caller cancels the wait, or -1 on error.
-#[unsafe(export_name = "pls_internal_udp_follow_next")]
-pub extern "C" fn pls_udp_follow_next(
-    follow: *mut pls_udp_follow,
-    timeout_ms: u64,
-    out_event: *mut pls_udp_event,
-    out_err: *mut *mut pls_error,
-) -> i32 {
-    if out_event.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("out_event is null"),
-        );
-    }
-    if follow.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("follow is null"),
-        );
-    }
-    let follow = unsafe { &*follow };
-    if follow.cancelled.load(Ordering::Acquire) {
-        return 3;
-    }
-    let mut guard = match follow.follow.lock() {
-        Ok(guard) => guard,
-        Err(_) => {
-            return fail(
-                out_err,
-                Error::new(ErrorKind::Internal).with_message("UDP follow lock failed"),
-            );
-        }
-    };
-    let UdpFollower::Raw(reader) = &mut *guard else {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("use next_view for an owned UDP follow"),
-        );
-    };
-    match udp_wait(&follow.cancelled, timeout_ms, |wait| {
-        Ok((reader.next_event_timeout(wait)?, reader.is_finished()))
-    }) {
-        Ok(TailOutcome::Item(event)) => match write_udp_event(out_event, event) {
-            Ok(()) => 1,
-            Err(err) => fail(out_err, err),
-        },
-        Ok(TailOutcome::WaitExpired) => 0,
-        Ok(TailOutcome::Finished) => 2,
-        Ok(TailOutcome::Cancelled) => 3,
-        Err(err) => fail(out_err, err),
-    }
-}
-
 fn udp_wait<T>(
     cancelled: &AtomicBool,
     timeout_ms: u64,
@@ -646,64 +587,13 @@ pub extern "C" fn pls_udp_follow_next_view(
             );
         }
     };
-    let UdpFollower::Views(reader) = &mut *guard else {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("owned UDP reads require follow_views"),
-        );
-    };
     match udp_wait(&follow.cancelled, timeout_ms, |wait| {
-        Ok((reader.next_event_timeout(wait)?, reader.is_finished()))
+        Ok((guard.next_event_timeout(wait)?, guard.is_finished()))
     }) {
-        Ok(TailOutcome::Item(event)) => {
-            use crate::api::{UdpRawEvent as UdpEvent, UdpStreamEvent};
-            let control = match event {
-                UdpStreamEvent::Frame(view) => {
-                    let (seq, time) = (view.seq, view.time);
-                    if let Err(err) = crate::abi_views::publish(view, out_owner) {
-                        return fail(out_err, err);
-                    }
-                    unsafe {
-                        *out_event = pls_udp_event {
-                            kind: 1,
-                            seq,
-                            time,
-                            ..Default::default()
-                        };
-                    }
-                    return 1;
-                }
-                UdpStreamEvent::Skip {
-                    first,
-                    last,
-                    reason,
-                } => UdpEvent::Skip {
-                    first,
-                    last,
-                    reason,
-                },
-                UdpStreamEvent::Progress {
-                    start_seq,
-                    next_seq,
-                    end_seq,
-                    terminal,
-                } => UdpEvent::Progress {
-                    start_seq,
-                    next_seq,
-                    end_seq,
-                    terminal,
-                },
-            };
-            match write_udp_event(out_event, control) {
-                Ok(()) => {
-                    unsafe {
-                        *out_owner = ptr::null();
-                    }
-                    1
-                }
-                Err(err) => fail(out_err, err),
-            }
-        }
+        Ok(TailOutcome::Item(event)) => match write_udp_event(out_event, out_owner, event) {
+            Ok(()) => 1,
+            Err(err) => fail(out_err, err),
+        },
         Ok(TailOutcome::WaitExpired) => 0,
         Ok(TailOutcome::Finished) => 2,
         Ok(TailOutcome::Cancelled) => 3,
@@ -728,10 +618,7 @@ pub extern "C" fn pls_udp_follow_free(follow: *mut pls_udp_follow) {
     let follow = unsafe { Box::from_raw(follow) };
     follow.cancelled.store(true, Ordering::Release);
     if let Ok(mut inner) = follow.follow.lock() {
-        match &mut *inner {
-            UdpFollower::Raw(reader) => reader.close(),
-            UdpFollower::Views(reader) => reader.close(),
-        }
+        inner.close();
     }
 }
 
@@ -745,40 +632,6 @@ pub extern "C" fn pls_udp_event_free(event: *mut pls_udp_event) {
         pls_buf_free(&mut event.payload);
         *event = pls_udp_event::default();
     }
-}
-
-#[unsafe(export_name = "pls_internal_udp_event_message")]
-pub extern "C" fn pls_udp_event_message(
-    event: *const pls_udp_event,
-    out_message: *mut pls_buf,
-    out_err: *mut *mut pls_error,
-) -> i32 {
-    if event.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("event is null"),
-        );
-    }
-    let event = unsafe { &*event };
-    if event.kind != 1 {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("event is not a frame"),
-        );
-    }
-    let payload = if event.payload.data.is_null() || event.payload.len == 0 {
-        &[]
-    } else {
-        unsafe { std::slice::from_raw_parts(event.payload.data, event.payload.len) }
-    };
-    let message = match crate::api::message_from_udp_payload(event.seq, event.time, payload) {
-        Ok(message) => message,
-        Err(err) => return fail(out_err, err),
-    };
-    if let Err(err) = write_message_buf(out_message, message) {
-        return fail(out_err, err);
-    }
-    0
 }
 
 #[unsafe(no_mangle)]
@@ -969,20 +822,21 @@ fn parse_utf8_cstr(input: *const c_char, name: &str) -> Result<String, Error> {
         })
 }
 
-fn write_udp_event(out: *mut pls_udp_event, event: crate::api::UdpRawEvent) -> Result<(), Error> {
-    if out.is_null() {
-        return Err(Error::new(ErrorKind::Usage).with_message("out_event is null"));
-    }
-    let out = unsafe { &mut *out };
-    *out = pls_udp_event::default();
+fn write_udp_event(
+    out_event: *mut pls_udp_event,
+    out_owner: *mut *const crate::abi_views::pls_message_view,
+    event: crate::api::UdpViewEvent,
+) -> Result<(), Error> {
+    let mut out = pls_udp_event::default();
+    let mut owner = ptr::null();
     match event {
-        crate::api::UdpRawEvent::Frame(frame) => {
+        crate::api::UdpStreamEvent::Frame(view) => {
             out.kind = 1;
-            out.seq = frame.seq;
-            out.time = frame.time;
-            out.payload = write_udp_payload(frame.payload);
+            out.seq = view.seq;
+            out.time = view.time;
+            crate::abi_views::publish(view, &mut owner)?;
         }
-        crate::api::UdpRawEvent::Skip {
+        crate::api::UdpStreamEvent::Skip {
             first,
             last,
             reason,
@@ -997,7 +851,7 @@ fn write_udp_event(out: *mut pls_udp_event, event: crate::api::UdpRawEvent) -> R
                 crate::api::UdpSkipReason::Pressure => 3,
             };
         }
-        crate::api::UdpRawEvent::Progress {
+        crate::api::UdpStreamEvent::Progress {
             start_seq,
             next_seq,
             end_seq,
@@ -1013,43 +867,12 @@ fn write_udp_event(out: *mut pls_udp_event, event: crate::api::UdpRawEvent) -> R
             out.terminal = u8::from(terminal);
         }
     }
+    unsafe {
+        *out_event = out;
+        *out_owner = owner;
+    }
+
     Ok(())
-}
-
-fn write_udp_payload(payload: Vec<u8>) -> pls_buf {
-    if payload.is_empty() {
-        return pls_buf::default();
-    }
-    let mut data = payload.into_boxed_slice();
-    let out = pls_buf {
-        data: data.as_mut_ptr(),
-        len: data.len(),
-    };
-    std::mem::forget(data);
-    out
-}
-
-fn write_message_buf(
-    out_message: *mut pls_buf,
-    message: crate::api::MessageEnvelope,
-) -> Result<(), Error> {
-    if out_message.is_null() {
-        return Err(Error::new(ErrorKind::Usage).with_message("out_message is null"));
-    }
-    let wire = crate::interface_wire::MessageWire::new(
-        message.seq,
-        message.time_rfc3339(),
-        message.meta.tags,
-        message.data,
-    )
-    .with_sender(message.meta.sender)
-    .with_source(message.meta.source);
-    let json_bytes = serde_json::to_vec(&wire).map_err(|err| {
-        Error::new(ErrorKind::Internal)
-            .with_message("failed to serialize message")
-            .with_source(err)
-    })?;
-    write_json_buf(out_message, json_bytes)
 }
 
 pub(crate) fn write_json_buf(out_message: *mut pls_buf, json_bytes: Vec<u8>) -> Result<(), Error> {
@@ -1836,7 +1659,7 @@ pub extern "C" fn pls_udp_pool_follow(
     out: *mut *mut pls_udp_follow,
     error: *mut *mut pls_error,
 ) -> i32 {
-    pls_udp_pool_read(pool, options, 1, 1, out, error)
+    udp_pool_read(pool, options, true, out, error)
 }
 
 #[unsafe(no_mangle)]
@@ -1846,19 +1669,17 @@ pub extern "C" fn pls_udp_pool_fetch(
     out: *mut *mut pls_udp_follow,
     error: *mut *mut pls_error,
 ) -> i32 {
-    pls_udp_pool_read(pool, options, 0, 1, out, error)
+    udp_pool_read(pool, options, false, out, error)
 }
 
-#[unsafe(export_name = "pls_internal_udp_pool_read")]
-pub extern "C" fn pls_udp_pool_read(
+fn udp_pool_read(
     pool: *mut pls_udp_pool,
     options: *const pls_read_options,
-    live: u32,
-    views: u32,
+    live: bool,
     out: *mut *mut pls_udp_follow,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if out.is_null() || live > 1 || views > 1 {
+    if out.is_null() {
         return fail(
             error,
             Error::new(ErrorKind::Usage).with_message("invalid UDP reader arguments"),
@@ -1868,11 +1689,10 @@ pub extern "C" fn pls_udp_pool_read(
         let handle = unsafe { pool.as_ref() }
             .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
         let read = parse_read(options)?;
-        let follow = match (live == 1, views == 1) {
-            (true, false) => UdpFollower::Raw(handle.pool.follow_raw(read)?),
-            (false, false) => UdpFollower::Raw(handle.pool.fetch_raw(read)?),
-            (true, true) => UdpFollower::Views(handle.pool.follow_view(read)?),
-            (false, true) => UdpFollower::Views(handle.pool.fetch_view(read)?),
+        let follow = if live {
+            handle.pool.follow_view(read)?
+        } else {
+            handle.pool.fetch_view(read)?
         };
         unsafe {
             *out = Box::into_raw(Box::new(pls_udp_follow {
@@ -2037,11 +1857,6 @@ mod tests {
 
     #[test]
     fn abi_smoke_udp_delivers_late_and_duplicate_frames() {
-        check_udp_follow(false);
-        check_udp_follow(true);
-    }
-
-    fn check_udp_follow(views: bool) {
         use crate::udp_wire as wire;
         use std::net::UdpSocket;
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -2123,14 +1938,7 @@ mod tests {
             0
         );
         assert_eq!(
-            pls_udp_pool_read(
-                pool,
-                ptr::null(),
-                0,
-                u32::from(views),
-                &mut follow,
-                &mut error,
-            ),
+            pls_udp_pool_fetch(pool, ptr::null(), &mut follow, &mut error),
             0
         );
         let mut sequences = Vec::new();
@@ -2139,11 +1947,7 @@ mod tests {
         loop {
             let mut event = pls_udp_event::default();
             let mut owner = ptr::null();
-            let status = if views {
-                pls_udp_follow_next_view(follow, 1000, &mut event, &mut owner, &mut error)
-            } else {
-                pls_udp_follow_next(follow, 1000, &mut event, &mut error)
-            };
+            let status = pls_udp_follow_next_view(follow, 1000, &mut event, &mut owner, &mut error);
             if status == 2 {
                 break;
             }
@@ -2152,24 +1956,13 @@ mod tests {
                 1 => {
                     sequences.push(event.seq);
                     assert_eq!(event.time, timestamp);
-                    if views {
-                        assert!(event.payload.data.is_null());
-                        assert_eq!(event.payload.len, 0);
-                        assert_eq!(
-                            unsafe { crate::abi_views::pls_message_seq(owner) },
-                            event.seq
-                        );
-                        retained.push(owner);
-                        pls_udp_event_free(&mut event);
-                        continue;
-                    }
-                    let mut message = pls_buf::default();
-                    assert_eq!(pls_udp_event_message(&event, &mut message, &mut error), 0);
-                    let parsed = parse_buf(&message);
-                    assert_eq!(parsed["seq"], event.seq);
-                    assert_eq!(parsed["data"]["value"], 17);
-                    assert_eq!(parsed["meta"]["tags"], serde_json::json!(["tag"]));
-                    pls_buf_free(&mut message);
+                    assert!(event.payload.data.is_null());
+                    assert_eq!(event.payload.len, 0);
+                    assert_eq!(
+                        unsafe { crate::abi_views::pls_message_seq(owner) },
+                        event.seq
+                    );
+                    retained.push(owner);
                 }
                 2 => {
                     assert!(owner.is_null());
@@ -2191,12 +1984,17 @@ mod tests {
         pls_udp_client_free(client);
         worker.join().unwrap();
         for owner in retained {
-            let mut len = 0;
-            let bytes = unsafe { crate::abi_views::pls_message_raw(owner, &mut len) };
-            let payload = unsafe { std::slice::from_raw_parts(bytes, len) };
-            let seq = unsafe { crate::abi_views::pls_message_seq(owner) };
-            let decoded = crate::api::Message::from_lite3(seq, timestamp, payload).unwrap();
-            assert_eq!(decoded.data().unwrap()["value"], 17);
+            let mut message = pls_buf::default();
+            let result =
+                unsafe { crate::abi_views::pls_message_to_json(owner, &mut message, &mut error) };
+            assert_eq!(result, 0);
+            let decoded = parse_buf(&message);
+            assert_eq!(decoded["seq"], unsafe {
+                crate::abi_views::pls_message_seq(owner)
+            });
+            assert_eq!(decoded["data"]["value"], 17);
+            assert_eq!(decoded["meta"]["tags"], serde_json::json!(["tag"]));
+            pls_buf_free(&mut message);
             assert_eq!(
                 unsafe { crate::abi_views::pls_message_time(owner) },
                 timestamp
@@ -2205,34 +2003,6 @@ mod tests {
                 crate::abi_views::pls_message_release(owner);
             }
         }
-    }
-
-    #[test]
-    fn udp_event_decodes_unaligned_payload() {
-        let data = serde_json::json!({"value": 17});
-        let document = crate::api::lite3::encode_message(&["tag".into()], &data).unwrap();
-        let mut bytes = vec![0; document.len() + 1];
-        let offset = usize::from((bytes.as_ptr() as usize).is_multiple_of(4));
-        let payload = &mut bytes[offset..offset + document.len()];
-        payload.copy_from_slice(document.as_slice());
-        let event = pls_udp_event {
-            kind: 1,
-            seq: 42,
-            payload: pls_buf {
-                data: payload.as_mut_ptr(),
-                len: payload.len(),
-            },
-            ..Default::default()
-        };
-        let mut message = pls_buf::default();
-        let mut error = std::ptr::null_mut();
-        assert_eq!(pls_udp_event_message(&event, &mut message, &mut error), 0);
-        let json = parse_buf(&message);
-        pls_buf_free(&mut message);
-        assert_eq!(json["seq"], 42);
-        assert_eq!(json["meta"]["tags"], serde_json::json!(["tag"]));
-        assert_eq!(json["data"], data);
-        assert_eq!(payload, document.as_slice());
     }
 
     fn take_lite3_payload(frame: &pls_lite3_frame) -> Vec<u8> {

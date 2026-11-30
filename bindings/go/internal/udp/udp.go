@@ -221,7 +221,13 @@ func (p *Pool) read(live bool, opts []api.ReadOption) (*Follow, error) {
 	}
 	var out *C.pls_udp_follow_t
 	var nativeErr *C.pls_error_t
-	if C.pls_udp_pool_read(p.ptr, &options, boolToUint32(live), 1, &out, &nativeErr) != 0 {
+	var status C.int
+	if live {
+		status = C.pls_udp_pool_follow(p.ptr, &options, &out, &nativeErr)
+	} else {
+		status = C.pls_udp_pool_fetch(p.ptr, &options, &out, &nativeErr)
+	}
+	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
 	return &Follow{ptr: out, reading: make(chan struct{}, 1)}, nil
@@ -407,13 +413,6 @@ func invalidArgument(message string) error {
 
 func closedError(target string) error {
 	return api.ClosedError(target)
-}
-
-func boolToUint32(value bool) C.uint32_t {
-	if value {
-		return 1
-	}
-	return 0
 }
 
 func durationMillisCeil(value time.Duration) uint64 {

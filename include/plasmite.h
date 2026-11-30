@@ -135,9 +135,6 @@ extern "C" {
 #define pls_pool_fetch_lite3 pls_internal_pool_fetch_lite3
 #define pls_pool_follow_lite3 pls_internal_pool_follow_lite3
 #define pls_stream_next_wait pls_internal_stream_next_wait
-#define pls_udp_event_message pls_internal_udp_event_message
-#define pls_udp_follow_next pls_internal_udp_follow_next
-#define pls_udp_pool_read pls_internal_udp_pool_read
 #define pls_view_stream_next pls_internal_view_stream_next
 #endif
 
@@ -381,35 +378,9 @@ void pls_udp_pool_free(pls_udp_pool_t *pool);
 /* UDP feed confirms local socket admission. It has no storage receipt. */
 int pls_udp_pool_feed_json(pls_udp_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_error_t **);
-#ifdef PLS_INTERNAL_ABI
-/* Pass live=1 for follow or zero for fetch. Pass views=1 to receive owned
- * views through pls_udp_follow_next_view. The same cancel/close rules apply. */
-int pls_udp_pool_read(pls_udp_pool_t *, const pls_read_options_t *, uint32_t live,
-    uint32_t views, pls_udp_follow_t **, pls_error_t **);
-/*
- * pls_udp_follow_next returns 1 for an event, 0 when `timeout_ms` expires,
- * 2 when a finite follow ends, 3 after a concurrent cancel, and -1 on error.
- * Use one reader per follow handle. Cancel may run during next; a wait checks
- * cancellation within 50 ms. Before close, cancel and wait for every active
- * call to return. Close releases the subscription and frees the handle.
- * Zero polls once. UINT64_MAX waits without a time limit.
- */
-int pls_udp_follow_next(
-    pls_udp_follow_t *follow,
-    uint64_t timeout_ms,
-    pls_udp_event_t *out_event,
-    pls_error_t **out_err);
-#endif
 void pls_udp_follow_cancel(pls_udp_follow_t *follow);
 void pls_udp_follow_free(pls_udp_follow_t *follow);
 void pls_udp_event_free(pls_udp_event_t *event);
-#ifdef PLS_INTERNAL_ABI
-int pls_udp_event_message(
-    const pls_udp_event_t *event,
-    pls_buf_t *out_message,
-    pls_error_t **out_err);
-#endif
-
 /*
  * Reader waits: 1=message, 0=wait expired, 2=reader finished, 3=cancelled,
  * -1=error. A timeout leaves the reader open. Zero polls once; UINT64_MAX
@@ -588,8 +559,8 @@ int pls_view_stream_next(pls_reader_t *stream, uint64_t timeout_ms,
     size_t *count, pls_error_t **err);
 #endif
 
-/* UDP views reuse cancel/close and 1/event, 0/timeout, 2/end, 3/cancelled
- * statuses. Use next_view with view readers. Initialize event to zero
+/* UDP waits use 1/event, 0/timeout, 2/end, 3/cancelled and -1/error.
+ * Initialize event to zero
  * and free it normally; payload stays empty. DATA returns an independent owner
  * (release with pls_message_release); controls return NULL. Other statuses leave
  * outputs untouched. Close only after active calls return. */

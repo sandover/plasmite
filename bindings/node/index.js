@@ -529,7 +529,7 @@ class UdpPool {
     const [kind, value] = start;
     if (signal?.aborted) throw abortError(signal);
     try {
-      const reader = new UdpFollow(await this._inner.follow(kind, value, live, true,
+      const reader = new UdpFollow(await this._inner.follow(kind, value, live,
         normalizeTagFilter(tags)), signal);
       if (signal?.aborted) {
         reader.close();
