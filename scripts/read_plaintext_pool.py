@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Read a stopped plasmite-text-1 file using only the Python standard library."""
+"""Read a stopped Plasmite text pool using only the Python standard library."""
 
 import base64
+from datetime import datetime, timedelta, timezone
 import json
 import math
 import os
@@ -147,7 +148,7 @@ def read_guide(raw):
     guide = json.loads(block.decode("utf-8"))
     verify(block, "crc32c", guide["crc32c"])
     requires = guide.get("requires", [])
-    if guide["format"] != "plasmite-text-1" or not isinstance(requires, list) or requires:
+    if guide["format"] not in ("plasmite-text-1", "plasmite-text-2") or not isinstance(requires, list) or requires:
         raise ValueError("unsupported format or required feature")
     if decimal(guide["file_bytes"]) != raw.size:
         raise ValueError("file size disagrees with guide")
@@ -218,7 +219,8 @@ def all_spaces(raw, start, end):
 
 def records(raw, guide, control, base, end):
     prefix = decimal(guide["prefix_bytes"])
-    if prefix != 180 or decimal(guide["minimum_record_bytes"]) != 256:
+    legacy = guide["format"] == "plasmite-text-1"
+    if prefix != (180 if legacy else 168) or decimal(guide["minimum_record_bytes"]) != 256:
         raise ValueError("unsupported record geometry")
     address = control["tail"]
     wrapped = False
@@ -234,25 +236,44 @@ def records(raw, guide, control, base, end):
             if not base <= address <= end - prefix:
                 raise ValueError("prefix outside ring")
             header_bytes = raw.read(address, address + prefix)
-            header = json.loads(header_bytes + b"{}}")
+            header = json.loads(header_bytes + b"{}}" if legacy else header_bytes)
             if header["kind"] != "message" or decimal(header["seq"]) != expected:
                 raise ValueError("unexpected retained sequence")
-            decimal(header["time_ns"])
+            time_ns = decimal(header["time_ns"])
             verify(header_bytes, "header_crc32c", header["header_crc32c"])
             nbytes = decimal(header["body_bytes"])
             fields = ("kind", "seq", "time_ns", "body_bytes", "body_crc32c", "header_crc32c")
-            canonical = json.dumps({key: header[key] for key in fields}, separators=(",", ":"))[:-1]
-            if header_bytes != (canonical + ',  "message":').encode("ascii"):
+            canonical = json.dumps({key: header[key] for key in fields}, separators=(",", ":"))
+            if legacy:
+                canonical = canonical[:-1] + ',  "message":'
+            if header_bytes != canonical.encode("ascii"):
                 raise ValueError("noncanonical record prefix")
             width = ((prefix + nbytes + 2 + 63) // 64) * 64
             after = address + width
             if nbytes == 0 or nbytes > 256 * 1024 * 1024 or after > end:
                 raise ValueError("record exceeds ring")
-            body_bytes = raw.read(address + prefix, address + prefix + nbytes)
-            if checksum(body_bytes) != header["body_crc32c"]:
+            if legacy:
+                line = raw.read(address + prefix, address + prefix + nbytes)
+                padding = raw.read(address + prefix + nbytes, after - 2)
+                if padding.strip(b" ") or raw.read(after - 2, after) != b"}\n":
+                    raise ValueError("invalid record suffix")
+                body_bytes = line
+            else:
+                line_at = after - 1 - nbytes
+                line = raw.read(line_at, after - 1)
+                padding = raw.read(address + prefix, line_at)
+                if (not padding.endswith(b"\n") or padding[:-1].strip(b" ")
+                        or raw.read(after - 1, after) != b"\n"):
+                    raise ValueError("invalid record line endings or padding")
+                seconds, nanos = divmod(time_ns, 1_000_000_000)
+                date = datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=seconds)
+                stamp = f"{date:%Y-%m-%dT%H:%M:%S}.{nanos:09d}Z"
+                identity = f'{{"seq":{expected},"time":"{stamp}",'.encode("ascii")
+                if not line.startswith(identity + b'"meta":'):
+                    raise ValueError("message identity disagrees with integrity line")
+                body_bytes = b"{" + line[len(identity):]
+            if checksum(line) != header["body_crc32c"]:
                 raise ValueError("body checksum mismatch")
-            if raw.read(address + prefix + nbytes, after - 2).strip(b" ") or raw.read(after - 2, after) != b"}\n":
-                raise ValueError("invalid record suffix")
             verify_body(json.loads(
                 body_bytes.decode("utf-8"), parse_constant=reject_non_json_constant
             ))
