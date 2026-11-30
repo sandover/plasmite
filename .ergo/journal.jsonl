@@ -1595,3 +1595,12 @@
 {"version":1,"task_id":"YOOHZK","kind":"done","at":"2026-11-30T18:05:29.998486Z","text":"Nov 30: Brandon accepted the automated service-upgrade evidence; Windows installer stall filed separately."}
 {"version":1,"task_id":"WEANQO","kind":"created","at":"2026-11-30T18:05:30.048755Z"}
 {"version":1,"task_id":"K3DE5J","kind":"created","at":"2026-11-30T18:18:17.388069Z"}
+{"version":1,"task_id":"EWJOWM","kind":"created","at":"2026-11-30T18:21:34.257916Z"}
+{"version":1,"task_id":"KL3GBM","kind":"created","at":"2026-11-30T18:21:34.287897Z"}
+{"version":1,"task_id":"GIDGAV","kind":"open","at":"2026-11-30T18:21:34.741382Z","text":"Now waits on the publication task instead of being blocked."}
+{"version":1,"task_id":"LKMOXH","kind":"open","at":"2026-11-30T18:21:34.766306Z","text":"Now waits on the publication task instead of being blocked."}
+{"version":1,"task_id":"ZJQFWJ","kind":"open","at":"2026-11-30T18:21:42.136085Z","text":"Final docs pass; waits on the API, Lite3, configuration and device-link tasks."}
+{"version":1,"task_id":"Y45DRU","kind":"created","at":"2026-11-30T18:21:56.839064Z"}
+{"version":1,"task_id":"IR2ESD","kind":"created","at":"2026-11-30T18:21:56.8724Z"}
+{"version":1,"task_id":"YSD3HJ","kind":"cancel","at":"2026-11-30T18:21:57.092934Z","text":"Split into Y45DRU (file growth) and IR2ESD (time index), per review on Nov 30."}
+{"version":1,"task_id":"HPQOHU","kind":"created","at":"2026-11-30T18:22:12.151053Z"}
