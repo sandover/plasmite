@@ -1431,6 +1431,26 @@ mod tests {
     }
 
     #[test]
+    fn description_limits_count_encoded_utf8_bytes() {
+        let mut description = super::PoolDescription {
+            about: Some("é".repeat(512)),
+            example: Some(serde_json::json!({"v": "x".repeat(1016)})),
+        };
+        description.validate().unwrap();
+        description.about.as_mut().unwrap().push('x');
+        assert_eq!(
+            description.validate().unwrap_err().message(),
+            Some("pool about uses 1025 bytes and the limit is 1024 bytes")
+        );
+        description.about = None;
+        description.example = Some(serde_json::json!({"v": "x".repeat(1017)}));
+        assert_eq!(
+            description.validate().unwrap_err().message(),
+            Some("pool example uses 1025 bytes and the limit is 1024 bytes")
+        );
+    }
+
+    #[test]
     fn oversized_creation_has_no_filesystem_side_effects() {
         let dir = tempfile::tempdir().expect("tempdir");
         let parent = dir.path().join("not-created");

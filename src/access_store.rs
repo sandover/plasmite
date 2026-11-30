@@ -407,10 +407,16 @@ impl AccessStore {
     }
 
     pub(crate) fn issue(&self, name: &str, mode: AccessMode) -> Result<String, Error> {
-        let name = name.trim();
-        if name.is_empty() || name.len() > 128 || name.chars().any(char::is_control) {
+        if name.chars().any(char::is_control) {
             return Err(Error::new(ErrorKind::Usage)
-                .with_message("access key name must contain 1 to 128 characters"));
+                .with_message("access key name cannot contain control characters"));
+        }
+        let name = name.trim();
+        if !(1..=128).contains(&name.len()) {
+            return Err(Error::new(ErrorKind::Usage).with_message(format!(
+                "access key name uses {} UTF-8 bytes; expected 1 to 128",
+                name.len()
+            )));
         }
         let mut secret = [0u8; 32];
         fill(&mut secret).map_err(|err| {
@@ -957,6 +963,24 @@ mod tests {
     use super::{AccessMode, AccessStore, certificate_params, read_json, write_atomic_json};
     use plasmite::api::ErrorKind;
     use rcgen::{Certificate, CertificateParams};
+
+    #[test]
+    fn access_key_name_limit_counts_utf8_bytes() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = AccessStore::open(temp.path(), None, None, None).unwrap();
+        store.issue(&"é".repeat(64), AccessMode::Full).unwrap();
+
+        let error = store
+            .issue(&("é".repeat(64) + "x"), AccessMode::Full)
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage);
+        assert_eq!(
+            error.message().unwrap(),
+            "access key name uses 129 UTF-8 bytes; expected 1 to 128"
+        );
+        let control = store.issue("sensor\n", AccessMode::Full).unwrap_err();
+        assert_eq!(control.kind(), ErrorKind::Usage);
+    }
 
     #[test]
     fn generated_certificate_marks_ca_false_explicitly() {

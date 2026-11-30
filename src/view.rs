@@ -476,9 +476,16 @@ impl MessageView {
     }
 }
 pub(crate) fn validate_source(source: &str) -> Result<(), Error> {
-    if source.is_empty() || source.len() > 64 || source.chars().any(char::is_control) {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("source must contain 1 to 64 UTF-8 bytes without control characters"));
+    if !(1..=64).contains(&source.len()) {
+        return Err(Error::new(ErrorKind::Usage).with_message(format!(
+            "source uses {} UTF-8 bytes; expected 1 to 64",
+            source.len()
+        )));
+    }
+    if source.chars().any(char::is_control) {
+        return Err(
+            Error::new(ErrorKind::Usage).with_message("source cannot contain control characters")
+        );
     }
     Ok(())
 }

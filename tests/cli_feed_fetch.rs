@@ -21,6 +21,37 @@ fn fetch_with_no_args_prints_help() {
 }
 
 #[test]
+fn feed_source_limit_counts_utf8_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(create_fixture_pool(dir.path(), "sources"));
+    let feed = |source: &str| {
+        cmd()
+            .arg("--dir")
+            .arg(dir.path())
+            .args([
+                "--format", "json", "feed", "sources", "{}", "--source", source,
+            ])
+            .output()
+            .unwrap()
+    };
+    let source = "é".repeat(32);
+    let accepted = feed(&source);
+    assert!(accepted.status.success(), "{:?}", accepted.stderr);
+    let rejected = feed(&(source + "x"));
+    assert_eq!(rejected.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&rejected.stderr)
+            .contains("source uses 65 UTF-8 bytes; expected 1 to 64")
+    );
+    let accepted = feed("sensor");
+    assert!(accepted.status.success(), "{:?}", accepted.stderr);
+    assert_eq!(
+        parse_json(std::str::from_utf8(&accepted.stdout).unwrap())["seq"],
+        2
+    );
+}
+
+#[test]
 fn json_feed_checks_signed_integer_bounds_before_publishing() {
     let dir = tempfile::tempdir().unwrap();
     drop(create_fixture_pool(dir.path(), "numbers"));
