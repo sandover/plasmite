@@ -1717,3 +1717,6 @@
 {"version":1,"task_id":"6HR42V","kind":"created","at":"2026-11-30T23:22:47.5627Z"}
 {"version":1,"task_id":"7MIMH3","kind":"done","at":"2026-11-30T23:22:47.999589Z","text":"Moved all child tasks to Aspirational."}
 {"version":1,"task_id":"STJHO4","kind":"done","at":"2026-11-30T23:22:48.045787Z","text":"Moved all child tasks to Aspirational."}
+{"version":1,"task_id":"4TI7Y6","kind":"result","at":"2026-11-30T23:23:24.406408Z","text":"Local CLI groups stored JSON reads. HTTPS still acquires records individually and MCP still parses each reply record."}
+{"version":1,"task_id":"JR5PLI","kind":"result","at":"2026-11-30T23:23:24.441856Z","text":"Local Rust forwarding reuses stored bytes. CLI and HTTPS preserve data bytes but still repeat validation work."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-30T23:23:24.467404Z","text":"Native ARM64 CLI built after codec removal, with recovery and service unit checks. Hosted package checks remain.","file":{"path":"docs/validation/windows-boot-validation.md","sha256":"07e17a97303acc11ae3d00748657efb4c6d97732b89fc321acc47c04d0d3aecb","mtime":"2026-11-30T23:23:02.240892196Z","git_commit":"581ce3700de9991b64899f81a00f70147e703b9f"}}
