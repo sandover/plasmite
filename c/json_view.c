@@ -42,9 +42,9 @@ static void *json_parse(const char *json, size_t len, size_t *values, yyjson_rea
         return doc;
 }
 
-void *plasmite_lite3_json_parse(const char *json, size_t len, size_t *values)
+void *plasmite_json_parse(const char *json, size_t len, size_t *values)
 { return json_parse(json, len, values, YYJSON_READ_NOFLAG); }
-void *plasmite_lite3_json_parse_view(const char *json, size_t len, size_t *values)
+void *plasmite_json_parse_view(const char *json, size_t len, size_t *values)
 { return json_parse(json, len, values, YYJSON_READ_BIGNUM_AS_RAW); }
 
 uintptr_t plasmite_json_root(void *doc) { return (uintptr_t)yyjson_doc_get_root(doc); }
@@ -196,7 +196,7 @@ int plasmite_json_entries(uintptr_t node, plasmite_json_entry *out, size_t count
         return i == count ? 0 : -1;
 }
 
-void plasmite_lite3_json_doc_free(void *doc)
+void plasmite_json_doc_free(void *doc)
 {
         yyjson_doc_free((yyjson_doc *)doc);
 }

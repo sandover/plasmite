@@ -1606,7 +1606,7 @@ pub(crate) fn select_frame_json(
     frame_json(&frame, Some(required))
 }
 
-impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3::JsonValue<'_>, T> {
+impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::json::JsonValue<'_>, T> {
     pub(crate) fn to_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
         if estimated_size < 4096 {
             return serde_json::to_vec(self);
@@ -1628,14 +1628,14 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
     }
     let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
     if required.is_some_and(|required| !has_required_tags(&tags, required)) {
-        crate::core::lite3::JsonValue::for_stream(doc, offset)?;
+        crate::core::json::JsonValue::for_stream(doc, offset)?;
         return Ok(None);
     }
     let view = crate::view::MessageView::from_bytes(&frame.payload, frame.seq, frame.time)?;
     if !view.json_native_safe() {
         return view.to_json().map(Some);
     }
-    let data = crate::core::lite3::JsonValue::new(doc, offset)?;
+    let data = crate::core::json::JsonValue::new(doc, offset)?;
     let wire = crate::interface_wire::MessageWire::new(
         frame.seq,
         format_frame_time(frame.time)?,
@@ -1660,7 +1660,7 @@ fn decode_payload(payload: &[u8]) -> Result<(Meta, Value), Error> {
     let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
     // Keep the exporter as the fallback for stored documents outside the direct
     // reader's checks or whose collection counts cannot drive direct traversal.
-    let data = crate::core::lite3::JsonValue::decode(doc, offset).or_else(|_| {
+    let data = crate::core::json::JsonValue::decode(doc, offset).or_else(|_| {
         serde_json::from_str(&doc.to_json_at(offset, false)?).map_err(payload_json_error)
     })?;
     #[cfg(test)]
@@ -2353,7 +2353,7 @@ mod tests {
     #[test]
     fn large_json_messages_and_receipts_match_the_standard_serializer() {
         use super::{format_ts, message_json_from_frame};
-        use crate::core::lite3::ParsedJson;
+        use crate::core::json::ParsedJson;
         use crate::interface_wire::MessageWire;
 
         let dir = tempdir().unwrap();

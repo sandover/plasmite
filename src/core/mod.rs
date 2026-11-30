@@ -6,6 +6,7 @@
 #![allow(clippy::result_large_err)]
 pub mod cursor;
 pub mod error;
+pub(crate) mod json;
 pub mod lite3;
 pub mod notify;
 pub mod plan;

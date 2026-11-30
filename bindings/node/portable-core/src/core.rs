@@ -6,3 +6,5 @@ pub mod error;
 )]
 #[path = "../../../../src/core/lite3/mod.rs"]
 pub mod lite3;
+#[path = "../../../../src/core/json/mod.rs"]
+pub(crate) mod json;

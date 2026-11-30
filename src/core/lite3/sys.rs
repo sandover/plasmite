@@ -5,39 +5,18 @@
 //! Invariants: Any heap pointer returned from the shim is freed via `plasmite_lite3_free`.
 use std::os::raw::{c_char, c_int, c_uchar, c_void};
 
-pub const LITE3_TYPE_NULL: u8 = 0;
-pub const LITE3_TYPE_BOOL: u8 = 1;
-pub const LITE3_TYPE_I64: u8 = 2;
-pub const LITE3_TYPE_F64: u8 = 3;
-pub const LITE3_TYPE_BYTES: u8 = 4;
-pub const LITE3_TYPE_STRING: u8 = 5;
-pub const LITE3_TYPE_OBJECT: u8 = 6;
-pub const LITE3_TYPE_ARRAY: u8 = 7;
-pub const LITE3_TYPE_INVALID: u8 = 8;
-pub(crate) const JSON_TYPE_U64: u8 = 9;
+pub(crate) use crate::core::json::sys::{Entry, ValueView};
+pub use crate::core::json::sys::{
+    TYPE_ARRAY as LITE3_TYPE_ARRAY, TYPE_BOOL as LITE3_TYPE_BOOL, TYPE_BYTES as LITE3_TYPE_BYTES,
+    TYPE_F64 as LITE3_TYPE_F64, TYPE_I64 as LITE3_TYPE_I64, TYPE_INVALID as LITE3_TYPE_INVALID,
+    TYPE_NULL as LITE3_TYPE_NULL, TYPE_OBJECT as LITE3_TYPE_OBJECT,
+    TYPE_STRING as LITE3_TYPE_STRING,
+};
 
 #[repr(C)]
 pub(crate) struct TextRef {
     pub ptr: *const c_char,
     pub len: usize,
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Default)]
-pub(crate) struct Entry {
-    pub key: *const c_char,
-    pub key_len: usize,
-    pub offset: usize,
-}
-
-#[repr(C)]
-#[derive(Default)]
-pub(crate) struct ValueView {
-    pub kind: u8,
-    pub integer: i64,
-    pub real: f64,
-    pub text: *const c_char,
-    pub text_len: usize,
 }
 
 unsafe extern "C" {
@@ -80,17 +59,6 @@ unsafe extern "C" {
         child: *mut usize,
     ) -> c_int;
 
-    pub(crate) fn plasmite_json_root(doc: *mut c_void) -> usize;
-    pub(crate) fn plasmite_json_value_view(value: usize, out: *mut ValueView);
-    pub(crate) fn plasmite_json_count(value: usize) -> usize;
-    pub(crate) fn plasmite_json_check_message(node: usize) -> c_int;
-    pub(crate) fn plasmite_json_subtree_nodes(node: usize) -> usize;
-    pub(crate) fn plasmite_json_node_count_bytes(doc: *mut c_void) -> usize;
-    pub(crate) fn plasmite_json_find(node: usize, key: *const c_char, len: usize) -> usize;
-    pub(crate) fn plasmite_json_index(node: usize, index: usize) -> usize;
-    pub(crate) fn plasmite_json_cursor_init(node: usize, state: *mut c_void, size: usize) -> c_int;
-    pub(crate) fn plasmite_json_cursor_next(state: *mut c_void, out: *mut Entry) -> c_int;
-    pub(crate) fn plasmite_json_entries(value: usize, out: *mut Entry, count: usize) -> c_int;
     pub(crate) fn plasmite_json_message_build(
         doc: *mut c_void,
         tags: *const TextRef,
@@ -113,17 +81,6 @@ unsafe extern "C" {
         len: usize,
         ofs: usize,
     ) -> c_int;
-    pub fn plasmite_lite3_json_parse(
-        json: *const c_char,
-        len: usize,
-        values: *mut usize,
-    ) -> *mut std::ffi::c_void;
-    pub(crate) fn plasmite_lite3_json_parse_view(
-        json: *const c_char,
-        len: usize,
-        values: *mut usize,
-    ) -> *mut c_void;
-    pub fn plasmite_lite3_json_doc_free(doc: *mut std::ffi::c_void);
     pub fn plasmite_lite3_json_build(
         doc: *mut std::ffi::c_void,
         buf: *mut c_uchar,

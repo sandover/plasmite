@@ -126,7 +126,7 @@ pub extern "C" fn portable_version() -> u32 {
 
 use abi_builder::{Input, Text, pls_builder};
 use abi_views::{pls_message_view as Owner, pls_value_ref as Ref};
-use core::lite3::sys;
+use core::json::{MAX_JSON_BYTES, sys};
 use std::sync::{
     Mutex,
     atomic::{AtomicUsize, Ordering},
@@ -194,7 +194,7 @@ pub extern "C" fn live_owners() -> usize {
 }
 #[unsafe(no_mangle)]
 pub extern "C" fn input_alloc(len: usize) -> *mut u8 {
-    if len == 0 || len > core::lite3::MAX_LITE3_BUF {
+    if len == 0 || len > MAX_JSON_BYTES {
         return std::ptr::null_mut();
     }
     unsafe { alloc(Layout::array::<u8>(len).unwrap()) }
@@ -288,7 +288,7 @@ static INFO: Mutex<Info> = Mutex::new(Info {
 pub(crate) unsafe extern "C" fn value_read(owner: *const Owner, node: usize) -> *const Info {
     let value = unsafe { (*owner).view.value_at(node) };
     let kind = value.kind();
-    let len = if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+    let len = if matches!(kind, sys::TYPE_OBJECT | sys::TYPE_ARRAY) {
         match value.len() {
             Ok(n) => n,
             Err(error) => {
@@ -301,14 +301,14 @@ pub(crate) unsafe extern "C" fn value_read(owner: *const Owner, node: usize) -> 
     };
     let mut info = INFO.lock().unwrap();
     let public_kind = match kind {
-        sys::LITE3_TYPE_NULL => 1,
-        sys::LITE3_TYPE_BOOL => 2,
-        sys::LITE3_TYPE_I64 => 3,
-        sys::LITE3_TYPE_F64 => 4,
-        sys::LITE3_TYPE_STRING => 5,
-        sys::LITE3_TYPE_BYTES => 6,
-        sys::LITE3_TYPE_OBJECT => 7,
-        sys::LITE3_TYPE_ARRAY => 8,
+        sys::TYPE_NULL => 1,
+        sys::TYPE_BOOL => 2,
+        sys::TYPE_I64 => 3,
+        sys::TYPE_F64 => 4,
+        sys::TYPE_STRING => 5,
+        sys::TYPE_BYTES => 6,
+        sys::TYPE_OBJECT => 7,
+        sys::TYPE_ARRAY => 8,
         _ => unreachable!(),
     };
     *info = Info {

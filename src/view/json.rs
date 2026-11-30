@@ -1,7 +1,7 @@
 //! Format views directly, retaining key order when building native containers.
 use super::{MessageView, ValueRef, corrupt};
 use crate::core::error::Error;
-use crate::core::lite3::{JsonValue, sys};
+use crate::core::json::{JsonValue, sys};
 use serde::ser::{Error as _, Serialize, SerializeMap, SerializeSeq, Serializer};
 
 pub(crate) struct Ordered<'a> {
@@ -13,16 +13,16 @@ impl Serialize for Ordered<'_> {
         let value = self.value;
         let node = value.owner.node(value.offset);
         match node.kind {
-            sys::LITE3_TYPE_NULL => serializer.serialize_unit(),
-            sys::LITE3_TYPE_BOOL => serializer.serialize_bool(node.integer != 0),
-            sys::LITE3_TYPE_I64 => serializer.serialize_i64(node.integer),
-            sys::LITE3_TYPE_F64 => serializer.serialize_f64(node.real),
-            sys::LITE3_TYPE_STRING => {
+            sys::TYPE_NULL => serializer.serialize_unit(),
+            sys::TYPE_BOOL => serializer.serialize_bool(node.integer != 0),
+            sys::TYPE_I64 => serializer.serialize_i64(node.integer),
+            sys::TYPE_F64 => serializer.serialize_f64(node.real),
+            sys::TYPE_STRING => {
                 // The immutable owner checked text before publishing this node.
                 let bytes = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
                 serializer.serialize_str(unsafe { std::str::from_utf8_unchecked(bytes) })
             }
-            sys::LITE3_TYPE_BYTES => {
+            sys::TYPE_BYTES => {
                 let bytes = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
                 if self.native_bytes {
                     return serializer.serialize_bytes(bytes);
@@ -32,7 +32,7 @@ impl Serialize for Ordered<'_> {
                     &base64::engine::general_purpose::STANDARD,
                 ))
             }
-            sys::LITE3_TYPE_OBJECT => {
+            sys::TYPE_OBJECT => {
                 let mut map =
                     serializer.serialize_map(Some(value.len().map_err(S::Error::custom)?))?;
                 for entry in value.iter().map_err(S::Error::custom)? {
@@ -47,7 +47,7 @@ impl Serialize for Ordered<'_> {
                 }
                 map.end()
             }
-            sys::LITE3_TYPE_ARRAY => {
+            sys::TYPE_ARRAY => {
                 let mut array =
                     serializer.serialize_seq(Some(value.len().map_err(S::Error::custom)?))?;
                 for entry in value.iter().map_err(S::Error::custom)? {

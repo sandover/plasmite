@@ -2,7 +2,7 @@
 Purpose: Implement the C shim ABI that Rust binds to for selected Lite3 APIs.
 Exports: `plasmite_lite3_*` symbols declared in `c/lite3_shim.h`.
 Role: Thin adapter over the vendored Lite3 library to keep Rust FFI minimal and stable.
-Invariants: Callers free JSON text with `plasmite_lite3_free` and parsed documents with `plasmite_lite3_json_doc_free`.
+Invariants: Callers free JSON text with `plasmite_lite3_free` and parsed documents with `plasmite_json_doc_free`.
 Invariants: Validate reader preconditions before forwarding to Lite3; keep business logic outside this shim.
 */
 #include "lite3_shim.h"

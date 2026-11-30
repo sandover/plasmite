@@ -99,9 +99,7 @@ pub fn encode_command(record: FrameRef, max: usize) -> Result<Option<Vec<u8>>, E
     .into_view()?;
     let data = view.data();
     let encoded = match data.get("bytes")? {
-        Some(field)
-            if data.len()? == 1 && field.kind() == crate::core::lite3::sys::LITE3_TYPE_BYTES =>
-        {
+        Some(field) if data.len()? == 1 && field.kind() == crate::core::json::sys::TYPE_BYTES => {
             let raw = field.span().expect("byte field has a span");
             if raw.len() >= max {
                 return Ok(None);

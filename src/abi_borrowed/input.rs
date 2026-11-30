@@ -3,7 +3,7 @@
 use crate::abi::{borrow_pool, fail, pls_error, pls_pool};
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{ParsedJson, sys};
+use crate::core::json::{ParsedJson, sys};
 use crate::view::{CodecError, JsonWriter, MessageView, ValueRef, ValueWriter};
 
 #[repr(C)]
@@ -47,7 +47,7 @@ fn find_text_node(value: ValueRef<'_>, offset: usize) -> Result<Option<ValueRef<
     if value.offset() == offset {
         return Ok(Some(value));
     }
-    if matches!(value.kind(), sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+    if matches!(value.kind(), sys::TYPE_OBJECT | sys::TYPE_ARRAY) {
         for entry in value.iter()? {
             if let Some(found) = find_text_node(entry?.1, offset)? {
                 return Ok(Some(found));
@@ -92,11 +92,11 @@ fn packed_scalars(
         let mut value = sys::ValueView::default();
         match node.kind {
             11 => {
-                value.kind = sys::LITE3_TYPE_I64;
+                value.kind = sys::TYPE_I64;
                 value.integer = i64::from_ne_bytes(scalar.try_into().unwrap());
             }
             12 => {
-                value.kind = sys::LITE3_TYPE_F64;
+                value.kind = sys::TYPE_F64;
                 value.real = f64::from_ne_bytes(scalar.try_into().unwrap());
                 if !value.real.is_finite() {
                     return Err(usage("number must be finite"));
@@ -106,7 +106,7 @@ fn packed_scalars(
                 if scalar[0] > 1 {
                     return Err(usage("invalid packed boolean"));
                 }
-                value.kind = sys::LITE3_TYPE_BOOL;
+                value.kind = sys::TYPE_BOOL;
                 value.integer = scalar[0] as i64;
             }
             _ => unreachable!(),
@@ -216,32 +216,32 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
             continue;
         }
         let kind = match node.kind {
-            1 => sys::LITE3_TYPE_NULL,
-            2 => sys::LITE3_TYPE_BOOL,
-            3 => sys::LITE3_TYPE_I64,
-            4 => sys::LITE3_TYPE_F64,
-            5 => sys::LITE3_TYPE_STRING,
-            6 => sys::LITE3_TYPE_BYTES,
-            7 => sys::LITE3_TYPE_OBJECT,
-            8 => sys::LITE3_TYPE_ARRAY,
+            1 => sys::TYPE_NULL,
+            2 => sys::TYPE_BOOL,
+            3 => sys::TYPE_I64,
+            4 => sys::TYPE_F64,
+            5 => sys::TYPE_STRING,
+            6 => sys::TYPE_BYTES,
+            7 => sys::TYPE_OBJECT,
+            8 => sys::TYPE_ARRAY,
             _ => return Err(usage("invalid native input kind")),
         };
-        if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) && depth >= 32 {
+        if matches!(kind, sys::TYPE_OBJECT | sys::TYPE_ARRAY) && depth >= 32 {
             return Err(usage("container nesting exceeds limit"));
         }
-        if kind == sys::LITE3_TYPE_F64 && !node.real.is_finite() {
+        if kind == sys::TYPE_F64 && !node.real.is_finite() {
             return Err(usage("number must be finite"));
         }
-        let bytes = if kind == sys::LITE3_TYPE_STRING {
+        let bytes = if kind == sys::TYPE_STRING {
             unsafe { text(&node.text) }?.as_bytes()
-        } else if kind == sys::LITE3_TYPE_BYTES {
+        } else if kind == sys::TYPE_BYTES {
             unsafe { span(&node.text) }?
         } else {
             &[]
         };
-        if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+        if matches!(kind, sys::TYPE_OBJECT | sys::TYPE_ARRAY) {
             builder
-                .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
+                .open(parent, key, kind == sys::TYPE_ARRAY)
                 .map_err(CodecError::usage)?;
             ancestors.push(index);
         } else {

@@ -11,7 +11,8 @@ mod ser;
 #[path = "view/text.rs"]
 pub(crate) mod text;
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
+use crate::core::json::{JsonValue, sys as json_sys};
+use crate::core::lite3::{Lite3DocRef, sys};
 pub use owned::OwnedValue;
 pub(crate) use ser::copy_serialized;
 pub(crate) use ser::{CodecError, JsonWriter, ValueWriter};
@@ -463,7 +464,7 @@ impl MessageView {
                 };
             }
             let mut node = text.parsed.value().child(offset).view();
-            if node.kind == sys::JSON_TYPE_U64 {
+            if node.kind == crate::core::json::sys::TYPE_U64 {
                 node.kind = sys::LITE3_TYPE_I64;
             }
             return node;
@@ -571,7 +572,7 @@ impl<'a> ValueRef<'a> {
         }
         if let Some(text) = self.owner.text_snapshot() {
             let root = text.parsed.root();
-            let node = unsafe { sys::plasmite_json_index(root + self.offset, index as usize) };
+            let node = unsafe { json_sys::plasmite_json_index(root + self.offset, index as usize) };
             return Ok((node != 0).then(|| Self {
                 owner: self.owner,
                 offset: node - root,
@@ -604,7 +605,7 @@ impl<'a> ValueRef<'a> {
                 return Err(corrupt());
             }
             let node = text.parsed.root() + self.offset;
-            let count = unsafe { sys::plasmite_json_count(node) };
+            let count = unsafe { json_sys::plasmite_json_count(node) };
             if count > 1
                 && let Some(keys) = self.owner.text_duplicate_keys(self.offset)?
             {
@@ -725,7 +726,7 @@ impl NodeCursor {
         let state = cursor.state.as_mut_ptr().cast();
         let result = unsafe {
             if let Some(text) = owner.text_snapshot() {
-                sys::plasmite_json_cursor_init(text.parsed.root() + offset, state, 256)
+                json_sys::plasmite_json_cursor_init(text.parsed.root() + offset, state, 256)
             } else {
                 sys::plasmite_lite3_cursor_init(
                     owner.bytes().as_ptr(),
@@ -755,7 +756,7 @@ impl NodeCursor {
             let text = owner.text_snapshot();
             let result = unsafe {
                 if text.is_some() {
-                    sys::plasmite_json_cursor_next(state, &mut entry)
+                    json_sys::plasmite_json_cursor_next(state, &mut entry)
                 } else {
                     sys::plasmite_lite3_cursor_next(
                         owner.bytes().as_ptr(),

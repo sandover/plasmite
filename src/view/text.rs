@@ -9,7 +9,8 @@ use serde_json::value::RawValue;
 
 use super::{MessageView, ValueRef, ser::copy_serialized};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{JsonValue, ParsedJson, builder::Builder, sys};
+use crate::core::json::{JsonValue, ParsedJson, sys};
+use crate::core::lite3::builder::Builder;
 
 const BASE64: &str = "bytes/base64";
 pub(crate) const CANONICAL_TEXT: u32 = 1 << 30;
@@ -106,7 +107,7 @@ fn visit_byte_fields(
         let mut offset = data;
         for segment in path.strip_prefix("/data/").ok_or_else(corrupt)?.split('/') {
             match parsed.value().child(offset).kind() {
-                sys::LITE3_TYPE_ARRAY => {
+                sys::TYPE_ARRAY => {
                     if segment.is_empty()
                         || (segment.len() > 1 && segment.starts_with('0'))
                         || !segment.bytes().all(|byte| byte.is_ascii_digit())
@@ -119,10 +120,10 @@ fn visit_byte_fields(
                         return Err(corrupt());
                     }
                 }
-                sys::LITE3_TYPE_OBJECT if !segment.contains('~') => {
+                sys::TYPE_OBJECT if !segment.contains('~') => {
                     offset = find(offset, segment).ok_or_else(corrupt)?;
                 }
-                sys::LITE3_TYPE_OBJECT => {
+                sys::TYPE_OBJECT => {
                     let key = segment.replace("~1", "/").replace("~0", "~");
                     let mut canonical = String::new();
                     append_segment(&mut canonical, Some(&key), 0);
@@ -135,7 +136,7 @@ fn visit_byte_fields(
             }
         }
         let node = parsed.value().child(offset).view();
-        if node.kind != sys::LITE3_TYPE_STRING {
+        if node.kind != sys::TYPE_STRING {
             return Err(corrupt());
         }
         // The checked parser owns this string for the duration of the visit.
@@ -166,7 +167,7 @@ impl TextSnapshot {
                 bytes.extend_from_slice(source);
                 bytes
             } else {
-                crate::core::lite3::text_base64::decode(encoded)?
+                crate::core::json::text_base64::decode(encoded)?
             };
             native_bytes.insert(offset, bytes);
             Ok(())
@@ -598,7 +599,7 @@ pub(crate) fn text_frame_matches(
     let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
     parsed.value().check_text_data()?;
     visit_byte_fields(&parsed, parsed.root(), &meta.types, |_, _, encoded| {
-        crate::core::lite3::text_base64::validate(encoded)
+        crate::core::json::text_base64::validate(encoded)
     })?;
 
     Ok(required.iter().all(|tag| meta.tags.contains(tag)))
@@ -656,10 +657,10 @@ fn collect_types<'a>(
     types: &mut ByteFields<'a>,
 ) -> Result<(), Error> {
     match value.kind() {
-        sys::LITE3_TYPE_BYTES => {
+        sys::TYPE_BYTES => {
             types.insert(path.clone(), value.span().ok_or_else(corrupt)?);
         }
-        sys::LITE3_TYPE_ARRAY | sys::LITE3_TYPE_OBJECT => {
+        sys::TYPE_ARRAY | sys::TYPE_OBJECT => {
             let len = path.len();
             for (index, entry) in value.iter()?.enumerate() {
                 let (key, child) = entry?;
@@ -715,10 +716,7 @@ mod tests {
         let encoded = first.encode_text_body().unwrap();
         let second = MessageView::from_text_body(encoded.clone(), u64::MAX, 4, 0).unwrap();
         let array = second.data().get("a/~").unwrap().unwrap();
-        assert_eq!(
-            array.index(0).unwrap().unwrap().kind(),
-            sys::LITE3_TYPE_BYTES
-        );
+        assert_eq!(array.index(0).unwrap().unwrap().kind(), sys::TYPE_BYTES);
         assert_eq!(array.index(1).unwrap().unwrap().text(), Some("AP8="));
         assert_eq!(
             second.data().get("n").unwrap().unwrap().integer(),

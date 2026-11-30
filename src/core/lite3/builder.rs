@@ -1,6 +1,8 @@
 //! Grow one aligned encoding without reevaluating the caller's input.
 use super::{Lite3DocRef, MAX_LITE3_BUF, sys};
 use crate::core::error::{Error, ErrorKind};
+#[cfg(test)]
+use crate::core::json::sys as json_sys;
 use crate::view::MessageView;
 use std::ffi::CString;
 
@@ -272,11 +274,11 @@ mod tests {
         }
         // This source fits depth zero, but not the enclosing message's depth.
         let parsed =
-            crate::core::lite3::ParsedJson::parse_view(data.to_string().as_bytes()).unwrap();
+            crate::core::json::ParsedJson::parse_view(data.to_string().as_bytes()).unwrap();
         let mut builder = Builder::new(&[]).unwrap();
         assert!(
             builder
-                .copy_parsed(unsafe { sys::plasmite_json_root(parsed.ptr.as_ptr()) })
+                .copy_parsed(unsafe { json_sys::plasmite_json_root(parsed.ptr.as_ptr()) })
                 .is_err()
         );
         assert!(builder.string(builder.data, Some("after"), "no").is_err());

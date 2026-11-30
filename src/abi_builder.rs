@@ -6,7 +6,7 @@ use crate::abi::{fail, pls_error};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::sys;
+use crate::core::json::sys;
 use crate::view::{CodecError, JsonWriter, MessageView, ValueWriter};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -162,7 +162,7 @@ impl ValueWriter for Builder {
         value: sys::ValueView,
     ) -> Result<(), CodecError> {
         self.container(parent)?;
-        let text = if matches!(value.kind, sys::LITE3_TYPE_STRING | sys::LITE3_TYPE_BYTES) {
+        let text = if matches!(value.kind, sys::TYPE_STRING | sys::TYPE_BYTES) {
             // The writing API borrows a checked slice for this call.
             unsafe { std::slice::from_raw_parts(value.text.cast(), value.text_len) }.to_vec()
         } else {
@@ -272,31 +272,31 @@ pub extern "C" fn pls_builder_put(
                 Some(text(unsafe { span(key, key_len) }?)?)
             };
             let kind = match value.kind {
-                1 => sys::LITE3_TYPE_NULL,
-                2 => sys::LITE3_TYPE_BOOL,
-                3 => sys::LITE3_TYPE_I64,
-                4 => sys::LITE3_TYPE_F64,
-                5 => sys::LITE3_TYPE_STRING,
-                6 => sys::LITE3_TYPE_BYTES,
-                7 => sys::LITE3_TYPE_OBJECT,
-                8 => sys::LITE3_TYPE_ARRAY,
+                1 => sys::TYPE_NULL,
+                2 => sys::TYPE_BOOL,
+                3 => sys::TYPE_I64,
+                4 => sys::TYPE_F64,
+                5 => sys::TYPE_STRING,
+                6 => sys::TYPE_BYTES,
+                7 => sys::TYPE_OBJECT,
+                8 => sys::TYPE_ARRAY,
                 _ => return Err(usage("unsupported input kind")),
             };
-            let container = matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY);
-            if kind == sys::LITE3_TYPE_F64 && !value.real.is_finite() {
+            let container = matches!(kind, sys::TYPE_OBJECT | sys::TYPE_ARRAY);
+            if kind == sys::TYPE_F64 && !value.real.is_finite() {
                 return Err(usage("number must be finite"));
             }
-            let bytes = if kind == sys::LITE3_TYPE_STRING || kind == sys::LITE3_TYPE_BYTES {
+            let bytes = if kind == sys::TYPE_STRING || kind == sys::TYPE_BYTES {
                 unsafe { span(value.bytes, value.len) }?
             } else {
                 &[]
             };
-            if kind == sys::LITE3_TYPE_STRING {
+            if kind == sys::TYPE_STRING {
                 text(bytes)?;
             }
             let child_node = if container {
                 builder
-                    .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
+                    .open(parent, key, kind == sys::TYPE_ARRAY)
                     .map_err(CodecError::usage)?
             } else {
                 builder
@@ -342,7 +342,7 @@ pub extern "C" fn pls_builder_copy_value(
                 if !key.is_null() || key_len != 0 {
                     return Err(usage("root copy takes no key"));
                 }
-                if source.kind() != sys::LITE3_TYPE_OBJECT
+                if source.kind() != sys::TYPE_OBJECT
                     || !builder
                         .container(Builder::DATA)
                         .map_err(CodecError::usage)?
@@ -623,7 +623,7 @@ mod tests {
                 array,
                 None,
                 sys::ValueView {
-                    kind: sys::LITE3_TYPE_I64,
+                    kind: sys::TYPE_I64,
                     integer: 3,
                     ..Default::default()
                 },
@@ -634,7 +634,7 @@ mod tests {
                 object,
                 Some("ok"),
                 sys::ValueView {
-                    kind: sys::LITE3_TYPE_BOOL,
+                    kind: sys::TYPE_BOOL,
                     integer: 1,
                     ..Default::default()
                 },

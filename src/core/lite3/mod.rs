@@ -3,7 +3,6 @@
 //! Role: Canonical JSON <-> Lite3 boundary for payloads stored in pool frames.
 //! Invariants: Buffer growth is capped (`MAX_LITE3_BUF`) to avoid unbounded allocation.
 //! Invariants: All FFI interaction is confined to this module + `sys`.
-pub(crate) mod text_base64;
 
 #[cfg(test)]
 use std::cell::Cell;
@@ -16,9 +15,8 @@ use serde_json::Value;
 use crate::core::error::{Error, ErrorKind};
 
 pub(crate) mod builder;
-mod json;
 pub mod sys;
-pub(crate) use json::JsonValue;
+use crate::core::json::ParsedJson;
 
 /// Maximum buffer size for encoded messages and single-document CLI input.
 pub const MAX_LITE3_BUF: usize = 256 * 1024 * 1024;
@@ -26,25 +24,6 @@ pub const MAX_LITE3_BUF: usize = 256 * 1024 * 1024;
 #[derive(Clone, Debug)]
 pub struct Lite3Buf {
     bytes: Vec<u8>,
-}
-
-// YYJSON_READ_NOFLAG gives the document its own storage; it borrows no input.
-// The document is immutable after parsing and frees through the matching C allocator.
-pub(crate) struct ParsedJson {
-    ptr: std::ptr::NonNull<std::ffi::c_void>,
-    source_len: usize,
-    values: usize,
-}
-
-// SAFETY: parsing finishes all mutations before returning. Reading nodes has
-// no shared mutable state, and the last owner frees the private allocation.
-unsafe impl Send for ParsedJson {}
-unsafe impl Sync for ParsedJson {}
-
-impl Drop for ParsedJson {
-    fn drop(&mut self) {
-        unsafe { sys::plasmite_lite3_json_doc_free(self.ptr.as_ptr()) };
-    }
 }
 
 fn json_encoding_error() -> Error {
@@ -63,6 +42,14 @@ fn json_encoding_error() -> Error {
 thread_local! {
     // Parse calls, output attempts, total requested output bytes. No retained cache.
     static ENCODE_STATS: Cell<(usize, usize, usize)> = const { Cell::new((0, 0, 0)) };
+}
+
+#[cfg(test)]
+pub(super) fn record_json_parse() {
+    ENCODE_STATS.with(|stats| {
+        let (p, a, b) = stats.get();
+        stats.set((p + 1, a, b));
+    });
 }
 
 impl Lite3Buf {
@@ -92,55 +79,6 @@ impl Lite3Buf {
 }
 
 impl ParsedJson {
-    pub(crate) fn parse(input: &[u8]) -> Result<Self, Error> {
-        Self::parse_with(input, false)
-    }
-    pub(crate) fn parse_view(input: &[u8]) -> Result<Self, Error> {
-        Self::parse_with(input, true)
-    }
-    fn parse_with(input: &[u8], strict: bool) -> Result<Self, Error> {
-        #[cfg(test)]
-        ENCODE_STATS.with(|stats| {
-            let (p, a, b) = stats.get();
-            stats.set((p + 1, a, b));
-        });
-        let mut values = 0;
-        let ptr = std::ptr::NonNull::new(unsafe {
-            if strict {
-                sys::plasmite_lite3_json_parse_view(input.as_ptr().cast(), input.len(), &mut values)
-            } else {
-                sys::plasmite_lite3_json_parse(input.as_ptr().cast(), input.len(), &mut values)
-            }
-        })
-        .ok_or_else(|| {
-            // The pinned parser rejects unescaped control bytes in strings
-            // and requires a complete document. Scan only to keep the
-            // specific error for a raw NUL when parsing fails.
-            if input.contains(&0) {
-                Error::new(ErrorKind::Usage).with_message("json contains null")
-            } else {
-                json_encoding_error()
-            }
-        })?;
-        Ok(Self {
-            ptr,
-            source_len: input.len(),
-            values,
-        })
-    }
-
-    pub(crate) fn node_bytes(&self) -> usize {
-        unsafe { sys::plasmite_json_node_count_bytes(self.ptr.as_ptr()) }
-    }
-
-    pub(crate) fn root(&self) -> usize {
-        unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) }
-    }
-
-    pub(crate) fn value(&self) -> JsonValue<'_> {
-        JsonValue::from_parsed(self)
-    }
-
     #[cfg(test)]
     pub(crate) fn encode_message(&self, tags: &[&str]) -> Result<Lite3Buf, Error> {
         if self.value().kind() != sys::LITE3_TYPE_OBJECT {
@@ -175,7 +113,7 @@ impl ParsedJson {
         }
         let mut builder = builder::Builder::new_with_metadata(tags, sender, None)?;
         builder.data = builder.container(0, Some("data"), false)?;
-        builder.copy_parsed(unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) })?;
+        builder.copy_parsed(self.root())?;
         // Preparation and the copy walk checked text, finite/exact numbers,
         // object shape and envelope-relative depth; setters keep unique keys.
         unsafe { builder.finish_proven() }
@@ -787,7 +725,7 @@ mod tests {
                 .unwrap_err()
                 .message()
                 .unwrap()
-                .contains("failed to encode")
+                .contains("invalid JSON")
         );
     }
 

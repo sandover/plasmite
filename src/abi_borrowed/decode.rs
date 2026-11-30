@@ -3,7 +3,7 @@ use super::{BorrowedValue, corrupt, finish, usage};
 use crate::abi::pls_error;
 use crate::abi_views::PlsmSelector;
 use crate::core::error::Error;
-use crate::core::lite3::sys;
+use crate::core::json::sys;
 use crate::view::ValueRef;
 use std::collections::HashMap;
 
@@ -60,8 +60,8 @@ impl GoDecoder {
         let span = value.span();
         slots[plan] = BorrowedValue {
             kind: match kind {
-                sys::LITE3_TYPE_STRING => 5,
-                sys::LITE3_TYPE_BYTES => 6,
+                sys::TYPE_STRING => 5,
+                sys::TYPE_BYTES => 6,
                 kind => u32::from(kind) + 1,
             },
             integer: value.integer().unwrap_or_default(),
@@ -70,7 +70,7 @@ impl GoDecoder {
             text: span.map_or(std::ptr::null(), <[u8]>::as_ptr),
             ..BorrowedValue::default()
         };
-        if !self.nodes[plan].object || kind != sys::LITE3_TYPE_OBJECT {
+        if !self.nodes[plan].object || kind != sys::TYPE_OBJECT {
             return Ok(true);
         }
         let mut lower = [0u8; 256];
