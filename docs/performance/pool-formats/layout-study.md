@@ -260,6 +260,10 @@ Restore the trial data, artifact hashes, and scripts with
 
 ## Record padding
 
+Brandon chose to keep 64-byte alignment for 2.0 on November 30, 2026.
+The [plaintext format specification](../../../spec/plaintext/v1/SPEC.md)
+defines the aligned record layout.
+
 Seven paired, alternating release-build trials on an Apple silicon Mac
 compared the same two-line format with and without record alignment.
 The pool wrapped in every trial. The Rust writer checked every receipt.
