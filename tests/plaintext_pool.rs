@@ -72,26 +72,32 @@ fn follow_lookback_wrap_and_forward_share_the_same_sequence_contract() {
 
     let listener = Pool::open(&source).unwrap();
     let mut live = listener.follow(Read::default()).unwrap();
-    let sent = writer
-        .feed(
-            &json!({"station":"roof"}),
-            Feed::default().tags(["weather"]),
-        )
-        .unwrap();
+    let reading = plasmite::api::Message::from_typed_json(
+        &json!({"station":"roof","attachment":"AP8="}),
+        vec!["weather".to_owned()],
+        None,
+        [("/data/attachment".to_owned(), "bytes/base64".to_owned())].into(),
+    )
+    .unwrap();
+    let sent = writer.feed(&reading, Feed::default()).unwrap();
     let message = live.next_message().unwrap().unwrap();
     assert_eq!(message.seq, 181);
     assert_eq!(message.time, sent.time);
 
-    let binary = temporary.path().join("binary.plasmite");
-    let mut binary = Pool::create(&binary, PoolOptions::new(32768)).unwrap();
-    let copy = binary.feed(&message, Feed::default()).unwrap();
+    let destination = temporary.path().join("forwarded.plasmite");
+    let mut destination = Pool::create(&destination, PoolOptions::new(32768)).unwrap();
+    let copy = destination.feed(&message, Feed::default()).unwrap();
     assert_eq!(copy.seq, 1);
     assert_eq!(copy.data().unwrap(), message.data().unwrap());
     assert_eq!(copy.tags().unwrap(), ["weather"]);
-    let exported = copy.to_lite3().unwrap();
-    let decoded =
-        plasmite::api::MessageEnvelope::from_lite3(copy.seq, copy.time, exported).unwrap();
-    assert_eq!(&decoded.data, copy.data().unwrap());
+    let exported = copy.to_json().unwrap();
+    let decoded: Value = serde_json::from_slice(&exported).unwrap();
+    assert_eq!(&decoded["data"], copy.data().unwrap());
+    assert_eq!(decoded["meta"]["types"]["/data/attachment"], "bytes/base64");
+    assert_eq!(exported, destination.get(copy.seq).unwrap().payload);
+    let attachment = copy.field("attachment").unwrap().unwrap();
+    assert!(attachment.text().is_none());
+    assert_eq!(attachment.span(), Some([0, 255].as_slice()));
 }
 
 #[test]

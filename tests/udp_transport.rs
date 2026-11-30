@@ -111,8 +111,8 @@ impl Server {
     fn append(&self, value: serde_json::Value, time: u64) -> TestResult {
         self.local()
             .open_pool(&PoolRef::name("events"), false)?
-            .append_with_options(
-                plasmite::view::MessageView::encode(&value, &[])?.to_lite3()?,
+            .append_view_with_options(
+                &plasmite::view::MessageView::encode(&value, &[])?,
                 AppendOptions::new(time, Durability::Fast),
             )?;
         Ok(())
@@ -314,10 +314,8 @@ fn retention_overrun_fails_finite_follow_and_reports_live_gap() -> TestResult {
     let mut oldest = 1;
     let mut newest = 0;
     for seq in 1..=256 {
-        native.append_with_options(
-            plasmite::view::MessageView::encode(&json!({"seq":seq,"text":"x".repeat(128)}), &[])?
-                .to_lite3()
-                .unwrap(),
+        native.append_view_with_options(
+            &plasmite::view::MessageView::encode(&json!({"seq":seq,"text":"x".repeat(128)}), &[])?,
             AppendOptions::new(seq, Durability::Fast),
         )?;
         let bounds = native.info()?.bounds;

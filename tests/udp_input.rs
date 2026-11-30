@@ -565,7 +565,6 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
 
     let missing = br#"{"data":{"must_not_create":true}}"#;
     send(&socket, address, "missing", missing)?;
-    let array_lite3 = plasmite::api::lite3::Lite3Buf::from_json_str("[1,2]")?;
     let invalid = vec![
         b"json".to_vec(),
         [b"\0".as_slice(), json_body].concat(),
@@ -600,9 +599,9 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         ]
         .concat(),
         b"json\0{\"data\":{\"nul\":\"\0\"}}".to_vec(),
-        b"json\0\x06not-lite3".to_vec(),
+        b"json\0\x06bad-binary".to_vec(),
         b"json\0\x06{\"data\":{\"fallback\":true}}".to_vec(),
-        [b"json\0".as_slice(), array_lite3.as_slice()].concat(),
+        b"json\0[1,2]".to_vec(),
     ];
     for datagram in &invalid {
         let written = socket.send_to(datagram, address)?;
@@ -669,17 +668,9 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
 
     let small_path = home.pool_path(&home.pool_dir, "small");
     let large_body = json_body_with_length(60_000 - "small".len() - 1);
-    let large_request: Value = serde_json::from_slice(&large_body)?;
-    let tags = large_request["tags"]
-        .as_array()
-        .expect("large request tags")
-        .iter()
-        .map(|tag| tag.as_str().expect("string tag").to_owned())
-        .collect::<Vec<_>>();
-    let encoded = plasmite::api::lite3::encode_message(&tags, &large_request["data"])?;
     let ring_size = Pool::open(&small_path)?.info()?.ring_size as usize;
     assert!(
-        encoded.len() > ring_size,
+        large_body.len() > ring_size,
         "fixture must exceed the small pool ring"
     );
     send(&socket, address, "small", &large_body)?;

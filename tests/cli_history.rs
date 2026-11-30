@@ -1,7 +1,8 @@
 //! Finite history selection and local/remote CLI parity.
 
 pub mod support;
-use plasmite::api::{AppendOptions, Durability, Pool, PoolOptions, lite3};
+use plasmite::api::{AppendOptions, Durability, Pool, PoolOptions};
+use plasmite::view::MessageView;
 use support::cli::*;
 
 fn seed(dir: &Path, count: u64, payload_bytes: usize) -> Pool {
@@ -23,21 +24,18 @@ fn seed(dir: &Path, count: u64, payload_bytes: usize) -> Pool {
 }
 
 fn append(pool: &mut Pool, value: u64, payload_bytes: usize, timestamp: u64) {
-    let tags = if value.is_multiple_of(2) {
-        vec!["even".into()]
+    let tag = if value.is_multiple_of(2) {
+        "even"
     } else {
-        vec!["odd".into()]
+        "odd"
     };
-    let payload = lite3::encode_message(
-        &tags,
+    let message = MessageView::encode(
         &json!({"i": value, "padding": "x".repeat(payload_bytes)}),
+        &[tag],
     )
     .expect("encode");
-    pool.append_with_options(
-        payload.as_slice(),
-        AppendOptions::new(timestamp, Durability::Fast),
-    )
-    .expect("append");
+    pool.append_view_with_options(&message, AppendOptions::new(timestamp, Durability::Fast))
+        .expect("append");
 }
 
 fn history(dir: &Path, target: &str, args: &[&str]) -> std::process::Output {

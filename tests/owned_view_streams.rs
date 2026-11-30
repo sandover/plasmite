@@ -39,13 +39,14 @@ fn fetch_view_filters_and_retains_each_snapshot() {
         negative: f64,
     }
     let first: Reading = retained[0].data().decode().unwrap();
+    let second: Reading = retained[1].data().decode().unwrap();
     assert_eq!(first.name, "first");
     assert_eq!(first.exact, i64::MAX);
     assert!(first.negative.is_sign_negative());
-    assert_ne!(
-        retained[0].to_lite3().unwrap().as_ptr(),
-        retained[1].to_lite3().unwrap().as_ptr()
-    );
+    assert_eq!(second.name, "second");
+    assert_eq!(second.exact, i64::MAX);
+    assert!(second.negative.is_sign_negative());
+    assert_ne!(first.name.as_ptr(), second.name.as_ptr());
 }
 
 #[test]

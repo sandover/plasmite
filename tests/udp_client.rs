@@ -1,7 +1,5 @@
 use plasmite::api::internal::UdpPoolTransport;
-use plasmite::api::{
-    ErrorKind, Feed, PoolRef, Read, Since, UdpClient, UdpEvent, UdpSkipReason, lite3,
-};
+use plasmite::api::{ErrorKind, Feed, PoolRef, Read, Since, UdpClient, UdpEvent, UdpSkipReason};
 use serde_json::{Value, json};
 use std::net::UdpSocket;
 use std::sync::{
@@ -28,13 +26,18 @@ fn packet(op: u8, id: &[u8], body: &[u8]) -> Vec<u8> {
     packet
 }
 
-fn data_body(seq: u64, time: u64, payload: &[u8]) -> Vec<u8> {
-    let mut json = plasmite::api::Message::from_lite3(seq, time, payload)
-        .unwrap()
-        .to_json()
-        .unwrap();
-    json.push(b'\n');
-    json
+fn data_body(seq: u64, time: u64, meta: &Value, data: &Value) -> Vec<u8> {
+    let time = time::OffsetDateTime::from_unix_timestamp_nanos(i128::from(time)).unwrap();
+    let timestamp = format!(
+        "{}T{:02}:{:02}:{:02}.{:09}Z",
+        time.date(),
+        time.hour(),
+        time.minute(),
+        time.second(),
+        time.nanosecond(),
+    );
+    format!("{{\"seq\":{seq},\"time\":\"{timestamp}\",\"meta\":{meta},\"data\":{data}}}\n")
+        .into_bytes()
 }
 
 fn accept_subscription(peer: &UdpSocket) -> (Vec<u8>, std::net::SocketAddr, Value) {
@@ -132,12 +135,13 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_clock_steps() {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let endpoint = peer.local_addr().unwrap();
     let timestamp = 1_700_000_000_000_000_000u64;
-    let payload = lite3::encode_message(&["lab".into()], &json!({"temperature": 23})).unwrap();
     let server = thread::spawn(move || {
         let (id, address, subscribe) = accept_subscription(&peer);
         assert_eq!(subscribe["selection"]["start"]["kind"], "since");
+        let meta = json!({"tags":["lab"]});
+        let data = json!({"temperature":23});
         let send_data = |seq: u64, time: u64| {
-            let body = data_body(seq, time, payload.as_slice());
+            let body = data_body(seq, time, &meta, &data);
             peer.send_to(&packet(DATA, &id, &body), address).unwrap();
         };
         let progress = |next| {
@@ -227,9 +231,10 @@ fn finite_terminal_progress_ends_without_waiting_for_late_data() {
     let endpoint = peer.local_addr().unwrap();
     let server = thread::spawn(move || {
         let (id, address, _) = accept_subscription(&peer);
-        let payload = lite3::encode_message(&[], &json!({"sample": 1})).unwrap();
+        let meta = json!({"tags":[]});
+        let data = json!({"sample":1});
         let data = |seq: u64| {
-            let body = data_body(seq, 1, payload.as_slice());
+            let body = data_body(seq, 1, &meta, &data);
             packet(DATA, &id, &body)
         };
         peer.send_to(&data(10), address).unwrap();
@@ -463,20 +468,15 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
     let endpoint = peer.local_addr().unwrap();
     let timestamp = 1_700_000_000_000_000_000u64;
-    let payload = lite3::encode_message(
-        &["lab".into()],
-        &json!({"temperature":23,"exact":i64::MAX,"negative":-0.0,"blob":"native bytes"}),
-    )
-    .unwrap();
-    let data = payload.as_doc().key_offset("data").unwrap();
-    let blob = payload.as_doc().key_offset_at(data, "blob").unwrap();
-    let mut payload = payload.as_slice().to_vec();
-    payload[blob] = lite3::sys::LITE3_TYPE_BYTES;
     let server = thread::spawn(move || {
         let (id, address, subscribe) = accept_subscription(&peer);
         assert_eq!(subscribe["selection"]["start"]["kind"], "since");
+        let meta = json!({"tags":["lab"],"types":{"/data/blob":"bytes/base64"}});
+        let data = json!({
+            "temperature":23,"exact":i64::MAX,"negative":-0.0,"blob":"bmF0aXZlIGJ5dGVzAA=="
+        });
         let send_data = |seq: u64, time: u64| {
-            let body = data_body(seq, time, &payload);
+            let body = data_body(seq, time, &meta, &data);
             peer.send_to(&packet(DATA, &id, &body), address).unwrap();
         };
         let progress = |next| {
@@ -570,7 +570,7 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
                         .is_sign_negative()
                 );
                 let bytes = frame.data().get("blob").unwrap().unwrap();
-                assert_eq!(bytes.kind(), lite3::sys::LITE3_TYPE_BYTES);
+                assert!(bytes.text().is_none());
                 assert_eq!(bytes.span(), Some(b"native bytes\0".as_slice()));
                 retained.push(frame);
             }
@@ -606,10 +606,23 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
             .integer(),
         Some(23)
     );
-    assert_ne!(
-        retained[0].to_lite3().unwrap().as_ptr(),
-        retained[1].to_lite3().unwrap().as_ptr()
-    );
+    let first = retained[0]
+        .data()
+        .get("blob")
+        .unwrap()
+        .unwrap()
+        .span()
+        .unwrap();
+    let second = retained[1]
+        .data()
+        .get("blob")
+        .unwrap()
+        .unwrap()
+        .span()
+        .unwrap();
+    assert_eq!(first, b"native bytes\0");
+    assert_eq!(second, first);
+    assert_ne!(first.as_ptr(), second.as_ptr());
 }
 
 #[test]
@@ -618,9 +631,10 @@ fn view_follow_ends_at_terminal_progress_without_waiting_for_late_data() {
     let endpoint = peer.local_addr().unwrap();
     let server = thread::spawn(move || {
         let (id, address, _) = accept_subscription(&peer);
-        let payload = lite3::encode_message(&[], &json!({"sample": 1})).unwrap();
+        let meta = json!({"tags":[]});
+        let data = json!({"sample":1});
         let data = |seq: u64| {
-            let body = data_body(seq, 1, payload.as_slice());
+            let body = data_body(seq, 1, &meta, &data);
             packet(DATA, &id, &body)
         };
         peer.send_to(&data(10), address).unwrap();
