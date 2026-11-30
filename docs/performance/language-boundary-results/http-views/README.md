@@ -1,6 +1,6 @@
 # HTTP owned views
 
-HTTP append now retains the Lite3 owner it builds. The previous client exported
+This historical HTTP append study measured retaining the Lite3 owner. The previous client exported
 that encoding, freed its owner, then copied and validated the same bytes after
 receiving the server's identity. Keeping the owner removes that second acquisition.
 Whole-message forwarding also shares the caller's owner. The transport body stays
@@ -47,21 +47,30 @@ CPU through JSON, and the string costs 387 versus 339 µs. Views suit selected r
 unchanged forwarding; applications that need complete native objects should
 measure that requested result.
 
-The new identity response saves the server from formatting an echoed message.
-Clients request `application/x-plasmite-identity`; current servers return HTTP 204
-with exact sequence/nanosecond headers. Older servers can return their JSON
-receipt once; the client reads its exact identity without retrying the append.
-Binary point reads require identity headers. Binary tail remains continue-only
-and rejects strict terminal-gap requests. JSON tail keeps its existing contract.
+The measured server saved the cost of formatting an echoed message by sending
+HTTP 204 with sequence and nanosecond headers to clients that requested
+`application/x-plasmite-identity`. Those protocol controls apply to the historical
+builds for this study.
 
 ## Reproduce
 
-Compile `scripts/process_cpu_macos.c` with `cc -O2 -Wall -Wextra -Werror`.
-Build the server and client packages before timing. The raw archive includes
-the alternating-pair runner and benchmark harness. Point
-`PLASMITE_BENCH_BINDING` at each extracted client, set
-`PLASMITE_BENCH_SERVER_PID` and `PLASMITE_SERVER_CPU_PROBE`, then run
-`bindings/node/scripts/bench_http_views.js URL OUTPUT 300 3`.
+Use the historical runner from `a6f115cb` with the builds in the
+[environment record](environment.json).
+
+```sh
+git show a6f115cb:bindings/node/scripts/bench_http_views.js >/tmp/plasmite-http-views.js
+PLASMITE_BENCH_BINDING=/path/to/historical/node-package \
+  node /tmp/plasmite-http-views.js URL OUTPUT 300 3
+```
+
+The current runner at `bindings/node/scripts/bench_http_views.js` exercises
+receipt feeds from objects and JSON bytes, message forwarding, selected
+reads, and complete native reads. It checks each append path by fetching the
+committed payload before timing. Use it against a disposable server directory.
+
+For server CPU on either runner, compile `scripts/process_cpu_macos.c` with
+`cc -O2 -Wall -Wextra -Werror` and set `PLASMITE_BENCH_SERVER_PID` and
+`PLASMITE_SERVER_CPU_PROBE`.
 
 The CPU helper samples the server outside the client's timed region. Client CPU
 includes runtime background and garbage-collection work and can exceed elapsed

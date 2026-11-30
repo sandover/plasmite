@@ -71,7 +71,7 @@ PLASMITE_LIB_DIR=/path/to/target/debug PYTHONPATH=/path/to/bindings/python \
 
 ## Owned UDP receiving: final central checkpoint
 
-Owned DATA now crosses C/Python as one checked message owner. Native Python
+In this checkpoint, owned DATA crossed C/Python as one checked message owner. Native Python
 adopts that owner directly; it builds neither a separate Python payload buffer
 nor a JSON/native tree before the caller asks for one. The fallback keeps its
 documented readonly-buffer copy. Skip/progress events retain their old meaning.
@@ -97,20 +97,35 @@ extension, source and worker fingerprints. Small full-native receiving takes
 19% less time. Selected reads avoid the requested native copy and therefore
 measure a different caller job from full-native conversion.
 
-Build the shared library in release mode and build the native extension for the
-selected interpreter. The recorded UDP runs used CPython 3.13. Run one lane
-per process:
+The recorded UDP runs used CPython 3.13. Build the historical library and
+extension from `20eb53c`. Retrieve the runner from `da85423b`, whose
+SHA-256 matches the archived samples. Run one lane per process:
 
 ```sh
-PLASMITE_LIB_DIR=/fixed/sdk/lib PYTHONPATH=bindings/python \
-  python3.13 bindings/python/benchmarks/udp_views.py view-native wide --count 1000
+git show da85423b:bindings/python/benchmarks/udp_views.py >/tmp/plasmite-udp-views.py
+PLASMITE_LIB_DIR=/fixed/sdk/lib PYTHONPATH=/path/to/historical/bindings/python \
+  python3.13 /tmp/plasmite-udp-views.py view-native wide --count 1000
 ```
 
-Lanes are `raw`, `legacy`, `view-selected`, and `view-native`; fixtures are
+Historical lanes are `raw`, `legacy`, `view-selected`, and `view-native`. Fixtures are
 `small`, `wide`, `text32k`, and `array`. Alternate lane order across repeats.
 Tests cover exact identity, duplicate/late arrival order, control events and
 retained owners after close in native and fallback Python. The timed native
 backend does not establish fallback performance.
+
+The current runner at `bindings/python/benchmarks/udp_views.py` uses
+`json`, `selected`, and `native` to exercise complete JSON output, a
+selected data field, and full application data on UDP v2.
+
+The archived `producer-udp-*.allocations.json` samples use the isolated
+conversion runner from `102007f4`, which matches their recorded SHA-256.
+That runner constructs a historical `UdpFrame` without a socket.
+
+```sh
+git show 102007f4:bindings/python/benchmarks/udp_message_allocations.py > /tmp/plasmite-udp-allocations.py
+PLASMITE_LIB_DIR=/fixed/sdk/lib python3 /tmp/plasmite-udp-allocations.py \
+  --bindings /path/to/historical/bindings/python --output OUTPUT
+```
 
 ## Reproduce
 

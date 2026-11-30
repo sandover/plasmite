@@ -1,6 +1,6 @@
 // Run against a dedicated server/pool directory; never point at a user's pool.
 // node scripts/bench_http_views.js BASE_URL OUTPUT [operations=300] [repeats=7]
-// PLASMITE_BENCH_BINDING selects a fixed package; RECEIPT_ONLY=1 skips view lanes.
+// PLASMITE_BENCH_BINDING selects a fixed package; RECEIPT_ONLY=1 skips read lanes.
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
@@ -31,7 +31,7 @@ function serverCpuMs() {
 }
 async function measure(name, run) {
   const serverStart = serverCpuMs(), cpu = process.cpuUsage(), start = performance.now();
-  for (let i = 0; i < operations; i++) assert.equal(await run(), 42);
+  for (let i = 0; i < operations; i++) await run();
   const elapsedMs = performance.now() - start, used = process.cpuUsage(cpu), serverEnd = serverCpuMs();
   return { name, operations, elapsedMs, clientCpuUs: used.user + used.system,
     serverCpuMs: serverStart === null ? null : serverEnd - serverStart };
@@ -49,48 +49,51 @@ async function main() {
   const pool = await client.openPool(poolName), measurements = [];
   try {
     for (const [fixture, data] of Object.entries(fixtures)) {
-      const prepared = await source.feed(data), frame = await first(source.fetch({ since: prepared.seq }));
-      const payload = frame.toBinary();
-      const url = new URL(`/pools/${poolName}/feed`, baseUrl);
-      async function appendReceipt(identity) {
-        const response = await fetch(url, { method: 'POST', body: payload, headers: {
-          'Content-Type': 'application/x-plasmite-lite3',
-          Accept: identity ? 'application/x-plasmite-identity' : 'application/json',
-        } });
-        if (!response.ok) throw new Error(`append HTTP ${response.status}: ${await response.text()}`);
-        if (identity) {
-          assert.equal(response.status, 204, 'identity receipt requires the new server');
-          assert.ok(BigInt(response.headers.get('plasmite-seq')) > 0n);
-          assert.ok(BigInt(response.headers.get('plasmite-time-ns')) > 0n);
-          assert.equal((await response.arrayBuffer()).byteLength, 0);
-          return 42;
-        }
-        return (await response.json()).message.data.metrics.power;
+      const prepared = await source.feed(data, { tags: ['fixture'] });
+      const fetchSource = () => first(source.fetch({ since: prepared.seq }));
+      const message = await fetchSource();
+      const json = Buffer.from(JSON.stringify(data));
+      async function append(value, options) {
+        const receipt = await pool.feed(value, options);
+        assert.ok(Number.isSafeInteger(receipt.seq) && receipt.seq > 0);
+        assert.ok(receipt.time > 0n);
+        return receipt;
       }
       const lanes = [
-        ['encoded-append/identity', () => appendReceipt(true)],
-        ['encoded-append/full-json-receipt', () => appendReceipt(false)],
+        ['append/object', () => append(data)],
+        ['append/json-bytes', () => append(json, { format: 'json' })],
+        ['forward/message', () => append(message)],
       ];
+      for (const [name, run] of lanes) {
+        const receipt = await run();
+        const stored = await first(pool.fetch({ since: receipt.seq }));
+        assert.equal(stored.seq, receipt.seq);
+        assert.equal(stored.time, receipt.time);
+        assert.deepEqual(stored.data, data);
+        assert.deepEqual(stored.meta.tags, name === 'forward/message' ? ['fixture'] : []);
+      }
       if (process.env.RECEIPT_ONLY !== '1') {
-        const sourceMessage = await first(source.fetch({ since: prepared.seq }));
-        const json = Buffer.from(JSON.stringify(data));
         lanes.push(
-          ['forward-selected/message', async () => field(await pool.feed(sourceMessage), 'metrics').power],
-          ['forward-selected/encoded-bytes', async () => field(await pool.feed(payload, { format: 'binary' }), 'metrics').power],
-          ['append-selected/object', async () => field(await pool.feed(data), 'metrics').power],
-          ['append-selected/json-bytes', async () => field(await pool.feed(json, { format: 'json' }), 'metrics').power],
-          ['get-selected/message', async () => field(await first(source.fetch({ since: prepared.seq })), 'metrics').power],
-          ['get-native/message', async () => (await first(source.fetch({ since: prepared.seq }))).data.metrics.power],
+          ['get-selected/message', async () => {
+            const stored = await fetchSource();
+            assert.equal(stored.seq, prepared.seq);
+            assert.equal(field(stored, 'metrics').power, 42);
+          }],
+          ['get-native/message', async () => {
+            const stored = await fetchSource();
+            assert.equal(stored.seq, prepared.seq);
+            assert.equal(stored.data.metrics.power, 42);
+          }],
         );
       }
-      for (const [, run] of lanes) for (let i = 0; i < 5; i++) assert.equal(await run(), 42);
+      for (const [, run] of lanes) for (let i = 0; i < 5; i++) await run();
       const rows = [];
       for (let repeat = 0; repeat < repeats; repeat++) {
         for (const [name, run] of repeat % 2 ? [...lanes].reverse() : lanes) rows.push({ repeat, ...await measure(name, run) });
       }
       // Verify all data outside selected-field timing, including array/text contents.
-      assert.deepEqual((await first(source.fetch({ since: prepared.seq }))).data, data);
-      measurements.push({ fixture, encodedBytes: payload.length, rows });
+      assert.deepEqual((await fetchSource()).data, data);
+      measurements.push({ fixture, jsonDataBytes: json.length, rows });
     }
     const hashes = {};
     for (const file of ['remote.js', 'views.js', 'portable.js', 'portable/plasmite_core.wasm', 'portable/plasmite_core.wasm.br', 'portable/manifest.json']) {
@@ -104,7 +107,7 @@ async function main() {
       limits: ['Sequential loopback HTTP includes fetch/request scheduling.',
         probe ? 'Server CPU uses the native process counter probe, sampled outside client timing.'
           : 'Server CPU uses ps time deltas; short intervals have coarse resolution.',
-        'Encoded-append controls isolate receipt work; message lanes include input conversion and committed-message acquisition.',
+        'Append lanes include input preparation and verification of the returned receipt. Full payload checks run outside timing.',
         'JSON fixtures contain safe integers and no native bytes.'] }, null, 2) + '\n');
   } finally { await client.deletePool(poolName); await client.deletePool(poolName + '-read'); }
 }

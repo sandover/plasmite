@@ -1,4 +1,4 @@
-"""Compare UDP raw, selected and requested native output with verified delivery.
+"""Compare UDP JSON, selected fields and native data with verified delivery.
 
 The peer sends one DATA at a time using a test-only queue. This measures the
 receive/conversion boundary, not saturation throughput or packet-loss behavior.
@@ -9,7 +9,6 @@ import hashlib
 import json
 import queue
 import socket
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -26,12 +25,15 @@ def run(lane, fixture, count):
         data["text"] = "x" * 32768
     elif fixture == "array":
         data["samples"] = list(range(1000))
-    with tempfile.TemporaryDirectory(prefix="plasmite-udp-view-") as directory:
-        with plasmite.Client(directory) as client:
-            with client.create_pool("source", 1024 * 1024) as pool:
-                message = pool.feed(data, ["source"])
-                payload = pool._get_lite3(message.seq).payload
-    assert len(payload) + 40 < 65507
+    payload = json.dumps(data, separators=(",", ":"))
+
+    def data_line(seq):
+        return (
+            f'{{"seq":{seq},"time":"1970-01-01T00:00:00.123456789Z",'
+            f'"meta":{{"tags":["source"]}},"data":{payload}}}\n'
+        ).encode("utf-8")
+
+    assert len(data_line(count + 1)) + 24 <= 65507
     permit = queue.Queue(maxsize=1)
     errors = []
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as peer:
@@ -54,9 +56,7 @@ def run(lane, fixture, count):
                 for seq in range(1, count + 2):
                     if seq > 1:
                         permit.get(timeout=10)
-                    envelope = {"seq": seq, "time": "1970-01-01T00:00:00.123456789Z",
-                                "meta": {"tags": ["source"]}, "data": data}
-                    send(7, json.dumps(envelope, separators=(",", ":")).encode() + b"\n")
+                    send(7, data_line(seq))
             except BaseException as error:
                 errors.append(error)
 
@@ -65,48 +65,51 @@ def run(lane, fixture, count):
         try:
             with plasmite.UdpClient(f"udp://127.0.0.1:{peer.getsockname()[1]}") as client:
                 with client.open("source") as pool:
-                    open_follow = pool.follow_view if lane.startswith("view") else pool.follow
-                    with open_follow(since=1) as stream:
+                    with pool.follow(since=1) as stream:
                         warm = stream.next_event(wait=1)
+                        assert isinstance(warm, plasmite.Message)
                         assert warm.seq == 1
                         cpu, thread_cpu, start = time.process_time_ns(), time.thread_time_ns(), time.perf_counter_ns()
                         checksum = 0
                         for seq in range(2, count + 2):
                             permit.put(True)
                             event = stream.next_event(wait=1)
+                            assert isinstance(event, plasmite.Message)
                             assert event.seq == seq and event.time == 123456789
-                            if lane == "raw":
-                                checksum += len(event.payload)
-                            elif lane == "view-selected":
-                                checksum += event.data["metrics"]["power"]
-                            elif lane == "view-native":
-                                checksum += plasmite.to_native(event.data)["metrics"]["power"]
+                            if lane == "json":
+                                checksum += len(event.json)
+                            elif lane == "selected":
+                                checksum += event.field("metrics")["power"]
                             else:
-                                checksum += event.message().data["metrics"]["power"]
+                                checksum += event.data["metrics"]["power"]
                         elapsed = time.perf_counter_ns() - start
                         used_cpu = time.process_time_ns() - cpu
                         used_thread_cpu = time.thread_time_ns() - thread_cpu
-                    # Verify the entire final value after closing native handles.
-                    final = plasmite.to_native(event.data) if lane.startswith("view") else event.message().data
-                    assert final == data
+            # Verify the entire final value after closing native handles.
+            assert event.data == data
+            assert event.tags == ["source"]
+            if lane == "json":
+                assert event.json.encode("utf-8") + b"\n" == data_line(count + 1)
 
         finally:
             worker.join(timeout=11)
             assert not worker.is_alive()
         if errors:
             raise errors[0]
-    assert checksum == count * (len(payload) if lane == "raw" else 42)
-    return {"lane": lane, "fixture": fixture, "count": count, "encoded_bytes": len(payload),
+    expected = sum(len(data_line(seq)) - 1 for seq in range(2, count + 2)) if lane == "json" else count * 42
+    assert checksum == expected
+    encoded = payload.encode("utf-8")
+    return {"lane": lane, "fixture": fixture, "count": count, "json_data_bytes": len(encoded),
             "ns_per_message": elapsed / count, "process_cpu_ns_per_message": used_cpu / count,
             "reader_cpu_ns_per_message": used_thread_cpu / count, "checksum": checksum,
-            "payload_sha256": hashlib.sha256(payload).hexdigest(), "backend": VIEW_BACKEND,
+            "json_data_sha256": hashlib.sha256(encoded).hexdigest(), "backend": VIEW_BACKEND,
             "limits": ["one DATA in flight; test queue pacing included", "process CPU includes the peer thread",
-                       "raw lane requests bytes only; view-native and legacy request identical native output"]}
+                       "JSON lane requests the complete envelope; native lane decodes the complete application object"]}
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("lane", choices=["raw", "legacy", "view-selected", "view-native"])
+    parser.add_argument("lane", choices=["json", "selected", "native"])
     parser.add_argument("fixture", choices=["small", "wide", "text32k", "array"])
     parser.add_argument("--count", type=int, default=1000)
     parser.add_argument("--output", type=Path)
