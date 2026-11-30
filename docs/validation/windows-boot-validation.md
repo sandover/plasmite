@@ -94,3 +94,13 @@ terminations and matched retained records to receipts after each reopen.
 The persisted-sector fixture covered both `fast` and `flush`. For each mode,
 the CLI and independent extractor each reported damage in 14 of 16
 snapshots. The fixtures ran over SSH while the console stayed active.
+
+After Lite3 removal, native ARM64 source `9c4c8d7` passed both fixtures
+again. The process fixture matched its receipts after 24 writer
+terminations. For each durability mode, the CLI and extractor each
+reported damage in 14 of 16 persisted snapshots. The same build passed
+the service-registry test, two service unit tests and six private-state
+tests. The native executable's SHA-256 was
+`593e45936bb0dc0bd2d397318b6805ca0b4e96ca8b924e82e7c6236dbd9b6de3`.
+After restoring the truncated-pool assertion and limiting the Unix lock
+error test to Unix, all 51 native Windows ARM64 core tests passed.

@@ -1614,6 +1614,15 @@ mod tests {
             .set_len(512 * 1024)
             .unwrap();
 
+        match Pool::open(&path) {
+            Ok(_) => panic!("opened a pool with a truncated file"),
+            Err(err) => assert_eq!(err.kind(), ErrorKind::Corrupt),
+        }
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn lock_errors_map_to_expected_kinds() {
         let err = std::io::Error::from_raw_os_error(libc::EAGAIN);
         assert_eq!(super::lock_error_kind(&err), ErrorKind::Busy);
 
