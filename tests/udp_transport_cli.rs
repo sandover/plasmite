@@ -63,7 +63,8 @@ fn udp_cli_feed_and_finite_follow_keep_send_receipt_free() -> Result<(), Box<dyn
             &format!("--udp=127.0.0.1:{port}"),
             "--udp-follow",
         ])
-        .env("PLASMITE_SERVE_READY_FILE", &ready)
+        .arg("--ready-file")
+        .arg(&ready)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;

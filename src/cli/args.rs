@@ -280,6 +280,9 @@ CONSTRAINTS
     Serve {
         #[command(subcommand)]
         command: Option<ServeSubcommand>,
+        #[arg(long, value_name = "PATH", value_hint = ValueHint::FilePath,
+            help = "Write the bound HTTPS address after all listeners start")]
+        ready_file: Option<PathBuf>,
         #[command(flatten)]
         run: Box<ServeRunArgs>,
     },

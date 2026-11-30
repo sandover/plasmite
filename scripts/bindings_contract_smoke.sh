@@ -17,8 +17,7 @@ lib="$root/target/debug"
 export PLASMITE_LIB_DIR="$lib"
 export HOME="$work/home" APPDATA="$work/home" XDG_CONFIG_HOME="$work/home/.config"
 mkdir -p "$work/pools" "$HOME"
-export PLASMITE_SERVE_READY_FILE="$work/address"
-"$bin" --dir "$work/pools" serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0 \
+"$bin" --dir "$work/pools" serve --ready-file "$work/address" --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0 \
   --shared-address https://localhost:9743 >"$work/server.log" 2>&1 &
 server_pid=$!
 for _ in {1..200}; do

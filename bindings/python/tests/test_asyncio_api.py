@@ -229,8 +229,7 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
         self.server = await asyncio.create_subprocess_exec(
             self.binary, "--dir", str(self.pool_dir), "serve", "--bind", "127.0.0.1:0",
             "--remote-bind", "127.0.0.1:0", f"--udp=127.0.0.1:{self.udp}", "--udp-follow",
-            "--shared-address", "https://localhost:9743",
-            env={**os.environ, "PLASMITE_SERVE_READY_FILE": str(ready)},
+            "--shared-address", "https://localhost:9743", "--ready-file", str(ready),
             stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
         )
         self.addAsyncCleanup(self.stop_server)

@@ -267,10 +267,15 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow):
         server_args += ["--udp=127.0.0.1:0"]
     if udp_follow:
         server_args += ["--udp-follow"]
+    help_text = subprocess.check_output([cli, "serve", "--help"], text=True)
+    if "--ready-file" in help_text:
+        server_args += ["--ready-file", str(ready)]
+    else:
+        # Published 1.x and archived 2.0 build fixtures use the old hook.
+        environment["PLASMITE_SERVE_READY_FILE"] = str(ready)
     with log_path.open("w") as log:
         server = subprocess.Popen(
-            [*command, *server_args],
-            env={**environment, "PLASMITE_SERVE_READY_FILE": str(ready)}, stdout=log, stderr=log,
+            [*command, *server_args], env=environment, stdout=log, stderr=log,
         )
     stack.callback(reap, server)
     deadline = time.monotonic() + 10

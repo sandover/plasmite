@@ -57,7 +57,8 @@ impl Server {
             .env("HOME", &home)
             .env("APPDATA", &home)
             .env_remove("XDG_CONFIG_HOME")
-            .env("PLASMITE_SERVE_READY_FILE", &ready)
+            .arg("--ready-file")
+            .arg(&ready)
             .arg("--dir")
             .arg(&pools)
             .args([

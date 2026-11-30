@@ -85,7 +85,6 @@ const UI_POOL_HTML: &str = include_str!("../ui/pool.html");
 const UI_COMMON_JS: &str = include_str!("../ui/common.js");
 const UI_INCONSOLATA_WOFF2: &[u8] =
     include_bytes!("../ui/fonts/inconsolata-latin-wght-normal.woff2");
-const READY_FILE_ENV: &str = "PLASMITE_SERVE_READY_FILE";
 // Leave room for agents to open a second connection while their streams stay open.
 // This bound includes incomplete TLS handshakes.
 const MAX_TLS_CONNECTIONS: usize = 2048;
@@ -227,6 +226,7 @@ pub(crate) async fn serve_secure_pair(
     access: Arc<AccessStore>,
     udp_bind: Option<SocketAddr>,
     udp_follow: bool,
+    ready_file: Option<&std::path::Path>,
 ) -> Result<(), Error> {
     validate_config(&local)?;
     validate_config(&remote)?;
@@ -402,7 +402,7 @@ pub(crate) async fn serve_secure_pair(
     }
     // Publish readiness only after every listener has bound and started.
     // Keep the existing ready-file value (the HTTPS address).
-    let readiness_error = notify_ready_address(remote_address).err();
+    let readiness_error = notify_ready_address(ready_file, remote_address).err();
     await_listeners(listeners, shutdown_tx, process_shutdown, readiness_error).await
 }
 
@@ -443,14 +443,13 @@ async fn await_listeners(
     Ok(())
 }
 
-fn notify_ready_address(addr: SocketAddr) -> Result<(), Error> {
-    let Some(path) = std::env::var_os(READY_FILE_ENV) else {
+fn notify_ready_address(path: Option<&std::path::Path>, addr: SocketAddr) -> Result<(), Error> {
+    let Some(path) = path else {
         return Ok(());
     };
-    let path = PathBuf::from(path);
     let temporary_path = path.with_extension("tmp");
     std::fs::write(&temporary_path, addr.to_string())
-        .and_then(|()| std::fs::rename(&temporary_path, &path))
+        .and_then(|()| std::fs::rename(&temporary_path, path))
         .map_err(|err| {
             Error::new(ErrorKind::Io)
                 .with_message("failed to publish bound server address")

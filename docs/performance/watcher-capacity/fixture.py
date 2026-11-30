@@ -20,13 +20,18 @@ def loopback_port():
 
 @contextmanager
 def running(binary, pools, ready, access, origin, port, extra_args):
-    env = {**os.environ, "PLASMITE_SERVE_READY_FILE": str(ready), "HOME": str(access), "APPDATA": str(access), "XDG_CONFIG_HOME": str(access / ".config")}
+    env = {**os.environ, "HOME": str(access), "APPDATA": str(access),
+           "XDG_CONFIG_HOME": str(access / ".config")}
     executable = [str(binary.resolve()), "--dir", str(pools)]
     command = [
         *executable, "serve", *extra_args,
         "--bind", "127.0.0.1:0", "--remote-bind", f"127.0.0.1:{port}",
         "--shared-address", origin,
     ]
+    if "--ready-file" in subprocess.check_output([str(binary), "serve", "--help"], text=True):
+        command += ["--ready-file", str(ready)]
+    else:
+        env["PLASMITE_SERVE_READY_FILE"] = str(ready)
     log_path = ready.parent / "server.log"
     ready.unlink(missing_ok=True)
     with log_path.open("wb") as log, subprocess.Popen(command, env=env, stdout=log, stderr=log) as server:

@@ -13,8 +13,9 @@ HELPER = ROOT / 'scripts/serve_dev.sh'
 CHILD = r'''
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
-int main(void) {
+int main(int argc, char **argv) {
     const char *mode = getenv("DEV_TEST_MODE");
     if (mode && mode[0] == 'f') { puts("fixture failed startup"); return 23; }
     if (!mode || mode[0] != 'n') {
@@ -23,7 +24,12 @@ int main(void) {
         FILE *f = fopen(getenv("DEV_TEST_PROOF"), "w");
         if (!f) return 24;
         fputs("bound\n", f); fclose(f);
-        f = fopen(getenv("PLASMITE_SERVE_READY_FILE"), "w");
+        const char *ready = NULL;
+        for (int i = 1; i + 1 < argc; ++i) {
+            if (strcmp(argv[i], "--ready-file") == 0) ready = argv[++i];
+        }
+        if (!ready) return 25;
+        f = fopen(ready, "w");
         if (!f) return 25;
         fputs("127.0.0.1:12345\n", f); fclose(f);
     }

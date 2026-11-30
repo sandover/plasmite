@@ -96,13 +96,12 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		"--bind", "127.0.0.1:0",
 		"--remote-bind", "127.0.0.1:0",
 		"--udp=127.0.0.1:"+port,
-		"--udp-follow",
+		"--udp-follow", "--ready-file", ready,
 	)
 	server.Env = append(os.Environ(),
 		"HOME="+home,
 		"APPDATA="+home,
 		"XDG_CONFIG_HOME="+filepath.Join(home, ".config"),
-		"PLASMITE_SERVE_READY_FILE="+ready,
 	)
 	server.Stderr = &stderr
 	if err := server.Start(); err != nil {

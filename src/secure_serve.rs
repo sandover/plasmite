@@ -10,7 +10,11 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-pub(crate) fn run(pool_dir: &Path, run: &ServeRunArgs) -> Result<(), Error> {
+pub(crate) fn run(
+    pool_dir: &Path,
+    run: &ServeRunArgs,
+    ready_file: Option<&Path>,
+) -> Result<(), Error> {
     let run = crate::serve_service::effective_args(run)?;
     let local_bind: SocketAddr = run
         .bind
@@ -71,6 +75,7 @@ pub(crate) fn run(pool_dir: &Path, run: &ServeRunArgs) -> Result<(), Error> {
         store,
         udp_bind,
         run.udp_follow == Some(true),
+        ready_file,
     ))
 }
 

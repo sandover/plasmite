@@ -120,7 +120,8 @@ impl UdpServer {
     fn start(home: &TestHome, with_dir: bool, udp_bind: Option<&str>) -> TestResult<Self> {
         let mut command = home.serve_args(with_dir, udp_bind);
         command
-            .env("PLASMITE_SERVE_READY_FILE", &home.ready_file)
+            .arg("--ready-file")
+            .arg(&home.ready_file)
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         let mut child = command.spawn()?;
@@ -823,7 +824,8 @@ fn occupied_udp_socket_fails_startup_before_banner_or_readiness() -> TestResult<
     let address = held.local_addr()?.to_string();
     let output = home
         .serve_args(true, Some(&address))
-        .env("PLASMITE_SERVE_READY_FILE", &home.ready_file)
+        .arg("--ready-file")
+        .arg(&home.ready_file)
         .output()?;
     assert!(!output.status.success());
     let stderr = String::from_utf8_lossy(&output.stderr);

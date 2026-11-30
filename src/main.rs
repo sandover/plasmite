@@ -399,6 +399,7 @@ mod tests {
                     "front-cert",
                     "help",
                     "max-body-bytes",
+                    "ready-file",
                     "remote-bind",
                     "tls-cert",
                     "tls-key",

@@ -113,7 +113,8 @@ impl RunningServer {
             command.args(["--shared-address", shared_address]);
         }
         let child = command
-            .env("PLASMITE_SERVE_READY_FILE", &ready_file)
+            .arg("--ready-file")
+            .arg(&ready_file)
             .stdout(Stdio::null())
             .stderr(Stdio::piped())
             .spawn()?;

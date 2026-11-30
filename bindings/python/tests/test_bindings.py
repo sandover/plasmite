@@ -680,13 +680,12 @@ class BindingTests(unittest.TestCase):
                     "HOME": str(home),
                     "APPDATA": str(home),
                     "XDG_CONFIG_HOME": str(home / ".config"),
-                    "PLASMITE_SERVE_READY_FILE": str(ready),
                 }
                 server = subprocess.Popen(
                     [
                         str(binary), "--dir", str(self.pool_dir), "serve",
                         "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0",
-                        f"--udp=127.0.0.1:{port}", "--udp-follow",
+                        f"--udp=127.0.0.1:{port}", "--udp-follow", "--ready-file", str(ready),
                     ],
                     cwd=REPO_ROOT,
                     env=env,

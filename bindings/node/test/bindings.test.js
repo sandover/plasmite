@@ -878,7 +878,7 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
       "--bind", "127.0.0.1:0",
       "--remote-bind", "127.0.0.1:0",
       `--udp=127.0.0.1:${port}`,
-      "--udp-follow",
+      "--udp-follow", "--ready-file", ready,
     ],
     {
       cwd: repoRoot,
@@ -887,7 +887,6 @@ test("UDP SDK sends JSON and exact Lite3 through a server process", async (t) =>
         HOME: home,
         APPDATA: home,
         XDG_CONFIG_HOME: path.join(home, ".config"),
-        PLASMITE_SERVE_READY_FILE: ready,
       },
       stdio: ["ignore", "ignore", "pipe"],
     },

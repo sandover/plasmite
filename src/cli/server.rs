@@ -9,14 +9,21 @@ use crate::ServeRunArgs;
 use crate::serve_service::{self, Status};
 use plasmite::api::Error;
 
+use std::path::Path;
+
 pub(super) fn run(
     command: Option<ServeSubcommand>,
     run: ServeRunArgs,
+    ready_file: Option<&Path>,
     context: &CliContext,
 ) -> Result<CommandResult, Error> {
+    if command.is_some() && ready_file.is_some() {
+        return Err(Error::new(plasmite::ErrorKind::Usage)
+            .with_message("--ready-file requires a foreground server"));
+    }
     let output_mode = context.output_mode();
     match command {
-        None => crate::secure_serve::run(context.pool_dir()?, &run)?,
+        None => crate::secure_serve::run(context.pool_dir()?, &run, ready_file)?,
         Some(ServeSubcommand::Install {
             run,
             no_udp,

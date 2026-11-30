@@ -28,7 +28,9 @@ owned_pid() {
   local actual
   actual="$(ps -ww -p "$pid" -o args= 2>/dev/null)" || return 1
   actual="${actual#"${actual%%[![:space:]]*}"}"
-  [[ "$actual" == "$bin --dir $pool_dir serve --bind $bind --remote-bind 127.0.0.1:0" ]]
+  local invocation="$bin --dir $pool_dir serve --bind $bind --remote-bind 127.0.0.1:0"
+  [[ "$actual" == "$invocation" ||
+     "$actual" == "$invocation --ready-file ${TMPDIR:-/tmp}/plasmite-dev-ready."[[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]][[:alnum:]]"/address" ]]
 }
 
 stop_pid() {
@@ -120,8 +122,8 @@ start_detached() {
   pool_dir="$(cd -- "$pool_dir" && pwd)"
   serve_dev_ready_dir="$(mktemp -d "${TMPDIR:-/tmp}/plasmite-dev-ready.XXXXXX")"
   local ready_file="$serve_dev_ready_dir/address"
-  local -a args=(--dir "$pool_dir" serve --bind "$bind" --remote-bind 127.0.0.1:0)
-  PLASMITE_SERVE_READY_FILE="$ready_file" nohup "$bin" "${args[@]}" >"$log_file" 2>&1 &
+  local -a args=(--dir "$pool_dir" serve --bind "$bind" --remote-bind 127.0.0.1:0 --ready-file "$ready_file")
+  nohup "$bin" "${args[@]}" >"$log_file" 2>&1 &
   local pid=$!
   serve_dev_cleanup_args=("$pid" "$bin" "$pool_dir" "$bind" "$label")
   trap cleanup_started EXIT
@@ -140,7 +142,7 @@ run_with() {
   pool_dir="$(cd -- "$pool_dir" && pwd)"
   serve_dev_ready_dir="$(mktemp -d "${TMPDIR:-/tmp}/plasmite-dev-ready.XXXXXX")"
   local ready_file="$serve_dev_ready_dir/address"
-  PLASMITE_SERVE_READY_FILE="$ready_file" "$bin" --dir "$pool_dir" serve --bind "$bind" --remote-bind 127.0.0.1:0 >"$log_file" 2>&1 &
+  "$bin" --dir "$pool_dir" serve --bind "$bind" --remote-bind 127.0.0.1:0 --ready-file "$ready_file" >"$log_file" 2>&1 &
   local pid=$!
   # EXIT runs after this function's local variables disappear.
   serve_dev_cleanup_args=("$pid" "$bin" "$pool_dir" "$bind" "$label")

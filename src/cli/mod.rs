@@ -98,7 +98,11 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
             },
             &context,
         ),
-        Command::Serve { command, run } => server::run(command, *run, &context),
+        Command::Serve {
+            command,
+            ready_file,
+            run,
+        } => server::run(command, *run, ready_file.as_deref(), &context),
         Command::Access { command } => access::run(command, &context),
         Command::Mcp => utility::run(utility::UtilityCommand::Mcp, &context),
         Command::Completion { shell } => {

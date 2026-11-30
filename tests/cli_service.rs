@@ -70,7 +70,8 @@ impl ManualServer {
             .arg("serve")
             .args(["--bind", "127.0.0.1:0"])
             .args(args)
-            .env("PLASMITE_SERVE_READY_FILE", &ready_file)
+            .arg("--ready-file")
+            .arg(&ready_file)
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         let mut child = command.spawn()?;

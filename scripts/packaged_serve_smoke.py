@@ -32,7 +32,6 @@ def start_server(
     cli: Path, server_dir: Path, ready_file: Path, log_file: Path
 ) -> subprocess.Popen[bytes]:
     env = os.environ.copy()
-    env["PLASMITE_SERVE_READY_FILE"] = str(ready_file)
     with log_file.open("wb") as log:
         process = subprocess.Popen(
             [
@@ -40,6 +39,8 @@ def start_server(
                 "--dir",
                 str(server_dir),
                 "serve",
+                "--ready-file",
+                str(ready_file),
                 "--bind",
                 "127.0.0.1:0",
                 "--remote-bind",
