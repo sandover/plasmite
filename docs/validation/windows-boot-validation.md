@@ -104,3 +104,24 @@ tests. The native executable's SHA-256 was
 `593e45936bb0dc0bd2d397318b6805ca0b4e96ca8b924e82e7c6236dbd9b6de3`.
 After restoring the truncated-pool assertion and limiting the Unix lock
 error test to Unix, all 51 native Windows ARM64 core tests passed.
+
+## November 30, 2026. Native Windows ARM64 package checks
+
+The Windows 11 ARM64 Fusion guest built the CLI, C SDK and Node add-on
+from `ff6d74bd`. The native CLI and SDK passed the C ABI probe and a
+packaged HTTPS start and restart. The installed npm package passed
+feed and fetch through its native add-on. With the 2.0 receipt check
+from `dc97370`, the bundled CLI passed cold and cached `npx` launches,
+feed, follow, fetch, server and MCP checks under ARM64 Node 24.18.0.
+
+The same guest built the Python wheel from the source distribution with
+native MSVC and ARM64 CPython 3.13.17. Windows verified the Python
+Software Foundation signature. The installed wheel used its native
+extension, DLL and CLI. Feed receipts matched fetch and follow, and
+cold and cached `uvx` runs passed serving and MCP checks. [Official CPython package](https://www.nuget.org/packages/pythonarm64/3.13.17)
+
+| Artifact | SHA-256 |
+| --- | --- |
+| Staged ARM64 SDK | `d4f6a0951cb1f78fcd3863bb9c3b25350e384baaca0ec120ecd02e95732abbd2` |
+| ARM64 npm archive | `1598165dd60073ffa27debc7cfbb387feb6ede39b5e4793ea85cf9456cdbd66d` |
+| `plasmite-2.0.0-cp311-abi3-win_arm64.whl` | `b96a534cde7c1c0189c4521f10d44048c5925b44300c27b60bc153c4652806c6` |
