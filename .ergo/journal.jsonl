@@ -1691,3 +1691,4 @@
 {"version":1,"task_id":"Y6JMP2","kind":"result","at":"2026-11-30T22:59:20.134373Z","text":"The plaintext cutover is in 96dbe5f. Brandon approved the default and 64-byte alignment. Format verification remains."}
 {"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-30T22:59:20.162801Z","text":"JSON is the only public encoding. Current cleanup removes Go and C private Lite3 reads, feeds and snapshot exports."}
 {"version":1,"task_id":"HPQOHU","kind":"result","at":"2026-11-30T22:59:20.190015Z","text":"HTTPS CLI tests verify ordered receipts with a 256-byte body limit. Direct library batches stay atomic."}
+{"version":1,"task_id":"DWZP47","kind":"result","at":"2026-11-30T23:00:17.637412Z","text":"ARMv7 recovery subprocesses pass with a local QEMU binary handler. The ordinary-user permission test passed separately."}

@@ -39,10 +39,11 @@ mode ran the ARMv7 executable with the Debian armhf C library.
 - An idle ARMv7 follower woke when three independent ARMv7 writers began
   feeding. A fetch returned all 300 distinct readings in sequence.
 
-The core suite passed 78 tests. Eight subprocess tests could not start
-their own ARMv7 test executables because this guest had no ARMv7 binary
-handler. The live follow check launched each process explicitly through
-QEMU. The test covers pool compatibility and wake-up in this environment.
+The first core run passed 78 tests and could not launch the ARMv7 subprocesses.
+A repeat at `ad017ef` registered QEMU in a disposable Linux user and mount
+namespace and passed 85 tests, including all eight subprocess cases. The
+directory-permission test needs an ordinary user and passed in the first
+run. The two runs cover the complete core suite in this environment.
 
 ## Build and environment
 
