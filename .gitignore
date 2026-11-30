@@ -14,6 +14,7 @@ bindings/node/native/darwin-x64/
 bindings/node/native/darwin-arm64/
 bindings/node/native/Cargo.lock
 bindings/python/**/__pycache__/
+scripts/**/__pycache__/
 bindings/python/dist/
 bindings/python/*.egg-info/
 bindings/python/build/
