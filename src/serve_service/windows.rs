@@ -1053,7 +1053,7 @@ unsafe extern "system" fn service_main(_: u32, _: *mut *mut u16) {
             .map_err(|err| io_error("failed to append service log", &path, err))?;
         retained_log = Some(log);
         report(SERVICE_RUNNING, 0);
-        crate::secure_serve::run(&record.setup.pool_dir, &record.setup.run)
+        crate::secure_serve::run(&record.setup.pool_dir, &record.setup.run, None)
     })();
     if let Err(error) = &result {
         startup_error(error, retained_log.as_mut());
