@@ -469,11 +469,6 @@ impl RemotePool {
         durability: Durability,
     ) -> ApiResult<crate::view::MessageView> {
         let view = view.for_feed(None)?;
-        let view = if view.is_text_backed() {
-            view
-        } else {
-            view.text_receipt()?
-        };
         let receipt = self.feed_view_receipt(&view, durability)?;
         Ok(view.with_identity(
             receipt.seq,

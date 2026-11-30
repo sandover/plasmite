@@ -12,11 +12,13 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::{Value, json, value::RawValue};
 
 use plasmite::api::{
-    AppendOptions, Cursor, CursorResult, Durability, Error, ErrorKind, Pool, PoolOptions, lite3,
+    AppendOptions, Cursor, CursorResult, Durability, Error, ErrorKind, Pool, PoolOptions,
 };
+use plasmite::view::MessageView;
 
 #[derive(Clone, Debug)]
 pub struct BenchArgs {
@@ -402,7 +404,7 @@ impl BenchRow {
     fn scenario(&self) -> String {
         match self.bench.as_str() {
             "append" => {
-                if self.notes.contains("Lite3 encode") {
+                if self.notes.contains("JSON preparation") {
                     "append+enc".to_string()
                 } else {
                     "append".to_string()
@@ -426,8 +428,8 @@ impl BenchRow {
     fn notes_label(&self) -> String {
         match self.bench.as_str() {
             "append" => {
-                if self.notes.contains("Lite3 encode") {
-                    "Lite3 encode/msg".to_string()
+                if self.notes.contains("JSON preparation") {
+                    "prepare JSON/msg".to_string()
                 } else if self.notes.contains("core payload reused") {
                     "payload reused".to_string()
                 } else {
@@ -490,7 +492,7 @@ fn bench_append(
     let payload_once = payload_for_bytes(payload_bytes, None, false)?;
     let start = Instant::now();
     for _ in 0..messages {
-        append_with_durability(&mut pool, payload_once.as_slice(), durability)?;
+        append_with_durability(&mut pool, &payload_once, durability)?;
     }
     let dur = start.elapsed();
     let core = result_entry(
@@ -519,7 +521,7 @@ fn bench_append(
     for i in 0..messages {
         let is_done = i + 1 == messages;
         let payload = payload_for_bytes(payload_bytes, Some(i), is_done)?;
-        append_with_durability(&mut pool, payload.as_slice(), durability)?;
+        append_with_durability(&mut pool, &payload, durability)?;
     }
     let dur = start.elapsed();
     let end_to_end = result_entry(
@@ -530,13 +532,13 @@ fn bench_append(
         1,
         dur,
         durability,
-        Some("includes Lite3 encode per msg"),
+        Some("includes JSON preparation per msg"),
     );
     let end_to_end = with_runtime_metadata(
         end_to_end,
         "feed_append_e2e",
         "single_process",
-        "lite3_encode_per_msg",
+        "json_prepare_per_msg",
         "none",
         "append",
     );
@@ -556,7 +558,7 @@ fn bench_follow_local(
     for i in 0..messages {
         let is_done = i + 1 == messages;
         let payload = payload_for_bytes(payload_bytes, Some(now_ns()? ^ i), is_done)?;
-        append_with_durability(&mut pool, payload.as_slice(), durability)?;
+        append_with_durability(&mut pool, &payload, durability)?;
     }
 
     let mut cursor = Cursor::new();
@@ -602,9 +604,9 @@ fn bench_follow_local(
     entry.insert("process_mode".to_string(), json!("single_process"));
     entry.insert(
         "encode_mode".to_string(),
-        json!("lite3_encode_per_msg_setup"),
+        json!("json_prepare_per_msg_setup"),
     );
-    entry.insert("decode_mode".to_string(), json!("lite3_typed_fields"));
+    entry.insert("decode_mode".to_string(), json!("json_typed_fields"));
     entry.insert("pool_size".to_string(), json!(pool_size));
     entry.insert("payload_bytes".to_string(), json!(payload_bytes));
     entry.insert("messages".to_string(), json!(seen));
@@ -710,8 +712,8 @@ fn bench_follow(
     entry.insert("lane".to_string(), json!("follow_cross_process"));
     entry.insert("runtime_path".to_string(), json!("follow_cursor"));
     entry.insert("process_mode".to_string(), json!("cross_process"));
-    entry.insert("encode_mode".to_string(), json!("lite3_encode_per_msg"));
-    entry.insert("decode_mode".to_string(), json!("lite3_typed_fields"));
+    entry.insert("encode_mode".to_string(), json!("json_prepare_per_msg"));
+    entry.insert("decode_mode".to_string(), json!("json_typed_fields"));
     entry.insert("pool_size".to_string(), json!(pool_size));
     entry.insert("payload_bytes".to_string(), json!(payload_bytes));
     entry.insert("messages".to_string(), json!(seen));
@@ -749,7 +751,7 @@ fn bench_get_scan(
 
     let payload_once = payload_for_bytes(payload_bytes, None, false)?;
     for _ in 0..messages {
-        append_with_durability(&mut pool, payload_once.as_slice(), durability)?;
+        append_with_durability(&mut pool, &payload_once, durability)?;
     }
 
     let bounds = pool.bounds()?;
@@ -848,7 +850,7 @@ fn bench_multi_writer(
         entry,
         "feed_multi_writer",
         "cross_process",
-        "lite3_encode_per_msg",
+        "json_prepare_per_msg",
         "none",
         "append_contention",
     ))
@@ -861,7 +863,7 @@ fn run_writer_worker(args: WorkerArgs) -> Result<(), Error> {
     for i in 0..args.messages {
         let is_done = i + 1 == args.messages;
         let payload = payload_for_bytes(args.payload_bytes, Some(now_ns()? ^ i), is_done)?;
-        append_with_durability(&mut pool, payload.as_slice(), args.durability)?;
+        append_with_durability(&mut pool, &payload, args.durability)?;
     }
     let dur = start.elapsed();
 
@@ -926,74 +928,56 @@ fn run_follower_worker(args: WorkerArgs) -> Result<(), Error> {
     Ok(())
 }
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Deserialize)]
 struct BenchPayloadData {
+    #[serde(default, deserialize_with = "deserialize_sent_ns")]
     sent_ns: Option<u64>,
+    #[serde(default)]
     done: bool,
 }
 
+fn deserialize_sent_ns<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    u64::try_from(i64::deserialize(deserializer)?)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
 fn decode_payload_data(payload: &[u8]) -> Result<BenchPayloadData, Error> {
-    let doc = lite3::Lite3DocRef::new(payload);
-    let data_type = doc
-        .type_at_key(0, "data")
-        .map_err(|err| err.with_message("payload data missing"))?;
-    if data_type != lite3::sys::LITE3_TYPE_OBJECT {
+    #[derive(Deserialize)]
+    struct StoredRecord<'a> {
+        #[serde(borrow)]
+        data: &'a RawValue,
+    }
+
+    let record: StoredRecord<'_> = serde_json::from_slice(payload).map_err(|err| {
+        Error::new(ErrorKind::Corrupt)
+            .with_message("invalid benchmark record")
+            .with_source(err)
+    })?;
+    let data = record.data.get();
+    if !data.starts_with('{') {
         return Err(Error::new(ErrorKind::Corrupt).with_message("payload data is not object"));
     }
-    let data_ofs = doc
-        .key_offset("data")
-        .map_err(|err| err.with_message("payload data missing"))?;
-
-    let sent_ns = match doc.type_at_key(data_ofs, "sent_ns") {
-        Ok(ty) if ty == lite3::sys::LITE3_TYPE_I64 => {
-            let value = doc
-                .i64_at_key(data_ofs, "sent_ns")
-                .map_err(|err| err.with_message("payload data.sent_ns must be i64"))?;
-            if value < 0 {
-                return Err(
-                    Error::new(ErrorKind::Corrupt).with_message("payload data.sent_ns must be u64")
-                );
-            }
-            Some(value as u64)
-        }
-        Ok(_) => {
-            return Err(
-                Error::new(ErrorKind::Corrupt).with_message("payload data.sent_ns must be u64")
-            );
-        }
-        Err(_) => None,
-    };
-
-    let done = match doc.type_at_key(data_ofs, "done") {
-        Ok(ty) if ty == lite3::sys::LITE3_TYPE_BOOL => doc
-            .bool_at_key(data_ofs, "done")
-            .map_err(|err| err.with_message("payload data.done must be bool"))?,
-        Ok(_) => {
-            return Err(
-                Error::new(ErrorKind::Corrupt).with_message("payload data.done must be bool")
-            );
-        }
-        Err(_) => false,
-    };
-
-    Ok(BenchPayloadData { sent_ns, done })
+    serde_json::from_str(data).map_err(|err| {
+        Error::new(ErrorKind::Corrupt)
+            .with_message("invalid benchmark record data")
+            .with_source(err)
+    })
 }
 
 fn payload_for_bytes(
     payload_bytes: usize,
     sent_ns: Option<u64>,
     done: bool,
-) -> Result<lite3::Lite3Buf, Error> {
-    let mut filler = "x".repeat(payload_bytes.saturating_sub(32));
-    if filler.is_empty() {
-        filler = "x".to_string();
-    }
-
+) -> Result<MessageView, Error> {
+    let filler = "x".repeat(payload_bytes.saturating_sub(32).max(1));
     let data = match sent_ns {
         Some(ns) => json!({"sent_ns": ns, "done": done, "filler": filler}),
         None => json!({"filler": filler}),
     };
-    lite3::encode_message(&["bench".to_string()], &data)
+    MessageView::encode(&data, &["bench"])
 }
 
 fn spawn_worker(args: WorkerArgs) -> Result<std::process::Child, Error> {
@@ -1195,10 +1179,10 @@ fn format_bytes(value: u64) -> String {
 
 fn append_with_durability(
     pool: &mut Pool,
-    payload: &[u8],
+    payload: &MessageView,
     durability: Durability,
 ) -> Result<u64, Error> {
-    pool.append_with_options(payload, AppendOptions::new(0, durability))
+    pool.append_view_with_options(payload, AppendOptions::new(0, durability))
 }
 
 fn durability_label(durability: Durability) -> &'static str {

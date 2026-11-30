@@ -8,7 +8,6 @@
 use crate::api::notify::{NotifyHandle, open_for_pool};
 use crate::core::cursor::{Cursor, CursorResult, FrameRef};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, sys};
 use crate::core::notify::{NotifyError, WaitOutcome};
 use crate::core::pool::{AppendOptions, Durability, Pool};
 use serde_json::Value;
@@ -23,19 +22,6 @@ pub struct Meta {
     pub source: Option<String>,
 }
 
-impl Meta {
-    /// Decode metadata and validate the entire data payload without building its tree.
-    ///
-    /// JSON-compatible values use a checked binary walk. Native byte values
-    /// retain the legacy base64 export check; neither path skips validation.
-    pub fn from_lite3(payload: &[u8]) -> Result<Self, Error> {
-        let doc = Lite3DocRef::new(payload);
-        let meta = decode_meta(doc)?;
-        validate_data(doc)?;
-        Ok(meta)
-    }
-}
-
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MessageEnvelope {
     pub seq: u64,
@@ -45,17 +31,6 @@ pub struct MessageEnvelope {
 }
 
 impl MessageEnvelope {
-    /// Decode a message payload using the sequence and timestamp of its frame.
-    pub fn from_lite3(seq: u64, timestamp_ns: u64, payload: &[u8]) -> Result<Self, Error> {
-        let (meta, data) = decode_payload(payload)?;
-        Ok(Self {
-            seq,
-            time: timestamp_ns,
-            meta,
-            data,
-        })
-    }
-
     /// Format the stored instant for a text envelope.
     pub fn time_rfc3339(&self) -> String {
         format_ts(self.time).expect("u64 Unix nanoseconds fit in RFC 3339")
@@ -79,10 +54,6 @@ impl Message {
         }
     }
 
-    pub fn from_lite3(seq: u64, time: u64, bytes: &[u8]) -> Result<Self, Error> {
-        crate::view::MessageView::from_bytes(bytes, seq, time).map(Self::from_view)
-    }
-
     /// Decode native byte fields from a complete JSON message's metadata.
     #[doc(hidden)]
     pub fn from_typed_json(
@@ -92,11 +63,6 @@ impl Message {
         types: std::collections::BTreeMap<String, String>,
     ) -> Result<Self, Error> {
         crate::view::MessageView::from_typed_json(data, tags, source, types).map(Self::from_view)
-    }
-
-    /// Export Lite3 with the same data and metadata as this message.
-    pub fn to_lite3(&self) -> Result<&[u8], Error> {
-        self.view.to_lite3()
     }
 
     pub fn tags(&self) -> Result<Vec<&str>, Error> {
@@ -884,8 +850,7 @@ impl TailState {
             wait,
             None,
             |cursor, expected| {
-                // Let the selector use the stored encoding. A message view
-                // needs Lite3 only when a caller requests that export.
+                // Let the selector use the stored JSON.
                 let item = cursor.next_snapshot(pool, expected)?;
                 if matches!(item, CursorResult::WouldBlock) {
                     pool.check_current_path()?;
@@ -1462,11 +1427,6 @@ impl PoolApiExt for Pool {
     }
 }
 
-#[cfg(test)]
-pub(crate) fn message_from_frame(frame: &FrameRef) -> Result<MessageEnvelope, Error> {
-    MessageEnvelope::from_lite3(frame.seq, frame.time, &frame.payload)
-}
-
 /// Return a validated copy of the committed JSON line.
 #[doc(hidden)]
 pub fn message_json_from_frame(frame: &FrameRef) -> Result<Vec<u8>, Error> {
@@ -1480,130 +1440,6 @@ pub(crate) fn select_frame_json(
 ) -> Result<Option<Vec<u8>>, Error> {
     let matches = crate::view::text::text_frame_matches(&frame, required)?;
     Ok(matches.then_some(frame.payload))
-}
-
-#[cfg(test)]
-impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::json::JsonValue<'_>, T> {
-    pub(crate) fn to_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
-        if estimated_size < 4096 {
-            return serde_json::to_vec(self);
-        }
-        self.write_json_envelope(estimated_size, |out| self.data.write_json(out))
-    }
-}
-
-#[cfg(test)]
-fn legacy_frame_json(frame: &FrameRef) -> Result<Vec<u8>, Error> {
-    let doc = Lite3DocRef::new(&frame.payload);
-    let (tags_offset, count) = meta_tags(doc)?;
-    let mut tags = Vec::with_capacity(count as usize);
-    for index in 0..count {
-        tags.push(meta_tag(doc, tags_offset, index)?);
-    }
-    let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
-    let view = crate::view::MessageView::from_bytes(&frame.payload, frame.seq, frame.time)?;
-    if !view.json_native_safe() {
-        return view.to_json();
-    }
-    let data = crate::core::json::JsonValue::new(doc, offset)?;
-    let wire = crate::interface_wire::MessageWire::new(
-        frame.seq,
-        format_frame_time(frame.time)?,
-        tags,
-        data,
-    )
-    .with_sender(meta_sender(doc)?)
-    .with_source(meta_text(doc, c"source")?);
-    wire.to_json_bytes(frame.payload.len())
-        .map_err(payload_json_error)
-}
-
-#[cfg(test)]
-std::thread_local! {
-    static DATA_TREE_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
-}
-
-fn decode_payload(payload: &[u8]) -> Result<(Meta, Value), Error> {
-    let doc = Lite3DocRef::new(payload);
-    let meta = decode_meta(doc)?;
-    let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
-    // Keep the exporter as the fallback for stored documents outside the direct
-    // reader's checks or whose collection counts cannot drive direct traversal.
-    let data = crate::core::json::JsonValue::decode(doc, offset).or_else(|_| {
-        serde_json::from_str(&doc.to_json_at(offset, false)?).map_err(payload_json_error)
-    })?;
-    #[cfg(test)]
-    DATA_TREE_DECODES.with(|count| count.set(count.get() + 1));
-    Ok((meta, data))
-}
-
-fn payload_json_error(err: serde_json::Error) -> Error {
-    Error::new(ErrorKind::Corrupt)
-        .with_message("invalid payload json")
-        .with_source(err)
-}
-
-fn meta_tags(doc: Lite3DocRef<'_>) -> Result<(usize, u32), Error> {
-    let meta_ofs = doc
-        .key_offset_cstr_at(0, c"meta")
-        .map_err(|err| err.with_message("missing meta"))?;
-    match doc.bytes().get(meta_ofs) {
-        Some(&sys::LITE3_TYPE_OBJECT) => {}
-        None | Some(&sys::LITE3_TYPE_INVALID) => {
-            return Err(Error::new(ErrorKind::Corrupt).with_message("missing meta"));
-        }
-        _ => return Err(Error::new(ErrorKind::Corrupt).with_message("meta is not object")),
-    }
-    let tags_ofs = doc
-        .key_offset_cstr_at(meta_ofs, c"tags")
-        .map_err(|err| err.with_message("missing meta.tags"))?;
-    let tags_count = doc
-        .count_at(tags_ofs)
-        .map_err(|_| Error::new(ErrorKind::Corrupt).with_message("meta.tags must be array"))?;
-    Ok((tags_ofs, tags_count))
-}
-
-fn meta_tag<'a>(doc: Lite3DocRef<'a>, ofs: usize, index: u32) -> Result<&'a str, Error> {
-    doc.array_str_at(ofs, index)
-        .map_err(|_| Error::new(ErrorKind::Corrupt).with_message("meta.tags must be string array"))
-}
-
-fn decode_meta(doc: Lite3DocRef<'_>) -> Result<Meta, Error> {
-    let (ofs, count) = meta_tags(doc)?;
-    let mut tags = Vec::with_capacity(count as usize);
-    for index in 0..count {
-        tags.push(meta_tag(doc, ofs, index)?.to_owned());
-    }
-    Ok(Meta {
-        tags,
-        sender: meta_sender(doc)?,
-        source: meta_text(doc, c"source")?,
-    })
-}
-
-fn meta_sender(doc: Lite3DocRef<'_>) -> Result<Option<String>, Error> {
-    meta_text(doc, c"sender").map_err(|err| err.with_message("meta.sender must be a string"))
-}
-
-fn meta_text(doc: Lite3DocRef<'_>, key: &std::ffi::CStr) -> Result<Option<String>, Error> {
-    let meta = doc.key_offset_cstr_at(0, c"meta")?;
-    if doc.key_offset_cstr_at(meta, key).is_err() {
-        return Ok(None);
-    }
-    doc.str_at_key(meta, key)
-        .map(|value| Some(value.to_owned()))
-}
-
-fn validate_data(doc: Lite3DocRef<'_>) -> Result<(), Error> {
-    doc.validate_readability_at(doc.message_data_offset(ErrorKind::Corrupt)?)
-}
-
-#[cfg(test)]
-fn data_json(doc: Lite3DocRef<'_>) -> Result<String, Error> {
-    let data_ofs = doc
-        .key_offset("data")
-        .map_err(|err| err.with_message("missing data"))?;
-    doc.to_json_at(data_ofs, false)
 }
 
 pub(crate) fn now_ns() -> Result<u64, Error> {
@@ -1637,42 +1473,9 @@ pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
 }
 
 #[cfg(test)]
-fn format_frame_time(timestamp_ns: u64) -> Result<String, Error> {
-    let ts =
-        time::OffsetDateTime::from_unix_timestamp_nanos(timestamp_ns as i128).map_err(|err| {
-            Error::new(ErrorKind::Internal)
-                .with_message("invalid timestamp")
-                .with_source(err)
-        })?;
-    let (year, month, day) = ts.date().to_calendar_date();
-    let (hour, minute, second, nanos) = ts.time().as_hms_nano();
-    // The u64 nanosecond range spans 1970 through 2554. Every timestamp
-    // fits the same four-digit year and nine-digit fractional second.
-    let mut text = *b"0000-00-00T00:00:00.000000000Z";
-    fn digits(mut value: u32, out: &mut [u8]) {
-        for digit in out.iter_mut().rev() {
-            *digit = b'0' + (value % 10) as u8;
-            value /= 10;
-        }
-    }
-    digits(year as u32, &mut text[..4]);
-    digits(u32::from(u8::from(month)), &mut text[5..7]);
-    digits(day.into(), &mut text[8..10]);
-    digits(hour.into(), &mut text[11..13]);
-    digits(minute.into(), &mut text[14..16]);
-    digits(second.into(), &mut text[17..19]);
-    digits(nanos, &mut text[20..29]);
-    Ok(String::from_utf8(text.to_vec()).expect("timestamp contains only ASCII"))
-}
-
-#[cfg(test)]
 mod tests {
-    use super::{
-        LocalPoolTransport, PoolApiExt, Read, ReadStatus, Since, TailOutcome, decode_payload,
-        message_from_frame,
-    };
+    use super::{LocalPoolTransport, PoolApiExt, Read, ReadStatus, Since, TailOutcome};
     use crate::core::error::ErrorKind;
-    use crate::core::lite3::{encode_message, json_counter_snapshot, reset_json_counters};
     use crate::core::pool::{AppendOptions, Durability, Pool, PoolOptions};
     use serde_json::json;
     use std::sync::Arc;
@@ -2016,85 +1819,14 @@ mod tests {
     }
 
     #[test]
-    fn borrowed_wire_matches_complete_messages_and_corrupt_payload_errors() {
-        let compare = |payload: Vec<u8>, typed: bool| {
-            let frame = crate::api::FrameRef {
-                seq: u64::MAX,
-                time: u64::MAX,
-                flags: 0,
-                payload,
-            };
-            let old = message_from_frame(&frame);
-            reset_json_counters();
-            super::DATA_TREE_DECODES.with(|count| count.set(0));
-            let new = super::legacy_frame_json(&frame);
-            match (old, new) {
-                (Ok(message), Ok(bytes)) => {
-                    let mut wire = crate::interface_wire::MessageWire::new(
-                        message.seq,
-                        message.time_rfc3339(),
-                        message.meta.tags,
-                        message.data,
-                    );
-                    if typed {
-                        wire.meta
-                            .types
-                            .insert("/data/blob".into(), "bytes/base64".into());
-                    }
-                    assert_eq!(bytes, serde_json::to_vec(&wire).unwrap());
-                }
-                (Err(old), Err(new)) => assert_eq!(old.kind(), new.kind()),
-                (old, new) => panic!("old/new mismatch: {old:?} / {new:?}"),
-            }
-        };
-        for text in [
-            r#"{"meta":{"tags":["α","a\u0000b"]},"data":{"z":2.027716612057172e155,"a":[null,{},true]}}"#,
-            r#"{"meta":{"tags":[]},"data":[]}"#,
-            r#"{"meta":{"tags":[]},"data":42}"#,
-            r#"{"meta":{"tags":[7]},"data":{}}"#,
-            r#"{"meta":{"tags":[]}}"#,
-            r#"{"data":{}}"#,
-        ] {
-            compare(
-                crate::core::lite3::Lite3Buf::from_json_str(text)
-                    .unwrap()
-                    .as_slice()
-                    .to_vec(),
-                false,
-            );
-        }
-        let payload = encode_message(&[], &json!({"blob":"borrowed text"})).unwrap();
-        compare(payload.as_slice().to_vec(), false);
-        assert_eq!(json_counter_snapshot(), (0, 0));
-        super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 0));
-        let data = payload.as_doc().key_offset("data").unwrap();
-        let value = payload.as_doc().key_offset_at(data, "blob").unwrap();
-        let mut bytes = payload.as_slice().to_vec();
-        bytes[value] = crate::core::lite3::sys::LITE3_TYPE_BYTES;
-        compare(bytes, true);
-        let marker = payload
-            .as_slice()
-            .windows(13)
-            .position(|b| b == b"borrowed text")
-            .unwrap();
-        let mut bytes = payload.as_slice().to_vec();
-        bytes[marker] = 0xff;
-        compare(bytes, false);
-        compare(payload.as_slice()[..payload.len() - 1].to_vec(), false);
-    }
-
-    #[test]
     fn stored_messages_preserve_nested_data_and_report_malformed_tags() {
         let dir = tempdir().unwrap();
         let mut pool =
-            Pool::create(dir.path().join("legacy.plasmite"), PoolOptions::new(65536)).unwrap();
+            Pool::create(dir.path().join("nested.plasmite"), PoolOptions::new(65536)).unwrap();
         let options = crate::core::pool::AppendOptions::new(123, Durability::Fast);
         let data = json!({"nested": [null, {"x": "α\u{0000}β"}], "large": i64::MAX});
         let tags = vec!["sensor".to_owned(), "north".to_owned()];
-        let payload = encode_message(&tags, &data).unwrap();
-        let seq = pool
-            .append_with_options(payload.as_slice(), options)
-            .unwrap();
+        let seq = pool.append_json(&data, &tags, options).unwrap().seq;
         let message = pool.get_message(seq).unwrap();
         assert_eq!(message.time, 123);
         assert_eq!(message.time_rfc3339(), "1970-01-01T00:00:00.000000123Z");
@@ -2105,95 +1837,6 @@ mod tests {
         let seq = pool.append_stored(invalid, options).unwrap();
         let error = pool.get_message(seq).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Corrupt);
-    }
-
-    #[test]
-    fn metadata_accessor_avoids_data_tree_and_matches_full_decode_failures() {
-        let bytes = encode_message(&["keep".into()], &json!({"nested":[{"x":"y"}]})).unwrap();
-        super::DATA_TREE_DECODES.with(|count| count.set(0));
-        assert_eq!(
-            super::Meta::from_lite3(bytes.as_slice()).unwrap().tags,
-            ["keep"]
-        );
-        super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 0));
-        super::MessageEnvelope::from_lite3(1, u64::MAX, bytes.as_slice()).unwrap();
-        super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 1));
-    }
-
-    #[test]
-    fn direct_decode_matches_json_export_and_reparse() {
-        use super::{data_json, payload_json_error};
-        use crate::core::lite3::{Lite3Buf, Lite3DocRef, sys};
-        use serde_json::Value;
-
-        fn compare(bytes: &[u8]) {
-            let legacy = data_json(Lite3DocRef::new(bytes))
-                .and_then(|json| serde_json::from_str::<Value>(&json).map_err(payload_json_error));
-            let direct = decode_payload(bytes).map(|(_, data)| data);
-            match (legacy, direct) {
-                (Ok(left), Ok(right)) => assert_eq!(
-                    serde_json::to_vec(&left).unwrap(),
-                    serde_json::to_vec(&right).unwrap()
-                ),
-                (Err(left), Err(right)) => assert_eq!(left.kind(), right.kind()),
-                pair => panic!("decode mismatch: {pair:?}"),
-            }
-        }
-
-        for data in [
-            json!({"array":[]}),
-            json!({}),
-            json!({"case": [null, true, i64::MIN, i64::MAX, -0.0f64, 1.0f64]}),
-            json!({"float": [2.027716612057172e155, f64::MIN_POSITIVE, f64::MAX]}),
-            json!({"caption": "Unicode 温度 and NUL\0 and quote\"", "array": (0..1000).collect::<Vec<_>>()}),
-            json!({"text": "a".repeat(32768)}),
-            json!({"number":42}),
-        ] {
-            let input = json!({"meta":{"tags":["room"]},"data":data}).to_string();
-            let bytes = Lite3Buf::from_json_str(&input).unwrap();
-            compare(bytes.as_slice());
-        }
-        let encoded = encode_message(&[], &json!({"string":"utf8-probe-你好"})).unwrap();
-        let data = encoded.as_doc().key_offset("data").unwrap();
-        let string = encoded.as_doc().key_offset_at(data, "string").unwrap();
-        let mut binary = encoded.as_slice().to_vec();
-        binary[string] = sys::LITE3_TYPE_BYTES;
-        compare(&binary);
-        let mut invalid = encoded.as_slice().to_vec();
-        let i = invalid
-            .windows(10)
-            .position(|bytes| bytes == b"utf8-probe")
-            .unwrap();
-        invalid[i] = 0xff;
-        compare(&invalid);
-
-        // The legacy exporter walks the tree even if its declared count is
-        // wrong. Preserve the result without allocating from that count.
-        let mut bad_count = encoded.as_slice().to_vec();
-        let count_offset = data + 32;
-        let word = u32::from_le_bytes(
-            bad_count[count_offset..count_offset + 4]
-                .try_into()
-                .unwrap(),
-        );
-        bad_count[count_offset..count_offset + 4]
-            .copy_from_slice(&(word | (1 << 20)).to_le_bytes());
-        reset_json_counters();
-        let decoded = decode_payload(&bad_count).unwrap();
-        assert_eq!(decoded.1, json!({"string":"utf8-probe-你好"}));
-        assert_eq!(json_counter_snapshot(), (0, 1));
-        compare(&bad_count);
-    }
-
-    #[test]
-    fn decode_payload_avoids_json_text() {
-        let data = json!({"x": 1});
-        let payload = encode_message(&["tag".to_string()], &data).expect("encode");
-        reset_json_counters();
-        let _ = decode_payload(payload.as_slice()).expect("decode");
-        let (full, partial) = json_counter_snapshot();
-        assert_eq!(full, 0);
-        assert_eq!(partial, 0);
     }
 
     #[test]
@@ -2223,7 +1866,6 @@ mod tests {
     #[test]
     fn large_json_messages_and_receipts_match_the_standard_serializer() {
         use super::{format_ts, message_json_from_frame};
-        use crate::core::json::ParsedJson;
         use crate::interface_wire::MessageWire;
 
         let dir = tempdir().unwrap();
@@ -2238,33 +1880,28 @@ mod tests {
                 "samples": [{"short":"a\nb","number":-0.0}, 0.125, null, true],
             });
             let tags = vec!["line\n💡".to_owned()];
-            let payload = encode_message(&tags, &data).unwrap();
-            let seq = pool.append_with_timestamp(payload.as_slice(), 123).unwrap();
+            let seq = pool
+                .append_json(&data, &tags, AppendOptions::new(123, Durability::Fast))
+                .unwrap()
+                .seq;
             let frame = pool.get(seq).unwrap();
             assert!(frame.payload.len() >= 4096);
             let time = format_ts(123).unwrap();
-            let input = serde_json::to_vec(&data).unwrap();
-            let parsed = ParsedJson::parse(&input).unwrap();
-            let receipt = MessageWire::new(seq, time.clone(), &tags, parsed.value());
             let expected = serde_json::to_vec(&MessageWire::new(seq, time, &tags, data)).unwrap();
             assert_eq!(message_json_from_frame(&frame).unwrap(), expected);
-            assert_eq!(receipt.to_json_bytes(input.len()).unwrap(), expected);
         }
     }
 
     #[test]
-    fn fixed_width_timestamps_match_iso8601() {
-        use super::{format_frame_time, format_ts};
-
-        let boundaries = [0, 1, 999_999_999, 1_000_000_000, u64::MAX - 1, u64::MAX];
-        let samples = (0..512).map(|n: u64| n.wrapping_mul(0x9e37_79b9_7f4a_7c15));
-        for timestamp in boundaries.into_iter().chain(samples) {
-            assert_eq!(
-                format_frame_time(timestamp).unwrap(),
-                format_ts(timestamp).unwrap(),
-                "{timestamp}"
-            );
-        }
+    fn timestamps_keep_nine_fractional_digits_at_the_storage_boundaries() {
+        assert_eq!(
+            super::format_ts(0).unwrap(),
+            "1970-01-01T00:00:00.000000000Z"
+        );
+        assert_eq!(
+            super::format_ts(u64::MAX).unwrap(),
+            "2554-07-21T23:34:33.709551615Z"
+        );
     }
 
     #[test]
@@ -2273,8 +1910,12 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut pool =
             Pool::create(dir.path().join("http.plasmite"), PoolOptions::new(65536)).unwrap();
-        let encoded = encode_message(&["keep".to_owned()], &json!({"x":"tag-data-probe"})).unwrap();
-        let seq = pool.append_with_timestamp(encoded.as_slice(), 123).unwrap();
+        let seq = pool
+            .append_stored(
+                br#"{"meta":{"tags":["keep"]},"data":{"x":"tag-data-probe"}}"#,
+                AppendOptions::new(123, Durability::Fast),
+            )
+            .unwrap();
         let expected = message_json_from_frame(&pool.get(seq).unwrap()).unwrap();
         let mut json = pool.fetch_view(Read::new().tags(["keep"])).unwrap();
         assert!(matches!(
@@ -2298,14 +1939,15 @@ mod tests {
     }
 
     #[test]
-    fn raw_tail_checks_readability_and_tags_without_a_data_tree() {
+    fn raw_tail_checks_readability_and_tags() {
         let dir = tempfile::tempdir().unwrap();
         let mut pool =
             Pool::create(dir.path().join("raw.plasmite"), PoolOptions::new(65536)).unwrap();
-        let payload =
-            encode_message(&["keep".into()], &json!({"nested": [{"text": "original"}]})).unwrap();
-        pool.append_with_timestamp(payload.as_slice(), 123).unwrap();
-        super::DATA_TREE_DECODES.with(|count| count.set(0));
+        pool.append_stored(
+            br#"{"meta":{"tags":["keep"]},"data":{"nested":[{"text":"original"}]}}"#,
+            AppendOptions::new(123, Durability::Fast),
+        )
+        .unwrap();
         let mut reader = pool.fetch_view(Read::new().tags(["keep"])).unwrap();
         let ReadStatus::Message(line) = reader.poll_json(Duration::ZERO).unwrap() else {
             panic!("expected message")
@@ -2314,7 +1956,6 @@ mod tests {
         assert_eq!(wire["seq"], 1);
         assert_eq!(wire["time"], "1970-01-01T00:00:00.000000123Z");
         assert_eq!(wire["data"], json!({"nested": [{"text": "original"}]}));
-        super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 0));
         drop(reader);
         let corrupt = br#"{"meta":{"tags":[]},"data":{"text":broken}}"#;
         let seq = pool

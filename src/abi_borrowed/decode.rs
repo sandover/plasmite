@@ -148,7 +148,7 @@ pub unsafe extern "C" fn pls_go_decode_text_fields(
     let result = (|| {
         let owner = unsafe { crate::abi_views::owner_view(owner) }.ok_or_else(usage)?;
         let decoder = unsafe { decoder.as_ref() }.ok_or_else(usage)?;
-        if !owner.is_text_backed() || slots.is_null() || capacity < decoder.nodes.len() {
+        if slots.is_null() || capacity < decoder.nodes.len() {
             return Err(usage());
         }
         let slots = unsafe { std::slice::from_raw_parts_mut(slots, decoder.nodes.len()) };

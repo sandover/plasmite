@@ -22,26 +22,13 @@ fn main() {
         .flag("-std=gnu11")
         .flag("-ffunction-sections")
         .flag("-fdata-sections")
-        .include(root.join("vendor/lite3/include"))
-        .include(root.join("vendor/lite3/lib"));
-    for name in [
-        "vendor/lite3/src/lite3.c",
-        "vendor/lite3/src/json_dec.c",
-        "vendor/lite3/src/json_enc.c",
-        "vendor/lite3/src/ctx_api.c",
-        "vendor/lite3/src/debug.c",
-        "vendor/lite3/lib/yyjson/yyjson.c",
-        "vendor/lite3/lib/nibble_base64/base64.c",
-        "c/lite3_shim.c",
-        "c/json_view.c",
-        "c/lite3_builder.c",
-    ] {
+        .include(root.join("vendor/yyjson"));
+    for name in ["vendor/yyjson/yyjson.c", "vendor/yyjson/yyjson.h", "c/json_view.c", "c/json_view.h"] {
         let path = root.join(name);
         println!("cargo:rerun-if-changed={}", path.display());
-        cc.file(path);
-    }
-    for header in ["c/lite3_shim.h", "c/json_view.h"] {
-        println!("cargo:rerun-if-changed={}", root.join(header).display());
+        if path.extension().is_some_and(|extension| extension == "c") {
+            cc.file(path);
+        }
     }
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
     // One ordinary libc primitive is needed. Extract that object rather than
@@ -55,6 +42,6 @@ fn main() {
     assert!(object.status.success() && !object.stdout.is_empty());
     let path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("memchr.o");
     std::fs::write(&path, object.stdout).unwrap();
-    cc.object(path).compile("lite3-portable");
+    cc.object(path).compile("plasmite-json-portable");
     println!("cargo:rustc-link-arg=--max-memory=1073741824");
 }

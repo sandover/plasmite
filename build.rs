@@ -1,9 +1,4 @@
-//! Purpose: Compile vendored Lite3 C sources plus the local shim for Rust FFI.
-//! Role: Cargo build-script; configures `cc` inputs/includes and rebuild triggers.
-//! Invariants: `cargo:rerun-if-changed` covers the C sources used by Plasmite.
-//! Invariants: Produces a `lite3` object library linked into the Rust crate.
-//! Invariants: Builds the pinned Lite3 snapshot in C11 mode.
-//! Invariants: Source builds identify their Git revision and local changes.
+//! Compile the vendored JSON parser and the macOS wake-up bridge.
 use std::env;
 use std::path::PathBuf;
 mod build_version;
@@ -15,23 +10,11 @@ fn main() {
     println!("cargo:rerun-if-changed=build_version.rs");
     let identity = build_version::build_identity(&manifest_dir, &version);
     println!("cargo:rustc-env=PLASMITE_BUILD_VERSION={identity}");
-    let lite3_dir = manifest_dir.join("vendor").join("lite3");
-    let include_dir = lite3_dir.join("include");
-    let lib_dir = lite3_dir.join("lib");
-    println!("cargo:rerun-if-changed=c/lite3_shim.c");
-    println!("cargo:rerun-if-changed=c/lite3_builder.c");
+    let yyjson = manifest_dir.join("vendor/yyjson");
     println!("cargo:rerun-if-changed=c/json_view.c");
     println!("cargo:rerun-if-changed=c/json_view.h");
-    println!("cargo:rerun-if-changed=c/lite3_shim.h");
-    println!("cargo:rerun-if-changed=vendor/lite3/include/lite3.h");
-    println!("cargo:rerun-if-changed=vendor/lite3/include/lite3_context_api.h");
-    println!("cargo:rerun-if-changed=vendor/lite3/src/lite3.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/src/json_dec.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/src/json_enc.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/src/ctx_api.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/src/debug.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/lib/yyjson/yyjson.c");
-    println!("cargo:rerun-if-changed=vendor/lite3/lib/nibble_base64/base64.c");
+    println!("cargo:rerun-if-changed=vendor/yyjson/yyjson.c");
+    println!("cargo:rerun-if-changed=vendor/yyjson/yyjson.h");
 
     if target.contains("apple-darwin") {
         println!("cargo:rustc-cdylib-link-arg=-Wl,-install_name,@rpath/libplasmite.2.dylib");
@@ -59,24 +42,15 @@ fn main() {
 
     let mut build = cc::Build::new();
     build
-        .include(&include_dir)
-        .include(&lib_dir)
-        .file(lite3_dir.join("src").join("lite3.c"))
-        .file(lite3_dir.join("src").join("json_dec.c"))
-        .file(lite3_dir.join("src").join("json_enc.c"))
-        .file(lite3_dir.join("src").join("ctx_api.c"))
-        .file(lite3_dir.join("src").join("debug.c"))
-        .file(lite3_dir.join("lib").join("yyjson").join("yyjson.c"))
-        .file(lite3_dir.join("lib").join("nibble_base64").join("base64.c"))
-        .file(manifest_dir.join("c").join("lite3_shim.c"))
-        .file(manifest_dir.join("c").join("json_view.c"))
-        .file(manifest_dir.join("c").join("lite3_builder.c"));
+        .include(&yyjson)
+        .file(yyjson.join("yyjson.c"))
+        .file(manifest_dir.join("c/json_view.c"));
 
-    configure_lite3_compiler(&mut build, &target);
-    build.compile("lite3");
+    configure_c_compiler(&mut build, &target);
+    build.compile("plasmite_json");
 }
 
-fn configure_lite3_compiler(build: &mut cc::Build, target: &str) {
+fn configure_c_compiler(build: &mut cc::Build, target: &str) {
     if target.contains("windows-msvc") {
         if !has_user_cc_override(target) {
             build.compiler("clang-cl");

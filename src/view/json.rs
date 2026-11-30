@@ -1,7 +1,7 @@
 //! Format views directly, retaining key order when building native containers.
 use super::{MessageView, ValueRef, corrupt};
 use crate::core::error::Error;
-use crate::core::json::{JsonValue, sys};
+use crate::core::json::sys;
 use serde::ser::{Error as _, Serialize, SerializeMap, SerializeSeq, Serializer};
 
 pub(crate) struct Ordered<'a> {
@@ -91,13 +91,11 @@ impl MessageView {
                 out.extend_from_slice(data);
                 return Ok(());
             }
-            let data = match self.text_snapshot() {
-                Some(text) => text
-                    .parsed
-                    .value()
-                    .child(text.parsed.root() + self.data().offset),
-                None => unsafe { JsonValue::from_validated(self.doc(), self.data().offset) },
-            };
+            let text = self.text_snapshot();
+            let data = text
+                .parsed
+                .value()
+                .child(text.parsed.root() + self.data().offset);
             data.write_json(out)
         })
         .map_err(|_| corrupt())
@@ -127,11 +125,10 @@ impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::lite3::Lite3Buf;
     #[test]
     fn stored_order_preserves_values_and_native_iteration() {
-        let encoded = Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":{"z":1,"a":2,"__proto__":7,"zero":-0.0,"text":"a\u0000b","large":9223372036854775807}}"#).unwrap();
-        let view = MessageView::from_bytes(encoded.as_slice(), u64::MAX, 1).unwrap();
+        let encoded = br#"{"meta":{"tags":[]},"data":{"z":1,"a":2,"__proto__":7,"zero":-0.0,"text":"a\u0000b","large":9223372036854775807}}"#;
+        let view = MessageView::from_text_body(encoded.to_vec(), u64::MAX, 1, 0).unwrap();
         let data = view.data();
         let bytes = data.to_json_stored().unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();

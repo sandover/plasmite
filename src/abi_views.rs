@@ -1,4 +1,4 @@
-//! C ownership and borrowed access for immutable Lite3 snapshots.
+//! C ownership and borrowed access for immutable JSON snapshots.
 #![allow(clippy::result_large_err)]
 use crate::abi::{borrow_pool, fail, pls_buf, pls_error, pls_pool, write_json_buf};
 use crate::api::TailOutcome;
@@ -282,15 +282,14 @@ pub unsafe extern "C" fn pls_view_root(owner: *const pls_message_view) -> pls_va
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_view_json_native_safe(owner: *const pls_message_view) -> bool {
-    // Text snapshots use native_json_data to choose when to parse stored JSON.
-    unsafe { owner.as_ref() }
-        .is_some_and(|owner| !owner.view.is_text_backed() && owner.view.json_native_safe())
+pub unsafe extern "C" fn pls_view_json_native_safe(_owner: *const pls_message_view) -> bool {
+    // The stored JSON fast path selects payloads through native_json_data.
+    false
 }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_internal_view_is_text(owner: *const pls_message_view) -> bool {
-    unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
+    unsafe { owner_view(owner) }.is_some()
 }
 
 /// Charge native runtimes for the text body and the parser's retained buffers.
@@ -815,7 +814,7 @@ pub extern "C" fn pls_cursor_next(
                 *written = 0;
             }
             for i in 0..capacity {
-                let Some((key, offset, _)) = cursor.cursor.next(&cursor.owner.view)? else {
+                let Some((key, offset)) = cursor.cursor.next(&cursor.owner.view)? else {
                     break;
                 };
                 unsafe {

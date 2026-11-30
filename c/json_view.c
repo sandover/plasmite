@@ -1,11 +1,11 @@
-/* Expose checked JSON values and cursors to Rust without decoding Lite3. */
+/* Expose checked JSON values and cursors to Rust. */
 #include "json_view.h"
 
 #include <errno.h>
 #include <math.h>
 #include <string.h>
 
-#include "yyjson/yyjson.h"
+#include "yyjson.h"
 
 /* A signed integer zero comes only from the token -0. Preserve its sign. */
 static int prepare_json_values(yyjson_val *value, unsigned depth)
@@ -42,8 +42,6 @@ static void *json_parse(const char *json, size_t len, size_t *values, yyjson_rea
         return doc;
 }
 
-void *plasmite_json_parse(const char *json, size_t len, size_t *values)
-{ return json_parse(json, len, values, YYJSON_READ_NOFLAG); }
 void *plasmite_json_parse_view(const char *json, size_t len, size_t *values)
 { return json_parse(json, len, values, YYJSON_READ_BIGNUM_AS_RAW); }
 

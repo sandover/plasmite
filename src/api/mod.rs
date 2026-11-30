@@ -34,7 +34,6 @@ pub use crate::core::cursor::{Cursor, CursorResult, FrameRef};
 #[doc(hidden)]
 pub use crate::core::error::to_exit_code;
 pub use crate::core::error::{Error, ErrorKind};
-pub use crate::core::lite3::{self, Lite3DocRef};
 pub use crate::core::pool::{
     AppendOptions, Bounds, Durability, Pool, PoolAgeMetrics, PoolDescription, PoolInfo,
     PoolMetrics, PoolOptions, PoolPathGuard, PoolUtilization, SeqOffsetCache,

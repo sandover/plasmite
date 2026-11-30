@@ -1,166 +1,36 @@
-//! Convert validated Lite3 and parsed JSON values to JSON text or an owned tree.
+//! Inspect checked JSON nodes and serialize their values.
 use super::{ParsedJson, sys};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, sys as lite3};
-use base64::Engine as _;
 use serde::ser::{Error as _, Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::{CharEscape, CompactFormatter, Formatter};
-use serde_json::{Map, Number, Value};
-
-#[derive(Clone, Copy)]
-enum Source<'a> {
-    Lite3(Lite3DocRef<'a>),
-    Parsed(&'a ParsedJson),
-}
 
 pub(crate) struct JsonValue<'a> {
-    source: Source<'a>,
+    document: &'a ParsedJson,
     offset: usize,
 }
 
 impl<'a> JsonValue<'a> {
-    /// Borrow immutable, fully checked bytes through every derived child.
-    #[cfg(test)]
-    pub(crate) fn new(doc: Lite3DocRef<'a>, offset: usize) -> Result<Self, Error> {
-        match unsafe {
-            lite3::plasmite_lite3_verify_json(doc.bytes().as_ptr(), doc.bytes().len(), offset)
-        } {
-            // The checked walk established readability of this immutable subtree.
-            0 | 1 => Ok(unsafe { Self::from_validated(doc, offset) }),
-            _ => Err(Error::new(ErrorKind::Corrupt).with_message("failed to decode lite3")),
-        }
-    }
-    /// Format a node whose immutable owner established whole-frame readability.
-    ///
-    /// # Safety
-    /// The node and descendants must be readable, and the bytes must retain that
-    /// validation proof and immutable lifetime.
-    pub(crate) unsafe fn from_validated(doc: Lite3DocRef<'a>, offset: usize) -> Self {
+    pub(super) fn from_parsed(document: &'a ParsedJson) -> Self {
         Self {
-            source: Source::Lite3(doc),
-            offset,
+            document,
+            offset: document.root(),
         }
-    }
-    pub(super) fn from_parsed(doc: &'a ParsedJson) -> Self {
-        Self {
-            source: Source::Parsed(doc),
-            offset: unsafe { sys::plasmite_json_root(doc.ptr.as_ptr()) },
-        }
-    }
-    /// Check the subtree and its counts before using them to allocate an owned value.
-    pub(crate) fn decode(doc: Lite3DocRef<'a>, offset: usize) -> Result<Value, Error> {
-        if unsafe {
-            lite3::plasmite_lite3_verify_json_counts(
-                doc.bytes().as_ptr(),
-                doc.bytes().len(),
-                offset,
-            )
-        } < 0
-        {
-            return Err(corrupt("failed to decode lite3"));
-        }
-        unsafe { Self::from_validated(doc, offset) }.to_owned_value()
-    }
-
-    // entries() checks counts against the byte length before reserving output.
-    pub(crate) fn to_owned_value(&self) -> Result<Value, Error> {
-        let Source::Lite3(doc) = self.source else {
-            unreachable!("direct decoding starts from Lite3");
-        };
-        let bytes = &doc.bytes()[self.offset..];
-        let kind = bytes[0];
-        // The checked walk guarantees the scalar span. Lite3 stores a
-        // one-byte type followed by the native-endian scalar payload.
-        Ok(match kind {
-            sys::TYPE_NULL => Value::Null,
-            sys::TYPE_BOOL => match bytes[1] {
-                0 => Value::Bool(false),
-                1 => Value::Bool(true),
-                _ => return Err(corrupt("invalid JSON boolean")),
-            },
-            sys::TYPE_I64 => value_i64(bytes),
-            sys::TYPE_F64 => Value::Number(
-                Number::from_f64(f64::from_ne_bytes(number_bytes(bytes)))
-                    .ok_or_else(|| corrupt("invalid JSON number"))?,
-            ),
-            sys::TYPE_STRING => {
-                let value = self.view();
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
-                // The validation pass checked these immutable bytes.
-                Value::String(unsafe { std::str::from_utf8_unchecked(bytes) }.to_owned())
-            }
-            sys::TYPE_BYTES => {
-                let value = self.view();
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
-                Value::String(base64::engine::general_purpose::STANDARD.encode(bytes))
-            }
-            sys::TYPE_ARRAY => {
-                let entries = self.entries()?;
-                let mut array = Vec::with_capacity(entries.len());
-                for entry in entries {
-                    let bytes = &doc.bytes()[entry.offset..];
-                    let child = if bytes[0] == sys::TYPE_I64 {
-                        value_i64(bytes)
-                    } else {
-                        self.child(entry.offset).to_owned_value()?
-                    };
-                    array.push(child);
-                }
-                Value::Array(array)
-            }
-            sys::TYPE_OBJECT => {
-                let mut object = Map::new();
-                for entry in self.entries()? {
-                    // Insertion in stored order gives duplicate names the same
-                    // last-wins behavior as parsing the exported JSON text.
-                    object.insert(
-                        entry_key(&entry).to_owned(),
-                        self.child(entry.offset).to_owned_value()?,
-                    );
-                }
-                Value::Object(object)
-            }
-            _ => return Err(corrupt("invalid JSON value")),
-        })
     }
 
     pub(crate) fn child(&self, offset: usize) -> Self {
         Self {
-            source: self.source,
+            document: self.document,
             offset,
         }
     }
 
     pub(crate) fn entries(&self) -> Result<Vec<sys::Entry>, Error> {
-        let count = match self.source {
-            Source::Lite3(doc) => doc.count_at(self.offset)? as usize,
-            Source::Parsed(_) => unsafe { sys::plasmite_json_count(self.offset) },
-        };
-        let bound = match self.source {
-            Source::Lite3(doc) => doc.bytes().len(),
-            Source::Parsed(doc) => doc.values,
-        };
-        if count > bound {
+        let count = unsafe { sys::plasmite_json_count(self.offset) };
+        if count > self.document.values {
             return Err(corrupt("invalid collection count"));
         }
         let mut entries = vec![sys::Entry::default(); count];
-        let ret = unsafe {
-            match self.source {
-                Source::Lite3(doc) => lite3::plasmite_lite3_entries(
-                    doc.bytes().as_ptr(),
-                    doc.bytes().len(),
-                    self.offset,
-                    entries.as_mut_ptr(),
-                    count,
-                ),
-                Source::Parsed(_) => {
-                    sys::plasmite_json_entries(self.offset, entries.as_mut_ptr(), count)
-                }
-            }
-        };
-        if ret < 0 {
+        if unsafe { sys::plasmite_json_entries(self.offset, entries.as_mut_ptr(), count) } < 0 {
             return Err(corrupt("invalid collection"));
         }
         Ok(entries)
@@ -168,36 +38,17 @@ impl<'a> JsonValue<'a> {
 
     pub(crate) fn view(&self) -> sys::ValueView {
         let mut value = sys::ValueView::default();
-        unsafe {
-            match self.source {
-                Source::Lite3(doc) => {
-                    lite3::plasmite_lite3_value_view(doc.bytes().as_ptr(), self.offset, &mut value)
-                }
-                Source::Parsed(_) => sys::plasmite_json_value_view(self.offset, &mut value),
-            }
-        };
+        unsafe { sys::plasmite_json_value_view(self.offset, &mut value) };
         value
     }
-    pub(crate) fn write_json(&self, out: &mut Vec<u8>) -> Result<(), serde_json::Error> {
-        self.write_json_check_duplicates(out, &mut false)
-    }
 
-    pub(crate) fn write_json_check_duplicates(
-        &self,
-        out: &mut Vec<u8>,
-        duplicates: &mut bool,
-    ) -> Result<(), serde_json::Error> {
+    pub(crate) fn write_json(&self, out: &mut Vec<u8>) -> Result<(), serde_json::Error> {
         let value = self.view();
         match value.kind {
             sys::TYPE_STRING if value.text_len >= 1024 => {
                 let bytes =
                     unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
                 quote_long_string(out, bytes).map_err(serde_json::Error::io)
-            }
-            sys::TYPE_BYTES => {
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
-                super::text_base64::append_quoted(bytes, out).map_err(serde_json::Error::io)
             }
             sys::TYPE_ARRAY => {
                 out.push(b'[');
@@ -210,8 +61,7 @@ impl<'a> JsonValue<'a> {
                     if index > 0 {
                         out.push(b',');
                     }
-                    self.child(entry.offset)
-                        .write_json_check_duplicates(out, duplicates)?;
+                    self.child(entry.offset).write_json(out)?;
                 }
                 out.push(b']');
                 Ok(())
@@ -226,7 +76,6 @@ impl<'a> JsonValue<'a> {
                         .get(index + 1)
                         .is_some_and(|next| entry_key(entry) == entry_key(next))
                     {
-                        *duplicates = true;
                         continue;
                     }
                     if !first {
@@ -235,8 +84,7 @@ impl<'a> JsonValue<'a> {
                     first = false;
                     serde_json::to_writer(&mut *out, entry_key(entry))?;
                     out.push(b':');
-                    self.child(entry.offset)
-                        .write_json_check_duplicates(out, duplicates)?;
+                    self.child(entry.offset).write_json(out)?;
                 }
                 out.push(b'}');
                 Ok(())
@@ -248,7 +96,6 @@ impl<'a> JsonValue<'a> {
     // The parser checks Unicode and key names. Apply the message envelope's
     // depth and signed-integer rules without building a second encoding.
     pub(crate) fn check_text_data(&self) -> Result<bool, Error> {
-        debug_assert!(matches!(self.source, Source::Parsed(_)));
         let status = unsafe { sys::plasmite_json_check_message(self.offset) };
         if status < 0 {
             return Err(corrupt("invalid text message shape, number or depth"));
@@ -263,7 +110,7 @@ impl<'a> JsonValue<'a> {
 
 impl Serialize for JsonValue<'_> {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        // Both sources own/borrow a validated immutable tree for this call.
+        // The parsed document keeps these checked nodes alive.
         let value = self.view();
         match value.kind {
             sys::TYPE_NULL => serializer.serialize_unit(),
@@ -271,14 +118,6 @@ impl Serialize for JsonValue<'_> {
             sys::TYPE_I64 => serializer.serialize_i64(value.integer),
             sys::TYPE_U64 => serializer.serialize_u64(value.integer as u64),
             sys::TYPE_F64 => serializer.serialize_f64(value.real),
-            sys::TYPE_BYTES => {
-                let bytes =
-                    unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
-                serializer.collect_str(&base64::display::Base64Display::new(
-                    bytes,
-                    &base64::engine::general_purpose::STANDARD,
-                ))
-            }
             sys::TYPE_STRING => {
                 let text =
                     unsafe { std::slice::from_raw_parts(value.text.cast::<u8>(), value.text_len) };
@@ -372,88 +211,8 @@ fn corrupt(message: &'static str) -> Error {
     Error::new(ErrorKind::Corrupt).with_message(message)
 }
 
-fn number_bytes(bytes: &[u8]) -> [u8; 8] {
-    bytes[1..9].try_into().expect("checked Lite3 number")
-}
-
-fn value_i64(bytes: &[u8]) -> Value {
-    Value::Number(i64::from_ne_bytes(number_bytes(bytes)).into())
-}
-
 fn entry_key(entry: &sys::Entry) -> &str {
     let bytes = unsafe { std::slice::from_raw_parts(entry.key.cast::<u8>(), entry.key_len) };
     // Both sources hold checked, immutable UTF-8 keys during traversal.
     unsafe { std::str::from_utf8_unchecked(bytes) }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{JsonValue, lite3, sys};
-    use crate::core::lite3::{Lite3Buf, Lite3DocRef};
-
-    fn compare(input: &str) {
-        let payload = Lite3Buf::from_json_str(input).unwrap();
-        let doc = payload.as_doc();
-        let export = doc.to_json(false).unwrap();
-        let legacy: serde_json::Value = serde_json::from_str(&export).unwrap();
-        let view = JsonValue::new(doc, 0).unwrap();
-        assert_eq!(
-            serde_json::to_vec(&view).unwrap(),
-            serde_json::to_vec(&legacy).unwrap(),
-            "{input}"
-        );
-    }
-
-    #[test]
-    fn borrowed_serialization_matches_correctly_rounded_json() {
-        for input in [
-            r#"{"z":1,"a":2,"nested":{"b":1,"a":2}}"#,
-            r#"{"x":-0.0,"e":1e20,"tiny":1e-20}"#,
-            r#"{"text":"line\n\u00e9\ud83e\uddea\/\u0000","array":[true,false,null,"",{},[]]}"#,
-            r#"{"x":9223372036854775807,"u":18446744073709551615,"min":-9223372036854775808}"#,
-            r#"{"x":1.7976931348623157e308,"tiny":5e-324}"#,
-            r#"{"x":2.027716612057172e155}"#,
-            r#"{"x":-9.06020532968062e105}"#,
-            r#"{"x":-2.2287787288054198e-210}"#,
-        ] {
-            compare(input);
-        }
-        let mut bits = 541u64;
-        for _ in 0..5000 {
-            bits ^= bits << 13;
-            bits ^= bits >> 7;
-            bits ^= bits << 17;
-            let value = f64::from_bits(bits);
-            if value.is_finite() {
-                compare(&format!("{{\"x\":{value:?}}}"));
-            }
-        }
-    }
-
-    #[test]
-    fn native_bytes_stream_the_same_base64_without_a_json_round_trip() {
-        for len in 0..512 {
-            let payload =
-                Lite3Buf::from_json_str(&serde_json::json!({"blob":"x".repeat(len)}).to_string())
-                    .unwrap();
-            let offset = payload.as_doc().key_offset("blob").unwrap();
-            let mut value = sys::ValueView::default();
-            unsafe {
-                lite3::plasmite_lite3_value_view(payload.as_slice().as_ptr(), offset, &mut value)
-            };
-            let start = value.text as usize - payload.as_slice().as_ptr() as usize;
-            let mut bytes = payload.as_slice().to_vec();
-            // Strings and byte values use the same length prefix. The original
-            // terminator becomes another byte, matching existing native behavior.
-            bytes[offset] = sys::TYPE_BYTES;
-            for (index, byte) in bytes[start..start + len].iter_mut().enumerate() {
-                *byte = index.wrapping_mul(17) as u8;
-            }
-            let doc = Lite3DocRef::new(&bytes);
-            let legacy: serde_json::Value =
-                serde_json::from_str(&doc.to_json(false).unwrap()).unwrap();
-            let direct = serde_json::to_vec(&JsonValue::new(doc, 0).unwrap()).unwrap();
-            assert_eq!(direct, serde_json::to_vec(&legacy).unwrap(), "length {len}");
-        }
-    }
 }

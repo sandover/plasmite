@@ -1234,7 +1234,7 @@ mod tests {
     }
 
     #[test]
-    fn info_checks_boundary_data_without_exporting_lite3() {
+    fn info_checks_boundary_message_data() {
         use crate::core::pool::{AppendOptions, Durability};
         let dir = tempfile::tempdir().unwrap();
         let mut pool = Pool::create(dir.path().join("events"), PoolOptions::new(32768)).unwrap();

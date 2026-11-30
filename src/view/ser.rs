@@ -2,7 +2,7 @@
 use super::{MessageView, ValueRef};
 use crate::core::{
     error::{Error, ErrorKind},
-    lite3::{builder::Builder, sys},
+    json::sys,
 };
 use serde::ser::{self, Serialize, SerializeSeq};
 use std::collections::BTreeMap;
@@ -133,21 +133,6 @@ pub(crate) trait ValueWriter {
     }
 }
 
-impl ValueWriter for Builder {
-    fn write_scalar(
-        &mut self,
-        parent: usize,
-        key: Option<&str>,
-        value: sys::ValueView,
-    ) -> Result<(), CodecError> {
-        self.put(parent, key, value).map(|_| ()).map_err(invalid)
-    }
-
-    fn open(&mut self, parent: usize, key: Option<&str>, array: bool) -> Result<usize, CodecError> {
-        self.container(parent, key, array).map_err(invalid)
-    }
-}
-
 #[derive(Default)]
 pub(crate) struct JsonWriter {
     data: Vec<u8>,
@@ -233,19 +218,17 @@ impl ValueWriter for JsonWriter {
         let path_len = self.start_value(parent, key)?;
         let output = &mut self.data;
         match value.kind {
-            sys::LITE3_TYPE_NULL => output.extend_from_slice(b"null"),
-            sys::LITE3_TYPE_BOOL => {
+            sys::TYPE_NULL => output.extend_from_slice(b"null"),
+            sys::TYPE_BOOL => {
                 serde_json::to_writer(output, &(value.integer != 0)).map_err(invalid)?;
             }
-            sys::LITE3_TYPE_I64 => {
-                serde_json::to_writer(output, &value.integer).map_err(invalid)?
-            }
-            sys::LITE3_TYPE_F64 => serde_json::to_writer(output, &value.real).map_err(invalid)?,
-            sys::LITE3_TYPE_STRING | sys::LITE3_TYPE_BYTES => {
+            sys::TYPE_I64 => serde_json::to_writer(output, &value.integer).map_err(invalid)?,
+            sys::TYPE_F64 => serde_json::to_writer(output, &value.real).map_err(invalid)?,
+            sys::TYPE_STRING | sys::TYPE_BYTES => {
                 // Writer borrows these bytes for the duration of this call.
                 let bytes =
                     unsafe { std::slice::from_raw_parts(value.text.cast(), value.text_len) };
-                if value.kind == sys::LITE3_TYPE_STRING {
+                if value.kind == sys::TYPE_STRING {
                     let text = std::str::from_utf8(bytes).map_err(invalid)?;
                     serde_json::to_writer(output, text).map_err(invalid)?;
                 } else {
@@ -389,7 +372,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     type SerializeStructVariant = Compound<'a, W>;
     fn serialize_bool(self, value: bool) -> Result<(), CodecError> {
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_BOOL,
+            kind: sys::TYPE_BOOL,
             integer: i64::from(value),
             ..Default::default()
         })
@@ -405,7 +388,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     }
     fn serialize_i64(self, value: i64) -> Result<(), CodecError> {
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_I64,
+            kind: sys::TYPE_I64,
             integer: value,
             ..Default::default()
         })
@@ -436,7 +419,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
             return Err(invalid("number must be finite"));
         }
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_F64,
+            kind: sys::TYPE_F64,
             real: value,
             ..Default::default()
         })
@@ -446,7 +429,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     }
     fn serialize_str(self, value: &str) -> Result<(), CodecError> {
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_STRING,
+            kind: sys::TYPE_STRING,
             text: value.as_ptr().cast(),
             text_len: value.len(),
             ..Default::default()
@@ -454,7 +437,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     }
     fn serialize_bytes(self, value: &[u8]) -> Result<(), CodecError> {
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_BYTES,
+            kind: sys::TYPE_BYTES,
             text: value.as_ptr().cast(),
             text_len: value.len(),
             ..Default::default()
@@ -468,7 +451,7 @@ impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     }
     fn serialize_unit(self) -> Result<(), CodecError> {
         self.put(sys::ValueView {
-            kind: sys::LITE3_TYPE_NULL,
+            kind: sys::TYPE_NULL,
             ..Default::default()
         })
     }

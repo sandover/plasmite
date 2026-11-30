@@ -7,10 +7,9 @@ use std::sync::{Arc, OnceLock};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 
-use super::{MessageView, ValueRef, ser::copy_serialized};
+use super::{MessageView, ValueRef};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::json::{JsonValue, ParsedJson, sys};
-use crate::core::lite3::builder::Builder;
+use crate::core::json::{ParsedJson, sys};
 
 const BASE64: &str = "bytes/base64";
 pub(crate) const CANONICAL_TEXT: u32 = 1 << 30;
@@ -71,7 +70,6 @@ pub(super) struct TextSnapshot {
     pub(super) meta: usize,
     pub(super) types: usize,
     pub(super) native_bytes: HashMap<usize, Vec<u8>>,
-    lite3: OnceLock<Result<MessageView, Box<Error>>>,
 }
 
 pub(super) fn find(node: usize, key: &str) -> Option<usize> {
@@ -188,28 +186,7 @@ impl TextSnapshot {
             meta: meta_offset,
             types,
             native_bytes,
-            lite3: OnceLock::new(),
         })
-    }
-
-    pub(super) fn lite3_view(&self, view: &MessageView) -> Result<&MessageView, Error> {
-        self.lite3
-            .get_or_init(|| {
-                let tags = view.tags().map_err(Box::new)?;
-                if self.native_bytes.is_empty() {
-                    let mut builder =
-                        Builder::new_with_metadata(&tags, view.sender(), view.source())?;
-                    builder.data = builder.container(0, Some("data"), false)?;
-                    builder.copy_parsed(self.parsed.root() + view.data().offset)?;
-                    // The parsed snapshot and builder checked the complete data.
-                    return unsafe { builder.finish_proven() }.map_err(Box::new);
-                }
-                let mut builder = Builder::new_with_metadata(&tags, view.sender(), view.source())?;
-                copy_serialized(&mut builder, 0, Some("data"), &view.data(), 1)?;
-                builder.finish().map_err(Box::new)
-            })
-            .as_ref()
-            .map_err(|err| (**err).clone())
     }
 }
 
@@ -251,13 +228,10 @@ impl MessageView {
         source_bytes: Option<&ByteFields<'_>>,
     ) -> Result<Self, Error> {
         let text = TextSnapshot::new(body, source_bytes)?;
-        let json_native_safe = text.v8_safe;
         Ok(Self {
             snapshot: Arc::new(super::Snapshot {
-                storage: super::Storage::Text(Box::new(text)),
+                text,
                 decoded_data: OnceLock::new(),
-                duplicates: HashMap::new(),
-                json_native_safe,
             }),
             seq,
             time,
@@ -266,7 +240,7 @@ impl MessageView {
     }
 
     pub(crate) fn text_body(&self) -> Option<&[u8]> {
-        let text = self.text_snapshot()?;
+        let text = self.text_snapshot();
         (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
     }
 
@@ -342,12 +316,12 @@ impl MessageView {
     }
 
     pub(crate) fn stored_json_data(&self) -> Option<&[u8]> {
-        let text = self.text_snapshot()?;
+        let text = self.text_snapshot();
         (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
     }
 
     pub(crate) fn native_json_data(&self, v8_safe: bool) -> Option<&[u8]> {
-        let text = self.text_snapshot()?;
+        let text = self.text_snapshot();
         if !text.native_json || v8_safe && !text.v8_safe {
             return None;
         }
@@ -420,20 +394,11 @@ impl MessageView {
     }
 
     pub(crate) fn json_byte_types(&self) -> Result<BTreeMap<String, String>, Error> {
-        if let Some(text) = self.text_snapshot() {
-            if text.native_bytes.is_empty() {
-                return Ok(BTreeMap::new());
-            }
-            return text_parts(&text.body).map(|(meta, _)| meta.types);
+        let text = self.text_snapshot();
+        if text.native_bytes.is_empty() {
+            return Ok(BTreeMap::new());
         }
-        let mut types = BTreeMap::new();
-        if !self.json_native_safe() {
-            collect_types(self.data(), &mut String::from("/data"), &mut types)?;
-        }
-        Ok(types
-            .into_keys()
-            .map(|path| (path, BASE64.into()))
-            .collect())
+        text_parts(&text.body).map(|(meta, _)| meta.types)
     }
 
     pub(crate) fn from_text_value(
@@ -457,7 +422,7 @@ impl MessageView {
         sender: Option<&str>,
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        let text = self.text_snapshot().expect("text view");
+        let text = self.text_snapshot();
         let (mut meta, data) = text_parts(&text.body)?;
         if meta.sender.as_deref() == sender && meta.source.as_deref() == source {
             return Ok(self.clone());
@@ -509,20 +474,12 @@ impl MessageView {
         body.extend_from_slice(br#","data":"#);
         // The view proved this subtree before publication. Store the same
         // canonical JSON used by the output path, including exact numbers.
-        if let Some(text) = self.text_snapshot() {
-            text.parsed
-                .value()
-                .child(text.parsed.root() + self.data().offset)
-                .write_json(&mut body)
-                .map_err(|_| corrupt())?;
-        } else {
-            let data = unsafe { JsonValue::from_validated(self.doc(), self.data().offset) };
-            data.write_json(&mut body).map_err(|err| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("could not encode plaintext message")
-                    .with_source(err)
-            })?;
-        }
+        let text = self.text_snapshot();
+        text.parsed
+            .value()
+            .child(text.parsed.root() + self.data().offset)
+            .write_json(&mut body)
+            .map_err(|_| corrupt())?;
         body.push(b'}');
         Ok((body, meta.types))
     }
@@ -737,31 +694,13 @@ mod tests {
         assert_eq!(second.seq, u64::MAX);
         assert_eq!(second.time, 4);
         assert_eq!(second.encode_text_body().unwrap(), encoded);
-        let text = second.text_snapshot().unwrap();
-        assert!(
-            text.lite3.get().is_none(),
-            "field reads and text export must stay text-backed"
-        );
-        let exported = second.to_lite3().unwrap();
-        let raw = MessageView::from_bytes(exported, second.seq, second.time).unwrap();
+        assert_eq!(array.index(0).unwrap().unwrap().span(), Some(&[0, 255][..]));
+        let receipt = second.text_receipt().unwrap();
+        assert_eq!(receipt.text_body(), Some(encoded.as_slice()));
         assert_eq!(
-            raw.data()
-                .get("a/~")
-                .unwrap()
-                .unwrap()
-                .index(0)
-                .unwrap()
-                .unwrap()
-                .span(),
-            Some(&[0, 255][..])
+            receipt.data().to_json().unwrap(),
+            second.data().to_json().unwrap()
         );
-        assert_eq!(raw.sender(), Some("reader"));
-        let stored = raw.encode_text_body().unwrap();
-        let decoded = MessageView::from_text_body(stored.clone(), 0, 0, CANONICAL_TEXT).unwrap();
-        let receipt = raw.text_receipt().unwrap();
-        assert_eq!(receipt.text_body(), Some(stored.as_slice()));
-        assert_eq!(receipt.to_lite3().unwrap(), decoded.to_lite3().unwrap());
-        assert_eq!(exported.as_ptr(), second.to_lite3().unwrap().as_ptr());
     }
 
     #[cfg(not(target_arch = "wasm32"))]

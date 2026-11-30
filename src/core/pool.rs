@@ -932,27 +932,6 @@ impl Pool {
         Ok(lock)
     }
 
-    pub fn append(&mut self, payload: &[u8]) -> Result<u64, Error> {
-        self.append_with_options(payload, AppendOptions::default())
-    }
-
-    pub fn append_with_timestamp(
-        &mut self,
-        payload: &[u8],
-        timestamp_ns: u64,
-    ) -> Result<u64, Error> {
-        self.append_with_options(payload, AppendOptions::new(timestamp_ns, Durability::Fast))
-    }
-
-    pub fn append_with_options(
-        &mut self,
-        payload: &[u8],
-        options: AppendOptions,
-    ) -> Result<u64, Error> {
-        let view = crate::view::MessageView::from_bytes(payload, 0, options.timestamp_ns)?;
-        self.append_view_with_options(&view, options)
-    }
-
     /// Append a checked message with caller-provided storage options.
     #[doc(hidden)]
     pub fn append_view_with_options(

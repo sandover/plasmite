@@ -11,9 +11,8 @@ pub(crate) const MAX_JSON_BYTES: usize = 256 * 1024 * 1024;
 // YYJSON_READ_NOFLAG gives the document its own storage; it borrows no input.
 // The document is immutable after parsing and frees through the matching C allocator.
 pub(crate) struct ParsedJson {
-    pub(super) ptr: std::ptr::NonNull<std::ffi::c_void>,
-    pub(super) source_len: usize,
-    pub(super) values: usize,
+    ptr: std::ptr::NonNull<std::ffi::c_void>,
+    values: usize,
 }
 
 // SAFETY: parsing finishes all mutations before returning. Reading nodes has
@@ -28,22 +27,10 @@ impl Drop for ParsedJson {
 }
 
 impl ParsedJson {
-    pub(crate) fn parse(input: &[u8]) -> Result<Self, Error> {
-        Self::parse_with(input, false)
-    }
     pub(crate) fn parse_view(input: &[u8]) -> Result<Self, Error> {
-        Self::parse_with(input, true)
-    }
-    fn parse_with(input: &[u8], strict: bool) -> Result<Self, Error> {
-        #[cfg(test)]
-        crate::core::lite3::record_json_parse();
         let mut values = 0;
         let ptr = std::ptr::NonNull::new(unsafe {
-            if strict {
-                sys::plasmite_json_parse_view(input.as_ptr().cast(), input.len(), &mut values)
-            } else {
-                sys::plasmite_json_parse(input.as_ptr().cast(), input.len(), &mut values)
-            }
+            sys::plasmite_json_parse_view(input.as_ptr().cast(), input.len(), &mut values)
         })
         .ok_or_else(|| {
             // The pinned parser rejects unescaped control bytes in strings
@@ -55,11 +42,7 @@ impl ParsedJson {
                 Error::new(ErrorKind::Usage).with_message("invalid JSON")
             }
         })?;
-        Ok(Self {
-            ptr,
-            source_len: input.len(),
-            values,
-        })
+        Ok(Self { ptr, values })
     }
 
     pub(crate) fn node_bytes(&self) -> usize {

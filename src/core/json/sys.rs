@@ -9,7 +9,6 @@ pub const TYPE_BYTES: u8 = 4;
 pub const TYPE_STRING: u8 = 5;
 pub const TYPE_OBJECT: u8 = 6;
 pub const TYPE_ARRAY: u8 = 7;
-pub const TYPE_INVALID: u8 = 8;
 pub(crate) const TYPE_U64: u8 = 9;
 
 #[repr(C)]
@@ -42,11 +41,6 @@ unsafe extern "C" {
     pub(crate) fn plasmite_json_cursor_init(node: usize, state: *mut c_void, size: usize) -> c_int;
     pub(crate) fn plasmite_json_cursor_next(state: *mut c_void, out: *mut Entry) -> c_int;
     pub(crate) fn plasmite_json_entries(value: usize, out: *mut Entry, count: usize) -> c_int;
-    pub(crate) fn plasmite_json_parse(
-        json: *const c_char,
-        len: usize,
-        values: *mut usize,
-    ) -> *mut std::ffi::c_void;
     pub(crate) fn plasmite_json_parse_view(
         json: *const c_char,
         len: usize,

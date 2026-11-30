@@ -1,7 +1,7 @@
 //! Deserialize directly from immutable values, borrowing text and bytes.
 use super::{Entries, ValueRef};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::sys;
+use crate::core::json::sys;
 use serde::de::{
     self, Deserialize, DeserializeSeed, EnumAccess, IntoDeserializer, MapAccess, SeqAccess,
     VariantAccess, Visitor,
@@ -189,22 +189,22 @@ impl<'de> de::Deserializer<'de> for ValueRef<'de> {
     fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         let node = self.owner.node(self.offset);
         match node.kind {
-            sys::LITE3_TYPE_NULL => visitor.visit_unit(),
-            sys::LITE3_TYPE_BOOL => visitor.visit_bool(node.integer != 0),
-            sys::LITE3_TYPE_I64 => visitor.visit_i64(node.integer),
-            sys::LITE3_TYPE_F64 => visitor.visit_f64(node.real),
-            sys::LITE3_TYPE_STRING => {
+            sys::TYPE_NULL => visitor.visit_unit(),
+            sys::TYPE_BOOL => visitor.visit_bool(node.integer != 0),
+            sys::TYPE_I64 => visitor.visit_i64(node.integer),
+            sys::TYPE_F64 => visitor.visit_f64(node.real),
+            sys::TYPE_STRING => {
                 visitor.visit_borrowed_str(self.text().ok_or_else(|| invalid("invalid text"))?)
             }
-            sys::LITE3_TYPE_BYTES => {
+            sys::TYPE_BYTES => {
                 visitor.visit_borrowed_bytes(self.span().ok_or_else(|| invalid("invalid bytes"))?)
             }
-            sys::LITE3_TYPE_OBJECT => visitor.visit_map(Access {
+            sys::TYPE_OBJECT => visitor.visit_map(Access {
                 entries: self.iter().map_err(invalid)?,
                 pending: None,
                 remaining: self.len().map_err(invalid)?,
             }),
-            sys::LITE3_TYPE_ARRAY => visitor.visit_seq(Access {
+            sys::TYPE_ARRAY => visitor.visit_seq(Access {
                 entries: self.iter().map_err(invalid)?,
                 pending: None,
                 remaining: self.len().map_err(invalid)?,
@@ -215,19 +215,19 @@ impl<'de> de::Deserializer<'de> for ValueRef<'de> {
     fn deserialize_f32<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
         let node = self.owner.node(self.offset);
         match node.kind {
-            sys::LITE3_TYPE_F64 => {
+            sys::TYPE_F64 => {
                 let value = node.real as f32;
                 if !value.is_finite() {
                     return Err(invalid("number exceeds f32 range"));
                 }
                 visitor.visit_f32(value)
             }
-            sys::LITE3_TYPE_I64 => visitor.visit_i64(node.integer),
+            sys::TYPE_I64 => visitor.visit_i64(node.integer),
             _ => self.deserialize_any(visitor),
         }
     }
     fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, Self::Error> {
-        if self.owner.node(self.offset).kind == sys::LITE3_TYPE_NULL {
+        if self.owner.node(self.offset).kind == sys::TYPE_NULL {
             visitor.visit_none()
         } else {
             visitor.visit_some(self)
@@ -250,7 +250,7 @@ impl<'de> de::Deserializer<'de> for ValueRef<'de> {
             return visitor
                 .visit_enum(de::value::BorrowedStrDeserializer::<DecodeError>::new(text));
         }
-        if self.owner.node(self.offset).kind != sys::LITE3_TYPE_OBJECT
+        if self.owner.node(self.offset).kind != sys::TYPE_OBJECT
             || self.len().map_err(invalid)? != 1
         {
             return Err(invalid("expected one enum variant"));
@@ -275,10 +275,7 @@ impl<'de> de::Deserializer<'de> for ValueRef<'de> {
 
 #[cfg(test)]
 mod tests {
-    use crate::{
-        core::lite3::{Lite3Buf, sys},
-        view::MessageView,
-    };
+    use crate::view::MessageView;
     #[derive(Debug, serde::Deserialize, PartialEq)]
     struct Reading<'a> {
         name: &'a str,
@@ -304,8 +301,7 @@ mod tests {
             let json = format!(
                 r#"{{"meta":{{"tags":[]}},"data":{{"name":"sensor","samples":[-3,7],"optional":null,"mode":{mode},"ignored":{{"deep":[1,2]}}}}}}"#
             );
-            let encoded = Lite3Buf::from_json_str(&json).unwrap();
-            let view = MessageView::from_bytes(encoded.as_slice(), 1, 1).unwrap();
+            let view = MessageView::from_text_body(json.as_bytes().to_vec(), 1, 1, 0).unwrap();
             let reading: Reading<'_> = view.data().decode().unwrap();
             let data_json =
                 serde_json::from_str::<serde_json::Value>(&json).unwrap()["data"].to_string();
@@ -328,11 +324,7 @@ mod tests {
     }
     #[test]
     fn numeric_range_and_type_errors_remain_errors() {
-        let bytes = Lite3Buf::from_json_str(
-            r#"{"meta":{"tags":[]},"data":{"n":256,"neg":-1,"real":1.25}}"#,
-        )
-        .unwrap();
-        let view = MessageView::from_bytes(bytes.as_slice(), 1, 0).unwrap();
+        let view = MessageView::from_json(br#"{"n":256,"neg":-1,"real":1.25}"#, &[]).unwrap();
         assert!(
             view.data()
                 .get("n")
@@ -384,21 +376,9 @@ mod tests {
     }
     #[test]
     fn byte_fields_borrow_the_validated_owner() {
-        let mut builder = crate::core::lite3::builder::Builder::new(&[]).unwrap();
         let bytes = b"\0native\xff";
-        builder
-            .put(
-                builder.data,
-                Some("blob"),
-                sys::ValueView {
-                    kind: sys::LITE3_TYPE_BYTES,
-                    text: bytes.as_ptr().cast(),
-                    text_len: bytes.len(),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-        let owner = builder.finish().unwrap();
+        let input = br#"{"meta":{"tags":[],"types":{"/data/blob":"bytes/base64"}},"data":{"blob":"AG5hdGl2Zf8="}}"#;
+        let owner = MessageView::from_text_body(input.to_vec(), 1, 0, 0).unwrap();
         let value = owner.data().get("blob").unwrap().unwrap();
         let borrowed: &[u8] = value.decode().unwrap();
         assert_eq!(borrowed, bytes);

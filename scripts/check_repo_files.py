@@ -18,8 +18,8 @@ ALLOWED_LARGE = {
     "docs/images/ui/pool-map.gif": "README demo recording",
     ".ergo/backlog.jsonl": "the project backlog",
     ".ergo/journal.jsonl": "the project backlog journal",
-    "vendor/lite3/lib/yyjson/yyjson.c": "vendored until N3KKQ3 removes Lite3",
-    "vendor/lite3/lib/yyjson/yyjson.h": "vendored until N3KKQ3 removes Lite3",
+    "vendor/yyjson/yyjson.c": "vendored yyjson parser",
+    "vendor/yyjson/yyjson.h": "vendored yyjson parser",
     # Raw 1.0-era results; TAPEZV moves them to the evidence store.
 }
 

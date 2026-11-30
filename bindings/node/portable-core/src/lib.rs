@@ -1,10 +1,5 @@
 //! Private Wasm adapter over the same checked snapshot and input builder.
 #![allow(dead_code)] // The narrowly linked module imports shared core modules, not their host APIs.
-extern crate self as libc;
-pub use std::ffi::c_void;
-// WASI SDK errno numbers used by the C shim; no WASI runtime imports exist.
-pub const ENOBUFS: i32 = 42;
-pub const ENOMEM: i32 = 48;
 mod core;
 pub use core::error::{Error, ErrorKind};
 #[path = "../../../../src/abi_builder.rs"]
@@ -258,9 +253,8 @@ pub(crate) unsafe extern "C" fn owner_len(owner: *const Owner) -> usize {
     unsafe { (*owner).view.snapshot_bytes().len() }
 }
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn owner_safe(owner: *const Owner) -> bool {
-    let view = unsafe { &(*owner).view };
-    !view.is_text_backed() && view.json_native_safe()
+pub(crate) unsafe extern "C" fn owner_safe(_owner: *const Owner) -> bool {
+    false
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_retained(owner: *const Owner) -> usize {
@@ -392,7 +386,7 @@ pub(crate) unsafe extern "C" fn cursor_next(cursor: *mut Cursor) -> i32 {
     let mut count = 0;
     while count < 16 {
         match cursor.state.next(unsafe { &(*cursor.owner).view }) {
-            Ok(Some((key, node, _))) => {
+            Ok(Some((key, node))) => {
                 cursor.entries[count] = Entry {
                     key: key.map_or(0, |s| s.as_ptr() as usize),
                     len: key.map_or(0, str::len),

@@ -14,13 +14,10 @@ const sources = [
   'bindings/node/portable-core/Cargo.toml', 'bindings/node/portable-core/Cargo.lock',
   'bindings/node/portable-core/build.rs', 'bindings/node/portable-core/src/lib.rs',
   'bindings/node/portable-core/src/core.rs', 'src/core/error.rs', 'src/abi_builder.rs', 'src/api/feed_numbers.rs',
-  'src/view.rs', 'src/interface_wire.rs', 'c/lite3_shim.c', 'c/lite3_shim.h', 'c/lite3_builder.c', 'c/json_view.c', 'c/json_view.h',
+  'src/view.rs', 'src/interface_wire.rs', 'c/json_view.c', 'c/json_view.h',
   ...fs.readdirSync(path.join(root, 'src/core/json')).filter(name => name.endsWith('.rs')).map(name => 'src/core/json/' + name),
-  ...fs.readdirSync(path.join(root, 'src/core/lite3')).filter(name => name.endsWith('.rs')).map(name => 'src/core/lite3/' + name),
   ...fs.readdirSync(path.join(root, 'src/view')).filter(name => name.endsWith('.rs')).map(name => 'src/view/' + name),
-  'vendor/lite3/include/lite3.h', 'vendor/lite3/include/lite3_context_api.h',
-  ...['lite3', 'json_dec', 'json_enc', 'ctx_api', 'debug'].map(name => 'vendor/lite3/src/' + name + '.c'),
-  ...['yyjson/yyjson.c', 'yyjson/yyjson.h', 'nibble_base64/base64.c', 'nibble_base64/base64.h'].map(name => 'vendor/lite3/lib/' + name),
+  'vendor/yyjson/yyjson.c', 'vendor/yyjson/yyjson.h',
 ];
 function verify() {
   const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));

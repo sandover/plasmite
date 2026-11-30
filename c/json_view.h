@@ -36,7 +36,6 @@ extern "C" {
 #endif
 
 /* The document owns its allocations and never mutates or retains the input. */
-void *plasmite_json_parse(const char *json, size_t len, size_t *values);
 void *plasmite_json_parse_view(const char *json, size_t len, size_t *values);
 void plasmite_json_doc_free(void *doc);
 uintptr_t plasmite_json_root(void *doc);

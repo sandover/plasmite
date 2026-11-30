@@ -24,21 +24,13 @@ test:
 conformance:
 	cargo test --test conformance_v2
 
-# Verify the pinned Lite3 snapshot without accessing the network.
-verify-lite3:
-	./scripts/verify-lite3.sh
+# Verify the pinned yyjson snapshot offline.
+verify-yyjson:
+	shasum -a 256 --check vendor/yyjson.sha256
 
-# Replace the curated Lite3 snapshot with an exact upstream commit.
-update-lite3 commit:
-	./scripts/update-lite3.sh "{{commit}}"
-
-# Query upstream and fail when Lite3 main has moved beyond the pin.
-check-lite3-upstream:
-	./scripts/check-lite3-upstream.sh
-
-# Run focused Lite3 tests with C AddressSanitizer and UndefinedBehaviorSanitizer instrumentation (Linux only).
-test-lite3-sanitizers:
-	./scripts/test-lite3-sanitizers.sh
+# Instrument the JSON parser and run its Rust and C ABI checks with sanitizers.
+test-json-sanitizers:
+	./scripts/test-json-sanitizers.sh
 
 cookbook-smoke:
 	bash scripts/cookbook_smoke.sh
@@ -127,7 +119,7 @@ repo-files:
 	python3 scripts/check_repo_files.py
 
 # Core, deterministic checks for every local change and pull request.
-check: _trim-target repo-files fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-lite3
+check: _trim-target repo-files fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-yyjson
 
 # Cargo never removes builds that newer ones replace, so target/ grows without bound.
 # A clean build is about 1 GB and takes under a minute, so past 2 GB start over.

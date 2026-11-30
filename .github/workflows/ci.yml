@@ -26,34 +26,26 @@ jobs:
       - name: Fuzz the Rust reader from the generated pools
         run: cargo +nightly fuzz run plaintext_pool "$RUNNER_TEMP/plaintext-corpus" -- -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=30
 
-  lite3-upstream:
-    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Check the pinned Lite3 revision
-        run: ./scripts/check-lite3-upstream.sh
-
-  lite3-sanitizers:
+  json-sanitizers:
     needs: [pr-paths]
     if: >-
       always()
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request'
-          || needs.pr-paths.outputs.lite3 == 'true')
+          || needs.pr-paths.outputs.json_codec == 'true')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - name: Test the Lite3 boundary with ASan and UBSan
-        run: ./scripts/test-lite3-sanitizers.sh
+      - name: Test the JSON boundary with ASan and UBSan
+        run: ./scripts/test-json-sanitizers.sh
 
   pr-paths:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     outputs:
-      lite3: ${{ steps.filter.outputs.lite3 }}
+      json_codec: ${{ steps.filter.outputs.json_codec }}
       packaging: ${{ steps.filter.outputs.packaging }}
       arm: ${{ steps.filter.outputs.arm }}
       windows: ${{ steps.filter.outputs.windows }}
@@ -64,14 +56,14 @@ jobs:
         uses: dorny/paths-filter@v3
         with:
           filters: |
-            lite3:
+            json_codec:
               - 'build.rs'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'c/**'
-              - 'vendor/lite3*'
-              - 'src/core/lite3/**'
-              - 'scripts/test-lite3-sanitizers.sh'
+              - 'vendor/yyjson*'
+              - 'src/core/json/**'
+              - 'scripts/test-json-sanitizers.sh'
               - 'scripts/abi_adversarial.sh'
               - 'tests/abi_adversarial.c'
               - 'src/abi.rs'
@@ -82,7 +74,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'c/**'
-              - 'vendor/lite3/**'
+              - 'vendor/yyjson/**'
               - 'bindings/**'
               - 'release/**'
               - 'scripts/build_release_artifacts.sh'
@@ -103,7 +95,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'c/**'
-              - 'vendor/lite3/**'
+              - 'vendor/yyjson/**'
               - 'src/**'
               - 'tests/**'
               - 'include/**'
@@ -129,7 +121,7 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'c/**'
-              - 'vendor/lite3/**'
+              - 'vendor/yyjson/**'
               - 'src/**'
               - 'tests/**'
               - 'include/**'
@@ -153,7 +145,7 @@ jobs:
               - 'src/api/**'
               - 'src/core/**'
               - 'c/**'
-              - 'vendor/lite3/**'
+              - 'vendor/yyjson/**'
               - 'include/**'
               - 'bindings/**'
               - 'tests/abi_adversarial.c'

@@ -401,7 +401,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(receipt.seq, 2);
-        assert_eq!(receipt.to_lite3().unwrap(), text.to_lite3().unwrap());
+        assert_eq!(receipt.snapshot_bytes(), text.snapshot_bytes());
         assert_eq!(connections.load(Ordering::SeqCst), 1);
 
         // Simulate a pin change and the old leaf reaching its expiry on an idle connection.
