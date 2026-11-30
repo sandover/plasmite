@@ -2244,3 +2244,4 @@
 {"type":"transaction","version":1,"events":[{"type":"link","ts":"2026-11-30T17:42:20.334065Z","data":{"from_id":"UJIHOZ","to_id":"TYY2EM","type":"depends"}}]}
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-11-30T17:42:24.916368Z","data":{"id":"N3KKQ3","state":"todo","ts":"2026-11-30T17:42:24.916368Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"title","ts":"2026-11-30T17:42:34.526027Z","data":{"id":"4WFZJ3","title":"Plasmite 2.0: plaintext pools, and Lite3 out of Plasmite","ts":"2026-11-30T17:42:34.526027Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-11-30T17:46:52.28031Z","data":{"id":"OMKF7K","state":"done","ts":"2026-11-30T17:46:52.28031Z"}}]}
