@@ -59,9 +59,11 @@ def worker(args):
             sys.path.insert(0, str(args.bindings))
             import plasmite
             client = stack.enter_context(plasmite.Client(args.directory))
-            pool = stack.enter_context(client.open_pool("events"))
+            open_pool = getattr(client, "open", None) or client.open_pool
+            pool = stack.enter_context(open_pool("events"))
         current = pool is not None and hasattr(pool, "feed")
         single_message = current and hasattr(plasmite.Message, "field")
+        receipt_only = current and hasattr(plasmite, "Receipt")
         probe = None
         if args.native_counts:
             import ctypes
@@ -89,7 +91,7 @@ def worker(args):
         if pool is not None and args.role == "writer" and not args.binary:
             if args.receipt == "view":
                 store = lambda item: views.append(pool, item)
-            elif single_message:
+            elif receipt_only or single_message:
                 store = pool.feed
             else:
                 names = {
@@ -148,9 +150,10 @@ def worker(args):
                 else:
                     receipt = store(value)
                     timestamp = receipt.time if current else getattr(receipt, "timestamp_ns", None)
+                    full_message = args.receipt == "full" and not receipt_only
                     if (receipt.seq != index + 1
-                            or (args.receipt == "full" and receipt.data != value)
-                            or (args.receipt != "full" and (timestamp is None or timestamp <= 0))):
+                            or (full_message and receipt.data != value)
+                            or (not full_message and (timestamp is None or timestamp <= 0))):
                         raise RuntimeError("append receipt mismatch")
             if pool is None:
                 sys.stdout.buffer.flush()
@@ -266,6 +269,8 @@ def trial(args, lane, directory, profile=False):
                                     payload = message.to_binary()
                                 elif hasattr(message, 'field'):
                                     payload = message.raw
+                                elif isinstance(message, getattr(plasmite, 'Receipt', ())):
+                                    raise SystemExit('This binary benchmark needs a pre-2.0 binding with Lite3 support.')
                                 else:
                                     with seed.fetch_lite3(since=message.seq) as reader:
                                         payload = next(reader).payload

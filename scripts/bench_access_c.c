@@ -153,10 +153,10 @@ static int run_request(const char *operation, size_t count, pls_pool_t *pool, ui
         pls_error_t *err = NULL;
         int rc;
         if (strcmp(operation, "append") == 0) {
-            rc = pls_pool_feed_json(pool, (const uint8_t *)lines[i], strlen(lines[i]),
+            rc = pls_pool_feed_json_message(pool, (const uint8_t *)lines[i], strlen(lines[i]),
                                        NULL, &messages[i], &err);
             if (rc != 0) {
-                result = fail("pls_pool_feed_json", err);
+                result = fail("pls_pool_feed_json_message", err);
                 goto done;
             }
         } else {

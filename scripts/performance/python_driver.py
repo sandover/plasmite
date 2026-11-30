@@ -14,8 +14,9 @@ CLI_WARMUP = reading(9_007_199_254_740_991)
 
 
 def opener(stack, path):
-    if hasattr(plasmite, "open_pool"):
-        return stack.enter_context(plasmite.open_pool(path.as_posix()))
+    open_default = getattr(plasmite, "open", getattr(plasmite, "open_pool", None))
+    if open_default is not None:
+        return stack.enter_context(open_default(path.as_posix()))
     client = stack.enter_context(plasmite.Client(path.parent.as_posix()))
     return stack.enter_context(client.open_pool(path.as_posix()))
 
@@ -63,7 +64,7 @@ def read_results(stack, pool, clock, ready, payload):
 def main():
     if sys.argv[1:] == ["--version"]:
         backend = "ctypes"
-        if hasattr(plasmite, "open_pool"):
+        if hasattr(plasmite, "open") or hasattr(plasmite, "open_pool"):
             from plasmite._views import VIEW_BACKEND
             backend = VIEW_BACKEND
         print(f"Python {sys.version.split()[0]} ({backend})")

@@ -216,12 +216,12 @@ class PythonPool:
         sys.path.insert(0, str(root / "bindings" / "python"))
         import plasmite
         self.client = plasmite.Client(directory)
-        self.pool = self.client.open_pool(pool)
+        open_pool = getattr(self.client, "open", None) or self.client.open_pool
+        self.pool = open_pool(pool)
 
     def append(self, item):
-        from plasmite._views import to_json
         encoded = json.dumps(item, separators=(",", ":")).encode()
-        return json.loads(to_json(self.pool.feed(encoded, format="json")._view))
+        return {"seq": self.pool.feed(encoded, format="json").seq}
 
     def get(self, seq):
         from plasmite._views import to_json

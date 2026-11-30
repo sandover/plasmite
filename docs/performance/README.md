@@ -79,6 +79,7 @@ These reports explain individual costs when changing the implementation:
 - [Append locking](language-boundary-results/append-descriptors/README.md).
 - [Encoding and sizing](language-boundary-results/encoding/README.md).
 - [Append receipts](language-boundary-results/append-receipts/README.md).
+- [Local batches and piped feeds](results/2.0-batches.md).
 - [Binary validation](language-boundary-results/core-binary/README.md).
 - [Node buffer ownership](language-boundary-results/node-owned/README.md).
 
@@ -140,8 +141,12 @@ For both 2.0 formats, copy `examples/performance_driver.rs` and its adjacent
 `performance_driver/` directory to a scratch checkout of the build under
 test. For 1.3.0, copy the same files, then replace the scratch checkout's
 `performance_driver/local.rs` with `performance_driver/v1_3.rs`. The adapter
-uses that release's public append and tail methods. To repeat a historical 2.0
-sweep from before the current Rust surface, use the exact measured driver
+uses that release's public append and tail methods. Compile
+`examples/performance_driver/v1_3_bytes.c` against the 1.3 checkout's
+`vendor/lite3/include` with `cc -O2 -std=gnu11`, then pass its absolute
+object path to `cargo rustc --locked --release --example performance_driver -- -C link-arg=/path/to/fixture.o`
+in the 1.3 checkout. This lets the 1.3 adapter write and verify the IMU
+fixture's native byte field. To repeat a historical 2.0 sweep from before the current Rust surface, use the exact measured driver
 source in its catalog archive.
 
 ```sh

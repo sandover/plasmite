@@ -41,7 +41,10 @@ def udp_supports_fixture(name):
 
 
 def binding_fixtures(build):
-    return PORTABLE_FIXTURES if build.legacy else (*PORTABLE_FIXTURES, *NATIVE_FIXTURES)
+    # Only the Rust driver implements the IMU workload.
+    return PORTABLE_FIXTURES if build.legacy else (*PORTABLE_FIXTURES, *(
+        name for name in NATIVE_FIXTURES if name != "imu-native-bytes"
+    ))
 
 
 def digest(path):
@@ -101,7 +104,9 @@ class Build:
         release = "legacy" if legacy else "current"
         drivers = {}
         if rust.is_file():
-            fixtures = PORTABLE_FIXTURES if legacy else (*PORTABLE_FIXTURES, *NATIVE_FIXTURES)
+            fixtures = (*PORTABLE_FIXTURES, "imu-native-bytes") if legacy else (
+                *PORTABLE_FIXTURES, *NATIVE_FIXTURES
+            )
             drivers["rust"] = Driver((rust,), (rust,), {}, "rust", fixtures=fixtures)
         worker = DEFAULT_WORKLOAD.with_name("cli_driver.py")
         drivers["cli"] = Driver((sys.executable, "-B", worker, cli, release),
@@ -186,6 +191,13 @@ def validate(workload):
             raise ValueError("participant counts must be positive integers")
     if workload["readers"].get("consumption") != "full" or workload["readers"].get("tags"):
         raise ValueError("the pilot reader verifies every field in every message")
+    burst = workload.get("burst", 1)
+    if type(burst) is not int or burst < 1:
+        raise ValueError("burst must be a positive number of messages per writer")
+    if burst > 1 and (
+        workload["writers"]["language"] != "rust" or workload["writers"]["transport"] != "local"
+    ):
+        raise ValueError("burst scheduling requires local Rust writers")
     rates = workload["rates"]
     if not rates or any(type(x) is not int or x <= 0 for x in rates):
         raise ValueError("offered rates must be positive integers")
@@ -307,9 +319,19 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow):
 
 
 def create(build, path, size):
-    options = ["--text"] if build.pool_format == "plaintext" else []
+    options = []
+    if build.pool_format == "plaintext":
+        help_text = subprocess.check_output(
+            [build.cli, "pool", "create", "--help"], text=True, timeout=10,
+        )
+        if "--text" in help_text:
+            options.append("--text")
     subprocess.run([build.cli, "pool", "create", "--size", str(size), *options, path],
                    check=True, stdout=subprocess.DEVNULL, timeout=10)
+    with path.open("rb") as pool:
+        binary = pool.read(4) == b"PLSM"
+    if binary != (build.pool_format == "binary"):
+        raise ValueError(f"{build.name} did not create the requested {build.pool_format} pool")
 
 
 def quantile(values, percentile):
@@ -395,6 +417,9 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram
         "fully_verified_per_second": len(latencies) * 1e9 / duration,
         "scheduled_to_last_reader_p95_ns": quantile(latencies, 0.95),
         "scheduled_to_last_reader_p99_ns": quantile(latencies, 0.99),
+        "feed_start_to_last_reader_p99_ns": quantile(
+            [seen - produced[identifier][1] for identifier, seen in latest.items()
+             if reach_count[identifier] == len(readers)], 0.99),
         "generator_enqueue_late_p99_ns": quantile(queued_late, 0.99),
         "writer_start_late_p99_ns": quantile(
             [row[1] - due_by_id[identifier] for identifier, row in produced.items()], 0.99),
@@ -412,7 +437,10 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
     datagram_read = reader_transport == "udp"
     with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
         pool_directory = Path(scratch)
-        fixture = {"PLASMITE_BENCH_FIXTURE": workload["fixture"]}
+        fixture = {
+            "PLASMITE_BENCH_FIXTURE": workload["fixture"],
+            "PLASMITE_BENCH_BURST": str(workload.get("burst", 1)),
+        }
         if source := fixture_file(workload["fixture"]):
             key, contents = source
             fixture_path = pool_directory / "fixture"
