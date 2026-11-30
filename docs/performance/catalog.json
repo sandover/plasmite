@@ -285,8 +285,15 @@
         "MCP"
       ],
       "report": "docs/performance/windows-access-1.0.md",
-      "evidence": [
-        "docs/performance/windows-access-1.0-*.raw.json"
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "samples",
+          "archive": "plasmite-windows-1.0-raw-samples.tar.gz",
+          "prefix": "windows-1.0",
+          "sha256": "81a8f0f8b53eab23875963bc933676d8b06dd6ad4f1dea14e336e1e952d4f380",
+          "source_revision": "601e28bc59938b1ba07a601106fcc467aee4baac"
+        }
       ]
     },
     {

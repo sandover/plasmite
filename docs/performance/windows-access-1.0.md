@@ -176,11 +176,14 @@ Stop the dedicated server and remove its disposable pool, key, and connection di
 
 The timed runs complete 138,000 verified operations: 72,000 in the broad comparison, 32,000 in the focused credential comparison, 12,000 in CLI batches, 20,000 across the VM network, and 2,000 in the no-install check. The final short Windows check also exercises all 21 request paths at both sizes after the runner's last changes, with 504 verified operations. `just check` passes, including formatting, lint, Rust tests, version alignment, release-target checks, and Lite3 integrity. The server-restart test failed once, then passed its focused retry and the complete check. Python compilation, Node syntax checks, C compiler warnings, and peer review also pass.
 
-- Broad comparison: [session 1](windows-access-1.0-session1.raw.json), [session 2](windows-access-1.0-session2.raw.json)
-- Focused credentials: [session 1](windows-access-1.0-keys-session1.raw.json), [session 2](windows-access-1.0-keys-session2.raw.json)
-- CLI batches: [session 1](windows-access-1.0-stream-session1.raw.json), [session 2](windows-access-1.0-stream-session2.raw.json)
-- Separate server: [VM network](windows-access-1.0-network.raw.json), [no-install proof](windows-access-1.0-noinstall.raw.json)
-- Final runner: [all-path smoke check](windows-access-1.0-smoke.raw.json)
+The archive contains the two broad sessions, two focused credential sessions,
+two CLI batch sessions, the separate-server and no-install checks, the final
+runner smoke check, and the MCP harness checks. Restore the original JSON
+files from the [benchmark catalog](catalog.json):
+
+```sh
+python3 scripts/benchmark_catalog.py restore windows-1.0 samples tmp/windows-1.0-samples
+```
 
 ## Direct MCP in Codex CLI and Claude Code
 
@@ -237,8 +240,7 @@ certificate trusted by each client remains part of deploying that path. OpenCode
 and Gemini CLI still need their own interoperability checks.
 
 These checks add compatibility evidence. The transport timing tables above
-keep their original measurements. The
-[verified harness results](windows-access-1.0-harnesses.raw.json) record
+keep their original measurements. In the archive, `windows-access-1.0-harnesses.raw.json` records
 client versions, payload hashes, token expiry times, and revocation outcomes
 without credentials. The test revoked both keys, removed the saved MCP
 credentials and temporary firewall rule, stopped the server, and shut down
