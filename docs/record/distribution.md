@@ -37,7 +37,34 @@ Both need glibc 2.35 or newer. Each archive holds the CLI, server and C SDK, so 
 
 On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). Plasmite refuses to create or map a larger pool. A smaller pool can still fail to map when memory is short.
 
-**Windows ARM64 candidates.** The `windows-11-arm` lane builds the CLI, C SDK, native CPython wheels and npm package with ARM64 tools. It checks the binaries’ architecture, links a C program, and exercises the Python and Node package runners. On success it saves the packages and checksums as `candidate-packages-windows-arm64`. Public package promotion requires native CI evidence and the Windows VM checks, including the service smoke. The x64 packages work on Windows ARM64 through emulation when applications also use x64 Python or Node. Native Python support starts at CPython 3.11. [GitHub’s ARM64 runner software](https://github.com/actions/runner-images/blob/main/images/windows/Windows11-VS2026-Arm64-Readme.md) · [CPython 3.10 Windows installers](https://www.python.org/downloads/release/python-31011/)
+**Windows ARM64 candidates.** The `windows-11-arm` lane attempts a native
+build of the CLI, C SDK, `win_arm64` wheels and npm package with
+`win32-arm64` assets. On success it saves them as
+`candidate-packages-windows-arm64` with a checksum list and the source
+commit in `ci-build.json`. The lane checks the binaries' machine type,
+links a C program, and tests the bundled CLI and bindings through the
+Python and Node package runners. Public promotion requires a successful
+native CI run and Windows VM checks, including the service smoke.
+
+The public x64 packages run on Windows ARM64 through emulation with
+x64 Python or Node. Use ARM64 Node 24 and ARM64 CPython 3.11 or newer
+for the native candidates. [GitHub ARM64 runner software](https://github.com/actions/runner-images/blob/main/images/windows/Windows11-VS2026-Arm64-Readme.md)
+
+### Check Windows ARM64 packages locally
+
+Use a fresh checkout and a native Windows ARM64 developer shell with
+the [ARM64 build tools](../building.md#windows-builds), ARM64 Python
+and Node, Git Bash, `uv` and `jq`.
+
+```bash
+bash scripts/stage_windows_arm64_packages.sh
+```
+
+The script builds packages and tests them in temporary directories. It
+writes successful candidates to `dist/windows-arm64-packages/` for local
+testing. The package runners check feeding, following with `--one`,
+serving over loopback and MCP over stdio. The installed Windows service
+has a separate [smoke test](testing.md#windows).
 
 ## Install matrix
 
