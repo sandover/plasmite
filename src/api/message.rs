@@ -398,6 +398,7 @@ pub trait LocalPoolTransport {
 
 impl LocalPoolTransport for Pool {
     fn feed_json(&mut self, json: &[u8], options: Feed) -> Result<MessageEnvelope, Error> {
+        super::feed_numbers::check_feed_integers(json)?;
         let data: Value = serde_json::from_slice(json).map_err(|err| {
             Error::new(ErrorKind::Usage)
                 .with_message("invalid JSON object")

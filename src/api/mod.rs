@@ -7,6 +7,7 @@
 pub mod access;
 pub mod browser_trust;
 mod client;
+pub(crate) mod feed_numbers;
 mod message;
 pub mod notify;
 pub(crate) mod public;
