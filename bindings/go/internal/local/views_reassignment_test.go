@@ -107,7 +107,7 @@ func TestManagedChildKeepsDuplicateProofAfterWrapperReassignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer selector.Close()
-	selected, err := selector.Read(&messageView{valueSnapshot: child.owner, dataNode: child.node})
+	selected, err := selector.Read(&messageView{text: child.body, dataNode: child.node})
 	if err != nil {
 		t.Fatal(err)
 	}

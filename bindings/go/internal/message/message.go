@@ -24,7 +24,6 @@ type metadata struct {
 
 type record struct {
 	seq, time uint64
-	raw       []byte
 	encoding  Encoding
 
 	dataOnce sync.Once
@@ -39,8 +38,8 @@ type record struct {
 // closes. Copies of a Message share the record and its decoded data cache.
 type Message struct{ record *record }
 
-func New(seq, time uint64, raw []byte, encoding Encoding) *Message {
-	return &Message{record: &record{seq: seq, time: time, raw: raw, encoding: encoding}}
+func New(seq, time uint64, encoding Encoding) *Message {
+	return &Message{record: &record{seq: seq, time: time, encoding: encoding}}
 }
 
 func (m *Message) Seq() uint64 { return m.record.seq }
@@ -53,14 +52,6 @@ func (m *Message) Time() time.Time {
 func messageTime(ns uint64) time.Time {
 	const nsPerSecond = 1_000_000_000
 	return time.Unix(int64(ns/nsPerSecond), int64(ns%nsPerSecond)).UTC()
-}
-
-// Bytes gives binding code a read-only borrow for forwarding.
-func Bytes(m *Message) []byte {
-	if m == nil || m.record == nil {
-		return nil
-	}
-	return m.record.raw
 }
 
 func StoredEncoding(m *Message) Encoding {

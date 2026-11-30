@@ -22,7 +22,6 @@ import (
 )
 
 const inputJSON = 9
-const inputSource = 10
 const inputTextSource = 14
 
 var marshalType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
@@ -162,17 +161,11 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		if source.kind == kindMissing {
 			return invalidArgumentError("cannot append a missing value")
 		}
-		kind := uint32(inputSource)
-		payload := source.owner.encoded
-		if source.owner.text != nil {
-			kind = inputTextSource
-			payload = source.owner.text
-		}
-		if len(payload) == 0 {
+		if len(source.body) == 0 {
 			return invalidArgumentError("cannot append a missing value")
 		}
-		index := in.add(parent, key, hasKey, depth, kind)
-		in.nodes[index].text = in.bytes(payload)
+		index := in.add(parent, key, hasKey, depth, inputTextSource)
+		in.nodes[index].text = in.bytes(source.body)
 		in.nodes[index].integer = C.int64_t(source.node)
 		return nil
 	}

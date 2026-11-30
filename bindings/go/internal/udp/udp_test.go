@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"io"
 	"math"
 	"net"

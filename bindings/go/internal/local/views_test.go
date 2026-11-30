@@ -49,7 +49,10 @@ func TestManagedViewRetainsSnapshotAndCopiesExports(t *testing.T) {
 	if values[4].Kind() != 0 {
 		t.Fatal("missing value present")
 	}
-	detached := view.Lite3()
+	detached, err := view.DataJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := range detached {
 		detached[i] = 0
 	}
@@ -214,7 +217,7 @@ func checkTypedDecode(t *testing.T, pool *Pool) {
 	}
 }
 
-func TestManagedViewDuplicateProofCrossesBoundaryWithoutPointers(t *testing.T) {
+func TestManagedViewSelectsLastDuplicateField(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "duplicate-views")
 	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil)
 	if err != nil {

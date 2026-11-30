@@ -29,11 +29,11 @@ func adoptText(pointer *C.pls_message_t) *messageView {
 	defer C.pls_message_release(pointer)
 	snapshot := C.pls_go_text_snapshot(pointer)
 	return &messageView{
-		seq:           uint64(snapshot.seq),
-		timeNS:        uint64(snapshot.timestamp),
-		valueSnapshot: valueSnapshot{text: textBody(C.GoBytes(unsafe.Pointer(snapshot.body), C.int(snapshot.len)))},
-		dataNode:      snapshot.data,
-		metaNode:      snapshot.meta,
+		seq:      uint64(snapshot.seq),
+		timeNS:   uint64(snapshot.timestamp),
+		text:     textBody(C.GoBytes(unsafe.Pointer(snapshot.body), C.int(snapshot.len))),
+		dataNode: snapshot.data,
+		metaNode: snapshot.meta,
 	}
 }
 
@@ -72,7 +72,7 @@ func (s *selector) selectText(v *messageView) ([]viewValue, error) {
 			return nil, fromCError(nativeErr)
 		}
 		values[i] = viewValue{
-			owner: v.valueSnapshot, node: ref.offset, kind: viewKind(value.kind),
+			body: v.text, node: ref.offset, kind: viewKind(value.kind),
 			integer: int64(value.integer), real: float64(value.real),
 			textSpan: C.GoBytes(unsafe.Pointer(value.bytes), C.int(valueLength(value))),
 		}

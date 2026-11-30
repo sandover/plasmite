@@ -1,8 +1,5 @@
 #ifndef PLASMITE_GO_BORROWED_H
 #define PLASMITE_GO_BORROWED_H
-/* Binding-private synchronous reader. Only views.go may supply proof offsets.
- * The input is an unexported immutable Go allocation validated once. C retains
- * no pointers. Every pointer-free slot refers to that same allocation. */
 #define PLS_INTERNAL_ABI
 #include "plasmite.h"
 int pls_internal_pool_feed(pls_pool_t *, pls_feed_input_kind_t, const void *, size_t,
@@ -12,47 +9,15 @@ typedef struct {
     uint32_t kind, reserved;
     int64_t integer;
     double real;
-    size_t node, offset, len;
+    size_t len;
     const uint8_t *text;
 } pls_go_value;
-int pls_go_validate(const uint8_t *, size_t, size_t *, size_t *, pls_buf_t *, pls_error_t **);
-int pls_go_select(const uint8_t *, size_t, const size_t *, size_t, size_t,
-    const pls_selector_t *, pls_go_value *, size_t, pls_error_t **);
-int pls_go_json(const uint8_t *, size_t, size_t, pls_buf_t *, pls_error_t **);
-
-int pls_go_message_json(const uint8_t *, size_t, const size_t *, size_t, size_t, uint64_t, uint64_t, pls_buf_t *, pls_error_t **);
-
-/* Return small C results by value. Go need not heap-allocate one escaping output
- * variable per pointer argument, and every result pointer owns native memory. */
-typedef struct { int status; pls_error_t *error; size_t data,meta; pls_buf_t proof; } pls_go_validation_t;
-static inline pls_go_validation_t pls_go_validate_result(const uint8_t *data,size_t len) {
-    pls_go_validation_t result = {0};
-    result.status = pls_go_validate(data,len,&result.data,&result.meta,&result.proof,&result.error);
-    return result;
-}
 typedef struct { int status; pls_error_t *error; } pls_go_status_t;
-static inline pls_go_status_t pls_go_select_result(const uint8_t *data,size_t len,const size_t *duplicates,size_t count,size_t root,const pls_selector_t *selector,pls_go_value *values,size_t capacity) {
-    pls_go_status_t result = {0};
-    result.status = pls_go_select(data,len,duplicates,count,root,selector,values,capacity,&result.error);
-    return result;
-}
-typedef struct { int status; pls_error_t *error; pls_buf_t buffer; } pls_go_json_result_t;
-static inline pls_go_json_result_t pls_go_json_result(const uint8_t *data,size_t len,size_t root) {
-    pls_go_json_result_t result = {0};
-    result.status = pls_go_json(data,len,root,&result.buffer,&result.error);
-    return result;
-}
-static inline pls_go_json_result_t pls_go_message_result(const uint8_t *data,size_t len,const size_t *duplicates,size_t count,size_t root,uint64_t seq,uint64_t timestamp) {
-    pls_go_json_result_t result = {0};
-    result.status = pls_go_message_json(data,len,duplicates,count,root,seq,timestamp,&result.buffer,&result.error);
-    return result;
-}
 static inline void pls_go_free_buffer(pls_buf_t buffer) { pls_buf_free(&buffer); }
 
 typedef struct pls_go_decoder pls_go_decoder_t;
 int pls_go_decoder_new(const pls_selector_t *,const uint8_t *,size_t,pls_go_decoder_t **,pls_error_t **);
 void pls_go_decoder_free(pls_go_decoder_t *);
-int pls_go_decode_fields(const uint8_t *,size_t,const size_t *,size_t,size_t,const pls_go_decoder_t *,pls_go_value *,size_t,pls_error_t **);
 typedef struct { int status; pls_error_t *error; pls_go_decoder_t *decoder; } pls_go_decoder_result_t;
 static inline pls_go_decoder_result_t pls_go_prepare_decoder(const pls_selector_t *selector,const uint8_t *objects,size_t count) {
     pls_go_decoder_result_t result={0};
@@ -86,12 +51,6 @@ static inline pls_go_status_t pls_go_decode_text_result(const pls_message_t *own
     result.status = pls_go_decode_text_fields(owner, root, decoder, values, capacity, &result.error);
     return result;
 }
-static inline pls_go_status_t pls_go_decode_result(const uint8_t *data,size_t len,const size_t *duplicates,size_t count,size_t root,const pls_go_decoder_t *decoder,pls_go_value *values,size_t capacity) {
-    pls_go_status_t result={0};
-    result.status=pls_go_decode_fields(data,len,duplicates,count,root,decoder,values,capacity,&result.error);
-    return result;
-}
-
 /* Pinned input data borrows Go strings/immutable buffers for one call only.
  * Mutable bytes and hook JSON are private snapshots. No pointer escapes.
  * Kinds 11/12/13 carry packed native-endian i64/f64/u8-bool array snapshots
@@ -127,18 +86,4 @@ static inline pls_go_view_next_t pls_go_next_view(pls_reader_t *stream,uint64_t 
     result.status=pls_reader_next(stream,wait,&result.owner,&result.error);
     return result;
 }
-int pls_go_append_sealed(pls_pool_t *,const uint8_t *,size_t,uint32_t,uint64_t *,uint64_t *,pls_error_t **);
-int pls_go_append_checked_view(pls_pool_t *,const uint8_t *,size_t,size_t,uint32_t,uint64_t *,uint64_t *,pls_error_t **);
-typedef struct { int status; pls_error_t *error; uint64_t seq,timestamp; } pls_go_sealed_result_t;
-static inline pls_go_sealed_result_t pls_go_forward_view(pls_pool_t *pool,const uint8_t *data,size_t len,uint32_t durability) {
-    pls_go_sealed_result_t result={0};
-    result.status=pls_go_append_sealed(pool,data,len,durability,&result.seq,&result.timestamp,&result.error);
-    return result;
-}
-static inline pls_go_sealed_result_t pls_go_forward_checked_view(pls_pool_t *pool,const uint8_t *data,size_t len,size_t meta,uint32_t durability) {
-    pls_go_sealed_result_t result={0};
-    result.status=pls_go_append_checked_view(pool,data,len,meta,durability,&result.seq,&result.timestamp,&result.error);
-    return result;
-}
-
 #endif

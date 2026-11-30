@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+	"unsafe"
 )
 
 type decodeField struct {
@@ -167,16 +168,12 @@ func (v viewValue) decodeStruct(destination any) (bool, error) {
 	if plan == nil {
 		return false, nil
 	}
-	var text *C.pls_message_t
-	if v.owner.text != nil {
-		var err error
-		text, err = v.owner.text.view(0, 0)
-		if err != nil {
-			return true, err
-		}
-		defer C.pls_message_release(text)
+	owner, err := v.body.view(0, 0)
+	if err != nil {
+		return true, err
 	}
-	slots, supported, err := plan.decoder.read(v.owner, v.node, text)
+	defer C.pls_message_release(owner)
+	slots, supported, err := plan.decoder.read(owner, v.node)
 	if err != nil {
 		return true, err
 	}
@@ -238,10 +235,10 @@ func (v viewValue) decodeStruct(destination any) (bool, error) {
 		switch field.kind {
 		case reflect.Slice:
 			output := make([]byte, int(slot.len))
-			copy(output, v.selectedBytes(slot))
+			copy(output, unsafe.Slice((*byte)(unsafe.Pointer(slot.text)), int(slot.len)))
 			target.SetBytes(output)
 		case reflect.String:
-			target.SetString(string(v.selectedBytes(slot)))
+			target.SetString(string(unsafe.Slice((*byte)(unsafe.Pointer(slot.text)), int(slot.len))))
 		case reflect.Bool:
 			target.SetBool(slot.integer != 0)
 		case reflect.Float64:

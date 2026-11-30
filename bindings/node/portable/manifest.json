@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 103056,
-  "sha256": "465ed4c69ce3a9e0ff98460cad73a662a271ff35854e6f585c1ace87a261fa3b",
+  "bytes": 102903,
+  "sha256": "6c34bda5032e67484b479609a6d4cc0afc54ed4a1647c3afa690576867307091",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
@@ -14,7 +14,7 @@
     "src/core/error.rs": "18a0b4b925735dd9aee2986d0a40cf37323662a4fa12d162258cd718443ffdd1",
     "src/abi_builder.rs": "6cb5e8d58604a3a3526ee4c9c9d09f7fb94c07f227e2f0b557a8e07a48b674b1",
     "src/api/feed_numbers.rs": "13158e9e92069e0d02d02a1478ea3faee0e7e67e71e3a703a6d952c9c9ad5777",
-    "src/view.rs": "dae8822bfe14335ad1c0535aed2dfc8cc787cf98e824bc76bbb278bad9b250d1",
+    "src/view.rs": "fe0b2ad5e879c32f51c6be0d0c61b0c0f3f24879c2559fe0e881551f2a391d1b",
     "src/interface_wire.rs": "99239811fe60f1a5394d8475800ed7a356a920ed5127c06cab79d923d7b865cb",
     "c/lite3_shim.c": "1e96a56f1e92a113b838492daf22deaa298e2f9504f448d8e6e57c10633ed71b",
     "c/lite3_shim.h": "7e2e247a8450a63a9588a590ff7e6024a829da76a9c42b19f355a85ed0bc6e7e",

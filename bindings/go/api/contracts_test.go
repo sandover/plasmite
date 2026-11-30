@@ -27,7 +27,7 @@ func (e *testEncoding) Decode(destination any) error {
 func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 	instant := uint64(time.Date(2026, 2, 18, 2, 0, 0, 123, time.UTC).UnixNano())
 	source := &testEncoding{}
-	msg := message.New(7, instant, nil, source)
+	msg := message.New(7, instant, source)
 	if uint64(msg.Time().UnixNano()) != instant || msg.Seq() != 7 || msg.Sender() != "reader" {
 		t.Fatal("wrong message identity or sender")
 	}

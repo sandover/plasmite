@@ -1,6 +1,6 @@
 //! Remote storage and bounded reads behind the native ABI.
 use crate::api::internal::LocalPoolTransport;
-use crate::api::{Error, ErrorKind, Feed, FeedReceipt, FrameRef, Pool, RemotePool, TailOutcome};
+use crate::api::{Error, ErrorKind, Feed, FrameRef, Pool, RemotePool, TailOutcome};
 use crate::core::pool::Durability;
 use crate::view::MessageView;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -40,28 +40,6 @@ impl PoolHandle {
         match self {
             Self::Local(pool) => pool.source.as_deref(),
             Self::Remote(pool) => pool.source.as_deref(),
-        }
-    }
-
-    pub(crate) fn append_prepared(
-        &mut self,
-        bytes: &[u8],
-        durability: Durability,
-    ) -> Result<FeedReceipt, Error> {
-        let sourced;
-        let bytes = match self.source() {
-            Some(source) => {
-                sourced = MessageView::from_feed_bytes(bytes)?.with_source(source)?;
-                sourced.bytes()
-            }
-            None => bytes,
-        };
-        match self {
-            Self::Local(pool) => pool.append_prepared(bytes, durability),
-            Self::Remote(pool) => pool.feed_view_receipt(
-                &MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?,
-                durability,
-            ),
         }
     }
 

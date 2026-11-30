@@ -1,10 +1,9 @@
 //! Pinned Go inputs borrow text and sealed source snapshots for one native call.
 //! Mutable byte and JSON results must be private value-at-visit snapshots.
-use super::{Reader, corrupt};
 use crate::abi::{borrow_pool, fail, pls_error, pls_pool};
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, ParsedJson, sys};
+use crate::core::lite3::{ParsedJson, sys};
 use crate::view::{CodecError, JsonWriter, MessageView, ValueRef, ValueWriter};
 
 #[repr(C)]
@@ -70,98 +69,6 @@ unsafe fn copy_text_node(
     let offset = usize::try_from(node.integer).map_err(|_| usage("invalid source node"))?;
     let value = find_text_node(view.root(), offset)?.ok_or_else(|| usage("invalid source node"))?;
     crate::view::copy_serialized(builder, parent, key, &value, depth)
-}
-fn cursor(reader: &Reader<'_>, offset: usize) -> Result<[u64; 32], Error> {
-    let mut state = [0u64; 32];
-    if unsafe {
-        sys::plasmite_lite3_cursor_init(
-            reader.doc.bytes().as_ptr(),
-            reader.doc.bytes().len(),
-            offset,
-            state.as_mut_ptr().cast(),
-            size_of_val(&state),
-        )
-    } < 0
-    {
-        return Err(corrupt());
-    }
-    Ok(state)
-}
-fn next(reader: &Reader<'_>, state: &mut [u64; 32]) -> Result<Option<sys::Entry>, Error> {
-    let mut entry = sys::Entry::default();
-    let mut hash = 0;
-    match unsafe {
-        sys::plasmite_lite3_cursor_next(
-            reader.doc.bytes().as_ptr(),
-            reader.doc.bytes().len(),
-            state.as_mut_ptr().cast(),
-            &mut entry,
-            &mut hash,
-        )
-    } {
-        n if n < 0 => Err(corrupt()),
-        0 => Ok(None),
-        _ => Ok(Some(entry)),
-    }
-}
-fn entry_key(entry: &sys::Entry) -> Option<&str> {
-    (!entry.key.is_null()).then(|| unsafe {
-        std::str::from_utf8_unchecked(std::slice::from_raw_parts(entry.key.cast(), entry.key_len))
-    })
-}
-fn copy_children(
-    builder: &mut JsonWriter,
-    parent: usize,
-    reader: &Reader<'_>,
-    source: usize,
-    depth: usize,
-) -> Result<(), Error> {
-    let mut state = cursor(reader, source)?;
-    while let Some(entry) = next(reader, &mut state)? {
-        copy_source(
-            builder,
-            parent,
-            entry_key(&entry),
-            reader,
-            entry.offset,
-            depth,
-        )?
-    }
-    Ok(())
-}
-fn copy_source(
-    builder: &mut JsonWriter,
-    parent: usize,
-    key: Option<&str>,
-    reader: &Reader<'_>,
-    source: usize,
-    depth: usize,
-) -> Result<(), Error> {
-    let node = reader.node(source)?;
-    let container = matches!(node.kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY);
-    if container && depth >= 32 {
-        return Err(usage("container nesting exceeds limit"));
-    }
-    // Source bytes already passed whole-message validation and remain immutable.
-    if container {
-        let target = builder
-            .open(parent, key, node.kind == sys::LITE3_TYPE_ARRAY)
-            .map_err(CodecError::usage)?;
-        copy_children(builder, target, reader, source, depth + 1)?;
-        builder.close(target).map_err(CodecError::usage)?;
-    } else {
-        builder
-            .write_scalar(parent, key, node)
-            .map_err(CodecError::usage)?;
-    }
-    Ok(())
-}
-unsafe fn source_reader<'a>(value: &Span) -> Result<Reader<'a>, Error> {
-    let input = unsafe { super::bytes(value.data, value.len) }?;
-    Ok(Reader {
-        doc: Lite3DocRef::new(input),
-        duplicates: &[],
-    })
 }
 // Native-endian pinned spans live only through this synchronous Go call.
 // The collector snapshots mutable input before any later user hook can run.
@@ -259,122 +166,102 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
         unsafe { copy_text_node(&mut builder, 0, Some("data"), root, 1) }?;
         return builder.finish(&tags, None);
     }
-    let data = builder
+    if root.kind != 7 {
+        return Err(usage("data must be object"));
+    }
+    builder
         .open(0, Some("data"), false)
         .map_err(CodecError::usage)?;
-    if root.kind == 10 {
-        if nodes.len() != 1 {
-            return Err(usage("invalid source root children"));
+    let mut ancestors = vec![0];
+    for (index, node) in nodes.iter().enumerate().skip(1) {
+        if node.parent >= index || !matches!(nodes[node.parent].kind, 7 | 8) {
+            return Err(usage("invalid native parent"));
         }
-        let reader = unsafe { source_reader(&root.text) }?;
-        let offset = usize::try_from(root.integer).map_err(|_| usage("invalid source node"))?;
-        if reader.node(offset)?.kind != sys::LITE3_TYPE_OBJECT {
-            return Err(usage("data must be object"));
+        let depth = (node.flags >> 8) as usize;
+        if depth != (nodes[node.parent].flags >> 8) as usize + 1 {
+            return Err(usage("invalid native depth"));
         }
-        copy_children(&mut builder, data, &reader, offset, 2)?;
-        builder.close(data).map_err(CodecError::usage)?;
-    } else {
-        if root.kind != 7 {
-            return Err(usage("data must be object"));
+        let keyed = node.flags & 1 != 0;
+        if keyed != (nodes[node.parent].kind == 7) {
+            return Err(usage("invalid native key"));
         }
-        let mut ancestors = vec![0];
-        for (index, node) in nodes.iter().enumerate().skip(1) {
-            if node.parent >= index || !matches!(nodes[node.parent].kind, 7 | 8) {
-                return Err(usage("invalid native parent"));
-            }
-            let depth = (node.flags >> 8) as usize;
-            if depth != (nodes[node.parent].flags >> 8) as usize + 1 {
-                return Err(usage("invalid native depth"));
-            }
-            let keyed = node.flags & 1 != 0;
-            if keyed != (nodes[node.parent].kind == 7) {
-                return Err(usage("invalid native key"));
-            }
-            let key = if keyed {
-                Some(unsafe { text(&node.key) }?)
-            } else {
-                None
-            };
-            while ancestors.len() >= depth {
-                builder.close(ancestors.len()).map_err(CodecError::usage)?;
-                ancestors.pop();
-            }
-            if ancestors.last() != Some(&node.parent) {
-                return Err(usage(
-                    "native descriptors must visit children before siblings",
-                ));
-            }
-            let parent = ancestors.len();
-            if node.kind == 9 {
-                let json = unsafe { span(&node.text) }?;
-                crate::api::feed_numbers::check_at(json, || input_path(nodes, index))?;
-                let parsed = ParsedJson::parse_view(json)?;
-                crate::view::copy_serialized(&mut builder, parent, key, &parsed.value(), depth)?;
-                continue;
-            }
-            if node.kind == 10 {
-                let reader = unsafe { source_reader(&node.text) }?;
-                let source =
-                    usize::try_from(node.integer).map_err(|_| usage("invalid source node"))?;
-                copy_source(&mut builder, parent, key, &reader, source, depth)?;
-                continue;
-            }
-            if node.kind == 14 {
-                unsafe { copy_text_node(&mut builder, parent, key, node, depth) }?;
-                continue;
-            }
-            if matches!(node.kind, 11..=13) {
-                packed_scalars(&mut builder, parent, key, node, depth)?;
-                continue;
-            }
-            let kind = match node.kind {
-                1 => sys::LITE3_TYPE_NULL,
-                2 => sys::LITE3_TYPE_BOOL,
-                3 => sys::LITE3_TYPE_I64,
-                4 => sys::LITE3_TYPE_F64,
-                5 => sys::LITE3_TYPE_STRING,
-                6 => sys::LITE3_TYPE_BYTES,
-                7 => sys::LITE3_TYPE_OBJECT,
-                8 => sys::LITE3_TYPE_ARRAY,
-                _ => return Err(usage("invalid native input kind")),
-            };
-            if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) && depth >= 32 {
-                return Err(usage("container nesting exceeds limit"));
-            }
-            if kind == sys::LITE3_TYPE_F64 && !node.real.is_finite() {
-                return Err(usage("number must be finite"));
-            }
-            let bytes = if kind == sys::LITE3_TYPE_STRING {
-                unsafe { text(&node.text) }?.as_bytes()
-            } else if kind == sys::LITE3_TYPE_BYTES {
-                unsafe { span(&node.text) }?
-            } else {
-                &[]
-            };
-            if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
-                builder
-                    .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
-                    .map_err(CodecError::usage)?;
-                ancestors.push(index);
-            } else {
-                builder
-                    .write_scalar(
-                        parent,
-                        key,
-                        sys::ValueView {
-                            kind,
-                            integer: node.integer,
-                            real: node.real,
-                            text: bytes.as_ptr().cast(),
-                            text_len: bytes.len(),
-                        },
-                    )
-                    .map_err(CodecError::usage)?;
-            }
+        let key = if keyed {
+            Some(unsafe { text(&node.key) }?)
+        } else {
+            None
+        };
+        while ancestors.len() >= depth {
+            builder.close(ancestors.len()).map_err(CodecError::usage)?;
+            ancestors.pop();
         }
-        for parent in (1..=ancestors.len()).rev() {
-            builder.close(parent).map_err(CodecError::usage)?;
+        if ancestors.last() != Some(&node.parent) {
+            return Err(usage(
+                "native descriptors must visit children before siblings",
+            ));
         }
+        let parent = ancestors.len();
+        if node.kind == 9 {
+            let json = unsafe { span(&node.text) }?;
+            crate::api::feed_numbers::check_at(json, || input_path(nodes, index))?;
+            let parsed = ParsedJson::parse_view(json)?;
+            crate::view::copy_serialized(&mut builder, parent, key, &parsed.value(), depth)?;
+            continue;
+        }
+        if node.kind == 14 {
+            unsafe { copy_text_node(&mut builder, parent, key, node, depth) }?;
+            continue;
+        }
+        if matches!(node.kind, 11..=13) {
+            packed_scalars(&mut builder, parent, key, node, depth)?;
+            continue;
+        }
+        let kind = match node.kind {
+            1 => sys::LITE3_TYPE_NULL,
+            2 => sys::LITE3_TYPE_BOOL,
+            3 => sys::LITE3_TYPE_I64,
+            4 => sys::LITE3_TYPE_F64,
+            5 => sys::LITE3_TYPE_STRING,
+            6 => sys::LITE3_TYPE_BYTES,
+            7 => sys::LITE3_TYPE_OBJECT,
+            8 => sys::LITE3_TYPE_ARRAY,
+            _ => return Err(usage("invalid native input kind")),
+        };
+        if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) && depth >= 32 {
+            return Err(usage("container nesting exceeds limit"));
+        }
+        if kind == sys::LITE3_TYPE_F64 && !node.real.is_finite() {
+            return Err(usage("number must be finite"));
+        }
+        let bytes = if kind == sys::LITE3_TYPE_STRING {
+            unsafe { text(&node.text) }?.as_bytes()
+        } else if kind == sys::LITE3_TYPE_BYTES {
+            unsafe { span(&node.text) }?
+        } else {
+            &[]
+        };
+        if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+            builder
+                .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
+                .map_err(CodecError::usage)?;
+            ancestors.push(index);
+        } else {
+            builder
+                .write_scalar(
+                    parent,
+                    key,
+                    sys::ValueView {
+                        kind,
+                        integer: node.integer,
+                        real: node.real,
+                        text: bytes.as_ptr().cast(),
+                        text_len: bytes.len(),
+                    },
+                )
+                .map_err(CodecError::usage)?;
+        }
+    }
+    for parent in (1..=ancestors.len()).rev() {
+        builder.close(parent).map_err(CodecError::usage)?;
     }
     builder.finish(&tags, None)
 }

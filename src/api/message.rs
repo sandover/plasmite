@@ -591,6 +591,7 @@ impl Pool {
             .map(Message::from_view)
     }
 
+    #[cfg(test)]
     pub(crate) fn append_prepared(
         &mut self,
         payload: &[u8],
