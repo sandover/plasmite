@@ -49,7 +49,7 @@ func (c observedContext) Err() error {
 	return c.Context.Err()
 }
 
-func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
+func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 	repoRoot := repositoryRoot(t)
 	binary := os.Getenv("PLASMITE_BIN")
 	if binary == "" {
@@ -79,7 +79,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		t.Fatalf("create test pool: %v", err)
 	}
 	t.Cleanup(localPool.Close)
-	original, err := localPool.Feed(map[string]any{"origin": "lite3", "value": 7}, []string{"source"})
+	original, err := localPool.Feed(map[string]any{"origin": "stored", "value": 7}, []string{"source"})
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
@@ -172,7 +172,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
 	}
-	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
+	if !bytes.Equal(storedJSON.Data(), fromJSON.Data()) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
 		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
@@ -194,7 +194,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		t.Fatal("forwarded record differs from source")
 	}
 	follow.Close()
-	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) {
+	if !bytes.Equal(storedJSON.Data(), fromJSON.Data()) {
 		t.Fatal("owned bytes changed after follow close")
 	}
 

@@ -175,16 +175,16 @@ func TestClientPoolCreateThenReopen(t *testing.T) {
 	}
 }
 
-func TestFollowLite3RetentionGapPolicy(t *testing.T) {
+func TestFilteredFollowReportsRetentionGap(t *testing.T) {
 	client := newTestClient(t)
-	pool := newTestPool(t, client, "lite3-gap")
+	pool := newTestPool(t, client, "filtered-gap")
 	first, err := pool.Feed(map[string]any{"kind": "first"}, nil)
 	if err != nil {
 		t.Fatalf("append first: %v", err)
 	}
 	fillPast(t, pool, first.Seq())
 
-	_, err = pool.followLite3(Since(first.Seq()), Tags("never"))
+	_, err = pool.Follow(Since(first.Seq()), Tags("never"))
 	var plasmiteErr *Error
 	if !errors.As(err, &plasmiteErr) || plasmiteErr.Kind != ErrorRetentionGap {
 		t.Fatalf("expected retention gap, got %T: %v", err, err)
@@ -271,70 +271,42 @@ func TestArgumentErrorsUseSentinel(t *testing.T) {
 	}
 }
 
-func TestLite3AppendGetTail(t *testing.T) {
-	client := newTestClient(t)
-	pool := newTestPool(t, client, "lite3")
-
-	msg, err := pool.Feed(map[string]any{"x": 1}, []string{"alpha"}, WithDurability(DurabilityFast))
+func TestForwardedMessageSurvivesFetch(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "forwarded")
+	first, err := pool.Feed(map[string]any{"x": 1}, []string{"alpha"})
 	if err != nil {
-		t.Fatalf("append json: %v", err)
+		t.Fatal(err)
 	}
-
-	seedFrame, err := pool.getLite3(msg.Seq())
+	second, err := pool.Feed(first, nil)
 	if err != nil {
-		t.Fatalf("get lite3: %v", err)
+		t.Fatal(err)
 	}
-	if len(seedFrame.Payload) == 0 {
-		t.Fatalf("expected lite3 payload")
-	}
-
-	seq2, err := feedLite3Sequence(pool, seedFrame.Payload, DurabilityFast)
+	stream, err := pool.Fetch(Since(second.Seq()))
 	if err != nil {
-		t.Fatalf("append lite3: %v", err)
-	}
-	frame2, err := pool.getLite3(seq2)
-	if err != nil {
-		t.Fatalf("get lite3 (seq2): %v", err)
-	}
-	if !bytes.Equal(seedFrame.Payload, frame2.Payload) {
-		t.Fatalf("lite3 payload mismatch")
-	}
-
-	stream, err := pool.fetchLite3(Since(seq2))
-	if err != nil {
-		t.Fatalf("open lite3 stream: %v", err)
+		t.Fatal(err)
 	}
 	defer stream.Close()
-	streamFrame, err := stream.Next(context.Background())
+	message, err := stream.Next(context.Background())
 	if err != nil {
-		t.Fatalf("stream next: %v", err)
+		t.Fatal(err)
 	}
-	if streamFrame.Seq != seq2 {
-		t.Fatalf("stream seq mismatch")
-	}
-	if !bytes.Equal(seedFrame.Payload, streamFrame.Payload) {
-		t.Fatalf("stream payload mismatch")
+	if message.Seq() != first.Seq()+1 ||
+		!bytes.Equal(message.Data(), first.Data()) ||
+		!reflect.DeepEqual(message.Tags(), first.Tags()) {
+		t.Fatalf("forwarding changed message data or tags: %s", message.Data())
 	}
 	if _, err := stream.Next(context.Background()); !errors.Is(err, io.EOF) {
 		t.Fatalf("expected eof, got %v", err)
 	}
-
 }
 
-func TestLite3AppendRejectsInvalidPayload(t *testing.T) {
-	client := newTestClient(t)
-	pool := newTestPool(t, client, "lite3-bad")
-
-	_, err := feedLite3Sequence(pool, []byte{0x01, 0x02, 0x03}, DurabilityFast)
-	if err == nil {
-		t.Fatalf("expected error")
+func TestJSONFeedRejectsInvalidPayload(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "invalid-json")
+	if _, err := pool.Feed(JSON(`{"x": }`), nil); !isUsage(err) {
+		t.Fatalf("expected a usage error, got %v", err)
 	}
-	var perr *Error
-	if !errors.As(err, &perr) {
-		t.Fatalf("expected plasmite error")
-	}
-	if perr.Kind != ErrorCorrupt && perr.Kind != ErrorUsage {
-		t.Fatalf("unexpected error kind: %v", perr.Kind)
+	if next, err := pool.Feed(JSON(`{"x": 1}`), nil); err != nil || next.Seq() != 1 {
+		t.Fatalf("invalid input advanced sequence: %v / %v", next, err)
 	}
 }
 

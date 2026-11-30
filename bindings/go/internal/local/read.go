@@ -295,13 +295,17 @@ func (p *Pool) feedNativeReceipt(value any, tags []string, opts ...FeedOption) (
 		return p.feedNativeReceipt(&view, tags, opts...)
 	}
 	if view, ok := value.(*messageView); ok {
-		if view == nil || len(view.bytes()) == 0 {
+		if view == nil || view.text == nil {
 			return nil, invalidArgumentError("missing message view")
 		}
 		if tags != nil {
 			return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 		}
-		return p.feedLite3Receipt(view.bytes(), opts...)
+		forwarded, err := p.forwardText(view, api.ApplyFeedOptions(opts...).Durability)
+		if err != nil {
+			return nil, err
+		}
+		return &feedReceipt{Seq: forwarded.seq, Time: forwarded.timeNS}, nil
 	}
 	payload, err := json.Marshal(value)
 	if err != nil {

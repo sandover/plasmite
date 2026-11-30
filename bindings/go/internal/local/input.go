@@ -25,7 +25,7 @@ func (p *Pool) feedView(value any, tags []string, options ...FeedOption) (*messa
 	case messageView:
 		return p.feedView(&message, tags, options...)
 	case *messageView:
-		if message == nil || (len(message.encoded) == 0 && message.text == nil) {
+		if message == nil || message.text == nil {
 			return nil, invalidArgumentError("missing message view")
 		}
 		if tags != nil {
@@ -33,10 +33,7 @@ func (p *Pool) feedView(value any, tags []string, options ...FeedOption) (*messa
 		}
 		snapshot := *message // options may reassign the caller's view variable
 		durability := api.ApplyFeedOptions(options...).Durability
-		if snapshot.text != nil {
-			return p.forwardText(&snapshot, durability)
-		}
-		return p.forwardView(&snapshot, durability)
+		return p.forwardText(&snapshot, durability)
 	}
 	input := nativeInput{}
 	defer input.pin.Unpin()
@@ -68,38 +65,14 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 		return nil, closedError("pool")
 	}
 	source, ok := message.StoredEncoding(input).(*messageView)
-	if !ok {
+	if !ok || source.text == nil {
 		return nil, invalidArgumentError("missing message")
 	}
 	if tags != nil {
 		return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 	}
 	durability := api.ApplyFeedOptions(options...).Durability
-	if source.text != nil {
-		return p.forwardText(source, durability)
-	}
-	p.mu.Lock()
-	if p.ptr == nil {
-		p.mu.Unlock()
-		return nil, closedError("pool")
-	}
-	if bool(C.pls_internal_pool_is_text(p.ptr)) {
-		p.mu.Unlock()
-		return p.feedEncodedWithDurability(C.PLS_FEED_LITE3, source.bytes(), nil, durability)
-	}
-	result := C.pls_go_forward_checked_view(p.ptr, source.pointer(), C.size_t(len(source.encoded)), source.metaNode, C.uint32_t(durability))
-	p.mu.Unlock()
-	runtime.KeepAlive(source)
-	switch result.status {
-	case 1:
-		return p.feedEncodedWithDurability(C.PLS_FEED_LITE3, source.bytes(), nil, durability)
-	case 0:
-		forwarded := *source
-		forwarded.seq, forwarded.timeNS = uint64(result.seq), uint64(result.timestamp)
-		return &forwarded, nil
-	default:
-		return nil, fromCError(result.error)
-	}
+	return p.forwardText(source, durability)
 }
 
 func (p *Pool) feedEncodedView(kind C.pls_feed_input_kind_t, raw []byte, tags []string, opts ...FeedOption) (*messageView, error) {

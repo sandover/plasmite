@@ -112,7 +112,7 @@ export declare class UdpClient {
 export declare class UdpPool {
   forwardJson(body: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): void
-  follow(startKind: number, startValue: number | bigint, live: boolean, owned: boolean, tags: Array<string>): Promise<UdpFollow>
+  follow(startKind: number, startValue: number | bigint, live: boolean, tags: Array<string>): Promise<UdpFollow>
   close(): void
 }
 export declare class UdpFollow {
