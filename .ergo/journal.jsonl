@@ -1731,3 +1731,4 @@
 {"version":1,"task_id":"35ODLL","kind":"result","at":"2026-11-30T23:45:10.112134Z","text":"On Debian, 16 KiB local read took 172.6 ms against 131.3 ms for 1.3 over 4,096 records. Profiling remains."}
 {"version":1,"task_id":"ZPFOPR","kind":"done","at":"2026-11-30T23:47:26.913288Z","text":"Hosted boundary-contracts passed all published API examples, ABI checks and binding contracts in PR #33."}
 {"version":1,"task_id":"5VMWJP","kind":"done","at":"2026-11-30T23:48:36.654441Z","text":"The Plasmite CLI and both independent readers agreed on all ten format fixtures in hosted PR #33."}
+{"version":1,"task_id":"WLXN34","kind":"done","at":"2026-11-30T23:55:15.625931Z","text":"Hosted Ubuntu 22.04 ARM64 built and checked both packages. Debian native installs passed; publish stays with 2.0."}

@@ -23,6 +23,11 @@ that waits for a scheduled write to finish before opening the next reader.
 This test used glibc 2.41. The package candidate workflow on Ubuntu 22.04
 still needs to establish the glibc 2.35 compatibility claim.
 
+The 2.0 draft candidate at `4f977fc6` also passed the hosted Linux ARM64
+package workflow. Its Ubuntu 22.04 ARM64 runner used the matching SDK,
+built and checked the Python wheel and Node package, and saved both
+candidate artifacts. [Hosted package check](https://github.com/sandover/plasmite/actions/runs/46539186215/job/142276601655)
+
 ## Plaintext pools under ARMv7 emulation
 
 On November 30, 2026, Rust 1.99.1 built source `58eed596` for native
