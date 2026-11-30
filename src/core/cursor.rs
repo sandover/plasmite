@@ -189,20 +189,54 @@ impl Cursor {
         }
     }
 
-    /// Position the cursor at the first matching frame while the caller holds the pool lock.
-    pub(crate) fn seek_time_locked(
+    /// Position the cursor at the first matching frame in the opening range.
+    pub(crate) fn seek_time(
         &mut self,
         pool: &Pool,
-        header: PoolHeader,
+        opening: PoolHeader,
         time_ns: u64,
     ) -> Result<Option<u64>, Error> {
-        if let Some((offset, frame)) =
-            pool.scan_history_locked(header, None, |frame| frame.time >= time_ns)?
-        {
-            self.seek_to(offset);
-            return Ok(Some(frame.seq));
+        if opening.oldest_seq == 0 {
+            return Ok(None);
         }
-        Ok(None)
+
+        const HEADERS_PER_LOCK: usize = 1024;
+        let mut expected = opening.oldest_seq;
+        let mut offset = opening.tail_off as usize;
+        loop {
+            {
+                let _lock = pool.read_lock()?;
+                let header = pool.header_locked()?;
+                if expected < header.oldest_seq {
+                    return Err(Error::retention_gap(expected, header.oldest_seq));
+                }
+                for _ in 0..HEADERS_PER_LOCK {
+                    let read = match pool.read_frame_locked(header, offset, false)? {
+                        ReadResult::Wrap if offset != 0 => {
+                            offset = 0;
+                            pool.read_frame_locked(header, offset, false)?
+                        }
+                        read => read,
+                    };
+                    let ReadResult::Message { frame, next_off } = read else {
+                        return Err(pool.malformed_frame_error(offset));
+                    };
+                    if frame.seq != expected || frame.seq > opening.newest_seq {
+                        return Err(pool.malformed_frame_error(offset));
+                    }
+                    if frame.time >= time_ns {
+                        self.seek_to(offset);
+                        return Ok(Some(frame.seq));
+                    }
+                    if frame.seq == opening.newest_seq {
+                        return Ok(None);
+                    }
+                    offset = next_off;
+                    expected += 1;
+                }
+            }
+            std::thread::yield_now();
+        }
     }
 
     fn seek_expected_locked(

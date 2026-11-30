@@ -653,7 +653,7 @@ impl Pool {
     ) -> Result<TailState, Error> {
         let mut cursor = Cursor::new();
         let (first, upper) = {
-            let _lock = self.read_lock()?;
+            let lock = self.read_lock()?;
             let (header, last) = self.header_with_last_locked()?;
             let oldest = header.oldest_seq.max(1);
             let newest = header.newest_seq;
@@ -672,12 +672,14 @@ impl Pool {
                     Some(seq)
                 }
                 ReadStart::Since(Since::At(time)) => {
-                    cursor.seek_time_locked(self, header, time)?.or(next)
+                    drop(lock);
+                    cursor.seek_time(self, header, time)?.or(next)
                 }
                 ReadStart::Since(Since::Ago(duration)) => {
                     let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
                     let time = now_ns()?.saturating_sub(nanos);
-                    cursor.seek_time_locked(self, header, time)?.or(next)
+                    drop(lock);
+                    cursor.seek_time(self, header, time)?.or(next)
                 }
             };
             if let Some(first) = first {
@@ -1863,6 +1865,31 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use tempfile::tempdir;
+
+    #[test]
+    fn time_start_searches_across_chunks_and_a_wrap() {
+        let dir = tempdir().unwrap();
+        let mut pool = Pool::create(
+            dir.path().join("time.plasmite"),
+            PoolOptions::new(1024 * 1024).with_plaintext(),
+        )
+        .unwrap();
+        for seq in 1..=5000 {
+            let time = if seq == 4999 { 2 } else { 1 };
+            pool.append_json(&json!({}), &[], AppendOptions::new(time, Durability::Fast))
+                .unwrap();
+        }
+        let oldest = pool.bounds().unwrap().oldest_seq.unwrap();
+        assert!(oldest > 1 && 4999 - oldest > 1024);
+        let messages = pool.fetch(Read::since(Since::At(2))).unwrap();
+        let positions = messages
+            .map(|message| {
+                let message = message.unwrap();
+                (message.seq, message.time)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(positions, [(4999, 2), (5000, 1)]);
+    }
 
     #[test]
     fn v2_time_start_keeps_later_sequences_after_a_clock_step() {
