@@ -121,6 +121,7 @@ version 1 ERROR shape and echoes the subscription ID. The body is
 `{"kind":"Usage","message":"This server speaks UDP version 2. Upgrade your Plasmite client."}`.
 Send it only when the complete response fits within the request size. The
 server allocates no subscription and drops all other mismatched packets.
+Upgrade replies share the server's rate limit for unverified replies.
 
 A version 2 client discards packets of another version and sends only version
 2 subscription requests. If no compatible server replies, the startup

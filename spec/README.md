@@ -1,13 +1,12 @@
 # Specs
 
-Specs hold the contracts that users and other programs rely on. The 2.0 entries describe the current source. The 1.x entries preserve contracts from published releases.
+Specs hold the contracts that users and other programs rely on. The 2.0 entries describe the current source or identify a planned change. The 1.x entries preserve contracts from published releases.
 
 ## Plasmite 2.0
 
 - [2.0 contract](v2/SPEC.md): read before changing the CLI, libraries, HTTP, UDP or Model Context Protocol (MCP) behavior.
 - [Plaintext pool file format](plaintext/v1/SPEC.md): read when finding retained records, recovering a pool, or extending the format.
-- [UDP transport v1](udp/v1/SPEC.md): read when changing UDP feed and follow, subscription controls or delivery events. 2.0 UDP follows this spec.
-- [UDP input v0](udp/v0/SPEC.md): read when changing the UDP datagram format or listener. 2.0 UDP keeps this wire format.
+- [Device wire protocol](udp/v2/SPEC.md): read when implementing UDP messages, serial framing, or device commands.
 - [MCP contract](mcp/2025-11-25/SPEC.md): historical 1.x wire contract. See the 2.0 contract for current lifecycle, transport, tool and resource behavior.
 
 ## Plasmite 1.x
@@ -15,6 +14,7 @@ Specs hold the contracts that users and other programs rely on. The 2.0 entries 
 - [CLI contract](v0/SPEC.md): read when checking how 1.x commands behaved.
 - [Public API contract](api/v0/SPEC.md): read when checking 1.x library behavior.
 - [HTTP remote protocol](remote/v0/SPEC.md): read when checking the 1.x HTTP routes. The 2.0 contract still uses its access rules.
+- [UDP input in 1.3.0](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v0/SPEC.md): read when checking the 1.x feed datagram.
 - [UDP transport in 1.3.0](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v1/SPEC.md): read when checking 1.x delivery and skip behavior.
 
 ## What belongs in a spec

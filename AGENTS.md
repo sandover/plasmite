@@ -56,6 +56,7 @@ docs/
 │   └── compression.py                          — Run when measuring compressed backups and JSON-line exports
 ├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
 ├── performance/results/                        — Read when evaluating plaintext trials and their recorded reports
+│   ├── 2.0-batches.md                           — Read when comparing local batch throughput or piped feed delay
 │   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
 │   ├── plaintext-stored-json.md                — Read when choosing a Python or Node decoder for plaintext reads
 │   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3
@@ -119,8 +120,7 @@ spec/
 ├── v2/SPEC.md                                   — Current contract; read before changing the CLI, API, HTTP, UDP, or Model Context Protocol
 ├── plaintext/v1/SPEC.md                         — Read when interpreting the plaintext file layout, recovery rules, or extension policy
 ├── v0/SPEC.md                                  — 1.x CLI contract; read when checking migration behavior
-├── udp/v0/SPEC.md                              — User Datagram Protocol (UDP) input contract; read when changing UDP messages or listener behavior
-├── udp/v1/SPEC.md                              — Read when changing UDP feed/follow controls, clients, subscriptions, or delivery events
+├── udp/v2/SPEC.md                              — Read when changing User Datagram Protocol (UDP) or serial feeds, subscriptions, or framing
 ├── api/v0/SPEC.md                               — 1.x public API contract; read when checking migration behavior
 ├── remote/v0/SPEC.md                            — 1.x HTTP contract; read when checking migration behavior
 └── mcp/2025-11-25/SPEC.md                       — 1.x Model Context Protocol (MCP) contract; read when checking migration behavior

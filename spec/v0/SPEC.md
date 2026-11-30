@@ -28,7 +28,7 @@ Language APIs, HTTP, MCP, and pool files keep their separately versioned contrac
 - `plasmite pool list`
 - `plasmite pool delete`
 - `plasmite serve --udp` for optional append-only UDP input (see the
-  [UDP input contract](../udp/v0/SPEC.md))
+  [UDP input contract](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v0/SPEC.md))
 - `plasmite feed`
 - `plasmite fetch`
 - `plasmite follow`
@@ -123,7 +123,7 @@ Plasmite 1.0 provides native access-key sharing. It keeps the existing spec path
   handles all existing pools in the directory selected by global `--dir` and
   needs no public API, endpoint, or status shape change. It adds one message
   per accepted datagram under the separately versioned
-  [UDP input contract](../udp/v0/SPEC.md).
+  [UDP input contract](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v0/SPEC.md).
 - `plasmite --dir DIR access invite NAME` creates a directory-wide
   access key and displays it only after the server commits it. The earlier
   `--name NAME` spelling remains accepted; the two forms cannot appear

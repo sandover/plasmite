@@ -215,4 +215,4 @@ Close sends one best-effort stop; stopped consumers do not renew secretly.
 The same behavior applies in C, Python, Node, and Go; preserve uint64 metadata.
 `Pool::check_current_path` compares an open handle's native identity to its path
 without writing. Replacement/deletion ends the old UDP stream.
-Wire behavior and network limits live in [UDP v1](../../udp/v1/SPEC.md).
+Wire behavior and network limits live in [UDP v1](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v1/SPEC.md).
