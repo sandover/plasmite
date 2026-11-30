@@ -16,6 +16,7 @@ Plasmite is easy interprocess communication for programs, people and agents: nam
 - **Pushed files are forever.** Every clone carries every file ever pushed. Keep archives, raw sample dumps, recordings and build output out of the repository. Raw benchmark evidence belongs in the evidence store, with its checksum in the catalog ([docs/performance/README.md](docs/performance/README.md)). A file that trips the size check in `just check` is almost always in the wrong place.
 - **Claims without evidence.** A speedup or a "works on X" needs a reproducible check that records the build, host and settings, and says what it ran on: a VM or emulator is not the hardware it imitates.
 - **Other people's work.** Several agents may work in this checkout. Commit only your own change, keep unrelated edits, never discard uncommitted work, and keep release evidence and active Ergo state when cleaning up.
+- **Hidden configuration.** Environment variables are for secrets. Settings come from explicit options or defaults Plasmite can derive, and test hooks stay out of release builds, so a stray variable can't change how an installed server behaves.
 - **Silent scope growth.** Speculative robustness, extra configuration and new layers cost every future reader. Before adding them, explain the concrete failure they prevent and how likely it is.
 
 ## Working practices
