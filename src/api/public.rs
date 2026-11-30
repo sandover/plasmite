@@ -180,6 +180,7 @@ enum Storage {
 impl Storage {
     fn local(pool: CorePool) -> Self {
         Self::Local(Box::new(Local {
+            plaintext: pool.stores_plaintext(),
             writer: Mutex::new(pool),
             reader: OnceLock::new(),
         }))
@@ -187,6 +188,7 @@ impl Storage {
 }
 
 struct Local {
+    plaintext: bool,
     writer: Mutex<CorePool>,
     reader: OnceLock<Arc<CorePool>>,
 }
@@ -328,6 +330,15 @@ impl Writer<'_> {
         if let Some(tags) = &self.tags {
             feed = feed.tags(tags.iter().cloned());
         }
+        if matches!(input, FeedInput::Json(_))
+            && let Storage::Local(local) = &self.pool.storage
+            && local.plaintext
+        {
+            if let Some(source) = &self.pool.source {
+                feed = feed.source(source);
+            }
+            return local.writer()?.feed(input, feed).map(Message).map(Some);
+        }
         let (view, _) = feed.prepare(input, self.pool.source.as_deref())?;
         self.feed_view(view)
     }
@@ -335,9 +346,11 @@ impl Writer<'_> {
     fn feed_view(&self, view: MessageView) -> Result<Option<Message>, Error> {
         let message = match &self.pool.storage {
             Storage::Local(local) => local.writer()?.feed_prepared_view(view, self.durability)?,
-            Storage::Remote(remote) => remote.feed_committed_view(view.bytes(), self.durability)?,
+            Storage::Remote(remote) => {
+                remote.feed_committed_view(view.to_lite3()?, self.durability)?
+            }
             Storage::Udp(udp) => {
-                udp.feed_prepared(view.bytes(), self.durability)?;
+                udp.feed_prepared(view.to_lite3()?, self.durability)?;
                 return Ok(None);
             }
         };
@@ -567,7 +580,7 @@ impl Message {
 
     /// Return the Lite3 payload of one message.
     pub fn to_binary(&self) -> Result<&[u8], Error> {
-        Ok(self.0.raw())
+        self.0.to_lite3()
     }
 }
 

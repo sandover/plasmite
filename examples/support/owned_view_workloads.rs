@@ -314,7 +314,7 @@ pub fn main() {
         }
         println!(
             "{}",
-            serde_json::json!({"fixture":name,"retained_encoded_payload_bytes_for_child":v.bytes().len()})
+            serde_json::json!({"fixture":name,"retained_encoded_payload_bytes_for_child":v.to_lite3().unwrap().len()})
         );
     }
 }

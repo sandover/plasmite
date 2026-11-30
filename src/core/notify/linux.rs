@@ -44,6 +44,21 @@ pub(crate) fn wait(
         return Ok(WaitOutcome::Signaled);
     }
 
+    wait_word(word, armed, timeout, cancel)
+}
+
+pub(crate) fn wait_word(
+    word: &AtomicU32,
+    armed: u32,
+    timeout: Duration,
+    cancel: Option<&super::CancelSignal>,
+) -> Result<WaitOutcome, NotifyError> {
+    if word.load(Ordering::Acquire) != armed {
+        return Ok(WaitOutcome::Signaled);
+    }
+    if timeout.is_zero() {
+        return Ok(WaitOutcome::TimedOut);
+    }
     if let Some(cancel) = cancel {
         if cancel.flag.load(Ordering::Acquire) {
             return Ok(WaitOutcome::Signaled);

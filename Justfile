@@ -17,6 +17,7 @@ clippy:
 # Run Rust test suites.
 test:
 	cargo test
+	python3 -B scripts/check_plaintext_persisted_sectors.py target/debug/plasmite
 
 # Run the shared 2.0 conformance cases against the available runners.
 conformance:
@@ -62,7 +63,7 @@ bindings-go-test:
 	cargo build -p plasmite
 	bash scripts/stage_versioned_library.sh target/debug
 	mkdir -p "${GOCACHE:-tmp/go-cache}" tmp/go-tmp
-	cd bindings/go && GOCACHE="${GOCACHE:-$(pwd)/../../tmp/go-cache}" GOTMPDIR="$(pwd)/../../tmp/go-tmp" PLASMITE_LIB_DIR="$(pwd)/../../target/debug" LD_LIBRARY_PATH="$(pwd)/../../target/debug:${LD_LIBRARY_PATH:-}" DYLD_LIBRARY_PATH="$(pwd)/../../target/debug:${DYLD_LIBRARY_PATH:-}" PKG_CONFIG="/usr/bin/true" CGO_CFLAGS="-I$(pwd)/../../include" CGO_LDFLAGS="-L$(pwd)/../../target/debug" go test ./...
+	cd bindings/go && GOCACHE="${GOCACHE:-$(pwd)/../../tmp/go-cache}" GOTMPDIR="$(pwd)/../../tmp/go-tmp" PLASMITE_BIN="$(pwd)/../../target/debug/plasmite" PLASMITE_LIB_DIR="$(pwd)/../../target/debug" LD_LIBRARY_PATH="$(pwd)/../../target/debug:${LD_LIBRARY_PATH:-}" DYLD_LIBRARY_PATH="$(pwd)/../../target/debug:${DYLD_LIBRARY_PATH:-}" PKG_CONFIG="/usr/bin/true" CGO_CFLAGS="-I$(pwd)/../../include" CGO_LDFLAGS="-L$(pwd)/../../target/debug" go test ./...
 
 # Run Go API contract tests without CGO.
 bindings-go-contract-test:
@@ -107,6 +108,10 @@ benchmark-harness-test:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_bench_transport_comparison.py
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/benchmark_catalog.py verify
 
+# Check standalone time, type and sequence preservation at large file offsets.
+plaintext-reader-test:
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_read_plaintext_pool.py
+
 # Check development server readiness and process ownership with disposable children.
 serve-dev-test:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_serve_dev.py
@@ -116,7 +121,7 @@ osc-example-test:
 	PYTHONDONTWRITEBYTECODE=1 uv run --with python-osc==1.10.2 python scripts/test_osc_example.py
 
 # Core, deterministic checks for every local change and pull request.
-check: _trim-target fmt clippy test benchmark-harness-test serve-dev-test check-version-alignment check-release-targets verify-lite3
+check: _trim-target fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-lite3
 
 # Cargo never removes builds that newer ones replace, so target/ grows without bound.
 # A clean build is about 1 GB and takes under a minute, so past 2 GB start over.

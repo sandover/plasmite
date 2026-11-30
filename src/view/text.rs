@@ -1,0 +1,781 @@
+//! Translate the text pool's message body at the shared message boundary.
+
+use std::collections::{BTreeMap, HashMap};
+use std::ops::Range;
+use std::sync::{Arc, OnceLock};
+
+use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
+
+use super::{MessageView, ValueRef, ser::copy_serialized};
+use crate::core::error::{Error, ErrorKind};
+use crate::core::lite3::{JsonValue, ParsedJson, builder::Builder, sys};
+
+const BASE64: &str = "bytes/base64";
+pub(crate) const CANONICAL_TEXT: u32 = 1 << 30;
+
+fn corrupt() -> Error {
+    Error::new(ErrorKind::Corrupt).with_message("invalid text message body")
+}
+
+#[derive(Serialize)]
+struct Metadata<'a> {
+    tags: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<&'a str>,
+    #[serde(
+        serialize_with = "serialize_byte_types",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    types: ByteFields<'a>,
+}
+
+type ByteFields<'a> = BTreeMap<String, &'a [u8]>;
+
+fn serialize_byte_types<S: serde::Serializer>(
+    fields: &ByteFields<'_>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(fields.keys().map(|path| (path, BASE64)))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredBody<'a> {
+    #[serde(borrow)]
+    data: &'a RawValue,
+    meta: StoredMetadata,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct StoredMetadata {
+    tags: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sender: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    types: BTreeMap<String, String>,
+}
+
+pub(super) struct TextSnapshot {
+    pub(super) body: Vec<u8>,
+    pub(super) json_data: Range<usize>,
+    pub(super) native_json: bool,
+    pub(super) v8_json: bool,
+    pub(super) parsed: ParsedJson,
+    pub(super) meta: usize,
+    pub(super) types: usize,
+    pub(super) native_bytes: HashMap<usize, Vec<u8>>,
+    lite3: OnceLock<Result<MessageView, Box<Error>>>,
+}
+
+pub(super) fn find(node: usize, key: &str) -> Option<usize> {
+    let offset = unsafe { sys::plasmite_json_find(node, key.as_ptr().cast(), key.len()) };
+    (offset != 0).then_some(offset)
+}
+
+fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize, bool), Error> {
+    let parsed = ParsedJson::parse_view(body).map_err(|_| corrupt())?;
+    if parsed.node_bytes() > u32::MAX as usize {
+        return Err(corrupt());
+    }
+    let root = parsed.root();
+    if unsafe { sys::plasmite_json_count(root) } != 2 {
+        return Err(corrupt());
+    }
+    let data = find(root, "data").ok_or_else(corrupt)?;
+    let v8_safe = parsed.value().child(data).check_text_data()?;
+    let meta_offset = find(root, "meta").ok_or_else(corrupt)?;
+    Ok((parsed, data, meta_offset, v8_safe))
+}
+
+fn visit_byte_fields(
+    parsed: &ParsedJson,
+    data: usize,
+    types: &BTreeMap<String, String>,
+    mut visit: impl FnMut(&str, usize, &[u8]) -> Result<(), Error>,
+) -> Result<(), Error> {
+    for (path, kind) in types {
+        if kind != BASE64 {
+            return Err(corrupt());
+        }
+        let mut offset = data;
+        for segment in path.strip_prefix("/data/").ok_or_else(corrupt)?.split('/') {
+            match parsed.value().child(offset).kind() {
+                sys::LITE3_TYPE_ARRAY => {
+                    if segment.is_empty()
+                        || (segment.len() > 1 && segment.starts_with('0'))
+                        || !segment.bytes().all(|byte| byte.is_ascii_digit())
+                    {
+                        return Err(corrupt());
+                    }
+                    let index = segment.parse().map_err(|_| corrupt())?;
+                    offset = unsafe { sys::plasmite_json_index(offset, index) };
+                    if offset == 0 {
+                        return Err(corrupt());
+                    }
+                }
+                sys::LITE3_TYPE_OBJECT if !segment.contains('~') => {
+                    offset = find(offset, segment).ok_or_else(corrupt)?;
+                }
+                sys::LITE3_TYPE_OBJECT => {
+                    let key = segment.replace("~1", "/").replace("~0", "~");
+                    let mut canonical = String::new();
+                    append_segment(&mut canonical, Some(&key), 0);
+                    if canonical[1..] != *segment {
+                        return Err(corrupt());
+                    }
+                    offset = find(offset, &key).ok_or_else(corrupt)?;
+                }
+                _ => return Err(corrupt()),
+            }
+        }
+        let node = parsed.value().child(offset).view();
+        if node.kind != sys::LITE3_TYPE_STRING {
+            return Err(corrupt());
+        }
+        // The checked parser owns this string for the duration of the visit.
+        let base64 = unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) };
+        visit(path, offset, base64)?;
+    }
+    Ok(())
+}
+
+impl TextSnapshot {
+    fn new(body: Vec<u8>, source_bytes: Option<&ByteFields<'_>>) -> Result<Self, Error> {
+        let (meta, json) = text_parts(&body)?;
+        let json_start = json.as_ptr() as usize - body.as_ptr() as usize;
+        let json_data = json_start..json_start + json.len();
+        let (parsed, data, meta_offset, v8_safe) = parse_text_body(&body)?;
+        let mut native_bytes = HashMap::new();
+        visit_byte_fields(&parsed, data, &meta.types, |path, offset, encoded| {
+            let bytes = if let Some(source_bytes) = source_bytes {
+                // The producer just serialized these checked native bytes. The
+                // stored-record reader still decodes and checks the Base64.
+                let source = source_bytes.get(path).ok_or_else(corrupt)?;
+                let mut bytes = Vec::new();
+                bytes.try_reserve_exact(source.len()).map_err(|err| {
+                    Error::new(ErrorKind::Internal)
+                        .with_message("could not allocate decoded byte field")
+                        .with_source(err)
+                })?;
+                bytes.extend_from_slice(source);
+                bytes
+            } else {
+                crate::core::lite3::text_base64::decode(encoded)?
+            };
+            native_bytes.insert(offset, bytes);
+            Ok(())
+        })?;
+        let types = find(meta_offset, "types").unwrap_or_default();
+        // Runtime JSON parsing saves the per-node crossing on structured objects.
+        // Walking already checked nodes is faster for tiny objects and text-heavy
+        // payloads because the runtime otherwise scans the large string again.
+        let nodes = unsafe { sys::plasmite_json_subtree_nodes(data) };
+        let native_json =
+            native_bytes.is_empty() && nodes >= 32 && json_data.len() <= nodes.saturating_mul(32);
+        Ok(Self {
+            body,
+            json_data,
+            native_json,
+            v8_json: native_json && v8_safe,
+            parsed,
+            meta: meta_offset,
+            types,
+            native_bytes,
+            lite3: OnceLock::new(),
+        })
+    }
+
+    pub(super) fn lite3_view(&self, view: &MessageView) -> Result<&MessageView, Error> {
+        self.lite3
+            .get_or_init(|| {
+                let tags = view.tags().map_err(Box::new)?;
+                if self.native_bytes.is_empty() {
+                    let mut builder =
+                        Builder::new_with_metadata(&tags, view.sender(), view.source())?;
+                    builder.data = builder.container(0, Some("data"), false)?;
+                    builder.copy_parsed(self.parsed.root() + view.data().offset)?;
+                    // The parsed snapshot and builder checked the complete data.
+                    return unsafe { builder.finish_proven() }.map_err(Box::new);
+                }
+                let mut builder = Builder::new_with_metadata(&tags, view.sender(), view.source())?;
+                copy_serialized(&mut builder, 0, Some("data"), &view.data(), 1)?;
+                builder.finish().map_err(Box::new)
+            })
+            .as_ref()
+            .map_err(|err| (**err).clone())
+    }
+}
+
+fn write_body_start(
+    body: &mut Vec<u8>,
+    tags: &[&str],
+    sender: Option<&str>,
+    source: Option<&str>,
+) -> Result<(), Error> {
+    if let Some(source) = source {
+        super::validate_source(source)?;
+    }
+    body.extend_from_slice(br#"{"meta":"#);
+    serde_json::to_writer(
+        &mut *body,
+        &Metadata {
+            tags: tags.to_vec(),
+            sender,
+            source,
+            types: BTreeMap::new(),
+        },
+    )
+    .map_err(|_| corrupt())?;
+    body.extend_from_slice(br#","data":"#);
+    Ok(())
+}
+
+fn text_input_error(error: Error) -> Error {
+    Error::new(ErrorKind::Usage).with_message(error.to_string())
+}
+
+impl MessageView {
+    pub(crate) fn from_text_body(
+        body: Vec<u8>,
+        seq: u64,
+        time: u64,
+        flags: u32,
+    ) -> Result<Self, Error> {
+        Self::from_text_body_with_bytes(body, seq, time, flags, None)
+    }
+
+    fn from_text_body_with_bytes(
+        body: Vec<u8>,
+        seq: u64,
+        time: u64,
+        flags: u32,
+        source_bytes: Option<&ByteFields<'_>>,
+    ) -> Result<Self, Error> {
+        Ok(Self {
+            snapshot: Arc::new(super::Snapshot {
+                storage: super::Storage::Text(Box::new(TextSnapshot::new(body, source_bytes)?)),
+                decoded_data: OnceLock::new(),
+                duplicates: HashMap::new(),
+                json_native_safe: false,
+            }),
+            seq,
+            time,
+            flags,
+        })
+    }
+
+    pub(crate) fn text_body(&self) -> Option<&[u8]> {
+        let text = self.text_snapshot()?;
+        (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
+    }
+
+    pub(crate) fn stored_json_data(&self) -> Option<&[u8]> {
+        let text = self.text_snapshot()?;
+        (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
+    }
+
+    pub(crate) fn native_json_data(&self, v8_safe: bool) -> Option<&[u8]> {
+        let text = self.text_snapshot()?;
+        if !text.native_json || v8_safe && !text.v8_json {
+            return None;
+        }
+        self.stored_json_data()
+    }
+
+    pub(crate) fn from_text_json(
+        data: &[u8],
+        tags: &[&str],
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
+        // Parse once. The parser owns its strings, so the source body can
+        // take its canonical spelling while we retain the same document.
+        let mut body = Vec::with_capacity(data.len() + 64);
+        write_body_start(&mut body, tags, None, source)?;
+        let data_start = body.len();
+        body.extend_from_slice(data);
+        body.push(b'}');
+        let mut view =
+            Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)?;
+        let offset = view.data().offset;
+        let super::Storage::Text(text) = &mut Arc::get_mut(&mut view.snapshot)
+            .expect("unpublished view")
+            .storage
+        else {
+            unreachable!("text-backed view");
+        };
+        text.body.truncate(data_start);
+        let mut duplicates = false;
+        text.parsed
+            .value()
+            .child(text.parsed.root() + offset)
+            .write_json_check_duplicates(&mut text.body, &mut duplicates)
+            .map_err(|_| corrupt())?;
+        text.body.push(b'}');
+        text.json_data = data_start..text.body.len() - 1;
+        // The immutable parser keeps the caller's original key order.
+        text.native_json = false;
+        text.v8_json = false;
+        if duplicates {
+            return Self::from_text_body(std::mem::take(&mut text.body), 0, 0, CANONICAL_TEXT);
+        }
+        Ok(view)
+    }
+
+    pub(crate) fn from_text_value(
+        data: &serde_json::Value,
+        tags: &[&str],
+        sender: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
+        let mut body = Vec::new();
+        write_body_start(&mut body, tags, sender, source)?;
+        serde_json::to_writer(&mut body, data).map_err(|_| corrupt())?;
+        body.push(b'}');
+        Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
+    }
+
+    pub(super) fn replace_text_metadata(
+        &self,
+        sender: Option<&str>,
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
+        let text = self.text_snapshot().expect("text view");
+        let (mut meta, data) = text_parts(&text.body)?;
+        if meta.sender.as_deref() == sender && meta.source.as_deref() == source {
+            return Ok(self.clone());
+        }
+        meta.sender = sender.map(str::to_owned);
+        meta.source = source.map(str::to_owned);
+        let mut body = Vec::with_capacity(text.body.len());
+        body.extend_from_slice(br#"{"meta":"#);
+        serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
+        body.extend_from_slice(br#","data":"#);
+        body.extend_from_slice(data);
+        body.push(b'}');
+        Self::from_text_body(body, self.seq, self.time, self.flags)
+    }
+
+    /// Encode the text pool's checked message body. The record holds sequence and time.
+    pub(crate) fn encode_text_body(&self) -> Result<Vec<u8>, Error> {
+        if let Some(body) = self.text_body() {
+            return Ok(body.to_vec());
+        }
+        self.encode_text_body_and_bytes().map(|(body, _)| body)
+    }
+
+    pub(crate) fn text_receipt(&self) -> Result<Self, Error> {
+        let (body, source_bytes) = self.encode_text_body_and_bytes()?;
+        Self::from_text_body_with_bytes(body, 0, 0, CANONICAL_TEXT, Some(&source_bytes))
+    }
+
+    fn encode_text_body_and_bytes(&self) -> Result<(Vec<u8>, ByteFields<'_>), Error> {
+        let tags = self.root().get("meta")?.ok_or_else(corrupt)?;
+        let tags = tags.get("tags")?.ok_or_else(corrupt)?;
+        let tags = tags
+            .iter()?
+            .map(|entry| entry?.1.text().ok_or_else(corrupt))
+            .collect::<Result<_, _>>()?;
+        let mut types = BTreeMap::new();
+        if !self.json_native_safe() {
+            collect_types(self.data(), &mut String::from("/data"), &mut types)?;
+        }
+        let mut body = Vec::with_capacity(self.retained_bytes());
+        body.extend_from_slice(br#"{"meta":"#);
+        let meta = Metadata {
+            tags,
+            sender: self.sender(),
+            source: self.source(),
+            types,
+        };
+        serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
+        body.extend_from_slice(br#","data":"#);
+        // The view proved this subtree before publication. Store the same
+        // canonical JSON used by the output path, including exact numbers.
+        if let Some(text) = self.text_snapshot() {
+            text.parsed
+                .value()
+                .child(text.parsed.root() + self.data().offset)
+                .write_json(&mut body)
+                .map_err(|_| corrupt())?;
+        } else {
+            let data = unsafe { JsonValue::from_validated(self.doc(), self.data().offset) };
+            data.write_json(&mut body).map_err(|err| {
+                Error::new(ErrorKind::Internal)
+                    .with_message("could not encode plaintext message")
+                    .with_source(err)
+            })?;
+        }
+        body.push(b'}');
+        Ok((body, meta.types))
+    }
+}
+
+// Scan writer-formatted tags without allocating strings. Escape sequences and
+// other metadata shapes go through the full parser.
+#[cfg(not(target_arch = "wasm32"))]
+fn literal_tag_miss<'a>(body: &'a [u8], required: &str) -> Option<&'a [u8]> {
+    let mut rest = body.strip_prefix(br#"{"meta":{"tags":["#)?;
+    if !rest.starts_with(b"]") {
+        loop {
+            let (tag, after) = literal_string(rest)?;
+            if tag == required {
+                return None;
+            }
+            rest = after;
+            match rest.strip_prefix(b",") {
+                Some(next) => rest = next,
+                None => break,
+            }
+        }
+    }
+    rest = rest.strip_prefix(b"]")?;
+    for prefix in [br#","sender":"#.as_slice(), br#","source":"#] {
+        if let Some(value) = rest.strip_prefix(prefix) {
+            (_, rest) = literal_string(value)?;
+        }
+    }
+    rest.strip_prefix(br#"},"data":"#)?.strip_suffix(b"}")
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn literal_string(bytes: &[u8]) -> Option<(&str, &[u8])> {
+    let bytes = bytes.strip_prefix(b"\"")?;
+    let end = memchr::memchr2(b'"', b'\\', bytes)?;
+    if bytes[end] != b'"' || bytes[..end].iter().any(|&byte| byte < 32) {
+        return None;
+    }
+    let value = std::str::from_utf8(&bytes[..end]).ok()?;
+    Some((value, &bytes[end + 1..]))
+}
+
+/// Render a stored text record through the same envelope formatter used for
+/// binary pools. Check byte markers and their encodings before filtering.
+/// JSON output needs the encoded strings, so it can discard the decoded bytes.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn text_frame_json(
+    frame: &crate::core::cursor::FrameRef,
+    required: &[String],
+    cli_order: bool,
+) -> Result<Option<Vec<u8>>, Error> {
+    if let [tag] = required
+        && let Some(data) = literal_tag_miss(&frame.payload, tag)
+    {
+        // Tag misses still validate the full record. In particular, a bad
+        // payload must report corruption even on a reader filtering it out.
+        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        parsed.value().check_text_data()?;
+        return Ok(None);
+    }
+    let (meta, data) = text_parts(&frame.payload)?;
+    let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
+    let (parsed, data_node) = if meta.types.is_empty() {
+        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        parsed.value().check_text_data()?;
+        (parsed, None)
+    } else {
+        let (parsed, data_node, _, _) = parse_text_body(&frame.payload)?;
+        visit_byte_fields(&parsed, data_node, &meta.types, |_, _, encoded| {
+            crate::core::lite3::text_base64::validate(encoded)
+        })?;
+        (parsed, Some(data_node))
+    };
+    if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
+        return Ok(None);
+    }
+    // Leave room for the sequence and timestamp, including their JSON keys.
+    let estimated_size = frame.payload.len() + 80;
+    crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
+        .with_sender(meta.sender)
+        .with_source(meta.source)
+        .write_json_envelope(estimated_size, cli_order, |output| {
+            if frame.flags & CANONICAL_TEXT == 0 {
+                let value = parsed.value();
+                return match data_node {
+                    Some(node) => value.child(node).write_json(output),
+                    None => value.write_json(output),
+                };
+            }
+            output.extend_from_slice(data);
+            Ok(())
+        })
+        .map(Some)
+        .map_err(|_| corrupt())
+}
+
+pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {
+    // The writer puts the short metadata first. Stop after that JSON value
+    // and hand the data bytes straight to the checked parser. A generic
+    // envelope parse would scan the data first just to borrow its span.
+    if let Some(rest) = input.strip_prefix(br#"{"meta":"#) {
+        let mut metadata = serde_json::Deserializer::from_slice(rest).into_iter();
+        let meta = metadata
+            .next()
+            .ok_or_else(corrupt)?
+            .map_err(|_| corrupt())?;
+        if let Some(data) = rest[metadata.byte_offset()..]
+            .strip_prefix(br#","data":"#)
+            .and_then(|data| data.strip_suffix(b"}"))
+        {
+            return Ok((meta, data));
+        }
+    }
+
+    let StoredBody { data, meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
+    Ok((meta, data.get().as_bytes()))
+}
+
+fn append_segment(path: &mut String, key: Option<&str>, index: usize) {
+    use std::fmt::Write;
+    path.push('/');
+    match key {
+        Some(key) => {
+            for ch in key.chars() {
+                match ch {
+                    '~' => path.push_str("~0"),
+                    '/' => path.push_str("~1"),
+                    _ => path.push(ch),
+                }
+            }
+        }
+        None => write!(path, "{index}").expect("write to String"),
+    }
+}
+
+fn collect_types<'a>(
+    value: ValueRef<'a>,
+    path: &mut String,
+    types: &mut ByteFields<'a>,
+) -> Result<(), Error> {
+    match value.kind() {
+        sys::LITE3_TYPE_BYTES => {
+            types.insert(path.clone(), value.span().ok_or_else(corrupt)?);
+        }
+        sys::LITE3_TYPE_ARRAY | sys::LITE3_TYPE_OBJECT => {
+            let len = path.len();
+            for (index, entry) in value.iter()?.enumerate() {
+                let (key, child) = entry?;
+                append_segment(path, key, index);
+                collect_types(child, path, types)?;
+                path.truncate(len);
+            }
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn borrow_stored_data_only_when_the_runtime_parser_preserves_it() {
+        let feed = |data: serde_json::Value| {
+            let body = serde_json::to_vec(&serde_json::json!({"meta": {"tags": []}, "data": data}))
+                .unwrap();
+            MessageView::from_text_body(body, 1, 2, CANONICAL_TEXT).unwrap()
+        };
+        let small = feed(serde_json::json!({"ready": true}));
+        assert_eq!(
+            small.stored_json_data(),
+            Some(br#"{"ready":true}"#.as_slice())
+        );
+        assert!(small.native_json_data(false).is_none());
+        let values: Vec<_> = (0..50).collect();
+        let dense = feed(serde_json::json!({"values": values}));
+        assert_eq!(dense.native_json_data(true), dense.stored_json_data());
+        let text = feed(serde_json::json!({"text": "x".repeat(16 * 1024), "values": values}));
+        assert!(text.native_json_data(false).is_none());
+        let exact = feed(serde_json::json!({"key": i64::MAX, "values": values}));
+        assert_eq!(exact.native_json_data(false), exact.stored_json_data());
+        assert!(exact.native_json_data(true).is_none());
+        let labeled_body = serde_json::to_vec(&serde_json::json!({
+            "meta": {"tags": [], "types": {"/data/payload": "bytes/base64"}},
+            "data": {"payload": "AA==", "values": values},
+        }))
+        .unwrap();
+        let labeled = MessageView::from_text_body(labeled_body, 1, 2, CANONICAL_TEXT).unwrap();
+        assert!(labeled.native_json_data(false).is_none());
+        assert!(labeled.stored_json_data().is_some());
+    }
+
+    #[test]
+    fn text_round_trip_keeps_sender_precision_and_native_bytes() {
+        let input = br#"{"meta":{"tags":["handoff"],"sender":"reader","types":{"/data/a~1~0/0":"bytes/base64"}},"data":{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}}"#;
+        let first = MessageView::from_text_body(input.to_vec(), u64::MAX, 4, 0).unwrap();
+        let encoded = first.encode_text_body().unwrap();
+        let second = MessageView::from_text_body(encoded.clone(), u64::MAX, 4, 0).unwrap();
+        let array = second.data().get("a/~").unwrap().unwrap();
+        assert_eq!(
+            array.index(0).unwrap().unwrap().kind(),
+            sys::LITE3_TYPE_BYTES
+        );
+        assert_eq!(array.index(1).unwrap().unwrap().text(), Some("AP8="));
+        assert_eq!(
+            second.data().get("n").unwrap().unwrap().integer(),
+            Some(i64::MAX)
+        );
+        assert_eq!(
+            second
+                .data()
+                .get("zero")
+                .unwrap()
+                .unwrap()
+                .real()
+                .unwrap()
+                .to_bits(),
+            (-0.0f64).to_bits()
+        );
+        assert_eq!(second.sender(), Some("reader"));
+        assert_eq!(second.seq, u64::MAX);
+        assert_eq!(second.time, 4);
+        assert_eq!(second.encode_text_body().unwrap(), encoded);
+        let text = second.text_snapshot().unwrap();
+        assert!(
+            text.lite3.get().is_none(),
+            "field reads and text export must stay text-backed"
+        );
+        let exported = second.to_lite3().unwrap();
+        let raw = MessageView::from_bytes(exported, second.seq, second.time).unwrap();
+        assert_eq!(
+            raw.data()
+                .get("a/~")
+                .unwrap()
+                .unwrap()
+                .index(0)
+                .unwrap()
+                .unwrap()
+                .span(),
+            Some(&[0, 255][..])
+        );
+        assert_eq!(raw.sender(), Some("reader"));
+        let stored = raw.encode_text_body().unwrap();
+        let decoded = MessageView::from_text_body(stored.clone(), 0, 0, CANONICAL_TEXT).unwrap();
+        let receipt = raw.text_receipt().unwrap();
+        assert_eq!(receipt.text_body(), Some(stored.as_slice()));
+        assert_eq!(receipt.to_lite3().unwrap(), decoded.to_lite3().unwrap());
+        assert_eq!(exported.as_ptr(), second.to_lite3().unwrap().as_ptr());
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn typed_json_reads_match_native_views_and_validate_before_filtering() {
+        use crate::core::cursor::FrameRef;
+        let mut frame = FrameRef {
+            seq: 7,
+            time: 4,
+            flags: CANONICAL_TEXT,
+            payload: br#"{"meta":{"tags":["keep"],"sender":"reader","types":{"/data/a~1~0/0":"bytes/base64"}},"data":{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}}"#.to_vec(),
+        };
+        for flags in [CANONICAL_TEXT, 0] {
+            frame.flags = flags;
+            let view =
+                MessageView::from_text_body(frame.payload.clone(), frame.seq, frame.time, flags)
+                    .unwrap();
+            for cli_order in [false, true] {
+                let tags = ["keep".to_owned()];
+                assert_eq!(
+                    text_frame_json(&frame, &tags, cli_order).unwrap().unwrap(),
+                    view.to_json_with_order(cli_order).unwrap()
+                );
+                assert!(
+                    text_frame_json(&frame, &["skip".to_owned()], cli_order)
+                        .unwrap()
+                        .is_none()
+                );
+            }
+        }
+        for bad in [
+            &br#"{"meta":{"tags":["different"],"source":"camera"},"data":{"bad":}}"#[..],
+            &br#"{"meta":{"tags":["different"],"source":"camera"},"data":[]}"#[..],
+            br#"{"meta":{"tags":[],"types":{"/data/a":"bytes/base64"}},"data":{"a":"AB=="}}"#
+                .as_slice(),
+            br#"{"meta":{"tags":[],"types":{"/data/missing":"bytes/base64"}},"data":{"a":"AP8="}}"#,
+        ] {
+            frame.payload = bad.to_vec();
+            assert_eq!(
+                text_frame_json(&frame, &["skip".to_owned()], true)
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::Corrupt
+            );
+        }
+    }
+
+    #[test]
+    fn text_decode_rejects_wrong_shapes_and_invalid_byte_markers() {
+        assert!(
+            MessageView::from_text_body(br#"{"data":{},"meta":{"tags":[]}}"#.to_vec(), 1, 1, 0)
+                .is_ok()
+        );
+        for input in [
+            r#"{"meta":{"tags":[]},"data":42}"#,
+            r#"{"meta":{"tags":[]},"data":{},"other":true}"#,
+            r#"{"meta":{"tags":[]},"data":{"n":9223372036854775808}}"#,
+            r#"{"meta":{"tags":[],"types":{"/data/a":"bytes/base64"}},"data":{"a":"AB=="}}"#,
+            r#"{"meta":{"tags":[],"types":{"/data/absent":"bytes/base64"}},"data":{}}"#,
+        ] {
+            assert!(
+                MessageView::from_text_body(input.as_bytes().to_vec(), 1, 1, 0).is_err(),
+                "{input}"
+            );
+        }
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn literal_miss_never_drops_matches_or_unchecked_metadata() {
+        let candidates = [
+            "keep",
+            "keeper",
+            "🐍",
+            "a\\b",
+            "quote\"",
+            "],\"data\":",
+            "newline\n",
+            "\0",
+            "empty",
+            "",
+        ];
+        for first in candidates {
+            for second in candidates {
+                let tags = [first, second];
+                let body = serde_json::to_vec(&serde_json::json!({
+                    "meta": {"tags": tags},
+                    "data": {"known": 3},
+                }))
+                .unwrap();
+                // serde_json Value uses sorted keys, which intentionally falls back.
+                let canonical = format!(
+                    r#"{{"meta":{{"tags":{}}},"data":{{"known":3}}}}"#,
+                    serde_json::to_string(&tags).unwrap()
+                );
+                for tag in candidates {
+                    for bytes in [&body[..], canonical.as_bytes()] {
+                        if let Some(data) = literal_tag_miss(bytes, tag) {
+                            assert!(!tags.contains(&tag));
+                            assert_eq!(data, br#"{"known":3}"#);
+                        }
+                    }
+                }
+            }
+        }
+        assert!(literal_tag_miss(
+            br#"{"meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#,
+            "keep",
+        ).is_some());
+        for complex in [
+            &br#"{"meta":{"tags":["other"],"source":"camera \"west\""},"data":{"a":3}}"#[..],
+            &br#"{"meta":{"tags":["other"],"types":{"/data/bytes":"bytes/base64"}},"data":{"a":"?"}}"#[..],
+            &br#"{"meta":{"tags":["\u006beep"]},"data":{"a":3}}"#[..],
+            b"{\"meta\":{\"tags\":[\"bad\xff\"]},\"data\":{}}",
+        ] {
+            assert!(literal_tag_miss(complex, "keep").is_none());
+        }
+    }
+}

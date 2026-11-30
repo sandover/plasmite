@@ -1,5 +1,10 @@
 package local
 
+/*
+#include "borrowed.h"
+*/
+import "C"
+
 import (
 	"encoding"
 	"encoding/json"
@@ -162,7 +167,16 @@ func (v viewValue) decodeStruct(destination any) (bool, error) {
 	if plan == nil {
 		return false, nil
 	}
-	slots, supported, err := plan.decoder.read(v.owner, v.node)
+	var text *C.pls_message_t
+	if v.owner.text != nil {
+		var err error
+		text, err = v.owner.text.view(0, 0)
+		if err != nil {
+			return true, err
+		}
+		defer C.pls_message_release(text)
+	}
+	slots, supported, err := plan.decoder.read(v.owner, v.node, text)
 	if err != nil {
 		return true, err
 	}
@@ -224,10 +238,10 @@ func (v viewValue) decodeStruct(destination any) (bool, error) {
 		switch field.kind {
 		case reflect.Slice:
 			output := make([]byte, int(slot.len))
-			copy(output, v.owner.bytes()[int(slot.offset):int(slot.offset+slot.len)])
+			copy(output, v.selectedBytes(slot))
 			target.SetBytes(output)
 		case reflect.String:
-			target.SetString(string(v.owner.bytes()[int(slot.offset):int(slot.offset+slot.len)]))
+			target.SetString(string(v.selectedBytes(slot)))
 		case reflect.Bool:
 			target.SetBool(slot.integer != 0)
 		case reflect.Float64:

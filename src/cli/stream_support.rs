@@ -127,6 +127,24 @@ pub(super) fn follow_local(
                 if wait == Some(Duration::ZERO) {
                     return Ok(());
                 }
+                if pool.stores_plaintext() && !context.output_mode().is_binary() {
+                    use plasmite::api::ReadStatus;
+                    match reader.next_cli_json(wait)? {
+                        ReadStatus::Message(line) => {
+                            super::output::emit_json_line(
+                                line,
+                                context.output_mode(),
+                                context.color_mode(),
+                            )?;
+                            if args.one {
+                                return Ok(());
+                            }
+                        }
+                        ReadStatus::Waiting => {}
+                        ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),
+                    }
+                    continue;
+                }
                 let status = if let Some(wait) = wait {
                     reader.poll(wait)?
                 } else {
@@ -212,7 +230,7 @@ pub(super) fn follow_udp(
                 if let Some(event) = event {
                     match event {
                         UdpEvent::Frame(frame) => {
-                            emit_frame(frame.seq, frame.time, frame.raw(), context)?;
+                            emit_frame(frame.seq, frame.time, frame.to_lite3()?, context)?;
                             if args.one {
                                 return Ok(());
                             }

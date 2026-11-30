@@ -109,6 +109,22 @@ pub(crate) fn read_available_json_lines(
     }
 }
 
+pub(crate) fn emit_json_line(
+    line: Vec<u8>,
+    mode: OutputMode,
+    color: crate::ColorMode,
+) -> Result<(), Error> {
+    if mode == OutputMode::Json {
+        return write_json_lines(&[line]);
+    }
+    let value = serde_json::from_slice(&line).map_err(|err| {
+        Error::new(ErrorKind::Internal)
+            .with_message("invalid message JSON")
+            .with_source(err)
+    })?;
+    super::output_support::emit_message(value, mode, color)
+}
+
 pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
     if lines.len() < 2 {
         let mut stdout = io::stdout().lock();

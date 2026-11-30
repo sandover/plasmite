@@ -36,8 +36,8 @@ func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 		t.Fatalf("wrong tags: %v", tags)
 	}
 	tags[0] = "mutated"
-	msg.ToBinary()[0] = 9
-	if msg.Tags()[0] != "alpha" || msg.ToBinary()[0] != 1 || source.dataReads != 0 {
+	requireBinary(t, msg)[0] = 9
+	if msg.Tags()[0] != "alpha" || requireBinary(t, msg)[0] != 1 || source.dataReads != 0 {
 		t.Fatal("metadata or raw access changed the snapshot or decoded data")
 	}
 	msg.Data()[0] = 'X'

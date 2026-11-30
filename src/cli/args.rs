@@ -569,7 +569,7 @@ Pools include an inline sequence index by default for fast `fetch POOL SEQ` look
   $ plasmite pool create chat
   $ plasmite pool create --size 8M builds sensors events
   $ plasmite pool create --size 8M --index-capacity 4096 builds
-  $ plasmite pool create --format json chat
+  $ plasmite pool create --text chat
 
 NOTES
   - Sizes: 64K, 1M, 8M, 1G (K/M/G are 1024-based)"#
@@ -584,10 +584,28 @@ NOTES
             help = "Inline index slots (default: auto; 0 disables; may use at most half the pool)"
         )]
         index_capacity: Option<u32>,
+        #[arg(
+            long,
+            conflicts_with = "index_capacity",
+            help = "Store an independently readable plaintext pool"
+        )]
+        text: bool,
         #[arg(long, help = "What the pool carries")]
         about: Option<String>,
         #[arg(long, help = "Example message data as a JSON object")]
         example: Option<String>,
+    },
+    #[command(about = "Copy a local binary pool to a new plaintext pool")]
+    Migrate {
+        #[arg(
+            value_name = "SOURCE",
+            help = "Local binary pool name or path to preserve"
+        )]
+        from: String,
+        #[arg(help = "New local plaintext pool name or path")]
+        destination: String,
+        #[arg(long, help = "Destination size, in bytes or K/M/G")]
+        size: Option<String>,
     },
     #[command(about = "Replace a pool's description and example")]
     Describe {

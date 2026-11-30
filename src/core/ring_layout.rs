@@ -4,10 +4,11 @@
 //! Invariants: Offsets are byte positions within the ring, from 0 to `ring_size`.
 //! Invariants: Returns no frames, rather than a wrong list, when the pool holds
 //!   more frames than asked for, or when stored frame metadata is inconsistent.
-use crate::core::cursor::{ReadResult, read_frame_at};
+use crate::core::cursor::ReadResult;
 use crate::core::error::Error;
 use crate::core::frame::{self, FRAME_HEADER_LEN};
-use crate::core::pool::Pool;
+use crate::core::pool::{Pool, PoolHeader};
+use crate::core::text_pool;
 
 /// Where a pool's stored messages sit in its ring.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,8 +41,7 @@ impl Pool {
             None
         } else {
             self.walk_frames(
-                header.ring_offset as usize,
-                header.ring_size as usize,
+                header,
                 header.tail_off as usize,
                 header.oldest_seq,
                 header.newest_seq,
@@ -59,8 +59,7 @@ impl Pool {
     // inconsistency rather than a racing writer; repeating the walk cannot help.
     fn walk_frames(
         &self,
-        ring_offset: usize,
-        ring_size: usize,
+        header: PoolHeader,
         tail: usize,
         oldest: u64,
         newest: u64,
@@ -69,7 +68,7 @@ impl Pool {
         let mut offset = tail;
         let mut wrapped = false;
         loop {
-            match read_frame_at(self.mmap(), ring_offset, ring_size, offset)? {
+            match self.read_frame_locked(header, offset, false)? {
                 ReadResult::Wrap if !wrapped => {
                     wrapped = true;
                     offset = 0;
@@ -78,7 +77,11 @@ impl Pool {
                     if frame.seq != oldest + spans.len() as u64 {
                         return Ok(None);
                     }
-                    let len = frame::frame_total_len(FRAME_HEADER_LEN, frame.payload.len());
+                    let len = if header.is_plaintext() {
+                        text_pool::frame_len(frame.payload.len())
+                    } else {
+                        frame::frame_total_len(FRAME_HEADER_LEN, frame.payload.len())
+                    };
                     let Some(len) = len else { return Ok(None) };
                     spans.push(FrameSpan {
                         seq: frame.seq,

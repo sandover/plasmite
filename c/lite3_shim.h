@@ -53,6 +53,13 @@ typedef struct { const char *ptr; size_t len; } plasmite_text_ref;
 uintptr_t plasmite_json_root(void *doc);
 void plasmite_json_value_view(uintptr_t value, plasmite_lite3_value *out);
 size_t plasmite_json_count(uintptr_t value);
+int plasmite_json_check_message(uintptr_t node);
+size_t plasmite_json_subtree_nodes(uintptr_t node);
+size_t plasmite_json_node_count_bytes(void *doc);
+uintptr_t plasmite_json_find(uintptr_t node, const char *key, size_t len);
+uintptr_t plasmite_json_index(uintptr_t node, size_t index);
+int plasmite_json_cursor_init(uintptr_t node, void *state, size_t size);
+int plasmite_json_cursor_next(void *state, plasmite_lite3_entry *out);
 int plasmite_json_entries(uintptr_t value, plasmite_lite3_entry *out, size_t count);
 int plasmite_json_message_build(void *doc, const plasmite_text_ref *tags, size_t count,
                                unsigned char *buf, size_t *out_len, size_t capacity);

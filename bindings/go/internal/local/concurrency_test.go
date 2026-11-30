@@ -355,3 +355,12 @@ func TestHandleOptionsCanCallBackIntoHandle(t *testing.T) {
 		t.Fatal("option callback could not use the same handle")
 	}
 }
+
+func requireBinary(t testing.TB, message interface{ ToBinary() ([]byte, error) }) []byte {
+	t.Helper()
+	binary, err := message.ToBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binary
+}

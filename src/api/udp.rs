@@ -181,7 +181,7 @@ impl UdpPool {
         options: super::Feed,
     ) -> Result<(), Error> {
         let (view, durability) = options.prepare(input.into(), None)?;
-        self.feed_prepared(view.bytes(), durability)
+        self.feed_prepared(view.to_lite3()?, durability)
     }
 
     pub(super) fn feed_prepared(

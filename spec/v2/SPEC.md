@@ -1,6 +1,6 @@
 # Plasmite 2.0 contract
 
-This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The corresponding 1.x specifications continue to describe 1.x. Plasmite 2.0 keeps the on-disk pool format and stored message envelope, so old pool files remain readable and writable without migration. The source APIs, native binary interface, HTTP protocol and CLI binary stream format make a major-version cutover.
+This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The corresponding 1.x specifications continue to describe 1.x. Plasmite 2.0 keeps the default binary pool format and stored message envelope, so old pool files remain readable and writable without migration. The text-pool candidate also supports explicit local plaintext creation. The source APIs, native binary interface, HTTP protocol and CLI binary stream format make a major-version cutover.
 
 ## Common operations
 
@@ -78,15 +78,15 @@ Python and JavaScript provide default-directory module functions and explicit cl
 
 Python applications can also use `plasmite.aio` for local, HTTPS, and UDP pools. Await `pool.follow()` or `pool.fetch()` to open the reader and fix its position. Use `anext(reader)` or `reader.get(timeout=seconds)` to wait for a message. A timeout or task cancellation leaves the reader open. A second concurrent read raises `BusyError` and leaves the first pending. Exit the reader's context or call `aclose()` to close it.
 
-A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored Lite3 envelope and survives both reader and pool closure. Access to sequence, time, tags, sender, and source uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
+A successful stored feed and each reader item return the same message type. The message owns an immutable snapshot of the stored message and survives both reader and pool closure. Access to sequence, time, tags, sender, and source uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
 
-| Interface | Explicit encoded input | Raw output |
+| Interface | Explicit encoded input | Lite3 export |
 | --- | --- | --- |
 | Python | `format="json"` or `format="binary"` | `message.to_binary()`, a read-only `memoryview` of the Lite3 bytes |
 | JavaScript | `format: "json"` or `format: "binary"` | `message.toBinary()`, an independent buffer of the Lite3 bytes |
 | Rust | `pool.feed_json(bytes)` or `pool.feed_binary(bytes)` | `message.to_binary()`, a borrowed byte slice |
-| Go | `pool.FeedJSON(ctx, bytes)` or `pool.FeedBinary(ctx, bytes)` | `message.ToBinary()`, an independent byte slice |
-| C | `PLS_FEED_JSON`, `PLS_FEED_LITE3`, or `PLS_FEED_MESSAGE` | A byte span borrowed from the owned message |
+| Go | `pool.FeedJSON(ctx, bytes)` or `pool.FeedBinary(ctx, bytes)` | `message.ToBinary()`, an independent byte slice and an error result |
+| C | `PLS_FEED_JSON`, `PLS_FEED_LITE3`, or `PLS_FEED_MESSAGE` | `pls_message_to_binary`, a checked byte span borrowed from the owned message |
 
 Use `field` in Python or JavaScript to read a single field without decoding the rest. Go offers `Select` for individual paths. Rust decodes a message into the requested type with `message.data::<T>()`. Rust uses `pool.forward(&message)` to forward a message. Pass the message itself to `feed` in Python or JavaScript, or `Feed` in Go. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
@@ -104,7 +104,8 @@ The header defines `PLS_ABI_MAJOR 2`, and the library exports `uint32_t pls_abi_
 
 ## CLI
 
-- `feed POOL [OBJECT]`, `follow POOL` and `fetch POOL [SEQ]` use the shared operations. `--create` asks `feed`, `follow` or `duplex` to create a missing pool at the default size, for local and HTTPS pools. `pool create --size SIZE` sets a custom size. `pool create --about TEXT --example JSON` sets the optional description and example. `pool describe NAME` replaces both, with omitted fields cleared. `pool info` and `pool list` show descriptions.
+- `feed POOL [OBJECT]`, `follow POOL` and `fetch POOL [SEQ]` use the shared operations. `--create` asks `feed`, `follow` or `duplex` to create a missing pool at the default size, for local and HTTPS pools. `pool create --size SIZE` sets a custom size. `pool create --text` selects the [plaintext file format](../plaintext/v1/SPEC.md) for a local pool. Both formats use the same message and read semantics. `pool create --about TEXT --example JSON` sets the optional description and example. `pool describe NAME` replaces both, with omitted fields cleared. `pool info` and `pool list` show descriptions.
+- `pool migrate SOURCE DESTINATION [--size SIZE]` copies all retained messages and the pool description from a local binary pool to a new plaintext pool. It preserves sequences, nanosecond times, metadata and native byte values. The destination has its own pool identity and continues writing at the next sequence from the source. The command leaves the source untouched and refuses an existing destination or one too small for all retained messages.
 - `plasmite` with no command lists the pools in the pool directory, like `pool list`, and adds a hint line in a terminal.
 - `--since` accepts a decimal sequence, `oldest`, RFC 3339 or a relative duration. `follow` and `fetch` also accept `--last N` or `-n N`, and a repeatable `--tag TAG`.
 - `follow --one` exits successfully after writing the first matching message on every platform. With the default start, it waits for a new message. On Linux and macOS, local follow also exits successfully when its downstream command closes the pipe, even while the pool is quiet. Use `--one` for scripts that must work across shells, including PowerShell pipelines that keep the pipe open after taking one message.

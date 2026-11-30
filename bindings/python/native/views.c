@@ -39,7 +39,8 @@ static void (*release_view)(const pls_message_view_t *);
 static uint64_t (*view_seq)(const pls_message_view_t *), (*view_time)(const pls_message_view_t *);
 static pls_value_ref_t (*view_root)(const pls_message_view_t *),
     (*view_data)(const pls_message_view_t *);
-static const uint8_t *(*view_bytes)(const pls_message_view_t *, size_t *);
+static int (*view_lite3)(const pls_message_view_t *, const uint8_t **, size_t *, pls_error_t **);
+static const uint8_t *(*view_native_json)(const pls_message_view_t *, bool, size_t *);
 static int (*value_get)(pls_value_ref_t, const uint8_t *, size_t, pls_value_ref_t *,
                         pls_error_t **);
 static int (*value_index)(pls_value_ref_t, uint32_t, pls_value_ref_t *, pls_error_t **);
@@ -183,13 +184,28 @@ static PyObject *snapshot_data(Snapshot *self, void *closure) {
     (void)closure;
     return wrap(self, view_data(self->view));
 }
+static PyObject *snapshot_data_native(Snapshot *self, PyObject *parse) {
+    size_t length = 0;
+    const uint8_t *json = view_native_json(self->view, false, &length);
+    if (!json)
+        return native(view_data(self->view));
+    PyObject *text = PyUnicode_DecodeUTF8((const char *)json, (Py_ssize_t)length, "strict");
+    if (!text)
+        return NULL;
+    PyObject *data = PyObject_CallFunctionObjArgs(parse, text, NULL);
+    Py_DECREF(text);
+    return data;
+}
 static PyObject *snapshot_root(Snapshot *self, void *closure) {
     (void)closure;
     return wrap(self, view_root(self->view));
 }
 static int snapshot_buffer(Snapshot *self, Py_buffer *buffer, int flags) {
     size_t length = 0;
-    const uint8_t *bytes = view_bytes(self->view, &length);
+    const uint8_t *bytes = NULL;
+    pls_error_t *error = NULL;
+    if (view_lite3(self->view, &bytes, &length, &error))
+        return fail(error);
     return PyBuffer_FillInfo(buffer, (PyObject *)self, (void *)bytes, (Py_ssize_t)length, 1, flags);
 }
 static int bytes_buffer(Value *self, Py_buffer *buffer, int flags) {
@@ -451,8 +467,11 @@ static PyObject *snapshot_json(Snapshot *self, PyObject *ignored) {
     buf_free(&buf);
     return result;
 }
-static PyMethodDef snapshot_methods[] = {{"_json", (PyCFunction)snapshot_json, METH_NOARGS, NULL},
-                                         {NULL}};
+static PyMethodDef snapshot_methods[] = {
+    {"_data_native", (PyCFunction)snapshot_data_native, METH_O, NULL},
+    {"_json", (PyCFunction)snapshot_json, METH_NOARGS, NULL},
+    {NULL}};
+
 static PyObject *snapshot_repr(Snapshot *self) {
     return PyUnicode_FromFormat("<plasmite.MessageView seq=%llu>",
                                 (unsigned long long)view_seq(self->view));
@@ -912,7 +931,8 @@ static PyObject *configure(PyObject *module, PyObject *args) {
     LOAD(view_time, "pls_message_time");
     LOAD(view_root, "pls_view_root");
     LOAD(view_data, "pls_message_data");
-    LOAD(view_bytes, "pls_message_raw");
+    LOAD(view_native_json, "pls_internal_message_native_json");
+    LOAD(view_lite3, "pls_message_to_binary");
     LOAD(value_get, "pls_value_get");
     LOAD(value_index, "pls_value_index");
     LOAD(value_read, "pls_value_read");

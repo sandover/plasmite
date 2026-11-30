@@ -83,7 +83,7 @@ impl RemotePool {
         options: crate::api::Feed,
     ) -> ApiResult<Message> {
         let (view, durability) = options.prepare(input.into(), self.source.as_deref())?;
-        self.feed_committed_view(view.bytes(), durability)
+        self.feed_committed_view(view.to_lite3()?, durability)
             .map(Message::from_view)
     }
 }

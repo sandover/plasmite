@@ -46,6 +46,34 @@ impl FrameView<'_> {
     }
 }
 
+// Marks frames that hold a canonical text body. Callers still consume Lite3.
+pub(crate) const TEXT_FRAME: u32 = 1 << 31;
+pub(crate) use crate::view::text::CANONICAL_TEXT;
+
+impl FrameRef {
+    pub(crate) fn into_view(self) -> Result<crate::view::MessageView, Error> {
+        if self.flags & TEXT_FRAME != 0 {
+            crate::view::MessageView::from_text_body(self.payload, self.seq, self.time, self.flags)
+        } else {
+            crate::view::MessageView::from_owned(self.payload, self.seq, self.time, self.flags)
+        }
+    }
+
+    pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
+        if self.flags & TEXT_FRAME != 0 {
+            let view = crate::view::MessageView::from_text_body(
+                self.payload,
+                self.seq,
+                self.time,
+                self.flags,
+            )?;
+            self.payload = view.to_lite3()?.to_vec();
+            self.flags &= !(TEXT_FRAME | CANONICAL_TEXT);
+        }
+        Ok(self)
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Cursor {
     next_off: usize,
@@ -76,11 +104,13 @@ impl Cursor {
     }
 
     pub fn next(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
-        let _lock = pool.read_lock()?;
-        self.next_locked(pool)
+        match self.next_snapshot(pool, None)? {
+            CursorResult::Message(frame) => frame.into_message_frame().map(CursorResult::Message),
+            other => Ok(other),
+        }
     }
 
-    pub(crate) fn next_checked(
+    pub(crate) fn next_snapshot(
         &mut self,
         pool: &Pool,
         expected: Option<u64>,
@@ -185,10 +215,16 @@ impl Cursor {
             && let Some(seq) = expected
             && seq > header.oldest_seq
             && seq <= header.newest_seq
-            && let Some((offset, _)) =
-                pool.scan_history_locked(header, None, |frame| frame.seq >= seq)?
         {
-            self.seek_to(offset);
+            if header.is_plaintext() {
+                pool.seek_index_locked(self, header, seq, None);
+            }
+            if !self.started
+                && let Some((offset, _)) =
+                    pool.scan_history_locked(header, None, |frame| frame.seq >= seq)?
+            {
+                self.seek_to(offset);
+            }
         }
         Ok(())
     }
@@ -227,24 +263,27 @@ impl Cursor {
         }
         let is_full = head == tail && header.oldest_seq != 0;
         if !is_full && self.next_off == head {
+            if header.is_plaintext() && expected.is_some_and(|seq| seq <= header.newest_seq) {
+                return Err(pool.malformed_frame_error(self.next_off));
+            }
             return Ok(CursorViewResult::WouldBlock);
         }
 
         if self.next_off >= ring_size
             || !offset_in_range(self.next_off, tail, head, ring_size, header.oldest_seq)
         {
+            // With the same plaintext publication, rewinding to the same
+            // tail cannot repair a record that crossed the published range.
+            if header.is_plaintext() && !position_may_be_stale {
+                return Err(pool.malformed_frame_error(self.next_off));
+            }
             self.next_off = tail;
             self.last_seq = 0;
             return Ok(CursorViewResult::FellBehind);
         }
 
         loop {
-            let read = read_frame_at(
-                pool.mmap(),
-                header.ring_offset as usize,
-                ring_size,
-                self.next_off,
-            )?;
+            let read = pool.read_frame_locked(header, self.next_off, true)?;
             match read {
                 ReadResult::Wrap => {
                     if self.next_off == 0 {
@@ -262,11 +301,21 @@ impl Cursor {
                     return Ok(CursorViewResult::FellBehind);
                 }
                 ReadResult::Message { frame, next_off } => {
+                    if header.is_plaintext()
+                        && expected.is_some_and(|seq| {
+                            seq >= header.oldest_seq && seq <= header.newest_seq && frame.seq > seq
+                        })
+                    {
+                        return Err(pool.malformed_frame_error(self.next_off));
+                    }
                     if frame.seq < header.oldest_seq
                         || frame.seq > header.newest_seq
                         || (self.last_seq != 0 && frame.seq <= self.last_seq)
                     {
-                        if frame.seq < header.oldest_seq && self.next_off != tail {
+                        if frame.seq < header.oldest_seq
+                            && self.next_off != tail
+                            && (!header.is_plaintext() || position_may_be_stale)
+                        {
                             self.next_off = tail;
                             self.last_seq = 0;
                             return Ok(CursorViewResult::FellBehind);

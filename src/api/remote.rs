@@ -498,6 +498,7 @@ impl RemotePool {
             .map(std::borrow::Cow::into_owned);
         let mut submitted = false;
         tokio::time::timeout(REQUEST_TIMEOUT, async {
+            let payload = bytes::Bytes::copy_from_slice(view.to_lite3()?);
             // Check out one idle sender without serializing concurrent publications.
             let idle = self
                 .client
@@ -510,7 +511,7 @@ impl RemotePool {
                 url,
                 "application/x-plasmite-lite3",
                 key,
-                Some(bytes::Bytes::copy_from_slice(view.bytes())),
+                Some(payload),
                 idle,
                 &mut submitted,
             )

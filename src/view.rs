@@ -8,6 +8,8 @@ mod json;
 mod owned;
 #[path = "view/ser.rs"]
 mod ser;
+#[path = "view/text.rs"]
+pub(crate) mod text;
 use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
 pub use owned::OwnedValue;
@@ -21,6 +23,7 @@ fn corrupt() -> Error {
 enum Storage {
     Bytes(Vec<u8>),
     Aligned { words: Vec<u32>, len: usize },
+    Text(Box<text::TextSnapshot>),
 }
 impl Storage {
     fn new(bytes: Vec<u8>) -> Self {
@@ -39,6 +42,7 @@ impl Storage {
     fn bytes(&self) -> &[u8] {
         match self {
             Self::Bytes(bytes) => bytes,
+            Self::Text(_) => unreachable!("binary storage required"),
             Self::Aligned { words, len } => unsafe {
                 std::slice::from_raw_parts(words.as_ptr().cast(), *len)
             },
@@ -197,6 +201,7 @@ impl MessageView {
         match &self.snapshot.storage {
             Storage::Bytes(bytes) => bytes.capacity(),
             Storage::Aligned { words, .. } => words.capacity() * std::mem::size_of::<u32>(),
+            Storage::Text(text) => text.body.capacity(),
         }
     }
     /// Whether JSON conversion preserves every native scalar in binary64 runtimes.
@@ -227,6 +232,9 @@ impl MessageView {
         if let Some(source) = source {
             validate_source(source)?;
         }
+        if self.is_text_backed() {
+            return self.replace_text_metadata(sender, source);
+        }
         if sender.is_none() && meta.len()? == 1 + usize::from(source.is_some()) {
             return Ok(self.clone());
         }
@@ -236,6 +244,9 @@ impl MessageView {
     #[doc(hidden)]
     pub fn with_source(&self, source: &str) -> Result<Self, Error> {
         validate_source(source)?;
+        if self.is_text_backed() {
+            return self.replace_text_metadata(self.sender(), Some(source));
+        }
         self.replace_metadata(self.sender(), Some(source))
     }
 
@@ -261,7 +272,42 @@ impl MessageView {
         self.root().get_key(c"meta")?.get_key(c"sender")?.text()
     }
 
-    pub fn bytes(&self) -> &[u8] {
+    fn text_snapshot(&self) -> Option<&text::TextSnapshot> {
+        match &self.snapshot.storage {
+            Storage::Text(text) => Some(text),
+            _ => None,
+        }
+    }
+
+    /// Export a Lite3 payload. The view owns the returned bytes.
+    pub fn to_lite3(&self) -> Result<&[u8], Error> {
+        Ok(self.lite3_view()?.bytes())
+    }
+
+    pub(crate) fn lite3_view(&self) -> Result<&Self, Error> {
+        match self.text_snapshot() {
+            Some(text) => text.lite3_view(self),
+            None => Ok(self),
+        }
+    }
+
+    pub(crate) fn is_text_backed(&self) -> bool {
+        self.text_snapshot().is_some()
+    }
+
+    pub(crate) fn shares_storage(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.snapshot, &other.snapshot)
+    }
+
+    pub(crate) fn same_payload(&self, other: &Self) -> bool {
+        match (self.text_snapshot(), other.text_snapshot()) {
+            (None, None) => self.bytes() == other.bytes(),
+            (Some(left), Some(right)) => left.body == right.body,
+            _ => false,
+        }
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
         self.snapshot.storage.bytes()
     }
     fn doc(&self) -> Lite3DocRef<'_> {
@@ -286,6 +332,13 @@ impl MessageView {
         self.snapshot
             .decoded_data
             .get_or_init(|| {
+                if self.text_snapshot().is_some() {
+                    return serde_json::to_value(json::Ordered {
+                        value: self.data(),
+                        native_bytes: false,
+                    })
+                    .map_err(|_| Box::new(corrupt()));
+                }
                 // Checked snapshots verify the subtree and its collection counts
                 // on construction. Builders maintain the same proof as they write.
                 unsafe { JsonValue::from_validated(self.doc(), self.data().offset) }
@@ -308,6 +361,18 @@ impl MessageView {
     }
 
     fn raw_entries(&self, offset: usize) -> Result<Vec<sys::Entry>, Error> {
+        if let Some(text) = self.text_snapshot() {
+            let root = text.parsed.root();
+            let node = root + offset;
+            let mut entries = text.parsed.value().child(node).entries()?;
+            if node == text.meta && text.types != 0 {
+                entries.retain(|entry| entry.offset != text.types);
+            }
+            for entry in &mut entries {
+                entry.offset -= root;
+            }
+            return Ok(entries);
+        }
         let count = self.doc().count_at(offset)? as usize;
         if count > self.bytes().len() {
             return Err(corrupt());
@@ -357,6 +422,22 @@ impl MessageView {
         Ok(())
     }
     fn node(&self, offset: usize) -> sys::ValueView {
+        if let Some(text) = self.text_snapshot() {
+            let offset = text.parsed.root() + offset;
+            if let Some(bytes) = text.native_bytes.get(&offset) {
+                return sys::ValueView {
+                    kind: sys::LITE3_TYPE_BYTES,
+                    text: bytes.as_ptr().cast(),
+                    text_len: bytes.len(),
+                    ..Default::default()
+                };
+            }
+            let mut node = text.parsed.value().child(offset).view();
+            if node.kind == sys::JSON_TYPE_U64 {
+                node.kind = sys::LITE3_TYPE_I64;
+            }
+            return node;
+        }
         let mut v = sys::ValueView::default();
         unsafe {
             sys::plasmite_lite3_value_view(self.bytes().as_ptr(), offset, &mut v);
@@ -377,6 +458,9 @@ impl<'a> ValueRef<'a> {
         if self.kind() != sys::LITE3_TYPE_OBJECT {
             return None;
         }
+        if self.owner.text_snapshot().is_some() {
+            return self.get(key.to_str().ok()?).ok().flatten();
+        }
         let offset = if let Some(keys) = self.owner.snapshot.duplicates.get(&self.offset) {
             *keys.get(key.to_str().ok()?)?
         } else {
@@ -392,6 +476,9 @@ impl<'a> ValueRef<'a> {
         self.offset
     }
     pub fn kind(self) -> u8 {
+        if self.owner.text_snapshot().is_some() {
+            return self.owner.node(self.offset).kind;
+        }
         self.owner.bytes()[self.offset]
     }
     pub fn get(self, key: &str) -> Result<Option<Self>, Error> {
@@ -400,6 +487,16 @@ impl<'a> ValueRef<'a> {
         }
         if key.contains('\0') {
             return Ok(None);
+        }
+        if let Some(text) = self.owner.text_snapshot() {
+            let root = text.parsed.root();
+            let node = root + self.offset;
+            return Ok(text::find(node, key)
+                .filter(|&child| node != text.meta || child != text.types)
+                .map(|child| Self {
+                    owner: self.owner,
+                    offset: child - root,
+                }));
         }
         if let Some(keys) = self.owner.snapshot.duplicates.get(&self.offset) {
             return Ok(keys.get(key).map(|&offset| Self {
@@ -435,6 +532,14 @@ impl<'a> ValueRef<'a> {
         if self.kind() != sys::LITE3_TYPE_ARRAY {
             return Err(Error::new(ErrorKind::Usage).with_message("value is not an array"));
         }
+        if let Some(text) = self.owner.text_snapshot() {
+            let root = text.parsed.root();
+            let node = unsafe { sys::plasmite_json_index(root + self.offset, index as usize) };
+            return Ok((node != 0).then(|| Self {
+                owner: self.owner,
+                offset: node - root,
+            }));
+        }
         if index >= self.len()? as u32 {
             return Ok(None);
         }
@@ -457,6 +562,14 @@ impl<'a> ValueRef<'a> {
         }))
     }
     pub fn len(self) -> Result<usize, Error> {
+        if let Some(text) = self.owner.text_snapshot() {
+            if !matches!(self.kind(), sys::LITE3_TYPE_ARRAY | sys::LITE3_TYPE_OBJECT) {
+                return Err(corrupt());
+            }
+            let node = text.parsed.root() + self.offset;
+            let count = unsafe { sys::plasmite_json_count(node) };
+            return Ok(count - usize::from(node == text.meta && text.types != 0));
+        }
         if let Some(keys) = self.owner.snapshot.duplicates.get(&self.offset) {
             return Ok(keys.len());
         }
@@ -494,6 +607,11 @@ impl<'a> ValueRef<'a> {
             .collect())
     }
     pub fn integer(self) -> Option<i64> {
+        if self.owner.text_snapshot().is_some() {
+            let node = self.owner.node(self.offset);
+            return matches!(node.kind, sys::LITE3_TYPE_BOOL | sys::LITE3_TYPE_I64)
+                .then_some(node.integer);
+        }
         let bytes = &self.owner.bytes()[self.offset..];
         match bytes[0] {
             sys::LITE3_TYPE_I64 => Some(i64::from_ne_bytes(bytes[1..9].try_into().unwrap())),
@@ -502,6 +620,10 @@ impl<'a> ValueRef<'a> {
         }
     }
     pub fn real(self) -> Option<f64> {
+        if self.owner.text_snapshot().is_some() {
+            let node = self.owner.node(self.offset);
+            return (node.kind == sys::LITE3_TYPE_F64).then_some(node.real);
+        }
         let bytes = &self.owner.bytes()[self.offset..];
         (bytes[0] == sys::LITE3_TYPE_F64)
             .then(|| f64::from_ne_bytes(bytes[1..9].try_into().unwrap()))
@@ -518,6 +640,16 @@ impl<'a> ValueRef<'a> {
         Some(unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) })
     }
     pub fn to_json(self) -> Result<Vec<u8>, Error> {
+        if self.owner.text_snapshot().is_some() {
+            return serde_json::to_vec(
+                &serde_json::to_value(json::Ordered {
+                    value: self,
+                    native_bytes: false,
+                })
+                .map_err(|_| corrupt())?,
+            )
+            .map_err(|_| corrupt());
+        }
         serde_json::to_vec(&unsafe { JsonValue::from_validated(self.owner.doc(), self.offset) })
             .map_err(|_| corrupt())
     }
@@ -543,16 +675,21 @@ impl NodeCursor {
             offset,
             done: false,
         };
-        if unsafe {
-            sys::plasmite_lite3_cursor_init(
-                owner.bytes().as_ptr(),
-                owner.bytes().len(),
-                offset,
-                cursor.state.as_mut_ptr().cast(),
-                256,
-            )
-        } < 0
-        {
+        let state = cursor.state.as_mut_ptr().cast();
+        let result = unsafe {
+            if let Some(text) = owner.text_snapshot() {
+                sys::plasmite_json_cursor_init(text.parsed.root() + offset, state, 256)
+            } else {
+                sys::plasmite_lite3_cursor_init(
+                    owner.bytes().as_ptr(),
+                    owner.bytes().len(),
+                    offset,
+                    state,
+                    256,
+                )
+            }
+        };
+        if result < 0 {
             return Err(corrupt());
         }
         Ok(cursor)
@@ -567,14 +704,20 @@ impl NodeCursor {
         loop {
             let mut entry = sys::Entry::default();
             let mut hash = 0;
+            let state = self.state.as_mut_ptr().cast();
+            let text = owner.text_snapshot();
             let result = unsafe {
-                sys::plasmite_lite3_cursor_next(
-                    owner.bytes().as_ptr(),
-                    owner.bytes().len(),
-                    self.state.as_mut_ptr().cast(),
-                    &mut entry,
-                    &mut hash,
-                )
+                if text.is_some() {
+                    sys::plasmite_json_cursor_next(state, &mut entry)
+                } else {
+                    sys::plasmite_lite3_cursor_next(
+                        owner.bytes().as_ptr(),
+                        owner.bytes().len(),
+                        state,
+                        &mut entry,
+                        &mut hash,
+                    )
+                }
             };
             if result < 0 {
                 self.done = true;
@@ -583,6 +726,13 @@ impl NodeCursor {
             if result == 0 {
                 self.done = true;
                 return Ok(None);
+            }
+            if let Some(text) = text {
+                let root = text.parsed.root();
+                if root + self.offset == text.meta && entry.offset == text.types {
+                    continue;
+                }
+                entry.offset -= root;
             }
             let key = if entry.key.is_null() {
                 None

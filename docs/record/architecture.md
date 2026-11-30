@@ -174,6 +174,26 @@ A reader resolves its start position when it opens; `fetch` also records the end
 
 Callers stop readers, choose deadlines, decide whether to retry a write and filter application fields. Plasmite owns position, tag matching and durability because it can apply them while it holds the pool.
 
+### Plaintext publication and recovery
+
+The plaintext ring publishes history through two checked control records.
+Before reusing retained space, the writer publishes the retired range and
+keeps its sequence high-water mark. It then writes the new record and
+publishes its sequence. A reader checks the frame length against the ring
+before reading the payload. A damaged control can prevent a normal open.
+The offline extractor can export verified records under the surviving
+control and reports uncertainty about the latest history. A reader reports
+corruption if an unchanged publication claims a message whose frame is
+missing or outside the published range. Recovery tests mix old control and
+record bytes from before and after an append to check this behavior.
+
+Use a local filesystem for an active pool. A network filesystem or a file
+sync tool can bypass the locking and write ordering that local processes
+rely on. To copy or sync a pool, stop the processes that use it and take an
+offline snapshot. Explicit flush asks the operating system to persist the
+mapped writes. Recovery after a power failure depends on which writes the
+storage retained. See the [plaintext format](../../spec/plaintext/v1/SPEC.md).
+
 ### Wake-ups
 
 On Linux, Windows and macOS 14.4 or later, a reader that reaches the end of the pool sets a bit in a reserved header word. The writer publishes its sequence and clears the bit under the lock, then wakes readers after unlocking if the bit was set. Readers still check the full sequence and their own position after waking.

@@ -380,6 +380,7 @@ mod tests {
                     "help",
                     "index-capacity",
                     "size",
+                    "text",
                 ],
             ),
             ("plasmite pool delete", vec!["format", "help"]),
@@ -389,6 +390,7 @@ mod tests {
             ),
             ("plasmite pool info", vec!["format", "help"]),
             ("plasmite pool list", vec!["format", "help"]),
+            ("plasmite pool migrate", vec!["format", "help", "size"]),
             (
                 "plasmite serve",
                 vec![

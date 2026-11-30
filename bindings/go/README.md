@@ -129,7 +129,7 @@ assigns its own sequence and time.
 `message.Time()` returns a nanosecond-precision `time.Time`.
 `message.Data()` returns the JSON object. `message.JSON()` returns
 the full envelope. Use `message.Decode(&value)` to read it into a Go
-type. `message.ToBinary()` copies its Lite3 bytes. A message remains valid
+type. `message.ToBinary()` returns a copy of the Lite3 bytes or a conversion error. A message remains valid
 after the reader closes or the pool overwrites the record.
 
 

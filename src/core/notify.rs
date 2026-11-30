@@ -129,9 +129,23 @@ pub(crate) fn wait_for_sequence(
     if arm(interest).is_none() || word.load(Ordering::Acquire) != expected.to_le() {
         return Ok(WaitOutcome::Signaled);
     }
-    // Retain the sequence as the wait address so older writers can wake it.
+    wait_address(word, expected.to_le(), timeout)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn wait_address(
+    word: &AtomicU64,
+    expected: u64,
+    timeout: Duration,
+) -> Result<WaitOutcome, NotifyError> {
+    if word.load(Ordering::Acquire) != expected {
+        return Ok(WaitOutcome::Signaled);
+    }
+    if timeout.is_zero() {
+        return Ok(WaitOutcome::TimedOut);
+    }
     let nanos = timeout.as_nanos().min(u64::MAX as u128) as u64;
-    let result = unsafe { plasmite_address_wait(word.as_ptr(), expected.to_le(), nanos) };
+    let result = unsafe { plasmite_address_wait(word.as_ptr(), expected, nanos) };
     if result >= 0 {
         return Ok(WaitOutcome::Signaled);
     }

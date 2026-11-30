@@ -170,16 +170,27 @@ pub(super) fn fetch(
                 }
                 return Ok(CommandResult::ok());
             }
-            for frame in handle.fetch_lite3(options).map_err(read_error)? {
-                let frame = frame?;
-                if mode.is_binary() {
-                    emit_lite3(frame.seq, frame.time, &frame.payload, mode)?;
-                } else {
-                    emit_message(message_from_frame(&frame)?, mode, context.color_mode())?;
+            if handle.stores_plaintext() && !mode.is_binary() {
+                let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
+                while let plasmite::api::ReadStatus::Message(line) = reader.next_cli_json(None)? {
+                    super::output::emit_json_line(line, mode, context.color_mode())?;
+                    found = true;
+                    if seq.is_some() {
+                        break;
+                    }
                 }
-                found = true;
-                if seq.is_some() {
-                    break;
+            } else {
+                for frame in handle.fetch_lite3(options).map_err(read_error)? {
+                    let frame = frame?;
+                    if mode.is_binary() {
+                        emit_lite3(frame.seq, frame.time, &frame.payload, mode)?;
+                    } else {
+                        emit_message(message_from_frame(&frame)?, mode, context.color_mode())?;
+                    }
+                    found = true;
+                    if seq.is_some() {
+                        break;
+                    }
                 }
             }
         }
@@ -207,7 +218,7 @@ pub(super) fn fetch(
                         super::support::message_from_lite3(
                             message.seq,
                             message.time,
-                            message.raw(),
+                            message.to_lite3()?,
                         )?,
                         mode,
                         context.color_mode(),
@@ -234,13 +245,13 @@ pub(super) fn fetch(
                             continue;
                         }
                         if mode.is_binary() {
-                            emit_lite3(frame.seq, frame.time, frame.raw(), mode)?;
+                            emit_lite3(frame.seq, frame.time, frame.to_lite3()?, mode)?;
                         } else {
                             emit_message(
                                 super::support::message_from_lite3(
                                     frame.seq,
                                     frame.time,
-                                    frame.raw(),
+                                    frame.to_lite3()?,
                                 )?,
                                 mode,
                                 context.color_mode(),

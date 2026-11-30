@@ -123,7 +123,7 @@ fn record_payload(
                     payload.as_slice(),
                 )?
                 .with_source(&source)?
-                .bytes()
+                .to_lite3()?
                 .to_vec()),
                 None => Ok(payload.as_slice().to_vec()),
             }
@@ -187,10 +187,15 @@ fn ingest_with_append(
         // A stdout error stops ingestion after the append has succeeded.
         if options.emit {
             if options.output.is_binary() {
-                emit_lite3(receipt.seq, receipt.time, receipt.raw(), options.output)?;
+                emit_lite3(
+                    receipt.seq,
+                    receipt.time,
+                    receipt.to_lite3()?,
+                    options.output,
+                )?;
             } else {
                 emit_message(
-                    message_from_lite3(receipt.seq, receipt.time, receipt.raw())?,
+                    message_from_lite3(receipt.seq, receipt.time, receipt.to_lite3()?)?,
                     options.output,
                     options.color,
                 )?;
@@ -209,12 +214,10 @@ fn emit_receipt(receipt: Message, output: OutputMode, color: ColorMode) -> Resul
             json.push(b'\n');
             super::output::write_stdout(&json)
         }
-        mode if mode.is_binary() => emit_lite3(receipt.seq, receipt.time, receipt.raw(), mode),
-        mode => emit_message(
-            message_from_lite3(receipt.seq, receipt.time, receipt.raw())?,
-            mode,
-            color,
-        ),
+        mode if mode.is_binary() => {
+            emit_lite3(receipt.seq, receipt.time, receipt.to_lite3()?, mode)
+        }
+        mode => super::output::emit_json_line(receipt.to_cli_json()?, mode, color),
     }
 }
 
@@ -303,27 +306,40 @@ mod tests {
 
     #[test]
     fn local_typed_feed_matches_legacy_bytes_and_cli_receipts() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut pool = Pool::create(
-            dir.path().join("events"),
-            plasmite::api::PoolOptions::new(1024 * 1024),
-        )
-        .unwrap();
         let mut data = json!({
             "z": [1, -0.0, i64::MIN, i64::MAX, "é\n\u{0000}"],
             "a": {"nested": "x".repeat(16 * 1024), "empty": {}}
         });
         // Object keys cannot contain NUL, but JSON strings can.
-        for tags in [vec![], vec!["plain tag".into(), "🐍".into()]] {
-            let expected = record_payload(InputRecord::Json(data.clone()), &tags, None).unwrap();
-            let receipt = pool.feed(&data, Feed::new().tags(tags)).unwrap();
-            assert_eq!(receipt.raw(), expected);
-            let original = message_from_lite3(receipt.seq, receipt.time, &expected).unwrap();
-            assert_eq!(
-                receipt.to_cli_json().unwrap(),
-                serde_json::to_vec(&original).unwrap()
-            );
-            data["z"][0] = json!(3);
+        for options in [
+            plasmite::api::PoolOptions::new(1024 * 1024),
+            plasmite::api::PoolOptions::new(1024 * 1024).with_plaintext(),
+        ] {
+            let path = tempfile::tempdir().unwrap();
+            let mut pool = Pool::create(path.path().join("events"), options).unwrap();
+            for tags in [vec![], vec!["plain tag".into(), "🐍".into()]] {
+                let expected =
+                    record_payload(InputRecord::Json(data.clone()), &tags, None).unwrap();
+                let receipt = pool.feed(&data, Feed::new().tags(tags)).unwrap();
+                if pool.stores_plaintext() {
+                    // Text pools export Lite3 from the stored canonical JSON.
+                    let stored = pool
+                        .fetch(plasmite::api::Read::last(1))
+                        .unwrap()
+                        .next_message()
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(receipt.to_lite3().unwrap(), stored.to_lite3().unwrap());
+                } else {
+                    assert_eq!(receipt.to_lite3().unwrap(), expected);
+                }
+                let original = message_from_lite3(receipt.seq, receipt.time, &expected).unwrap();
+                assert_eq!(
+                    receipt.to_cli_json().unwrap(),
+                    serde_json::to_vec(&original).unwrap()
+                );
+                data["z"][0] = json!(3);
+            }
         }
     }
 

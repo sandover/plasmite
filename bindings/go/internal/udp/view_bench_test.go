@@ -51,7 +51,7 @@ func BenchmarkOwnedUDP(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					encoded := source.ToBinary()
+					encoded := requireBinary(b, source)
 					expected := source.Data()
 					destinationAPI, err := client.CreatePool(local.PoolRefName("destination"), uint64(len(encoded)*512+65536))
 					if err != nil {
@@ -164,10 +164,10 @@ func BenchmarkOwnedUDP(b *testing.B) {
 						case "view_copy", "json_forward":
 							udpBenchmarkMessage, e = destination.Feed(local.JSON(message.Data()), nil)
 						case "raw":
-							udpBenchmarkRaw = message.ToBinary()
+							udpBenchmarkRaw = requireBinary(b, message)
 							udpBenchmarkValue = len(udpBenchmarkRaw)
 						case "raw_forward":
-							udpBenchmarkMessage, e = destination.Feed(local.Lite3(message.ToBinary()), nil)
+							udpBenchmarkMessage, e = destination.Feed(local.Lite3(requireBinary(b, message)), nil)
 						case "json_selected":
 							var out struct{ Value int }
 							e = json.Unmarshal(message.Data(), &out)
@@ -212,7 +212,7 @@ func BenchmarkOwnedUDP(b *testing.B) {
 						if !reflect.DeepEqual(want, got) {
 							b.Fatal("forwarded value changed")
 						}
-						if (lane == "raw_forward" || lane == "view_forward") && !bytes.Equal(final.ToBinary(), encoded) {
+						if (lane == "raw_forward" || lane == "view_forward") && !bytes.Equal(requireBinary(b, final), encoded) {
 							b.Fatal("forwarded bytes changed")
 						}
 					} else if lane != "raw" && udpBenchmarkValue != 7 {

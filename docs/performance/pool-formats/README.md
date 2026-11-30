@@ -454,6 +454,17 @@ exact artifact hashes, fixture generator and source under
 dataset compares a standalone binary build with an earlier text branch
 and shows the same main hotspots.
 
+## What the Rust profiles showed
+
+Six ARM64 Mac stack samples compared checked Rust publish and handoff
+operations on the earlier 2.0 binary and plaintext candidates. File
+identity checks and locking dominated small publishes in both. JSON
+parsing and escaping took the most time during the plaintext prompt
+handoff. JSON parsing and Base64 conversion topped the native byte
+handoff. The binary handoff mostly spent time on file checks, locking,
+and copies. The [benchmark catalog](../catalog.json) records the source
+revisions and raw samples under `mac-checked-rust-profile`.
+
 ## Reproduce
 
 The reference revisions are `v1.3.0` (`04db8c0`), `0038ae2` (2.0 binary),

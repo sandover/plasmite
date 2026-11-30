@@ -22,6 +22,7 @@ use crate::core::format;
 use crate::core::frame::{self, FRAME_HEADER_LEN, FrameHeader, FrameState};
 use crate::core::notify;
 use crate::core::plan;
+use crate::core::text_pool;
 use crate::core::validate;
 
 const MAGIC: [u8; 4] = *b"PLSM";
@@ -124,7 +125,7 @@ impl PoolHeader {
             return Err(Error::new(ErrorKind::Corrupt).with_message("bad magic"));
         }
         let version = u32::from_le_bytes(read_4(buf, 4));
-        if version != format::POOL_FORMAT_VERSION {
+        if !format::SUPPORTED_POOL_FORMAT_VERSIONS.contains(&version) {
             return Err(format::pool_version_error(version));
         }
         if buf[8] != ENDIANNESS_LE {
@@ -158,7 +159,26 @@ impl PoolHeader {
         })
     }
 
+    pub(crate) fn is_plaintext(&self) -> bool {
+        self.flags & text_pool::FLAG != 0
+    }
+
     pub(crate) fn validate(&self, actual_file_size: u64) -> Result<(), Error> {
+        if self.is_plaintext() {
+            let expected = text_pool::geometry(actual_file_size);
+            if expected.is_none_or(|expected| {
+                expected.file_size != self.file_size
+                    || expected.index_offset != self.index_offset
+                    || expected.index_capacity != self.index_capacity
+                    || expected.ring_offset != self.ring_offset
+                    || expected.ring_size != self.ring_size
+            }) {
+                return Err(
+                    Error::new(ErrorKind::Corrupt).with_message("invalid plaintext ring geometry")
+                );
+            }
+            return Ok(());
+        }
         if self.file_size == 0 {
             return Err(Error::new(ErrorKind::Corrupt).with_message("invalid file size"));
         }
@@ -326,6 +346,7 @@ pub struct PoolOptions {
     pub file_size: u64,
     pub index_capacity: Option<u32>,
     pub description: PoolDescription,
+    plaintext: bool,
 }
 
 impl PoolOptions {
@@ -334,6 +355,7 @@ impl PoolOptions {
             file_size,
             index_capacity: None,
             description: PoolDescription::default(),
+            plaintext: false,
         }
     }
 
@@ -344,6 +366,12 @@ impl PoolOptions {
 
     pub fn with_description(mut self, description: PoolDescription) -> Self {
         self.description = description;
+        self
+    }
+
+    /// Create an independently readable plaintext pool.
+    pub fn with_plaintext(mut self) -> Self {
+        self.plaintext = true;
         self
     }
 
@@ -530,6 +558,7 @@ pub struct Pool {
     file_identity: (u64, u64),
     mmap: MmapMut,
     header: PoolHeader,
+    plaintext: Option<text_pool::Layout>,
     snapshot_lock: Mutex<()>,
 }
 
@@ -549,10 +578,28 @@ impl PoolPathGuard {
 
 impl Pool {
     pub fn create(path: impl AsRef<Path>, options: PoolOptions) -> Result<Self, Error> {
-        let path = path.as_ref().to_path_buf();
+        Self::create_with_sequence(path.as_ref(), options, 0)
+    }
+
+    fn create_with_sequence(
+        path: &Path,
+        options: PoolOptions,
+        high_water: u64,
+    ) -> Result<Self, Error> {
+        let path = path.to_path_buf();
         validate_mapped_size(options.file_size).map_err(|err| err.with_path(&path))?;
-        let index_capacity = options.resolved_index_capacity();
-        let header = PoolHeader::new(options.file_size, index_capacity)?;
+        let plaintext = options
+            .plaintext
+            .then(|| text_pool::Layout::create(options.file_size))
+            .transpose()?;
+        let header = if options.plaintext {
+            PoolHeader {
+                newest_seq: high_water,
+                ..text_pool::geometry(options.file_size).expect("validated geometry")
+            }
+        } else {
+            PoolHeader::new(options.file_size, options.resolved_index_capacity())?
+        };
         let description = options.description.encode()?;
 
         // Creating a pool is a mutating operation; ensure the parent directory exists so
@@ -606,9 +653,10 @@ impl Pool {
                 .with_source(err)
         })?;
 
-        write_header(&mut file, &header, &description, &path)?;
-
-        let mmap = unsafe {
+        if plaintext.is_none() {
+            write_header(&mut file, &header, &description, &path)?;
+        }
+        let mut mmap = unsafe {
             MmapMut::map_mut(&file).map_err(|err| {
                 let kind = map_io_error_kind(&err);
                 Error::new(kind)
@@ -618,7 +666,13 @@ impl Pool {
             })?
         };
 
-        let mut pool = Self {
+        if let Some(layout) = &plaintext {
+            layout.initialize(&mut mmap, &options.description, high_water)?;
+        } else {
+            mmap[header.index_offset as usize..header.ring_offset as usize].fill(0);
+        }
+
+        let pool = Self {
             #[cfg(unix)]
             file_identity: unix_file_identity(&file, &path)?,
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -631,13 +685,138 @@ impl Pool {
             file,
             mmap,
             header,
+            plaintext,
             snapshot_lock: Mutex::new(()),
             source: None,
         };
-        let index_start = pool.header.index_offset as usize;
-        let index_end = pool.header.ring_offset as usize;
-        pool.mmap[index_start..index_end].fill(0);
         Ok(pool)
+    }
+
+    /// Copy a binary pool's retained range into a new plaintext pool.
+    /// The CLI exposes this for upgrades. The source remains the backup.
+    #[doc(hidden)]
+    pub fn migrate_plaintext(&self, destination: &Path, size: Option<u64>) -> Result<(), Error> {
+        use crate::core::cursor::{Cursor, CursorResult};
+        if self.stores_plaintext() {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("pool already uses plaintext storage")
+                .with_path(&self.path));
+        }
+        let transfer_error = |action, err: std::io::Error| {
+            Error::new(map_io_error_kind(&err))
+                .with_message(action)
+                .with_path(destination)
+                .with_source(err)
+        };
+        match std::fs::symlink_metadata(destination) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => {
+                return Err(transfer_error(
+                    "could not inspect migration destination",
+                    err,
+                ));
+            }
+            Ok(_) => {
+                return Err(Error::new(ErrorKind::AlreadyExists)
+                    .with_message("migration destination already exists")
+                    .with_path(destination));
+            }
+        }
+        let parent = destination
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        std::fs::create_dir_all(parent)
+            .map_err(|err| transfer_error("could not create destination directory", err))?;
+        let staging = tempfile::Builder::new()
+            .prefix(".plasmite-migrate-")
+            .tempdir_in(parent)
+            .map_err(|err| transfer_error("could not create migration staging directory", err))?;
+        let source_lock = self.read_lock()?;
+        self.check_current_path()?;
+        let header = self.header_locked()?;
+        let description = PoolDescription::decode(
+            &self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE],
+        )
+        .map_err(|err| err.with_path(&self.path))?;
+        let start = if header.oldest_seq == 0 {
+            header.newest_seq
+        } else {
+            header.oldest_seq - 1
+        };
+        let file = staging.path().join("pool.plasmite");
+        let options = PoolOptions::new(size.unwrap_or(header.file_size.max(text_pool::MIN_FILE)))
+            .with_plaintext()
+            .with_description(description);
+        let mut target = Pool::create_with_sequence(&file, options, start)?;
+        let mut used = 0_usize;
+        let mut cursor = Cursor::new();
+        let capacity = target.header.ring_size as usize;
+        let needs_capacity = || {
+            Error::new(ErrorKind::Usage)
+                .with_message("plaintext destination cannot hold all retained records")
+                .with_path(destination)
+                .with_hint("Run the migration with a larger --size.")
+        };
+        let retained = (header.oldest_seq != 0).then_some(header.oldest_seq..=header.newest_seq);
+        for seq in retained.into_iter().flatten() {
+            let CursorResult::Message(frame) =
+                cursor.next_bounded_at_header(self, header, usize::MAX, None)?
+            else {
+                return Err(Error::new(ErrorKind::Corrupt)
+                    .with_message("migration source is missing a retained message")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            };
+            if frame.seq != seq {
+                return Err(Error::new(ErrorKind::Corrupt)
+                    .with_message("migration source has noncontiguous sequences")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            }
+            let time = frame.time;
+            let body = frame.into_view()?.encode_text_body()?;
+            if body.len() > crate::core::frame::MAX_PAYLOAD_ABS {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("retained message exceeds the plaintext body limit")
+                    .with_path(&self.path)
+                    .with_seq(seq));
+            }
+            let width = text_pool::frame_len(body.len()).ok_or_else(needs_capacity)?;
+            used = used
+                .checked_add(width)
+                .filter(|&bytes| bytes <= capacity)
+                .ok_or_else(needs_capacity)?;
+            let layout = target
+                .plaintext
+                .as_ref()
+                .expect("migration creates plaintext");
+            target.header =
+                layout.append(&mut target.mmap, &body, text_pool::body_crc(&body), time)?;
+        }
+        #[cfg(unix)]
+        target
+            .file
+            .set_permissions(
+                self.file
+                    .metadata()
+                    .map_err(|err| transfer_error("could not read source permissions", err))?
+                    .permissions(),
+            )
+            .map_err(|err| transfer_error("could not preserve source permissions", err))?;
+        target
+            .mmap
+            .flush()
+            .and_then(|_| target.file.sync_all())
+            .map_err(|err| transfer_error("could not flush converted pool", err))?;
+        self.check_current_path()?;
+        drop(target);
+        // Publish a complete file without replacing any existing path.
+        tempfile::TempPath::from_path(file)
+            .persist_noclobber(destination)
+            .map_err(|err| transfer_error("could not publish converted pool", err.error))?;
+        drop(source_lock);
+        Ok(())
     }
 
     pub fn open(path: impl AsRef<Path>) -> Result<Self, Error> {
@@ -682,20 +861,42 @@ impl Pool {
                 .with_source(err)
         })?;
         let snapshot = (|| {
-            let header = read_header(&mut file, &path)?;
-            header.validate(actual_size)?;
+            let mut lead = [0; 1];
+            file.read_exact(&mut lead).map_err(|err| {
+                Error::new(ErrorKind::Corrupt)
+                    .with_message("cannot read pool format")
+                    .with_path(&path)
+                    .with_source(err)
+            })?;
+            file.seek(SeekFrom::Start(0))
+                .map_err(|err| Error::new(ErrorKind::Io).with_path(&path).with_source(err))?;
+            let binary_header = if lead == *b"{" {
+                None
+            } else {
+                Some(read_header(&mut file, &path)?)
+            };
             let mmap = unsafe {
                 MmapMut::map_mut(&file)
                     .map_err(|err| Error::new(ErrorKind::Io).with_path(&path).with_source(err))?
             };
-            Ok::<_, Error>((header, mmap))
+            let (header, plaintext) = match binary_header {
+                Some(header) => (header, None),
+                None => {
+                    let layout =
+                        text_pool::Layout::open(&mmap).map_err(|err| err.with_path(&path))?;
+                    let header = layout.header(&mmap).map_err(|err| err.with_path(&path))?;
+                    (header, Some(layout))
+                }
+            };
+            header.validate(actual_size)?;
+            Ok::<_, Error>((header, mmap, plaintext))
         })();
         let unlock = file.unlock().map_err(|err| {
             Error::new(lock_error_kind(&err))
                 .with_path(&path)
                 .with_source(err)
         });
-        let (header, mmap) = snapshot?;
+        let (header, mmap, plaintext) = snapshot?;
         unlock?;
 
         Ok(Self {
@@ -714,6 +915,7 @@ impl Pool {
             file,
             mmap,
             header,
+            plaintext,
             snapshot_lock: Mutex::new(()),
             source: None,
         })
@@ -729,9 +931,18 @@ impl Pool {
     }
 
     pub(crate) fn header_locked(&self) -> Result<PoolHeader, Error> {
+        self.header_with_last_locked().map(|(header, _)| header)
+    }
+
+    pub(crate) fn header_with_last_locked(&self) -> Result<(PoolHeader, Option<usize>), Error> {
+        if let Some(layout) = &self.plaintext {
+            return layout
+                .header_with_last(&self.mmap)
+                .map_err(|err| err.with_path(&self.path));
+        }
         let header = PoolHeader::decode(&self.mmap[0..HEADER_SIZE])?;
         header.validate(self.mmap.len() as u64)?;
-        Ok(header)
+        Ok((header, None))
     }
 
     #[doc(hidden)]
@@ -745,6 +956,24 @@ impl Pool {
 
     pub(crate) fn mmap(&self) -> &MmapMut {
         &self.mmap
+    }
+
+    pub(crate) fn read_frame_locked(
+        &self,
+        header: PoolHeader,
+        offset: usize,
+        check_body: bool,
+    ) -> Result<crate::core::cursor::ReadResult<'_>, Error> {
+        if header.is_plaintext() {
+            return text_pool::read_frame(self.mmap(), header, offset, check_body)
+                .map_err(|err| err.with_path(&self.path));
+        }
+        crate::core::cursor::read_frame_at(
+            self.mmap(),
+            header.ring_offset as usize,
+            header.ring_size as usize,
+            offset,
+        )
     }
 
     pub(crate) fn malformed_frame_error(&self, offset: usize) -> Error {
@@ -761,7 +990,11 @@ impl Pool {
         // The read/write alias exposes only atomic accesses to notification state.
         let mmap = unsafe {
             memmap2::MmapOptions::new()
-                .len(HEADER_SIZE)
+                .len(if self.plaintext.is_some() {
+                    text_pool::INDEX
+                } else {
+                    HEADER_SIZE
+                })
                 .map_mut(&self.file)
         }
         .map_err(|error| {
@@ -771,6 +1004,7 @@ impl Pool {
         })?;
         Ok(ProgressWatch {
             mmap,
+            plaintext: self.plaintext.is_some(),
             #[cfg(windows)]
             identity: self.notify_identity.clone().ok_or_else(|| {
                 Error::new(ErrorKind::Io).with_message("pool notification identity unavailable")
@@ -827,12 +1061,20 @@ impl Pool {
     pub fn set_description(&mut self, description: PoolDescription) -> Result<(), Error> {
         let encoded = description.encode()?;
         let _lock = self.append_lock()?;
-        self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE]
-            .copy_from_slice(&encoded);
+        let (offset, len) = if let Some(layout) = &self.plaintext {
+            layout
+                .header(&self.mmap)
+                .map_err(|err| err.with_path(&self.path))?;
+            text_pool::write_description(&mut self.mmap, &description)?
+        } else {
+            self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE]
+                .copy_from_slice(&encoded);
+            (DESCRIPTION_OFFSET, DESCRIPTION_SIZE)
+        };
         flush_mmap_range(
             &self.mmap,
-            DESCRIPTION_OFFSET,
-            DESCRIPTION_SIZE,
+            offset,
+            len,
             &self.path,
             "failed to flush pool description",
         )
@@ -842,9 +1084,13 @@ impl Pool {
         let (header, description) = {
             let _lock = self.read_lock()?;
             let header = self.header_locked()?;
-            let description = PoolDescription::decode(
-                &self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE],
-            )
+            let description = if header.is_plaintext() {
+                text_pool::description(&self.mmap)
+            } else {
+                PoolDescription::decode(
+                    &self.mmap[DESCRIPTION_OFFSET..DESCRIPTION_OFFSET + DESCRIPTION_SIZE],
+                )
+            }
             .map_err(|err| err.with_path(&self.path))?;
             (header, description)
         };
@@ -854,7 +1100,12 @@ impl Pool {
             file_size: header.file_size,
             index_offset: header.index_offset,
             index_capacity: header.index_capacity,
-            index_size_bytes: header.index_capacity as u64 * INDEX_SLOT_BYTES,
+            index_size_bytes: header.index_capacity as u64
+                * if header.is_plaintext() {
+                    text_pool::ENTRY as u64
+                } else {
+                    INDEX_SLOT_BYTES
+                },
             ring_offset: header.ring_offset,
             ring_size: header.ring_size,
             bounds,
@@ -864,19 +1115,58 @@ impl Pool {
     }
 
     pub fn get(&self, seq: u64) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.lookup(seq, None)
+        self.snapshot(seq, None)?.into_message_frame()
     }
 
     fn get_via_index(
         &self,
         header: PoolHeader,
         seq: u64,
+        last: Option<usize>,
+        check_body: bool,
     ) -> Option<(usize, crate::core::cursor::FrameView<'_>)> {
         let index_capacity = header.index_capacity as u64;
         if index_capacity == 0 {
             return None;
         }
 
+        if header.is_plaintext() {
+            let newest = last.filter(|_| seq == header.newest_seq);
+            let (anchor, mut offset) = match newest {
+                Some(offset) => (seq, offset),
+                None => text_pool::checkpoint(self.mmap(), header, seq)?,
+            };
+            for expected in anchor..=seq {
+                let result = self
+                    .read_frame_locked(header, offset, check_body && expected == seq)
+                    .ok()?;
+                let (frame, next) = match result {
+                    crate::core::cursor::ReadResult::Message { frame, next_off } => {
+                        (frame, next_off)
+                    }
+                    crate::core::cursor::ReadResult::Wrap if offset != 0 => {
+                        offset = 0;
+                        if let crate::core::cursor::ReadResult::Message { frame, next_off } = self
+                            .read_frame_locked(header, offset, check_body && expected == seq)
+                            .ok()?
+                        {
+                            (frame, next_off)
+                        } else {
+                            return None;
+                        }
+                    }
+                    _ => return None,
+                };
+                if frame.seq != expected || (newest.is_some() && next != header.head_off as usize) {
+                    return None;
+                }
+                if frame.seq == seq {
+                    return Some((offset, frame));
+                }
+                offset = next;
+            }
+            return None;
+        }
         let slot = (seq % index_capacity) as usize;
         let start = header.index_offset as usize + slot * INDEX_SLOT_BYTES as usize;
         let end = start + INDEX_SLOT_BYTES as usize;
@@ -911,8 +1201,9 @@ impl Pool {
         cursor: &mut crate::core::cursor::Cursor,
         header: PoolHeader,
         seq: u64,
+        last: Option<usize>,
     ) {
-        if let Some((offset, _)) = self.get_via_index(header, seq) {
+        if let Some((offset, _)) = self.get_via_index(header, seq, last, false) {
             cursor.seek_to(offset);
         }
     }
@@ -924,17 +1215,16 @@ impl Pool {
         seq: u64,
         cache: &mut SeqOffsetCache,
     ) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.lookup(seq, Some(cache))
+        self.snapshot(seq, Some(cache))?.into_message_frame()
     }
 
-    fn lookup(
+    fn snapshot(
         &self,
         seq: u64,
         cache: Option<&mut SeqOffsetCache>,
     ) -> Result<crate::core::cursor::FrameRef, Error> {
         let _lock = self.read_lock()?;
-        self.lookup_locked(seq, cache)
-            .map(|frame| frame.into_owned())
+        Ok(self.lookup_locked(seq, cache)?.into_owned())
     }
 
     fn lookup_locked(
@@ -942,7 +1232,7 @@ impl Pool {
         seq: u64,
         mut cache: Option<&mut SeqOffsetCache>,
     ) -> Result<crate::core::cursor::FrameView<'_>, Error> {
-        let header = self.header_locked()?;
+        let (header, last) = self.header_with_last_locked()?;
         let bounds = bounds_from_header(header);
         let (oldest, newest) = match (bounds.oldest_seq, bounds.newest_seq) {
             (Some(oldest), Some(newest)) => (oldest, newest),
@@ -959,14 +1249,10 @@ impl Pool {
                 .with_seq(seq));
         }
 
-        let ring_offset = header.ring_offset as usize;
-        let ring_size = header.ring_size as usize;
-
         if let Some(cache) = cache.as_deref_mut()
             && let Some(offset) = cache.get(seq)
         {
-            let cached =
-                crate::core::cursor::read_frame_at(self.mmap(), ring_offset, ring_size, offset);
+            let cached = self.read_frame_locked(header, offset, true);
             if let Ok(crate::core::cursor::ReadResult::Message { frame, .. }) = cached
                 && frame.seq == seq
             {
@@ -975,7 +1261,7 @@ impl Pool {
             cache.remove(seq);
         }
 
-        if let Some((offset, frame)) = self.get_via_index(header, seq) {
+        if let Some((offset, frame)) = self.get_via_index(header, seq, last, true) {
             if let Some(cache) = cache {
                 cache.insert(seq, offset);
             }
@@ -1003,16 +1289,21 @@ impl Pool {
         if header.oldest_seq == 0 {
             return Ok(None);
         }
-        let ring_offset = header.ring_offset as usize;
-        let ring_size = header.ring_size as usize;
         let mut offset = header.tail_off as usize;
         let mut last_seq = 0;
         loop {
-            match crate::core::cursor::read_frame_at(self.mmap(), ring_offset, ring_size, offset)? {
+            match self.read_frame_locked(header, offset, false)? {
                 crate::core::cursor::ReadResult::Message { frame, next_off } => {
                     if frame.seq < header.oldest_seq
                         || frame.seq > header.newest_seq
                         || (last_seq != 0 && frame.seq <= last_seq)
+                        || (header.is_plaintext()
+                            && frame.seq
+                                != if last_seq == 0 {
+                                    header.oldest_seq
+                                } else {
+                                    last_seq + 1
+                                })
                     {
                         return Err(self.malformed_frame_error(offset));
                     }
@@ -1020,6 +1311,14 @@ impl Pool {
                         cache.insert(frame.seq, offset);
                     }
                     if matches(&frame) {
+                        if header.is_plaintext() {
+                            if let crate::core::cursor::ReadResult::Message { frame, .. } =
+                                self.read_frame_locked(header, offset, true)?
+                            {
+                                return Ok(Some((offset, frame)));
+                            }
+                            return Err(self.malformed_frame_error(offset));
+                        }
                         return Ok(Some((offset, frame)));
                     }
                     if frame.seq == header.newest_seq {
@@ -1096,13 +1395,86 @@ impl Pool {
         payload: &[u8],
         options: AppendOptions,
     ) -> Result<u64, Error> {
+        if self.stores_plaintext() {
+            let view = crate::view::MessageView::from_bytes(payload, 0, options.timestamp_ns)?;
+            return self.append_view_with_options(&view, options);
+        }
+        self.append_stored(payload, options)
+    }
+
+    pub(crate) fn append_view_with_options(
+        &mut self,
+        view: &crate::view::MessageView,
+        options: AppendOptions,
+    ) -> Result<u64, Error> {
+        if self.stores_plaintext() {
+            if let Some(body) = view.text_body() {
+                return self.append_stored(body, options);
+            }
+            self.append_stored(&view.encode_text_body()?, options)
+        } else {
+            self.append_stored(view.to_lite3()?, options)
+        }
+    }
+
+    pub fn stores_plaintext(&self) -> bool {
+        self.plaintext.is_some()
+    }
+
+    pub(crate) fn append_stored(
+        &mut self,
+        payload: &[u8],
+        options: AppendOptions,
+    ) -> Result<u64, Error> {
         // Exclusive Rust access excludes same-handle snapshots. Borrowing the
         // held file preserves its lock identity without duplicating a descriptor.
+        let checksum = self
+            .plaintext
+            .as_ref()
+            .map(|_| text_pool::body_crc(payload));
         let lock = lock_for_append_borrowed(&self.file, &self.path)?;
         #[cfg(unix)]
         require_path_identity(self.file_identity, &self.path)?;
         #[cfg(windows)]
         require_current_path(&self.file, &self.path)?;
+        if let Some(layout) = &self.plaintext {
+            #[cfg(windows)]
+            let previous = layout.header(&self.mmap)?.newest_seq;
+            self.header = layout
+                .append(
+                    &mut self.mmap,
+                    payload,
+                    checksum.expect("text checksum"),
+                    options.timestamp_ns,
+                )
+                .map_err(|err| err.with_path(&self.path))?;
+            if options.durability == Durability::Flush {
+                // Retirement may touch both sides of the ring. The OS owns
+                // flushing semantics; this path promises no power-loss order.
+                self.mmap.flush().map_err(|err| {
+                    Error::new(ErrorKind::Io)
+                        .with_message("failed to flush published plaintext pool")
+                        .with_path(&self.path)
+                        .with_source(err)
+                })?;
+            }
+            drop(lock);
+            #[cfg(target_os = "linux")]
+            notify::linux::wake(text_pool::hint_futex(&self.mmap));
+            #[cfg(target_os = "macos")]
+            if notify::shared_address_available() {
+                notify::wake_sequence(text_pool::hint_word(&self.mmap));
+            } else {
+                let _ = notify::post_for_name(&self.notify_name, &mut self.notify_writer);
+            }
+            #[cfg(windows)]
+            if let Some(identity) = &self.notify_identity {
+                notify::windows::wake(identity, previous);
+            }
+            #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+            let _ = notify::post_for_name(&self.notify_name, &mut self.notify_writer);
+            return Ok(self.header.newest_seq);
+        }
         // Refresh header after acquiring the lock to avoid stale state across processes.
         self.header = self.header_locked()?;
         #[cfg(windows)]
@@ -1203,7 +1575,12 @@ impl Pool {
     }
 
     fn frame_timestamp_ns_for_seq(&self, seq: u64) -> Option<u64> {
-        self.get(seq).ok().map(|frame| frame.time)
+        let frame = self.snapshot(seq, None).ok()?;
+        if self.stores_plaintext() {
+            // Validate the stored body after releasing the lock.
+            return frame.into_view().ok().map(|view| view.time);
+        }
+        Some(frame.time)
     }
 }
 
@@ -1279,12 +1656,16 @@ where
 
 pub(crate) struct ProgressWatch {
     mmap: MmapMut,
+    plaintext: bool,
     #[cfg(windows)]
     identity: String,
 }
 
 impl ProgressWatch {
     pub(crate) fn generation(&self) -> u64 {
+        if self.plaintext {
+            return text_pool::hint_generation(&self.mmap);
+        }
         u64::from_le(progress_word(&self.mmap).load(Ordering::Acquire))
     }
 
@@ -1295,6 +1676,16 @@ impl ProgressWatch {
         timeout: std::time::Duration,
         cancel: Option<&notify::CancelSignal>,
     ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        if self.plaintext {
+            let expected = text_pool::hint_bits(expected).to_ne_bytes();
+            let expected = u32::from_ne_bytes(expected[4..].try_into().expect("four hint bytes"));
+            return notify::linux::wait_word(
+                text_pool::hint_futex(&self.mmap),
+                expected,
+                timeout,
+                cancel,
+            );
+        }
         notify::linux::wait(
             wake_word(&self.mmap),
             progress_word(&self.mmap),
@@ -1311,6 +1702,18 @@ impl ProgressWatch {
         timeout: std::time::Duration,
         cancel: Option<&notify::CancelSignal>,
     ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        if self.plaintext {
+            return notify::windows::wait_for_event(
+                &self.identity,
+                expected,
+                timeout,
+                cancel,
+                || {
+                    text_pool::hint_word(&self.mmap).load(Ordering::Acquire)
+                        == text_pool::hint_bits(expected)
+                },
+            );
+        }
         notify::windows::wait(
             &self.identity,
             wake_word(&self.mmap),
@@ -1327,6 +1730,13 @@ impl ProgressWatch {
         expected: u64,
         timeout: std::time::Duration,
     ) -> Result<notify::WaitOutcome, notify::NotifyError> {
+        if self.plaintext {
+            return notify::wait_address(
+                text_pool::hint_word(&self.mmap),
+                text_pool::hint_bits(expected),
+                timeout,
+            );
+        }
         notify::wait_for_sequence(
             wake_word(&self.mmap),
             progress_word(&self.mmap),
@@ -1810,6 +2220,30 @@ mod tests {
     use std::process::Command;
     use std::thread;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn migration_keeps_an_empty_pool_high_water_mark() {
+        let directory = tempfile::tempdir().unwrap();
+        let source = directory.path().join("source.plasmite");
+        let destination = directory.path().join("destination.plasmite");
+        let mut old = Pool::create(&source, PoolOptions::new(64 * 1024)).unwrap();
+        let mut header = old.header_from_mmap().unwrap();
+        header.newest_seq = 40;
+        old.mmap[..HEADER_SIZE].copy_from_slice(&header.encode());
+        old.mmap.flush().unwrap();
+        old.migrate_plaintext(&destination, None).unwrap();
+        let mut converted = Pool::open(&destination).unwrap();
+        let header = converted.header_from_mmap().unwrap();
+        assert_eq!(header.oldest_seq, 0);
+        assert_eq!(header.newest_seq, 40);
+        let sent = converted
+            .feed(
+                &serde_json::json!({"ready":true}),
+                crate::api::Feed::default(),
+            )
+            .unwrap();
+        assert_eq!(sent.seq, 41);
+    }
 
     #[test]
     fn oversized_creation_has_no_filesystem_side_effects() {

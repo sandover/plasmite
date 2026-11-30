@@ -78,12 +78,12 @@ fn main() {
     assert_eq!(sum, 7 * count as i64);
     println!(
         "{}",
-        json!({"transport":transport,"lane":lane,"fixture":fixture,"count":count,"bytes":source.bytes().len(),"ns_per_message":elapsed.as_nanos() as f64/count as f64,"checksum":sum,"udp_policy":"one DATA in flight; exact delivery required"})
+        json!({"transport":transport,"lane":lane,"fixture":fixture,"count":count,"bytes":source.to_lite3().unwrap().len(),"ns_per_message":elapsed.as_nanos() as f64/count as f64,"checksum":sum,"udp_policy":"one DATA in flight; exact delivery required"})
     );
 }
 fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let dir = tempfile::tempdir().unwrap();
-    let capacity = (source.bytes().len() + 128)
+    let capacity = (source.to_lite3().unwrap().len() + 128)
         .checked_mul(count)
         .unwrap()
         .checked_mul(2)
@@ -127,7 +127,7 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
                 let message = message.unwrap();
                 sum += match lane {
                     "message_raw" => {
-                        black_box(message.raw());
+                        black_box(message.to_lite3().unwrap());
                         7
                     }
                     "message_selected" => {
@@ -166,7 +166,7 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     if lane.ends_with("forward") {
         assert_eq!(
             destination.get(count as u64).unwrap().payload,
-            source.bytes()
+            source.to_lite3().unwrap()
         );
     }
     (elapsed, sum)
@@ -182,7 +182,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let dir = tempfile::tempdir().unwrap();
     let mut destination = Pool::create(
         dir.path().join("forward.plasmite"),
-        PoolOptions::new(((source.bytes().len() + 128) * count * 2 + 65536) as u64),
+        PoolOptions::new(((source.to_lite3().unwrap().len() + 128) * count * 2 + 65536) as u64),
     )
     .unwrap();
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -191,7 +191,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
         .unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let endpoint = peer.local_addr().unwrap();
-    let bytes = source.bytes().to_vec();
+    let bytes = source.to_lite3().unwrap().to_vec();
     let (ack_tx, ack_rx) = mpsc::sync_channel(0);
     let sender = std::thread::spawn(move || {
         let mut request = [0u8; 4096];
@@ -260,10 +260,13 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
                 sum += 7;
                 if lane == "raw_forward" {
                     destination
-                        .append_with_options(frame.raw(), AppendOptions::new(456, Durability::Fast))
+                        .append_with_options(
+                            frame.to_lite3().unwrap(),
+                            AppendOptions::new(456, Durability::Fast),
+                        )
                         .unwrap();
                 }
-                black_box(frame.raw());
+                black_box(frame.to_lite3().unwrap());
             }
             ack_tx.send(()).unwrap();
         }
@@ -273,7 +276,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     if lane.ends_with("forward") {
         assert_eq!(
             destination.get(count as u64).unwrap().payload,
-            source.bytes()
+            source.to_lite3().unwrap()
         );
     }
     (elapsed, sum)

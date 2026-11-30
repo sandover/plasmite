@@ -19,8 +19,8 @@ import (
 	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
-// messageView owns an immutable Lite3 snapshot in the Go heap. Children retain
-// the original buffers even when callers reassign this message wrapper. Closing the pool or replacing its records does not expire it.
+// messageView owns an immutable snapshot in the Go heap. Children retain its
+// buffers even if the caller reassigns the wrapper or the pool overwrites a record.
 // JSON, Decode and scalar/string extraction create independent requested values.
 // Ordinary messages need no Close.
 type messageView struct {
@@ -36,6 +36,7 @@ type messageView struct {
 type valueSnapshot struct {
 	encoded    []byte
 	duplicates []C.size_t
+	text       textBody
 }
 
 func (v valueSnapshot) pointer() *C.uint8_t { return (*C.uint8_t)(unsafe.Pointer(&v.encoded[0])) }
@@ -104,6 +105,9 @@ func (v *messageView) Lite3() []byte { return append([]byte(nil), v.bytes()...) 
 
 // Data returns a borrowed reference to the data object.
 func (v *messageView) Data() viewValue {
+	if v != nil && v.text != nil {
+		return viewValue{owner: v.valueSnapshot, node: v.dataNode, kind: kindObject}
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return viewValue{}
 	}
@@ -112,6 +116,9 @@ func (v *messageView) Data() viewValue {
 
 // Meta returns the complete stored metadata, including unknown fields.
 func (v *messageView) Meta() viewValue {
+	if v != nil && v.text != nil {
+		return viewValue{owner: v.valueSnapshot, node: v.metaNode, kind: kindObject}
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return viewValue{}
 	}
@@ -129,6 +136,20 @@ func (v *messageView) message() *api.Message {
 
 // JSON formats the complete message envelope. The returned bytes are mutable.
 func (v *messageView) JSON() ([]byte, error) {
+	if v != nil && v.text != nil {
+		owner, err := v.text.view(v.seq, v.timeNS)
+		if err != nil {
+			return nil, err
+		}
+		defer C.pls_message_release(owner)
+		var out C.pls_buf_t
+		var nativeErr *C.pls_error_t
+		status := C.pls_message_to_json(owner, &out, &nativeErr)
+		if status != 0 {
+			return nil, fromCError(nativeErr)
+		}
+		return copyNativeJSON(out), nil
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("missing view")
 	}
@@ -203,6 +224,9 @@ func (s *selector) read(v valueSnapshot, root C.size_t) ([]C.pls_go_value, error
 	return slots, nil
 }
 func (s *selector) Read(v *messageView) ([]viewValue, error) {
+	if v != nil && v.text != nil {
+		return s.selectText(v)
+	}
 	if v == nil || len(v.encoded) == 0 {
 		return nil, invalidArgumentError("view is required")
 	}
@@ -243,6 +267,7 @@ type viewValue struct {
 	integer        int64
 	real           float64
 	offset, length int
+	textSpan       []byte
 }
 
 func (v viewValue) Kind() viewKind           { return v.kind }
@@ -253,17 +278,41 @@ func (v viewValue) String() (string, bool) {
 	if v.kind != 5 {
 		return "", false
 	}
+	if v.owner.text != nil {
+		result := string(v.textSpan)
+		runtime.KeepAlive(v.owner.text)
+		return result, true
+	}
 	return string(v.owner.bytes()[v.offset : v.offset+v.length]), true
 }
 func (v viewValue) Bytes() ([]byte, bool) {
 	if v.kind != 6 {
 		return nil, false
 	}
+	if v.owner.text != nil {
+		result := append([]byte{}, v.textSpan...)
+		runtime.KeepAlive(v.owner.text)
+		return result, true
+	}
 	output := make([]byte, v.length)
 	copy(output, v.owner.bytes()[v.offset:v.offset+v.length])
 	return output, true
 }
 func (v viewValue) JSON() ([]byte, error) {
+	if v.owner.text != nil && v.kind != kindMissing {
+		owner, err := v.owner.text.view(0, 0)
+		if err != nil {
+			return nil, err
+		}
+		defer C.pls_message_release(owner)
+		var out C.pls_buf_t
+		var nativeErr *C.pls_error_t
+		status := C.pls_value_to_json(C.pls_value_ref_t{owner: owner, offset: v.node}, &out, &nativeErr)
+		if status != 0 {
+			return nil, fromCError(nativeErr)
+		}
+		return copyNativeJSON(out), nil
+	}
 	if len(v.owner.encoded) == 0 || v.kind == 0 {
 		return nil, invalidArgumentError("missing value")
 	}
@@ -281,7 +330,7 @@ func (v viewValue) Decode(destination any) error {
 			return nil
 		}
 	}
-	if len(v.owner.encoded) == 0 || v.kind == 0 {
+	if (len(v.owner.encoded) == 0 && v.owner.text == nil) || v.kind == 0 {
 		return invalidArgumentError("missing value")
 	}
 	if handled, err := v.decodeStruct(destination); handled {
@@ -292,6 +341,13 @@ func (v viewValue) Decode(destination any) error {
 		return err
 	}
 	return json.Unmarshal(raw, destination)
+}
+
+func (v viewValue) selectedBytes(slot C.pls_go_value) []byte {
+	if v.owner.text != nil {
+		return unsafe.Slice((*byte)(unsafe.Pointer(slot.text)), int(slot.len))
+	}
+	return v.owner.bytes()[int(slot.offset):int(slot.offset+slot.len)]
 }
 
 func copyNativeJSON(buffer C.pls_buf_t) []byte {
@@ -325,9 +381,14 @@ func (d *structDecoder) close() {
 	}
 	runtime.SetFinalizer(d, nil)
 }
-func (d *structDecoder) read(view valueSnapshot, root C.size_t) ([]C.pls_go_value, bool, error) {
+func (d *structDecoder) read(view valueSnapshot, root C.size_t, text *C.pls_message_t) ([]C.pls_go_value, bool, error) {
 	slots := make([]C.pls_go_value, d.count)
-	result := C.pls_go_decode_result(view.pointer(), C.size_t(len(view.encoded)), view.proofPointer(), C.size_t(len(view.duplicates)), root, d.pointer, &slots[0], C.size_t(len(slots)))
+	var result C.pls_go_status_t
+	if text != nil {
+		result = C.pls_go_decode_text_result(text, root, d.pointer, &slots[0], C.size_t(len(slots)))
+	} else {
+		result = C.pls_go_decode_result(view.pointer(), C.size_t(len(view.encoded)), view.proofPointer(), C.size_t(len(view.duplicates)), root, d.pointer, &slots[0], C.size_t(len(slots)))
+	}
 	runtime.KeepAlive(view)
 	runtime.KeepAlive(d)
 	if result.status == 1 {

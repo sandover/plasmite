@@ -157,7 +157,14 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 		if tags != nil {
 			return invalidArgument("cannot supply tags when forwarding a message")
 		}
-		return p.feedLite3(message.Bytes(input), opts...)
+		if bytes := message.Bytes(input); bytes != nil {
+			return p.feedLite3(bytes, opts...)
+		}
+		bytes, err := input.ToBinary()
+		if err != nil {
+			return err
+		}
+		return p.feedLite3(bytes, opts...)
 	case api.Lite3:
 		if tags != nil {
 			return invalidArgument("cannot supply tags when forwarding a message")

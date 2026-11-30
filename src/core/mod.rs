@@ -13,4 +13,5 @@ pub mod notify;
 pub mod plan;
 pub mod pool;
 pub mod ring_layout;
+pub(crate) mod text_pool;
 pub mod validate;

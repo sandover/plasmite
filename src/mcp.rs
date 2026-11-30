@@ -1787,6 +1787,17 @@ fn select_mcp_message(
     frame: crate::api::FrameRef,
     tags: &[String],
 ) -> Result<Option<Value>, Error> {
+    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
+        return crate::api::select_frame_json(frame, tags)?
+            .map(|json| {
+                serde_json::from_slice(&json).map_err(|err| {
+                    Error::new(ErrorKind::Corrupt)
+                        .with_message("invalid message JSON")
+                        .with_source(err)
+                })
+            })
+            .transpose();
+    }
     if crate::api::frame_matches_tags(&frame, tags)? {
         Ok(Some(message_json_value(MessageEnvelope::from_lite3(
             frame.seq,

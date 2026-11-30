@@ -56,7 +56,18 @@ func messageTime(ns uint64) time.Time {
 }
 
 // ToBinary returns an independent copy of the Lite3 message bytes.
-func (m *Message) ToBinary() []byte { return slices.Clone(Bytes(m)) }
+func (m *Message) ToBinary() ([]byte, error) {
+	if m == nil || m.record == nil {
+		return nil, errors.New("plasmite: empty message")
+	}
+	if encoded := Bytes(m); encoded != nil {
+		return slices.Clone(encoded), nil
+	}
+	if encoder, ok := m.record.encoding.(interface{ Lite3Bytes() ([]byte, error) }); ok {
+		return encoder.Lite3Bytes()
+	}
+	return nil, errors.New("plasmite: message has no binary representation")
+}
 
 // Bytes gives binding code a read-only borrow for forwarding.
 func Bytes(m *Message) []byte {

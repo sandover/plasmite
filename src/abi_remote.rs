@@ -86,6 +86,24 @@ impl PoolHandle {
         }
     }
 
+    pub(crate) fn stores_plaintext(&self) -> bool {
+        matches!(self, Self::Local(pool) if pool.stores_plaintext())
+    }
+
+    pub(crate) fn feed_prepared_json(
+        &mut self,
+        data: &[u8],
+        tags: &[&str],
+        durability: Durability,
+    ) -> Result<MessageView, Error> {
+        match self {
+            Self::Local(pool) => pool.feed_prepared_json(data, tags, durability),
+            Self::Remote(_) => {
+                self.feed_prepared_view(MessageView::from_json(data, tags)?, durability)
+            }
+        }
+    }
+
     pub(crate) fn feed_prepared_view(
         &mut self,
         view: MessageView,
@@ -97,7 +115,7 @@ impl PoolHandle {
         };
         match self {
             Self::Local(pool) => pool.feed_prepared_view(view, durability),
-            Self::Remote(pool) => pool.feed_committed_view(view.bytes(), durability),
+            Self::Remote(pool) => pool.feed_committed_view(view.to_lite3()?, durability),
         }
     }
 
@@ -109,7 +127,7 @@ impl PoolHandle {
         match self {
             Self::Local(pool) => pool.feed_view(view, feed),
             Self::Remote(pool) => {
-                pool.feed_committed_view(view.bytes(), feed.encoded_durability()?)
+                pool.feed_committed_view(view.to_lite3()?, feed.encoded_durability()?)
             }
         }
     }

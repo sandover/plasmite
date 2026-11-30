@@ -3,6 +3,8 @@
 //! Role: Canonical JSON <-> Lite3 boundary for payloads stored in pool frames.
 //! Invariants: Buffer growth is capped (`MAX_LITE3_BUF`) to avoid unbounded allocation.
 //! Invariants: All FFI interaction is confined to this module + `sys`.
+pub(crate) mod text_base64;
+
 #[cfg(test)]
 use std::cell::Cell;
 use std::ffi::{CStr, CString};
@@ -16,7 +18,6 @@ use crate::core::error::{Error, ErrorKind};
 pub(crate) mod builder;
 mod json;
 pub mod sys;
-mod text_base64;
 pub(crate) use json::JsonValue;
 
 /// Maximum buffer size for encoded messages and single-document CLI input.
@@ -28,12 +29,17 @@ pub struct Lite3Buf {
 }
 
 // YYJSON_READ_NOFLAG gives the document its own storage; it borrows no input.
-// This owner never escapes encoding and frees through the matching C allocator.
+// The document is immutable after parsing and frees through the matching C allocator.
 pub(crate) struct ParsedJson {
     ptr: std::ptr::NonNull<std::ffi::c_void>,
     source_len: usize,
     values: usize,
 }
+
+// SAFETY: parsing finishes all mutations before returning. Reading nodes has
+// no shared mutable state, and the last owner frees the private allocation.
+unsafe impl Send for ParsedJson {}
+unsafe impl Sync for ParsedJson {}
 
 impl Drop for ParsedJson {
     fn drop(&mut self) {
@@ -123,6 +129,14 @@ impl ParsedJson {
         })
     }
 
+    pub(crate) fn node_bytes(&self) -> usize {
+        unsafe { sys::plasmite_json_node_count_bytes(self.ptr.as_ptr()) }
+    }
+
+    pub(crate) fn root(&self) -> usize {
+        unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) }
+    }
+
     pub(crate) fn value(&self) -> JsonValue<'_> {
         JsonValue::from_parsed(self)
     }
@@ -145,10 +159,19 @@ impl ParsedJson {
         &self,
         tags: &[&str],
     ) -> Result<crate::view::MessageView, Error> {
+        self.encode_message_view_with_sender(tags, None)
+    }
+
+    pub(crate) fn encode_message_view_with_sender(
+        &self,
+        tags: &[&str],
+        sender: Option<&str>,
+    ) -> Result<crate::view::MessageView, Error> {
         if self.value().kind() != sys::LITE3_TYPE_OBJECT {
             return Err(Error::new(ErrorKind::Usage).with_message("data must be object"));
         }
-        let mut builder = builder::Builder::new(tags)?;
+        let mut builder = builder::Builder::new_with_metadata(tags, sender, None)?;
+        builder.data = builder.container(0, Some("data"), false)?;
         builder.copy_parsed(unsafe { sys::plasmite_json_root(self.ptr.as_ptr()) })?;
         // Preparation and the copy walk checked text, finite/exact numbers,
         // object shape and envelope-relative depth; setters keep unique keys.

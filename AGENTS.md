@@ -61,6 +61,8 @@ docs/
 ├── performance/pipe-comparison.md              — Read when comparing a Python pipe with ordinary Plasmite calls
 ├── performance/pipe-comparison-results/         — Read when checking the raw pipe runs and append timing evidence
 │
+│   Text-pool proposal
+│
 │   Docs of record
 ├── record/vision.md                           — Product scope + principles; read when breaking scope ties
 ├── record/architecture.md                      — Implementation architecture; read when changing internals or layering
@@ -68,6 +70,7 @@ docs/
 ├── record/testing.md                           — Test strategy + commands; read when adding/fixing tests
 ├── record/releasing.md                         — Release policy + versioning; read for what/why (mechanics live in release skill)
 ├── record/upgrading-2.0.md                    — Read when moving any 1.x application, script, HTTP or MCP client to 2.0
+├── record/plaintext-format-review.md          — Read when deciding long-lived plaintext limits, JSON semantics, or independent recovery
 ├── record/distribution.md                      — Supported platforms, install channels, and SDK layout; read when adding a channel or platform
 ├── ../include/plasmite.h                       — C ABI header; read for stability contract, ownership rules, linking
 ├── record/serving.md                           — Read when sharing pools, setting browser trust, or operating a secure server
@@ -88,6 +91,7 @@ docs/
 spec/
 ├── README.md                                   — Spec index; start here for contract navigation
 ├── v2/SPEC.md                                   — Current contract; read before changing the CLI, API, HTTP, UDP, or Model Context Protocol
+├── plaintext/v1/SPEC.md                         — Read when interpreting the plaintext file layout, recovery rules, or extension policy
 ├── v0/SPEC.md                                  — 1.x CLI contract; read when checking migration behavior
 ├── udp/v0/SPEC.md                              — User Datagram Protocol (UDP) input contract; read when changing UDP messages or listener behavior
 ├── udp/v1/SPEC.md                              — Read when changing UDP feed/follow controls, clients, subscriptions, or delivery events

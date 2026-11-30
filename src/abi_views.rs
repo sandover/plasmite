@@ -290,7 +290,10 @@ pub unsafe extern "C" fn pls_message_raw(
     if owner.is_null() || len.is_null() {
         return std::ptr::null();
     }
-    let bytes = unsafe { (*owner).view.bytes() };
+    let Ok(bytes) = (unsafe { &(*owner).view }).to_lite3() else {
+        unsafe { *len = 0 };
+        return std::ptr::null();
+    };
     unsafe {
         *len = bytes.len();
     }
@@ -310,7 +313,7 @@ pub unsafe extern "C" fn pls_message_to_binary(
                 return Err(usage());
             }
             let view = unsafe { owner_view(owner) }.ok_or_else(usage)?;
-            let bytes = view.bytes();
+            let bytes = view.to_lite3()?;
             unsafe {
                 *out = bytes.as_ptr();
                 *len = bytes.len();
@@ -319,6 +322,104 @@ pub unsafe extern "C" fn pls_message_to_binary(
         })(),
         err,
     )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_view_is_text(owner: *const pls_message_view) -> bool {
+    unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
+}
+
+/// Charge native runtimes for the text body and the parser's retained buffers.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_view_external_bytes(owner: *const pls_message_view) -> usize {
+    unsafe { owner_view(owner) }.map_or(0, |view| {
+        let encoded = view.retained_bytes();
+        if let Some(body) = view.text_body() {
+            // yyjson retains a string buffer and reserves 16-byte value
+            // slots at roughly one slot per six bytes of minified input.
+            encoded.saturating_add(body.len().saturating_mul(4))
+        } else {
+            encoded
+        }
+    })
+}
+
+/// Borrow the complete application JSON only where a native parser preserves it.
+/// The address remains valid while the caller retains the message owner.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_message_native_json(
+    owner: *const pls_message_view,
+    v8_safe: bool,
+    len: *mut usize,
+) -> *const u8 {
+    if len.is_null() {
+        return std::ptr::null();
+    }
+    unsafe { *len = 0 };
+    let Some(data) = (unsafe { owner_view(owner) }).and_then(|view| view.native_json_data(v8_safe))
+    else {
+        return std::ptr::null();
+    };
+    unsafe { *len = data.len() };
+    data.as_ptr()
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_go_text_body(
+    owner: *const pls_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    unsafe { owner_view(owner) }
+        .and_then(MessageView::text_body)
+        .map_or(std::ptr::null(), |body| {
+            unsafe { *len = body.len() };
+            body.as_ptr()
+        })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_go_text_view(
+    body: *const u8,
+    len: usize,
+    seq: u64,
+    time: u64,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
+) -> i32 {
+    finish(
+        (|| {
+            if body.is_null() {
+                return Err(usage());
+            }
+            let body = unsafe { std::slice::from_raw_parts(body, len) };
+            publish(
+                MessageView::from_text_body(
+                    body.to_vec(),
+                    seq,
+                    time,
+                    crate::core::cursor::CANONICAL_TEXT,
+                )?,
+                out,
+            )
+        })(),
+        err,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_views_share_storage(
+    source: *const pls_message_view,
+    destination: *const pls_message_view,
+) -> bool {
+    match unsafe { (owner_view(source), owner_view(destination)) } {
+        (Some(source), Some(destination)) => source.shares_storage(destination),
+        _ => false,
+    }
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_pool_is_text(pool: *mut pls_pool) -> bool {
+    borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_plaintext())
 }
 
 /// Paths parsed once for repeated coarse selection from immutable snapshots.
@@ -586,11 +687,12 @@ pub extern "C" fn pls_pool_feed_json_view(
     finish(
         (|| {
             let (durability, tags) = crate::abi::feed_arguments(options)?;
-            let parsed = crate::core::lite3::ParsedJson::parse_view(unsafe {
-                std::slice::from_raw_parts(bytes, len)
-            })?;
-            let view = parsed.encode_message_view(&tags.unwrap_or_default())?;
-            publish(pool.pool.feed_prepared_view(view, durability)?, out)
+            let data = unsafe { std::slice::from_raw_parts(bytes, len) };
+            publish(
+                pool.pool
+                    .feed_prepared_json(data, &tags.unwrap_or_default(), durability)?,
+                out,
+            )
         })(),
         err,
     )

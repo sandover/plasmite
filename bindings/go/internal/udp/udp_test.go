@@ -82,7 +82,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
-	originalLite3 := original.ToBinary()
+	originalLite3 := requireBinary(t, original)
 
 	port, err := reserveUDPPort()
 	if err != nil {
@@ -172,7 +172,7 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
 	}
-	if !bytes.Equal(storedJSON.ToBinary(), fromJSON.ToBinary()) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
+	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) || fromJSON.Time() != storedJSON.Time() || fromJSON.Time().UnixNano() <= 1<<53 {
 		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
@@ -184,12 +184,12 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 			t.Fatalf("forward %T: %v", input, err)
 		}
 		forwarded := nextFrame(t, follow).Message
-		if !bytes.Equal(forwarded.ToBinary(), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
+		if !bytes.Equal(requireBinary(t, forwarded), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
 			t.Fatal("forwarded record differs from source")
 		}
 	}
 	follow.Close()
-	if !bytes.Equal(storedJSON.ToBinary(), fromJSON.ToBinary()) {
+	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) {
 		t.Fatal("owned bytes changed after follow close")
 	}
 
@@ -355,7 +355,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored := original.ToBinary()
+	stored := requireBinary(t, original)
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -445,7 +445,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 		case *Frame:
 			message := event.Message
 			sequences = append(sequences, message.Seq())
-			if uint64(message.Time().UnixNano()) != timestamp || !bytes.Equal(message.ToBinary(), stored) {
+			if uint64(message.Time().UnixNano()) != timestamp || !bytes.Equal(requireBinary(t, message), stored) {
 				t.Fatal("message identity or bytes changed")
 			}
 			retained = append(retained, message)
@@ -553,4 +553,13 @@ func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 func isUsage(err error) bool {
 	var typed *api.Error
 	return errors.As(err, &typed) && typed.Kind == api.ErrorUsage
+}
+
+func requireBinary(t testing.TB, message interface{ ToBinary() ([]byte, error) }) []byte {
+	t.Helper()
+	binary, err := message.ToBinary()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return binary
 }

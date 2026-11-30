@@ -1924,6 +1924,43 @@ mod tests {
     }
 
     #[test]
+    fn abi_live_text_read_keeps_its_json_snapshot() {
+        use crate::abi_views::{
+            pls_internal_view_is_text, pls_message_release, pls_message_to_binary, pls_reader_next,
+        };
+
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("sensor.plasmite");
+        let mut writer = Pool::create(&path, PoolOptions::new(65536).with_plaintext()).unwrap();
+        let pool = Box::into_raw(Box::new(pls_pool {
+            pool: Pool::open(&path).unwrap().into(),
+        }));
+        let mut reader = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        assert_eq!(pls_pool_follow(pool, ptr::null(), &mut reader, &mut err), 0);
+        pls_pool_free(pool);
+        writer
+            .feed(
+                crate::api::FeedInput::Json(br#"{"temperature":21.5}"#),
+                Default::default(),
+            )
+            .unwrap();
+
+        let mut owner = ptr::null();
+        assert_eq!(pls_reader_next(reader, 1000, &mut owner, &mut err), 1);
+        assert!(unsafe { pls_internal_view_is_text(owner) });
+        pls_reader_free(reader);
+        let mut bytes = ptr::null();
+        let mut len = 0;
+        assert_eq!(
+            unsafe { pls_message_to_binary(owner, &mut bytes, &mut len, &mut err) },
+            0
+        );
+        assert!(len > 0);
+        unsafe { pls_message_release(owner) };
+    }
+
+    #[test]
     fn abi_readers_own_their_pool_and_wait_until_cancelled() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("wait.plasmite");

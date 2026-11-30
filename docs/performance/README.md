@@ -29,6 +29,7 @@ can cost more for another.
 | How quickly can I fetch retained history, then receive live messages? | [Reading retained history](retained-reads.md) |
 | How does current 2.0 compare with 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
+| How do binary and plaintext pools compare for Python? | [Pool format benchmarks](pool-formats/README.md) |
 | How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) |
 | What does HTTP encoding and forwarding cost? | [HTTP views](language-boundary-results/http-views/README.md) |
 | How fast can Python publish over HTTPS? | [Async HTTPS publishing](async-https-feed.md) |

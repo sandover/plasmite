@@ -134,14 +134,14 @@ impl<'a> JsonValue<'a> {
         })
     }
 
-    fn child(&self, offset: usize) -> Self {
+    pub(crate) fn child(&self, offset: usize) -> Self {
         Self {
             source: self.source,
             offset,
         }
     }
 
-    fn entries(&self) -> Result<Vec<sys::Entry>, Error> {
+    pub(crate) fn entries(&self) -> Result<Vec<sys::Entry>, Error> {
         let count = match self.source {
             Source::Lite3(doc) => doc.count_at(self.offset)? as usize,
             Source::Parsed(_) => unsafe { sys::plasmite_json_count(self.offset) },
@@ -174,7 +174,7 @@ impl<'a> JsonValue<'a> {
         Ok(entries)
     }
 
-    fn view(&self) -> sys::ValueView {
+    pub(crate) fn view(&self) -> sys::ValueView {
         let mut value = sys::ValueView::default();
         unsafe {
             match self.source {
@@ -187,6 +187,14 @@ impl<'a> JsonValue<'a> {
         value
     }
     pub(crate) fn write_json(&self, out: &mut Vec<u8>) -> Result<(), serde_json::Error> {
+        self.write_json_check_duplicates(out, &mut false)
+    }
+
+    pub(crate) fn write_json_check_duplicates(
+        &self,
+        out: &mut Vec<u8>,
+        duplicates: &mut bool,
+    ) -> Result<(), serde_json::Error> {
         let value = self.view();
         match value.kind {
             sys::LITE3_TYPE_STRING if value.text_len >= 1024 => {
@@ -210,7 +218,8 @@ impl<'a> JsonValue<'a> {
                     if index > 0 {
                         out.push(b',');
                     }
-                    self.child(entry.offset).write_json(out)?;
+                    self.child(entry.offset)
+                        .write_json_check_duplicates(out, duplicates)?;
                 }
                 out.push(b']');
                 Ok(())
@@ -225,6 +234,7 @@ impl<'a> JsonValue<'a> {
                         .get(index + 1)
                         .is_some_and(|next| entry_key(entry) == entry_key(next))
                     {
+                        *duplicates = true;
                         continue;
                     }
                     if !first {
@@ -233,7 +243,8 @@ impl<'a> JsonValue<'a> {
                     first = false;
                     serde_json::to_writer(&mut *out, entry_key(entry))?;
                     out.push(b':');
-                    self.child(entry.offset).write_json(out)?;
+                    self.child(entry.offset)
+                        .write_json_check_duplicates(out, duplicates)?;
                 }
                 out.push(b'}');
                 Ok(())
@@ -242,7 +253,18 @@ impl<'a> JsonValue<'a> {
         }
     }
 
-    pub(super) fn kind(&self) -> u8 {
+    // The parser checks Unicode and key names. Apply the message envelope's
+    // depth and signed-integer rules without building a second encoding.
+    pub(crate) fn check_text_data(&self) -> Result<bool, Error> {
+        debug_assert!(matches!(self.source, Source::Parsed(_)));
+        let status = unsafe { sys::plasmite_json_check_message(self.offset) };
+        if status < 0 {
+            return Err(corrupt("invalid text message shape, number or depth"));
+        }
+        Ok(status != 0)
+    }
+
+    pub(crate) fn kind(&self) -> u8 {
         self.view().kind
     }
 }

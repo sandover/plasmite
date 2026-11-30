@@ -104,7 +104,8 @@ unsafe extern "C" {
         arg4: views::ValueRef,
         arg5: *mut *mut pls_error_t,
     ) -> i32;
-    #[link_name = "pls_internal_pool_feed_builder_view"]    fn pls_pool_feed_builder_view(
+    #[link_name = "pls_internal_pool_feed_builder_view"]
+    fn pls_pool_feed_builder_view(
         arg0: *mut pls_pool_t,
         arg1: *mut Builder,
         arg2: *const pls_feed_options_t,
@@ -112,14 +113,16 @@ unsafe extern "C" {
         arg4: *mut *mut pls_error_t,
     ) -> i32;
     fn pls_builder_free(arg0: *mut Builder);
-    #[link_name = "pls_internal_pool_feed_view"]    fn pls_pool_feed_view(
+    #[link_name = "pls_internal_pool_feed_view"]
+    fn pls_pool_feed_view(
         arg0: *mut pls_pool_t,
         arg1: *const views::Owner,
         arg2: *const pls_feed_options_t,
         arg3: *mut *const views::Owner,
         arg4: *mut *mut pls_error_t,
     ) -> i32;
-    #[link_name = "pls_internal_pool_feed_json_view"]    fn pls_pool_feed_json_view(
+    #[link_name = "pls_internal_pool_feed_json_view"]
+    fn pls_pool_feed_json_view(
         arg0: *mut pls_pool_t,
         arg1: *const u8,
         arg2: usize,

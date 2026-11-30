@@ -123,10 +123,10 @@ int main(int argc, char **argv) {
     }
     size_t sent_len = 0, fetched_len = 0;
     const uint8_t *sent = NULL, *stored = NULL;
-    if (pls_message_to_binary(message, &sent, &sent_len, &err) != 0 ||
-        pls_message_to_binary(fetched, &stored, &fetched_len, &err) != 0) {
-        return fail("export Lite3", err);
-    }
+    if (pls_message_to_binary(message, &sent, &sent_len, &err) != 0)
+        return fail("export feed Lite3", err);
+    if (pls_message_to_binary(fetched, &stored, &fetched_len, &err) != 0)
+        return fail("export fetched Lite3", err);
     if (pls_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
         memcmp(sent, stored, sent_len) != 0) {
         return fail("retained message differs from the stored feed", NULL);

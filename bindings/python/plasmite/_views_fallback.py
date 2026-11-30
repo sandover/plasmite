@@ -82,7 +82,12 @@ def _configure_unlocked():
         "pls_message_time": ([c.c_void_p], c.c_uint64),
         "pls_view_root": ([c.c_void_p], Ref),
         "pls_message_data": ([c.c_void_p], Ref),
-        "pls_message_raw": ([c.c_void_p, c.POINTER(c.c_size_t)], c.c_void_p),
+        "pls_internal_message_native_json": (
+            [c.c_void_p, c.c_bool, c.POINTER(c.c_size_t)], c.c_void_p,
+        ),
+        "pls_message_to_binary": (
+            [c.c_void_p, c.POINTER(c.c_void_p), c.POINTER(c.c_size_t), err], c.c_int
+        ),
         "pls_value_read": ([Ref, c.POINTER(Info), err], c.c_int),
         "pls_value_get": ([Ref, c.c_char_p, c.c_size_t, c.POINTER(Ref), err], c.c_int),
         "pls_value_index": ([Ref, c.c_uint32, c.POINTER(Ref), err], c.c_int),
@@ -201,17 +206,18 @@ def _entries(snapshot, ref):
         lib.pls_cursor_free(cursor)
 
 
-class MessageView(bytes):
-    def __new__(cls, ptr):
-        try:
-            size = c.c_size_t()
-            address = lib.pls_message_raw(ptr, c.byref(size))
-            value = super().__new__(cls, c.string_at(address, size.value))
-            value._ptr = ptr
-            return value
-        except BaseException:
-            lib.pls_message_release(ptr)
-            raise
+class MessageView:
+    def __init__(self, ptr):
+        self._ptr = ptr
+
+    def _lite3(self):
+        address = c.c_void_p()
+        size = c.c_size_t()
+        _call(lib.pls_message_to_binary, self._ptr, c.byref(address), c.byref(size))
+        return memoryview(c.string_at(address, size.value))
+
+    def __bytes__(self):
+        return self._lite3().tobytes()
 
     def __del__(self):
         ptr = getattr(self, "_ptr", None)
@@ -230,6 +236,13 @@ class MessageView(bytes):
     @property
     def data(self):
         return _wrap(self, lib.pls_message_data(self._ptr))
+
+    def _data_native(self, parse):
+        length = c.c_size_t()
+        pointer = lib.pls_internal_message_native_json(self._ptr, False, c.byref(length))
+        if pointer:
+            return parse(c.string_at(pointer, length.value))
+        return self.data._native()
 
     @property
     def _root(self):

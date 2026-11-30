@@ -60,9 +60,15 @@ unsafe extern "C" {
     fn pls_cursor_free(cursor: *mut Cursor);
     fn pls_message_release(owner: *const Owner);
     fn pls_message_data(owner: *const Owner) -> ValueRef;
+    fn pls_internal_message_native_json(
+        owner: *const Owner,
+        v8_safe: bool,
+        len: *mut usize,
+    ) -> *const u8;
     fn pls_view_root(owner: *const Owner) -> ValueRef;
     fn pls_message_seq(owner: *const Owner) -> u64;
     fn pls_message_time(owner: *const Owner) -> u64;
+    fn pls_internal_view_external_bytes(owner: *const Owner) -> usize;
     fn pls_view_retained_bytes(owner: *const Owner) -> usize;
     fn pls_view_json_native_safe(owner: *const Owner) -> bool;
     fn pls_value_to_json_stored(
@@ -70,7 +76,13 @@ unsafe extern "C" {
         out: *mut pls_buf_t,
         error: *mut *mut pls_error_t,
     ) -> i32;
-    fn pls_message_raw(owner: *const Owner, len: *mut usize) -> *const u8;
+    fn pls_message_to_binary(
+        owner: *const Owner,
+        out: *mut *const u8,
+        len: *mut usize,
+        err: *mut *mut pls_error_t,
+    ) -> i32;
+    fn pls_internal_views_share_storage(source: *const Owner, destination: *const Owner) -> bool;
     fn pls_value_get(
         value: ValueRef,
         key: *const u8,
@@ -92,11 +104,7 @@ unsafe extern "C" {
         count: *mut usize,
         err: *mut *mut pls_error_t,
     ) -> i32;
-    fn pls_value_to_json(
-        value: ValueRef,
-        out: *mut pls_buf_t,
-        err: *mut *mut pls_error_t,
-    ) -> i32;
+    fn pls_value_to_json(value: ValueRef, out: *mut pls_buf_t, err: *mut *mut pls_error_t) -> i32;
 }
 
 pub struct Owned(pub *const Owner, Option<Arc<Owned>>);
@@ -121,7 +129,7 @@ pub struct NativeView {
 impl NativeView {
     pub fn new(mut env: Env, owner: Owned) -> Result<Self> {
         if owner.1.is_none() {
-            env.adjust_external_memory(backing_bytes(owner.0) as i64)?;
+            env.adjust_external_memory(unsafe { pls_internal_view_external_bytes(owner.0) } as i64)?;
         }
         Ok(Self {
             owner: Arc::new(owner),
@@ -143,10 +151,7 @@ impl NativeView {
     }
     pub(super) fn forwarded(&self, pointer: *const Owner) -> Owned {
         // Replacing sender metadata can produce a different encoding.
-        let mut len = 0;
-        let source = unsafe { pls_message_raw(self.owner.0, &mut len) };
-        let destination = unsafe { pls_message_raw(pointer, &mut len) };
-        if source != destination {
+        if !unsafe { pls_internal_views_share_storage(self.owner.0, pointer) } {
             return Owned::new(pointer);
         }
         // Shared bytes point straight to the original allocation's charge.
@@ -278,10 +283,16 @@ impl NativeView {
 #[napi]
 impl NativeView {
     #[napi]
-    pub fn encoded_bytes(&self) -> Buffer {
+    pub fn encoded_bytes(&self, env: Env) -> Result<Buffer> {
         let mut len = 0;
-        let bytes = unsafe { pls_message_raw(self.owner.0, &mut len) };
-        Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec())
+        let mut bytes = ptr::null();
+        let mut err = ptr::null_mut();
+        if unsafe { pls_message_to_binary(self.owner.0, &mut bytes, &mut len, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
+        }
+        Ok(Buffer::from(
+            unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec(),
+        ))
     }
     #[napi]
     pub fn data_node(&self) -> u32 {
@@ -379,6 +390,12 @@ impl NativeView {
     }
     #[napi]
     pub fn materialize(&self, env: Env, node: u32, parse: JsFunction) -> Result<JsUnknown> {
+        let mut len = 0;
+        let stored = unsafe { pls_internal_message_native_json(self.owner.0, true, &mut len) };
+        if !stored.is_null() && node == self.data_node() {
+            let text = unsafe { env.create_string_from_c_char(stored.cast(), len) }?;
+            return parse.call(None, &[text]);
+        }
         if unsafe { pls_view_json_native_safe(self.owner.0) } {
             let mut out = pls_buf_t {
                 data: ptr::null_mut(),
@@ -412,10 +429,14 @@ impl NativeView {
         unsafe { env.create_string_from_c_char(buffer.0.data.cast(), buffer.0.len) }
     }
     #[napi]
-    pub fn byte_length(&self) -> u32 {
+    pub fn byte_length(&self, env: Env) -> Result<u32> {
         let mut len = 0;
-        unsafe { pls_message_raw(self.owner.0, &mut len) };
-        len as u32
+        let mut bytes = ptr::null();
+        let mut err = ptr::null_mut();
+        if unsafe { pls_message_to_binary(self.owner.0, &mut bytes, &mut len, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
+        }
+        Ok(len as u32)
     }
     #[napi]
     pub fn retained_bytes(&self) -> u32 {
@@ -524,7 +545,9 @@ impl napi::bindgen_prelude::ObjectFinalize for NativeView {
         if Arc::strong_count(&self.owner) == 1 {
             let allocation = self.owner.1.as_ref().unwrap_or(&self.owner);
             if self.owner.1.is_none() || Arc::strong_count(allocation) == 1 {
-                env.adjust_external_memory(-(backing_bytes(allocation.0) as i64))?;
+                env.adjust_external_memory(
+                    -(unsafe { pls_internal_view_external_bytes(allocation.0) } as i64),
+                )?;
             }
         }
         Ok(())

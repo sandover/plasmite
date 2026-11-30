@@ -57,6 +57,18 @@ pub(crate) fn wait(
     if sequence.load(Ordering::Acquire) != expected.to_le() {
         return Ok(WaitOutcome::Signaled);
     }
+    wait_for_event(identity, expected, timeout, cancel, || {
+        super::arm(interest).is_some() && sequence.load(Ordering::Acquire) == expected.to_le()
+    })
+}
+
+pub(crate) fn wait_for_event(
+    identity: &str,
+    expected: u64,
+    timeout: Duration,
+    cancel: Option<&CancelSignal>,
+    still_waiting: impl FnOnce() -> bool,
+) -> Result<WaitOutcome, NotifyError> {
     if timeout.is_zero() {
         return Ok(WaitOutcome::TimedOut);
     }
@@ -65,7 +77,7 @@ pub(crate) fn wait(
         event(name.as_ptr(), SYNCHRONIZATION_SYNCHRONIZE).ok_or(NotifyError::Unavailable)?;
     // Open the event before arming. A writer can now signal it even if this
     // reader has yet to enter the wait. Each generation gets a fresh event.
-    if super::arm(interest).is_none() || sequence.load(Ordering::Acquire) != expected.to_le() {
+    if !still_waiting() {
         return Ok(WaitOutcome::Signaled);
     }
     let mut handles = [event.as_raw_handle(), std::ptr::null_mut()];

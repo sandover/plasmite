@@ -384,7 +384,13 @@ mod tests {
         let view = MessageView::encode(&serde_json::json!({"id": 1}), &[]).unwrap();
         let feed = || pool.feed_view_async(view.clone(), Durability::Fast);
         assert_eq!(feed().await.unwrap().seq, 1);
-        assert_eq!(feed().await.unwrap().seq, 2);
+        let text = MessageView::from_text_json(br#"{"id":2}"#, &["from-text"], None).unwrap();
+        let receipt = pool
+            .feed_view_async(text.clone(), Durability::Fast)
+            .await
+            .unwrap();
+        assert_eq!(receipt.seq, 2);
+        assert_eq!(receipt.to_lite3().unwrap(), text.to_lite3().unwrap());
         assert_eq!(connections.load(Ordering::SeqCst), 1);
 
         // Simulate a pin change and the old leaf reaching its expiry on an idle connection.
