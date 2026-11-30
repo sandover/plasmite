@@ -316,48 +316,6 @@ pub unsafe extern "C" fn pls_view_json_native_safe(owner: *const pls_message_vie
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_message_raw(
-    owner: *const pls_message_view,
-    len: *mut usize,
-) -> *const u8 {
-    if owner.is_null() || len.is_null() {
-        return std::ptr::null();
-    }
-    let Ok(bytes) = (unsafe { &(*owner).view }).to_lite3() else {
-        unsafe { *len = 0 };
-        return std::ptr::null();
-    };
-    unsafe {
-        *len = bytes.len();
-    }
-    bytes.as_ptr()
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_message_to_binary(
-    owner: *const pls_message_view,
-    out: *mut *const u8,
-    len: *mut usize,
-    err: *mut *mut pls_error,
-) -> i32 {
-    finish(
-        (|| {
-            if out.is_null() || len.is_null() {
-                return Err(usage());
-            }
-            let view = unsafe { owner_view(owner) }.ok_or_else(usage)?;
-            let bytes = view.to_lite3()?;
-            unsafe {
-                *out = bytes.as_ptr();
-                *len = bytes.len();
-            }
-            Ok(())
-        })(),
-        err,
-    )
-}
-
-#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_internal_view_is_text(owner: *const pls_message_view) -> bool {
     unsafe { owner_view(owner) }.is_some_and(MessageView::is_text_backed)
 }
@@ -553,21 +511,6 @@ pub extern "C" fn pls_internal_pool_feed(
     }
     match kind {
         1 => pls_pool_feed_json_view(pool, input.cast(), len, options, out, err),
-        2 => {
-            let pool = match borrow_pool(pool, err) {
-                Ok(pool) => pool,
-                Err(code) => return code,
-            };
-            finish(
-                (|| {
-                    let feed = crate::abi::parse_feed(options)?;
-                    let bytes = unsafe { std::slice::from_raw_parts(input.cast(), len) };
-                    let view = MessageView::from_feed_bytes(bytes)?;
-                    publish(pool.pool.feed_view(&view, feed)?, out)
-                })(),
-                err,
-            )
-        }
         3 if len == 0 => pls_pool_feed_view(pool, input.cast(), options, out, err),
         4 if len == 0 => crate::abi_builder::pls_pool_feed_builder_view(
             pool,

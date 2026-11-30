@@ -533,12 +533,6 @@ pub fn validate_bytes(buf: &[u8]) -> Result<(), Error> {
     Lite3DocRef::new(buf).validate()
 }
 
-pub(crate) fn validate_feed_bytes(buf: &[u8]) -> Result<(), Error> {
-    let doc = Lite3DocRef::new(buf);
-    let data = doc.validate_shape(ErrorKind::Usage)?;
-    doc.validate_readability_at(data)
-}
-
 fn c_key(key: &str) -> Result<CString, Error> {
     CString::new(key).map_err(|err| {
         Error::new(ErrorKind::Usage)

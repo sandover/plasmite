@@ -19,13 +19,12 @@ var streamBenchmarkValue int
 var streamBenchmarkView *messageView
 var streamBenchmarkMessage *Message
 var streamBenchmarkFull streamDecoded
-var streamBenchmarkRaw []byte
 
 // Prefilled pull streams isolate per-record delivery/conversion. Reopening after
 // 128 records keeps source size fixed and includes amortized stream setup.
 func BenchmarkOwnedStreams(b *testing.B) {
 	fixtures := []string{"small", "wide", "long", "array", "bytes"}
-	lanes := []string{"raw", "view_selected", "view_full", "json_selected", "json_full", "raw_forward", "view_forward", "view_copy", "json_forward", "message_selected", "message_full", "message_forward"}
+	lanes := []string{"view_selected", "view_full", "json_selected", "json_full", "view_forward", "view_copy", "json_forward", "message_selected", "message_full", "message_forward"}
 	if os.Getenv("PLASMITE_GO_REVERSE") == "1" {
 		reverseStrings(fixtures)
 		reverseStrings(lanes)
@@ -48,7 +47,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 			if err != nil {
 				b.Fatal(err)
 			}
-			encoded := source.Lite3()
 			expected, err := source.DataJSON()
 			if err != nil {
 				b.Fatal(err)
@@ -61,7 +59,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						b.Fatal(e)
 					}
 					defer laneClient.Close()
-					capacity := uint64((len(encoded)+128)*window*4 + 65536)
+					capacity := uint64((len(expected)+128)*window*4 + 65536)
 					sourceAPI, err := laneClient.CreatePool(PoolRefName("source-"+lane), capacity)
 					if err != nil {
 						b.Fatal(err)
@@ -80,7 +78,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						}
 					}
 					var viewStream *viewStream
-					var rawStream *lite3Stream
 					var jsonStream *stream
 					var messages api.Reader
 					open := func() {
@@ -89,8 +86,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 							messages, err = pool.Fetch(selection)
 						} else if strings.HasPrefix(lane, "view") {
 							viewStream, err = pool.fetchView(selection)
-						} else if strings.HasPrefix(lane, "raw") {
-							rawStream, err = pool.fetchLite3(selection)
 						} else {
 							jsonStream, err = pool.openRead(true, []api.ReadOption{selection})
 						}
@@ -101,9 +96,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 					closeReader := func() {
 						if viewStream != nil {
 							viewStream.Close()
-						}
-						if rawStream != nil {
-							rawStream.Close()
 						}
 						if jsonStream != nil {
 							jsonStream.Close()
@@ -176,22 +168,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 							if e != nil {
 								b.Fatal(e)
 							}
-						} else if rawStream != nil {
-							frame, e := rawStream.Next(context.Background())
-							if e != nil {
-								b.Fatal(e)
-							}
-							if frame.Seq != uint64(i%window+1) {
-								b.Fatal("out of order")
-							}
-							if lane == "raw_forward" {
-								_, e = destination.feedLite3Receipt(frame.Payload)
-								if e != nil {
-									b.Fatal(e)
-								}
-							}
-							streamBenchmarkValue = len(frame.Payload)
-							streamBenchmarkRaw = frame.Payload
 						} else {
 							raw, status, e := jsonStream.nextWait(0)
 							if status != 1 && e == nil {
@@ -239,9 +215,6 @@ func BenchmarkOwnedStreams(b *testing.B) {
 							b.Fatal("full conversion mismatch")
 						}
 					}
-					if lane == "raw" && !reflect.DeepEqual(streamBenchmarkRaw, encoded) {
-						b.Fatal("raw bytes changed")
-					}
 					if strings.HasSuffix(lane, "forward") || lane == "view_copy" {
 						final, e := destination.getView(uint64(b.N))
 						if e != nil {
@@ -257,10 +230,7 @@ func BenchmarkOwnedStreams(b *testing.B) {
 						if !reflect.DeepEqual(want, got) {
 							b.Fatal("forwarded value mismatch")
 						}
-						if (lane == "raw_forward" || lane == "view_forward" || lane == "message_forward") && !reflect.DeepEqual(final.Lite3(), encoded) {
-							b.Fatal("forwarded payload changed")
-						}
-					} else if lane != "raw" && streamBenchmarkValue != 7 {
+					} else if streamBenchmarkValue != 7 {
 						b.Fatal("wrong selected value")
 					}
 				})

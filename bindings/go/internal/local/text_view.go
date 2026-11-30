@@ -8,8 +8,6 @@ import "C"
 import (
 	"runtime"
 	"unsafe"
-
-	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
 // Go owns the immutable text, so its collector sees the memory retained by
@@ -40,37 +38,10 @@ func adoptText(pointer *C.pls_message_t) *messageView {
 }
 
 func adoptOwner(pointer *C.pls_message_t) (*messageView, error) {
-	if bool(C.pls_internal_view_is_text(pointer)) {
-		return adoptText(pointer), nil
+	if pointer == nil {
+		return nil, &Error{Kind: ErrorInternal, Message: "missing native message owner"}
 	}
-	return copyBinaryOwner(pointer)
-}
-
-func copyBinaryOwner(pointer *C.pls_message_t) (*messageView, error) {
-	snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(pointer))
-	if err != nil {
-		return nil, err
-	}
-	return adoptSnapshot(snapshot), nil
-}
-
-func (v *messageView) Lite3Bytes() ([]byte, error) {
-	if v.text == nil {
-		return v.encoded, nil
-	}
-	owner, err := v.text.view(v.seq, v.timeNS)
-	if err != nil {
-		return nil, err
-	}
-	defer C.pls_message_release(owner)
-	var bytes *C.uint8_t
-	var size C.size_t
-	var nativeErr *C.pls_error_t
-	status := C.pls_message_to_binary(owner, &bytes, &size, &nativeErr)
-	if status != 0 {
-		return nil, fromCError(nativeErr)
-	}
-	return C.GoBytes(unsafe.Pointer(bytes), C.int(size)), nil
+	return adoptText(pointer), nil
 }
 
 func (s *selector) selectText(v *messageView) ([]viewValue, error) {

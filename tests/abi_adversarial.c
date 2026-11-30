@@ -35,19 +35,13 @@ int main(int argc, char **argv) {
     pls_client_free(NULL);
     pls_pool_free(NULL);
     pls_reader_free(NULL);
-    pls_lite3_stream_free(NULL);
     pls_buf_free(NULL);
-    pls_lite3_frame_free(NULL);
     pls_error_free(NULL);
 
     /* Returned value structs are reset, so repeated cleanup is supported. */
     pls_buf_t empty_buf = {0};
     pls_buf_free(&empty_buf);
     pls_buf_free(&empty_buf);
-    pls_lite3_frame_t empty_frame = {0};
-    pls_lite3_frame_free(&empty_frame);
-    pls_lite3_frame_free(&empty_frame);
-
     CHECK(pls_abi_major() == 2, "load ABI major 2");
     pls_error_t *err = NULL;
     require_usage_error(
@@ -107,11 +101,7 @@ int main(int argc, char **argv) {
         .durability = 99,
     };
     require_usage_error(
-        pls_pool_feed_lite3_receipt(pool, NULL, 1, NULL, &receipt, &err),
-        &err,
-        "null Lite3 bytes");
-    require_usage_error(
-        pls_pool_feed_lite3_receipt(pool, json, sizeof(json) - 1, &invalid_feed, &receipt, &err),
+        pls_pool_feed_json(pool, json, sizeof(json) - 1, &invalid_feed, &receipt, &err),
         &err,
         "invalid durability");
 
@@ -125,17 +115,6 @@ int main(int argc, char **argv) {
     CHECK(message.data == NULL && message.len == 0, "message cleanup resets output");
     pls_buf_free(&message);
     pls_reader_free(stream);
-
-    pls_lite3_stream_t *lite3_stream = NULL;
-    CHECK(pls_pool_fetch_lite3(pool, NULL, &lite3_stream, &err) == 0,
-          "open Lite3 stream");
-    require_usage_error(pls_lite3_stream_next_wait(lite3_stream, 0, NULL, &err), &err,
-                        "null Lite3 stream output");
-    CHECK(pls_lite3_stream_next_wait(lite3_stream, 0, &empty_frame, &err) == 1,
-          "invalid Lite3 stream read leaves first message available");
-    CHECK(empty_frame.seq == 1, "Lite3 stream starts at first message");
-    pls_lite3_frame_free(&empty_frame);
-    pls_lite3_stream_free(lite3_stream);
 
     /* The v2 feed and read helpers share the native selection contract. */
     const pls_text_t tags[] = {
@@ -176,25 +155,28 @@ int main(int argc, char **argv) {
           "v2 follow can cancel");
     pls_reader_free(stream);
 
-    lite3_stream = NULL;
-    CHECK(pls_pool_fetch_lite3(pool, &read, &lite3_stream, &err) == 0,
+    const pls_message_t *owned = NULL;
+    CHECK(pls_pool_fetch(pool, &read, &stream, &err) == 0,
           "open finite tagged read");
-    CHECK(pls_lite3_stream_next_wait(lite3_stream, UINT64_MAX, &empty_frame, &err) == 1,
-          "v2 fetch returns tagged history");
-    CHECK(empty_frame.seq == 2, "v2 fetch applies tags");
-    const uint64_t last_time = empty_frame.time;
-    pls_lite3_frame_free(&empty_frame);
-    CHECK(pls_lite3_stream_next_wait(lite3_stream, 100, &empty_frame, &err) == 2,
+    require_usage_error(pls_reader_next(stream, 0, NULL, &err), &err,
+                        "null message output");
+    CHECK(pls_reader_next(stream, UINT64_MAX, &owned, &err) == PLS_READ_MESSAGE &&
+          pls_message_seq(owned) == 2, "v2 fetch applies tags");
+    const uint64_t last_time = pls_message_time(owned);
+    pls_message_release(owned);
+    owned = NULL;
+    CHECK(pls_reader_next(stream, 100, &owned, &err) == PLS_READ_COMPLETE,
           "v2 fetch ends at opening boundary");
-    pls_lite3_stream_free(lite3_stream);
+    pls_reader_free(stream);
 
     read.tags_len = 0;
     read.start_kind = PLS_READ_LAST;
     read.start_value = 1;
-    CHECK(pls_pool_fetch_lite3(pool, &read, &lite3_stream, &err) == 0,
+    CHECK(pls_pool_fetch(pool, &read, &stream, &err) == 0,
           "open at the last message");
-    CHECK(pls_lite3_stream_next_wait(lite3_stream, 0, &empty_frame, &err) == 1 &&
-          empty_frame.seq == 2, "last start selects retained history");
+    CHECK(pls_reader_next(stream, 0, &owned, &err) == PLS_READ_MESSAGE &&
+          pls_message_seq(owned) == 2, "last start selects retained history");
+    pls_reader_free(stream);
 
     read.start_kind = PLS_READ_TIME;
     read.start_value = last_time;
@@ -206,21 +188,19 @@ int main(int argc, char **argv) {
     pls_reader_free(stream);
 
     feed.tags_len = 0;
-    CHECK(pls_pool_feed_lite3_receipt(pool, empty_frame.payload.data,
-          empty_frame.payload.len, &feed, &receipt, &err) == 0 && receipt.seq == 3,
+    const pls_message_view_t *forwarded = NULL;
+    CHECK(pls_pool_feed_view(pool, owned, &feed, &forwarded, &err) == 0 &&
+          pls_message_seq(forwarded) == 3,
           "a nonnull tag pointer with zero tags allows forwarding");
-    pls_lite3_frame_free(&empty_frame);
-    pls_lite3_stream_free(lite3_stream);
+    pls_message_release(forwarded);
+    pls_message_release(owned);
     read.tags_len = 2;
 
     pls_pool_t *small = NULL;
     CHECK(pls_pool_create(client, "short-history", 32768, &small, &err) == 0,
           "create short-history pool");
     stream = NULL;
-    lite3_stream = NULL;
     CHECK(pls_pool_follow(small, NULL, &stream, &err) == 0, "open live JSON reader");
-    CHECK(pls_pool_follow_lite3(small, NULL, &lite3_stream, &err) == 0,
-          "open live Lite3 reader");
     pls_reader_t *views = NULL;
     CHECK(pls_pool_follow(small, NULL, &views, &err) == 0, "open live view reader");
     char large[1024] = "{\"padding\":\"";
@@ -246,11 +226,6 @@ int main(int argc, char **argv) {
               err->next_seq > 1, "JSON reader keeps reporting the gap");
         pls_error_free(err);
         err = NULL;
-        CHECK(pls_lite3_stream_next_wait(lite3_stream, 0, &empty_frame, &err) == -1 &&
-              err && err->kind == PLS_ERROR_RETENTION_GAP && err->missing == 1 &&
-              err->next_seq > 1, "Lite3 reader keeps reporting the gap");
-        pls_error_free(err);
-        err = NULL;
         CHECK(pls_view_stream_next(views, 0, 1, SIZE_MAX, &view, &count, &err) == -1 &&
               err && err->kind == PLS_ERROR_RETENTION_GAP && err->missing == 1 &&
               err->next_seq > 1 && count == 0, "view reader keeps reporting the gap");
@@ -258,7 +233,6 @@ int main(int argc, char **argv) {
         err = NULL;
     }
     pls_reader_free(stream);
-    pls_lite3_stream_free(lite3_stream);
     pls_reader_free(views);
     read.start_kind = PLS_READ_SEQUENCE;
     read.start_value = 1;

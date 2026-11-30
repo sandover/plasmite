@@ -541,12 +541,3 @@ func isUsage(err error) bool {
 	var typed *api.Error
 	return errors.As(err, &typed) && typed.Kind == api.ErrorUsage
 }
-
-func requireBinary(t testing.TB, value *message.Message) []byte {
-	t.Helper()
-	binary, err := message.Binary(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return binary
-}

@@ -65,20 +65,6 @@ impl PoolHandle {
         }
     }
 
-    pub(crate) fn feed_lite3_receipt(
-        &mut self,
-        bytes: &[u8],
-        feed: Feed,
-    ) -> Result<FeedReceipt, Error> {
-        match self {
-            Self::Local(pool) => pool.feed_lite3_receipt(bytes, feed),
-            Self::Remote(pool) => {
-                let view = MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?;
-                pool.feed_view_receipt(&view, feed.encoded_durability()?)
-            }
-        }
-    }
-
     pub(crate) fn stores_plaintext(&self) -> bool {
         matches!(self, Self::Local(pool) if pool.stores_plaintext())
     }

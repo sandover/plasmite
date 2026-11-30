@@ -112,31 +112,19 @@ typedef struct {
     int status;
     pls_error_t *error;
     const pls_message_view_t *owner;
-    const uint8_t *bytes;
-    size_t len,data,meta;
-    uint64_t seq,timestamp;
 } pls_go_input_result_t;
 static inline pls_go_input_result_t pls_go_append_input(pls_pool_t *pool,const pls_go_input_node_t *nodes,size_t count,const pls_go_input_span_t *tags,size_t tag_count,uint32_t durability) {
     pls_go_input_result_t result={0};
     result.status=pls_go_append_nodes(pool,nodes,count,tags,tag_count,durability,&result.owner,&result.error);
-    if (result.status || pls_internal_view_is_text(result.owner)) return result;
-    result.bytes=pls_message_raw(result.owner,&result.len);
-    result.seq=pls_message_seq(result.owner);result.timestamp=pls_message_time(result.owner);
-    result.data=pls_message_data(result.owner).offset;
-    pls_value_ref_t meta={0};
-    result.status=pls_value_get(pls_view_root(result.owner),(const uint8_t *)"meta",4,&meta,&result.error);
-    if (result.status) { pls_message_release(result.owner);result.owner=NULL;return result; }
-    result.meta=meta.offset;
     return result;
 }
 
 
 /* Return-by-value adapters keep pointer-free output temporaries off Go's heap. */
-typedef struct { int status; pls_error_t *error; const pls_message_t *owner; bool text; } pls_go_view_next_t;
+typedef struct { int status; pls_error_t *error; const pls_message_t *owner; } pls_go_view_next_t;
 static inline pls_go_view_next_t pls_go_next_view(pls_reader_t *stream,uint64_t wait) {
     pls_go_view_next_t result={0};
     result.status=pls_reader_next(stream,wait,&result.owner,&result.error);
-    if (result.status == PLS_READ_MESSAGE) result.text=pls_internal_view_is_text(result.owner);
     return result;
 }
 int pls_go_append_sealed(pls_pool_t *,const uint8_t *,size_t,uint32_t,uint64_t *,uint64_t *,pls_error_t **);

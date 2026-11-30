@@ -26,7 +26,7 @@ for optimization in 0 2; do
   echo "Lite3 sanitizers with C optimization -O$optimization:"
   export CFLAGS="-O$optimization -fsanitize=address,undefined -fno-omit-frame-pointer"
   cargo test core::lite3::tests --lib
-  cargo test abi_errors_report_invalid_lite3 --lib
+  cargo test abi::tests --lib
 
   echo "Public C ABI sanitizer harness:"
   cargo build --lib

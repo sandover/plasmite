@@ -394,8 +394,6 @@ pub struct ViewFollow<'a>(TailReader<'a>);
 pub trait LocalPoolTransport {
     fn feed_json(&mut self, json: &[u8], options: Feed) -> Result<MessageEnvelope, Error>;
 
-    fn feed_lite3_receipt(&mut self, bytes: &[u8], options: Feed) -> Result<FeedReceipt, Error>;
-
     fn feed_view(
         &mut self,
         view: &crate::view::MessageView,
@@ -462,13 +460,6 @@ impl LocalPoolTransport for Pool {
                 .map(str::to_owned)
                 .as_deref(),
         )
-    }
-
-    fn feed_lite3_receipt(&mut self, bytes: &[u8], options: Feed) -> Result<FeedReceipt, Error> {
-        let durability = options.encoded_durability()?;
-        crate::core::lite3::validate_feed_bytes(bytes)?;
-        let prepared = self.forwarded_payload(bytes)?;
-        self.append_prepared(&prepared, durability)
     }
 
     fn feed_view(
@@ -598,19 +589,6 @@ impl Pool {
         };
         self.feed_prepared_view(view, durability)
             .map(Message::from_view)
-    }
-
-    fn forwarded_payload<'a>(
-        &self,
-        payload: &'a [u8],
-    ) -> Result<std::borrow::Cow<'a, [u8]>, Error> {
-        let doc = Lite3DocRef::new(payload);
-        let meta = doc.key_offset_cstr_at(0, c"meta")?;
-        if doc.count_at(meta)? == 1 {
-            return Ok(std::borrow::Cow::Borrowed(payload));
-        }
-        let view = crate::view::MessageView::from_feed_bytes(payload)?.for_feed(None)?;
-        Ok(std::borrow::Cow::Owned(view.bytes().to_vec()))
     }
 
     pub(crate) fn append_prepared(
@@ -1662,7 +1640,7 @@ impl PoolApiExt for Pool {
 
     #[cfg(test)]
     fn append_lite3(&mut self, payload: &[u8], options: AppendOptions) -> Result<u64, Error> {
-        crate::core::lite3::validate_feed_bytes(payload)?;
+        crate::view::MessageView::from_feed_bytes(payload)?;
         self.append_with_options(payload, options)
     }
 
@@ -1672,7 +1650,7 @@ impl PoolApiExt for Pool {
         payload: &[u8],
         options: AppendOptions,
     ) -> Result<MessageEnvelope, Error> {
-        crate::core::lite3::validate_feed_bytes(payload)?;
+        crate::view::MessageView::from_feed_bytes(payload)?;
         let (meta, data) = decode_payload(payload)?;
         let seq = self.append_with_options(payload, options)?;
         Ok(MessageEnvelope {

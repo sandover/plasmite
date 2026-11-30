@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
 const testPoolSizeBytes uint64 = 1024 * 1024
@@ -314,14 +315,6 @@ func uint64Ptr(val uint64) *uint64 {
 	return &val
 }
 
-func feedLite3Sequence(pool *Pool, payload []byte, durability Durability) (uint64, error) {
-	receipt, err := pool.feedLite3Receipt(payload, WithDurability(durability))
-	if err != nil {
-		return 0, err
-	}
-	return receipt.Seq, nil
-}
-
 func getTestMessage(pool *Pool, seq uint64) (*api.Message, error) {
 	reader, err := pool.Fetch(Since(seq))
 	if err != nil {
@@ -375,37 +368,30 @@ func TestNumericFeedReceipts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stored, err := pool.getLite3(first.Seq)
+	stored, err := getTestMessage(pool, first.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if first.Seq != 1 || first.Time != stored.Time || first.Time <= 1<<53 {
+	if first.Seq != 1 || first.Time != uint64(stored.Time().UnixNano()) || first.Time <= 1<<53 {
 		t.Fatalf("receipt mismatch: %+v / %+v", first, stored)
 	}
 	value["text"] = "changed"
-	message, err := getTestMessage(pool, first.Seq)
+	if string(stored.Data()) != `{"text":"hello"}` {
+		t.Fatalf("stored data: %s", stored.Data())
+	}
+	second, err := pool.feedNativeReceipt(message.StoredEncoding(stored), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(message.Data()) != `{"text":"hello"}` {
-		t.Fatalf("stored data: %s", message.Data())
-	}
-	second, err := pool.feedLite3Receipt(stored.Payload)
+	forwarded, err := getTestMessage(pool, second.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame, err := pool.getLite3(second.Seq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if second.Seq != 2 || second.Time != frame.Time {
-		t.Fatalf("binary identity: %+v", second)
+	if second.Seq != 2 || second.Time != uint64(forwarded.Time().UnixNano()) {
+		t.Fatalf("forwarded receipt: %+v", second)
 	}
 	if _, err := pool.feedJSONReceipt([]byte("bad"), nil); err == nil {
 		t.Fatal("accepted bad JSON")
-	}
-	if _, err := pool.feedLite3Receipt([]byte("bad")); err == nil {
-		t.Fatal("accepted bad binary")
 	}
 	third, err := pool.feedNativeReceipt(map[string]any{}, nil)
 	if err != nil || third.Seq != 3 {
@@ -570,7 +556,7 @@ func TestFeedForwardsAllMessageRepresentations(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, source := range []any{Lite3(requireBinary(t, original)), *original, original} {
+	for _, source := range []any{*original, original} {
 		forwarded, err := pool.Feed(source, nil)
 		if err != nil || string(forwarded.Data()) != string(original.Data()) || !reflect.DeepEqual(forwarded.Tags(), []string{"tag"}) {
 			t.Fatalf("forward %T: %#v, %v", source, forwarded, err)

@@ -51,12 +51,6 @@ pub struct pls_reader {
     _subscription: Option<crate::api::notify::PoolSubscription>,
 }
 
-#[repr(C)]
-pub struct pls_lite3_stream {
-    state: Mutex<StreamState>,
-    cancel: Arc<CancelSignal>,
-}
-
 enum StreamState {
     Local { pool: Arc<Pool>, state: TailState },
     Remote(RemoteFrames),
@@ -103,14 +97,6 @@ pub struct pls_buf {
 pub struct pls_feed_receipt {
     seq: u64,
     time: u64,
-}
-
-#[repr(C)]
-pub struct pls_lite3_frame {
-    seq: u64,
-    time: u64,
-    flags: u32,
-    payload: pls_buf,
 }
 
 #[repr(C)]
@@ -361,17 +347,6 @@ pub(crate) fn read_stream<T>(
     state.next(wait, select)
 }
 
-fn read_lite3_stream(
-    stream: &pls_lite3_stream,
-    wait: Option<Duration>,
-) -> Result<TailOutcome<crate::api::FrameRef>, Error> {
-    let mut state = stream
-        .state
-        .lock()
-        .map_err(|_| Error::new(ErrorKind::Internal).with_message("stream state is unavailable"))?;
-    state.next(wait, crate::api::select_lite3_frame)
-}
-
 #[unsafe(export_name = "pls_internal_stream_next_wait")]
 pub extern "C" fn pls_stream_next_wait(
     stream: *mut pls_reader,
@@ -405,44 +380,8 @@ pub extern "C" fn pls_stream_next_wait(
     }
 }
 
-#[unsafe(export_name = "pls_internal_lite3_stream_next_wait")]
-pub extern "C" fn pls_lite3_stream_next_wait(
-    stream: *mut pls_lite3_stream,
-    timeout_ms: u64,
-    out_frame: *mut pls_lite3_frame,
-    out_err: *mut *mut pls_error,
-) -> i32 {
-    if out_frame.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("out_frame is null"),
-        );
-    }
-    let stream = match borrow_lite3_stream(stream, out_err) {
-        Ok(stream) => stream,
-        Err(code) => return code,
-    };
-    match read_lite3_stream(stream, stream_wait(timeout_ms)) {
-        Ok(TailOutcome::Item(frame)) => match write_lite3_frame(out_frame, frame) {
-            Ok(()) => 1,
-            Err(err) => fail(out_err, err),
-        },
-        Ok(TailOutcome::WaitExpired) => 0,
-        Ok(TailOutcome::Finished) => 2,
-        Ok(TailOutcome::Cancelled) => 3,
-        Err(err) => fail(out_err, err),
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_reader_cancel(stream: *mut pls_reader) {
-    if let Some(stream) = unsafe { stream.as_ref() } {
-        stream.cancel.cancel();
-    }
-}
-
-#[unsafe(export_name = "pls_internal_lite3_stream_cancel")]
-pub extern "C" fn pls_lite3_stream_cancel(stream: *mut pls_lite3_stream) {
     if let Some(stream) = unsafe { stream.as_ref() } {
         stream.cancel.cancel();
     }
@@ -644,16 +583,6 @@ pub extern "C" fn pls_reader_free(stream: *mut pls_reader) {
     }
 }
 
-#[unsafe(export_name = "pls_internal_lite3_stream_free")]
-pub extern "C" fn pls_lite3_stream_free(stream: *mut pls_lite3_stream) {
-    if stream.is_null() {
-        return;
-    }
-    unsafe {
-        drop(Box::from_raw(stream));
-    }
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_buf_free(buf: *mut pls_buf) {
     if buf.is_null() {
@@ -666,20 +595,6 @@ pub extern "C" fn pls_buf_free(buf: *mut pls_buf) {
         }
         buf.data = ptr::null_mut();
         buf.len = 0;
-    }
-}
-
-#[unsafe(export_name = "pls_internal_lite3_frame_free")]
-pub extern "C" fn pls_lite3_frame_free(frame: *mut pls_lite3_frame) {
-    if frame.is_null() {
-        return;
-    }
-    unsafe {
-        let frame = &mut *frame;
-        pls_buf_free(&mut frame.payload);
-        frame.seq = 0;
-        frame.time = 0;
-        frame.flags = 0;
     }
 }
 
@@ -738,19 +653,6 @@ pub(crate) fn borrow_stream<'a>(
     unsafe { Ok(&*stream) }
 }
 
-fn borrow_lite3_stream<'a>(
-    stream: *mut pls_lite3_stream,
-    out_err: *mut *mut pls_error,
-) -> Result<&'a pls_lite3_stream, i32> {
-    if stream.is_null() {
-        return Err(fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("stream is null"),
-        ));
-    }
-    unsafe { Ok(&*stream) }
-}
-
 fn parse_pool_ref(input: *const c_char, out_err: *mut *mut pls_error) -> Result<PoolRef, i32> {
     if input.is_null() {
         return Err(fail(
@@ -791,21 +693,6 @@ pub(crate) unsafe fn feed_input_bytes<'a>(
         return Err(Error::new(ErrorKind::Usage).with_message(format!("{name} is null")));
     }
     Ok(unsafe { std::slice::from_raw_parts(bytes, len) })
-}
-
-// Lite3 validates aligned nodes. A public byte span may start at any address.
-pub(crate) fn with_aligned_payload<T>(payload: &[u8], use_payload: impl FnOnce(&[u8]) -> T) -> T {
-    if payload.as_ptr().align_offset(4) == 0 {
-        return use_payload(payload);
-    }
-    let mut words = vec![0u32; payload.len().div_ceil(4)];
-    unsafe {
-        std::ptr::copy_nonoverlapping(payload.as_ptr(), words.as_mut_ptr().cast(), payload.len());
-        use_payload(std::slice::from_raw_parts(
-            words.as_ptr().cast(),
-            payload.len(),
-        ))
-    }
 }
 
 fn parse_utf8_cstr(input: *const c_char, name: &str) -> Result<String, Error> {
@@ -890,26 +777,6 @@ fn owned_bytes(bytes: Vec<u8>) -> pls_buf {
         data: Box::into_raw(data).cast::<u8>(),
         len,
     }
-}
-
-fn write_lite3_frame(
-    out_frame: *mut pls_lite3_frame,
-    frame: crate::api::FrameRef,
-) -> Result<(), Error> {
-    if out_frame.is_null() {
-        return Err(Error::new(ErrorKind::Usage).with_message("out_frame is null"));
-    }
-    unsafe {
-        let out_frame = &mut *out_frame;
-        let mut data = frame.payload.into_boxed_slice();
-        out_frame.payload.len = data.len();
-        out_frame.payload.data = data.as_mut_ptr();
-        out_frame.seq = frame.seq;
-        out_frame.time = frame.time;
-        out_frame.flags = frame.flags;
-        std::mem::forget(data);
-    }
-    Ok(())
 }
 
 pub(crate) fn fail(out_err: *mut *mut pls_error, err: Error) -> i32 {
@@ -1312,41 +1179,6 @@ pub extern "C" fn pls_pool_feed_json(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "pls_internal_pool_feed_lite3_receipt")]
-pub extern "C" fn pls_pool_feed_lite3_receipt(
-    pool: *mut pls_pool,
-    bytes: *const u8,
-    len: usize,
-    options: *const pls_feed_options,
-    out: *mut pls_feed_receipt,
-    error: *mut *mut pls_error,
-) -> i32 {
-    if out.is_null() {
-        return fail(
-            error,
-            Error::new(ErrorKind::Usage).with_message("out_receipt is null"),
-        );
-    }
-    let pool = match borrow_pool(pool, error) {
-        Ok(pool) => pool,
-        Err(code) => return code,
-    };
-    let result = (|| {
-        let receipt = with_aligned_payload(
-            unsafe { feed_input_bytes(bytes, len, "lite3_bytes") }?,
-            |payload| pool.pool.feed_lite3_receipt(payload, parse_feed(options)?),
-        )?;
-        unsafe {
-            out.write(pls_feed_receipt {
-                seq: receipt.seq,
-                time: receipt.time,
-            })
-        };
-        Ok(())
-    })();
-    result.map_or_else(|err| fail(error, err), |()| 0)
-}
-
 pub(crate) fn parse_feed(options: *const pls_feed_options) -> Result<Feed, Error> {
     let (durability, tags) = feed_arguments(options)?;
     let feed = Feed::new().durability(durability);
@@ -1528,33 +1360,6 @@ pub extern "C" fn pls_internal_pool_is_remote(pool: *const pls_pool) -> bool {
     unsafe { pool.as_ref() }.is_some_and(|pool| matches!(pool.pool, PoolHandle::Remote(_)))
 }
 
-fn open_binary(
-    pool: *mut pls_pool,
-    options: *const pls_read_options,
-    live: bool,
-    out: *mut *mut pls_lite3_stream,
-    error: *mut *mut pls_error,
-) -> i32 {
-    if out.is_null() {
-        return fail(
-            error,
-            Error::new(ErrorKind::Usage).with_message("out_stream is null"),
-        );
-    }
-    let (state, cancel) = match read_state(pool, options, live, error) {
-        Ok(values) => values,
-        Err(code) => return code,
-    };
-    let stream = Box::new(pls_lite3_stream {
-        state: Mutex::new(state),
-        cancel,
-    });
-    unsafe {
-        *out = Box::into_raw(stream);
-    }
-    0
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_pool_follow(
     pool: *mut pls_pool,
@@ -1573,26 +1378,6 @@ pub extern "C" fn pls_pool_fetch(
     error: *mut *mut pls_error,
 ) -> i32 {
     open_text(pool, options, false, out, error)
-}
-
-#[unsafe(export_name = "pls_internal_pool_follow_lite3")]
-pub extern "C" fn pls_pool_follow_lite3(
-    pool: *mut pls_pool,
-    options: *const pls_read_options,
-    out: *mut *mut pls_lite3_stream,
-    error: *mut *mut pls_error,
-) -> i32 {
-    open_binary(pool, options, true, out, error)
-}
-
-#[unsafe(export_name = "pls_internal_pool_fetch_lite3")]
-pub extern "C" fn pls_pool_fetch_lite3(
-    pool: *mut pls_pool,
-    options: *const pls_read_options,
-    out: *mut *mut pls_lite3_stream,
-    error: *mut *mut pls_error,
-) -> i32 {
-    open_binary(pool, options, false, out, error)
 }
 
 // A successful UDP feed only confirms local socket admission.
@@ -1763,7 +1548,7 @@ mod tests {
     #[test]
     fn abi_live_text_read_keeps_its_json_snapshot() {
         use crate::abi_views::{
-            pls_internal_view_is_text, pls_message_release, pls_message_to_binary, pls_reader_next,
+            pls_internal_view_is_text, pls_message_release, pls_message_to_json, pls_reader_next,
         };
 
         let temp = tempfile::tempdir().unwrap();
@@ -1787,13 +1572,13 @@ mod tests {
         assert_eq!(pls_reader_next(reader, 1000, &mut owner, &mut err), 1);
         assert!(unsafe { pls_internal_view_is_text(owner) });
         pls_reader_free(reader);
-        let mut bytes = ptr::null();
-        let mut len = 0;
+        let mut json = pls_buf::default();
         assert_eq!(
-            unsafe { pls_message_to_binary(owner, &mut bytes, &mut len, &mut err) },
+            unsafe { pls_message_to_json(owner, &mut json, &mut err) },
             0
         );
-        assert!(len > 0);
+        assert_eq!(parse_buf(&json)["data"]["temperature"], 21.5);
+        pls_buf_free(&mut json);
         unsafe { pls_message_release(owner) };
     }
 
@@ -1806,35 +1591,26 @@ mod tests {
             pool: Pool::open(&path).unwrap().into(),
         }));
         let mut json = ptr::null_mut();
-        let mut raw = ptr::null_mut();
+        let mut owned = ptr::null_mut();
         let mut err = ptr::null_mut();
         assert_eq!(pls_pool_follow(pool, ptr::null(), &mut json, &mut err), 0);
-        assert_eq!(
-            pls_pool_follow_lite3(pool, ptr::null(), &mut raw, &mut err),
-            0
-        );
+        assert_eq!(pls_pool_follow(pool, ptr::null(), &mut owned, &mut err), 0);
         pls_pool_free(pool);
         let mut buf = pls_buf::default();
-        let mut frame = pls_lite3_frame {
-            seq: 0,
-            time: 0,
-            flags: 0,
-            payload: pls_buf::default(),
-        };
         assert_eq!(pls_stream_next_wait(json, 0, &mut buf, &mut err), 0);
-        assert_eq!(pls_lite3_stream_next_wait(raw, 1, &mut frame, &mut err), 0);
+        use crate::abi_views::{pls_message_release, pls_message_seq, pls_reader_next};
+        let mut message = ptr::null();
+        assert_eq!(pls_reader_next(owned, 1, &mut message, &mut err), 0);
         writer
             .feed(&serde_json::json!({"ready":true}), Default::default())
             .unwrap();
         assert_eq!(pls_stream_next_wait(json, u64::MAX, &mut buf, &mut err), 1);
         assert_eq!(parse_buf(&buf)["seq"], 1);
         pls_buf_free(&mut buf);
-        assert_eq!(
-            pls_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
-            1
-        );
-        assert_eq!(frame.seq, 1);
-        pls_lite3_frame_free(&mut frame);
+        assert_eq!(pls_reader_next(owned, u64::MAX, &mut message, &mut err), 1);
+        assert_eq!(unsafe { pls_message_seq(message) }, 1);
+        unsafe { pls_message_release(message) };
+        message = ptr::null();
         let address = json as usize;
         let reader = std::thread::spawn(move || {
             let mut buf = pls_buf::default();
@@ -1846,13 +1622,10 @@ mod tests {
         });
         pls_reader_cancel(json);
         assert_eq!(reader.join().unwrap(), 3);
-        pls_lite3_stream_cancel(raw);
-        assert_eq!(
-            pls_lite3_stream_next_wait(raw, u64::MAX, &mut frame, &mut err),
-            3
-        );
+        pls_reader_cancel(owned);
+        assert_eq!(pls_reader_next(owned, u64::MAX, &mut message, &mut err), 3);
         pls_reader_free(json);
-        pls_lite3_stream_free(raw);
+        pls_reader_free(owned);
     }
 
     #[test]
@@ -2005,11 +1778,6 @@ mod tests {
         }
     }
 
-    fn take_lite3_payload(frame: &pls_lite3_frame) -> Vec<u8> {
-        let slice = unsafe { std::slice::from_raw_parts(frame.payload.data, frame.payload.len) };
-        slice.to_vec()
-    }
-
     fn take_error(err: *mut pls_error) -> (i32, String, Option<String>, Option<u64>, Option<u64>) {
         assert!(!err.is_null(), "expected error");
         let owned = unsafe { &*err };
@@ -2098,20 +1866,6 @@ mod tests {
         assert!(message.contains("/data/a~1b/0"), "{message}");
         assert_eq!((identity.seq, identity.time), (999, 888));
         error = ptr::null_mut();
-        assert_ne!(
-            pls_pool_feed_lite3_receipt(
-                pool,
-                json.as_ptr(),
-                json.len(),
-                ptr::null(),
-                &mut identity,
-                &mut error
-            ),
-            0
-        );
-        assert_eq!((identity.seq, identity.time), (999, 888));
-        pls_error_free(error);
-        error = ptr::null_mut();
         assert_eq!(
             pls_pool_feed_json(
                 pool,
@@ -2131,22 +1885,6 @@ mod tests {
         assert_eq!(identity.time, frame.time);
         assert!(identity.time > (1_u64 << 53));
         assert_eq!(
-            pls_pool_feed_lite3_receipt(
-                pool,
-                frame.payload.as_ptr(),
-                frame.payload.len(),
-                ptr::null(),
-                &mut identity,
-                &mut error
-            ),
-            0
-        );
-        assert_eq!(identity.seq, 2);
-        let PoolHandle::Local(storage) = &owner.pool else {
-            unreachable!()
-        };
-        assert_eq!(identity.time, storage.get(2).unwrap().time);
-        assert_eq!(
             pls_pool_feed_json(
                 pool,
                 json.as_ptr(),
@@ -2160,7 +1898,7 @@ mod tests {
     }
 
     #[test]
-    fn abi_json_feed_returns_stored_value_and_accepts_unaligned_lite3() {
+    fn abi_json_feed_returns_stored_value_and_accepts_unaligned_json() {
         let dir = tempfile::tempdir().unwrap();
         let mut owner = pls_pool {
             pool: Pool::create(dir.path().join("feed"), PoolOptions::new(65536))
@@ -2196,17 +1934,17 @@ mod tests {
             serde_json::from_slice(&crate::api::message_json_from_frame(&frame).unwrap()).unwrap();
         assert_eq!(receipt, stored);
 
-        let mut prefixed = vec![0u32; (frame.payload.len() + 1).div_ceil(4)];
+        let mut prefixed = vec![0u32; (json.len() + 1).div_ceil(4)];
         let unaligned = unsafe { prefixed.as_mut_ptr().cast::<u8>().add(1) };
         unsafe {
-            ptr::copy_nonoverlapping(frame.payload.as_ptr(), unaligned, frame.payload.len());
+            ptr::copy_nonoverlapping(json.as_ptr(), unaligned, json.len());
         }
         let mut identity = pls_feed_receipt { seq: 0, time: 0 };
         assert_eq!(
-            pls_pool_feed_lite3_receipt(
+            pls_pool_feed_json(
                 pool,
                 unaligned,
-                frame.payload.len(),
+                json.len(),
                 ptr::null(),
                 &mut identity,
                 &mut error
@@ -2274,69 +2012,6 @@ mod tests {
         let message = parse_buf(&out);
         pls_buf_free(&mut out);
         assert_eq!(message.get("seq").and_then(|v| v.as_u64()), Some(1));
-
-        pls_pool_free(pool);
-        pls_client_free(client);
-        if !err.is_null() {
-            pls_error_free(err);
-        }
-    }
-
-    #[test]
-    fn abi_smoke_append_get_lite3() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let pool_dir = temp.path().join("pools");
-        std::fs::create_dir_all(&pool_dir).expect("mkdir");
-
-        let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
-        let mut client: *mut pls_client = std::ptr::null_mut();
-        let mut err: *mut pls_error = std::ptr::null_mut();
-        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
-        assert_eq!(rc, 0, "client_new failed");
-
-        let pool_name = CString::new("abi-lite3").expect("cstr");
-        let mut pool: *mut pls_pool = std::ptr::null_mut();
-        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
-        assert_eq!(rc, 0, "pool_create failed");
-
-        let payload =
-            crate::core::lite3::encode_message(&["tag".to_string()], &serde_json::json!({"x": 1}))
-                .expect("payload");
-        let mut receipt = pls_feed_receipt { seq: 0, time: 0 };
-        let rc = pls_pool_feed_lite3_receipt(
-            pool,
-            payload.as_slice().as_ptr(),
-            payload.len(),
-            ptr::null(),
-            &mut receipt,
-            &mut err,
-        );
-        assert_eq!(rc, 0, "append lite3 failed");
-        assert_eq!(receipt.seq, 1);
-
-        let mut stream: *mut pls_lite3_stream = std::ptr::null_mut();
-        let rc = pls_pool_fetch_lite3(pool, ptr::null(), &mut stream, &mut err);
-        assert_eq!(rc, 0, "lite3 stream open failed");
-        assert!(!stream.is_null());
-
-        let mut frame = pls_lite3_frame {
-            seq: 0,
-            time: 0,
-            flags: 0,
-            payload: pls_buf {
-                data: std::ptr::null_mut(),
-                len: 0,
-            },
-        };
-        let rc = pls_lite3_stream_next_wait(stream, 0, &mut frame, &mut err);
-        assert_eq!(rc, 1, "lite3 stream next failed");
-        assert_eq!(frame.seq, 1);
-        let bytes = take_lite3_payload(&frame);
-        let view = crate::view::MessageView::from_owned(bytes, frame.seq, frame.time, 0).unwrap();
-        assert_eq!(view.data().get("x").unwrap().unwrap().integer(), Some(1));
-        assert_eq!(frame.time, receipt.time);
-        pls_lite3_frame_free(&mut frame);
-        pls_lite3_stream_free(stream);
 
         pls_pool_free(pool);
         pls_client_free(client);
@@ -2523,104 +2198,6 @@ mod tests {
             0
         );
         assert_eq!(receipt.seq, 1);
-        pls_pool_free(pool);
-        pls_client_free(client);
-    }
-
-    #[test]
-    fn abi_errors_report_invalid_lite3() {
-        let temp = tempfile::tempdir().expect("tempdir");
-        let pool_dir = temp.path().join("pools");
-        std::fs::create_dir_all(&pool_dir).expect("mkdir");
-        let pool_dir_c = CString::new(pool_dir.to_string_lossy().as_ref()).expect("cstr");
-
-        let mut client: *mut pls_client = std::ptr::null_mut();
-        let mut err: *mut pls_error = std::ptr::null_mut();
-        let rc = pls_client_new(pool_dir_c.as_ptr(), &mut client, &mut err);
-        assert_eq!(rc, 0, "client_new failed");
-
-        let pool_name = CString::new("lite3-invalid").expect("cstr");
-        let mut pool: *mut pls_pool = std::ptr::null_mut();
-        let rc = pls_pool_create(client, pool_name.as_ptr(), 1024 * 1024, &mut pool, &mut err);
-        assert_eq!(rc, 0, "pool_create failed");
-
-        let mut receipt = pls_feed_receipt { seq: 0, time: 0 };
-        let rc = pls_pool_feed_lite3_receipt(
-            pool,
-            std::ptr::null(),
-            0,
-            ptr::null(),
-            &mut receipt,
-            &mut err,
-        );
-        assert_eq!(rc, -1);
-        let (kind, message, _path, _seq, _offset) = take_error(err);
-        assert_eq!(kind, error_kind_code(ErrorKind::Usage));
-        assert_eq!(message, "lite3_bytes is null");
-
-        let payload = [0u8; 8];
-        let rc = pls_pool_feed_lite3_receipt(
-            pool,
-            payload.as_ptr(),
-            payload.len(),
-            ptr::null(),
-            &mut receipt,
-            &mut err,
-        );
-        assert_eq!(rc, -1);
-        let (kind, _message, _path, _seq, _offset) = take_error(err);
-        assert_eq!(kind, error_kind_code(ErrorKind::Corrupt));
-
-        let scalar =
-            crate::core::lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":1}"#)
-                .unwrap();
-        let bytes = scalar.as_slice();
-        assert_eq!(
-            pls_pool_feed_lite3_receipt(
-                pool,
-                bytes.as_ptr(),
-                bytes.len(),
-                ptr::null(),
-                &mut receipt,
-                &mut err,
-            ),
-            -1
-        );
-        let (kind, ..) = take_error(err);
-        assert_eq!(kind, error_kind_code(ErrorKind::Usage));
-
-        // An aligned frame can still contain an unaligned internal child.
-        let valid = crate::core::lite3::encode_message(&[], &serde_json::json!({"x": true}))
-            .expect("encode");
-        let data = valid.as_doc().key_offset("data").expect("data");
-        let mut malformed = valid.as_slice().to_vec();
-        malformed[data + 64..data + 68].copy_from_slice(&1u32.to_le_bytes());
-        let rc = pls_pool_feed_lite3_receipt(
-            pool,
-            malformed.as_ptr(),
-            malformed.len(),
-            ptr::null(),
-            &mut receipt,
-            &mut err,
-        );
-        assert_eq!(rc, -1);
-        assert_eq!(
-            receipt.seq, 0,
-            "rejection leaves the sequence output unchanged"
-        );
-        let (kind, ..) = take_error(err);
-        assert_eq!(kind, error_kind_code(ErrorKind::Corrupt));
-        let rc = pls_pool_feed_lite3_receipt(
-            pool,
-            valid.as_slice().as_ptr(),
-            valid.len(),
-            ptr::null(),
-            &mut receipt,
-            &mut err,
-        );
-        assert_eq!(rc, 0, "valid append after rejection");
-        assert_eq!(receipt.seq, 1, "rejection consumes no sequence");
-
         pls_pool_free(pool);
         pls_client_free(client);
     }

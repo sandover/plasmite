@@ -123,17 +123,10 @@ extern "C" {
 #endif
 
 #ifdef PLS_INTERNAL_ABI
-#define pls_lite3_frame_free pls_internal_lite3_frame_free
-#define pls_lite3_stream_cancel pls_internal_lite3_stream_cancel
-#define pls_lite3_stream_free pls_internal_lite3_stream_free
-#define pls_lite3_stream_next_wait pls_internal_lite3_stream_next_wait
 #define pls_pool_feed_builder_view pls_internal_pool_feed_builder_view
 #define pls_pool_feed_json_message pls_internal_pool_feed_json
 #define pls_pool_feed_json_view pls_internal_pool_feed_json_view
-#define pls_pool_feed_lite3_receipt pls_internal_pool_feed_lite3_receipt
 #define pls_pool_feed_view pls_internal_pool_feed_view
-#define pls_pool_fetch_lite3 pls_internal_pool_fetch_lite3
-#define pls_pool_follow_lite3 pls_internal_pool_follow_lite3
 #define pls_stream_next_wait pls_internal_stream_next_wait
 #define pls_view_stream_next pls_internal_view_stream_next
 #endif
@@ -143,9 +136,6 @@ uint32_t pls_abi_major(void);
 typedef struct pls_client pls_client_t;
 typedef struct pls_pool pls_pool_t;
 typedef struct pls_reader pls_reader_t;
-#ifdef PLS_INTERNAL_ABI
-typedef struct pls_lite3_stream pls_lite3_stream_t;
-#endif
 typedef struct pls_udp_client pls_udp_client_t;
 typedef struct pls_udp_pool pls_udp_pool_t;
 typedef struct pls_udp_follow pls_udp_follow_t;
@@ -206,13 +196,6 @@ typedef struct pls_feed_receipt {
 
 #ifdef PLS_INTERNAL_ABI
 typedef pls_receipt_t pls_feed_receipt_t;
-
-typedef struct pls_lite3_frame {
-    uint64_t seq;
-    uint64_t time;
-    uint32_t flags;
-    pls_buf_t payload;
-} pls_lite3_frame_t;
 #endif
 
 typedef struct pls_error {
@@ -302,13 +285,8 @@ int pls_pool_delete(pls_client_t *, const char *, pls_error_t **);
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_feed_json_message(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_buf_t *, pls_error_t **);
-int pls_pool_feed_lite3_receipt(pls_pool_t *, const uint8_t *, size_t,
-    const pls_feed_options_t *, pls_feed_receipt_t *, pls_error_t **);
 #endif
 int pls_pool_fetch(pls_pool_t *, const pls_read_options_t *, pls_reader_t **, pls_error_t **);
-#ifdef PLS_INTERNAL_ABI
-int pls_pool_fetch_lite3(pls_pool_t *, const pls_read_options_t *, pls_lite3_stream_t **, pls_error_t **);
-#endif
 /* Pass NULL to open an existing pool without a source label. Set struct_size
  * to sizeof the struct. Set create to 1 to create a missing pool with defaults.
  * source is an optional UTF-8 label for new messages. The pool copies it. */
@@ -329,9 +307,6 @@ int pls_pool_feed_json(pls_pool_t *, const uint8_t *, size_t,
 int pls_pool_feed_many_json(pls_pool_t *, const pls_text_t *messages, size_t count,
     const pls_feed_options_t *, pls_receipt_t *receipts, pls_error_t **);
 int pls_pool_follow(pls_pool_t *, const pls_read_options_t *, pls_reader_t **, pls_error_t **);
-#ifdef PLS_INTERNAL_ABI
-int pls_pool_follow_lite3(pls_pool_t *, const pls_read_options_t *, pls_lite3_stream_t **, pls_error_t **);
-#endif
 
 /* A NULL pool_dir uses the default directory, ~/.plasmite/pools. */
 int pls_client_new(const char *pool_dir, pls_client_t **out_client, pls_error_t **out_err);
@@ -344,14 +319,8 @@ int pls_pool_create(pls_client_t *client, const char *pool_ref, uint64_t size_by
 void pls_pool_free(pls_pool_t *pool);
 
 void pls_reader_free(pls_reader_t *stream);
-#ifdef PLS_INTERNAL_ABI
-void pls_lite3_stream_free(pls_lite3_stream_t *stream);
-#endif
 
 void pls_buf_free(pls_buf_t *buf);
-#ifdef PLS_INTERNAL_ABI
-void pls_lite3_frame_free(pls_lite3_frame_t *frame);
-#endif
 void pls_error_free(pls_error_t *err);
 
 /*
@@ -392,13 +361,8 @@ void pls_udp_event_free(pls_udp_event_t *event);
 #ifdef PLS_INTERNAL_ABI
 int pls_stream_next_wait(pls_reader_t *stream, uint64_t timeout_ms,
                           pls_buf_t *out_message, pls_error_t **out_err);
-int pls_lite3_stream_next_wait(pls_lite3_stream_t *stream, uint64_t timeout_ms,
-                               pls_lite3_frame_t *out_frame, pls_error_t **out_err);
 #endif
 void pls_reader_cancel(pls_reader_t *stream);
-#ifdef PLS_INTERNAL_ABI
-void pls_lite3_stream_cancel(pls_lite3_stream_t *stream);
-#endif
 
 /* Value kinds returned by native message views. */
 typedef enum pls_field_kind {
@@ -419,7 +383,6 @@ typedef pls_message_view_t pls_message_t;
 #ifdef PLS_INTERNAL_ABI
 typedef enum pls_feed_input_kind {
     PLS_FEED_JSON = 1,
-    PLS_FEED_LITE3 = 2,
     PLS_FEED_MESSAGE = 3,
     PLS_FEED_BUILDER = 4
 } pls_feed_input_kind_t;
@@ -478,16 +441,6 @@ void pls_message_retain(const pls_message_view_t *view);
 void pls_message_release(const pls_message_view_t *view);
 pls_value_ref_t pls_view_root(const pls_message_view_t *view);
 pls_value_ref_t pls_message_data(const pls_message_view_t *view);
-#ifdef PLS_INTERNAL_ABI
-const uint8_t *pls_message_raw(const pls_message_view_t *view, size_t *len);
-/* Borrow the Lite3 encoding until the message is released. A plaintext
- * message converts on first use and returns an error if it can't.
- * On error, out and len stay unchanged. */
-int pls_message_to_binary(const pls_message_t *, const uint8_t **out, size_t *len,
-    pls_error_t **);
-bool pls_internal_view_is_text(const pls_message_view_t *view);
-bool pls_internal_pool_is_text(pls_pool_t *pool);
-#endif
 /* Conservative whole-owner property: finite numbers, exact binary64 integers,
  * and no native bytes. False for NULL or an owner whose builder did not track it. */
 bool pls_view_json_native_safe(const pls_message_view_t *view);

@@ -27,7 +27,7 @@ func (e *testEncoding) Decode(destination any) error {
 func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 	instant := uint64(time.Date(2026, 2, 18, 2, 0, 0, 123, time.UTC).UnixNano())
 	source := &testEncoding{}
-	msg := message.New(7, instant, []byte{1, 2, 3}, source)
+	msg := message.New(7, instant, nil, source)
 	if uint64(msg.Time().UnixNano()) != instant || msg.Seq() != 7 || msg.Sender() != "reader" {
 		t.Fatal("wrong message identity or sender")
 	}
@@ -36,9 +36,8 @@ func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 		t.Fatalf("wrong tags: %v", tags)
 	}
 	tags[0] = "mutated"
-	requireBinary(t, msg)[0] = 9
-	if msg.Tags()[0] != "alpha" || requireBinary(t, msg)[0] != 1 || source.dataReads != 0 {
-		t.Fatal("metadata or raw access changed the snapshot or decoded data")
+	if msg.Tags()[0] != "alpha" || source.dataReads != 0 {
+		t.Fatal("metadata access changed the snapshot or decoded data")
 	}
 	msg.Data()[0] = 'X'
 	if string(msg.Data()) != `{"ok":true}` || source.dataReads != 1 {

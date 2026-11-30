@@ -20,13 +20,12 @@ import (
 var udpBenchmarkValue int
 var udpBenchmarkMessage *local.Message
 var udpBenchmarkFull udpBenchmarkDecoded
-var udpBenchmarkRaw []byte
 
 // One packet in flight prevents silent loss. These complete delivery costs
 // include loopback and a test-only channel acknowledgement, not UDP saturation.
 func BenchmarkOwnedUDP(b *testing.B) {
 	fixtures := []string{"small", "wide", "long", "array", "bytes"}
-	lanes := []string{"raw", "view_selected", "view_full", "json_selected", "json_full", "raw_forward", "view_forward", "view_copy", "json_forward"}
+	lanes := []string{"view_selected", "view_full", "json_selected", "json_full", "view_forward", "view_copy", "json_forward"}
 	if os.Getenv("PLASMITE_GO_REVERSE") == "1" {
 		reverseBenchmarkStrings(fixtures)
 		reverseBenchmarkStrings(lanes)
@@ -50,9 +49,8 @@ func BenchmarkOwnedUDP(b *testing.B) {
 					if err != nil {
 						b.Fatal(err)
 					}
-					encoded := requireBinary(b, source)
 					expected := source.Data()
-					destinationAPI, err := client.CreatePool(local.PoolRefName("destination"), uint64(len(encoded)*512+65536))
+					destinationAPI, err := client.CreatePool(local.PoolRefName("destination"), uint64(len(expected)*512+65536))
 					if err != nil {
 						b.Fatal(err)
 					}
@@ -166,11 +164,6 @@ func BenchmarkOwnedUDP(b *testing.B) {
 							udpBenchmarkMessage, e = destination.Feed(message, nil)
 						case "view_copy", "json_forward":
 							udpBenchmarkMessage, e = destination.Feed(local.JSON(message.Data()), nil)
-						case "raw":
-							udpBenchmarkRaw = requireBinary(b, message)
-							udpBenchmarkValue = len(udpBenchmarkRaw)
-						case "raw_forward":
-							udpBenchmarkMessage, e = destination.Feed(local.Lite3(requireBinary(b, message)), nil)
 						case "json_selected":
 							var out struct{ Value int }
 							e = json.Unmarshal(message.Data(), &out)
@@ -200,9 +193,6 @@ func BenchmarkOwnedUDP(b *testing.B) {
 							b.Fatal("full conversion mismatch")
 						}
 					}
-					if lane == "raw" && !bytes.Equal(udpBenchmarkRaw, encoded) {
-						b.Fatal("raw bytes changed")
-					}
 					if strings.HasSuffix(lane, "forward") || lane == "view_copy" {
 						final, e := fetchStored(destination, uint64(b.N))
 						if e != nil {
@@ -215,10 +205,10 @@ func BenchmarkOwnedUDP(b *testing.B) {
 						if !reflect.DeepEqual(want, got) {
 							b.Fatal("forwarded value changed")
 						}
-						if (lane == "raw_forward" || lane == "view_forward") && !bytes.Equal(requireBinary(b, final), encoded) {
+						if lane == "view_forward" && !bytes.Equal(actual, expected) {
 							b.Fatal("forwarded bytes changed")
 						}
-					} else if lane != "raw" && udpBenchmarkValue != 7 {
+					} else if udpBenchmarkValue != 7 {
 						b.Fatal("wrong selected value")
 					}
 				})

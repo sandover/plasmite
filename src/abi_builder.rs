@@ -428,7 +428,7 @@ pub unsafe extern "C" fn pls_builder_free(builder: *mut pls_builder) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::abi_views::{pls_message_raw, pls_message_release, pls_message_seq};
+    use crate::abi_views::{owner_view, pls_message_release, pls_message_seq};
     use crate::core::pool::{Pool, PoolOptions};
     #[test]
     fn copy_checked_subtrees_keeps_exact_values_without_source_owner() {
@@ -733,13 +733,8 @@ mod tests {
             pls_builder_free(builder);
         }
         crate::abi::pls_pool_free(pool);
-        let mut len = 0;
-        let ptr = unsafe { pls_message_raw(view, &mut len) };
-        let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-        let json = crate::core::lite3::Lite3DocRef::new(bytes)
-            .to_json(false)
-            .unwrap();
-        let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let json = unsafe { owner_view(view) }.unwrap().to_json().unwrap();
+        let value: serde_json::Value = serde_json::from_slice(&json).unwrap();
         assert_eq!(value["meta"]["tags"][0], "sensor\0a");
         assert_eq!(value["data"]["count"], 7);
         assert_eq!(value["data"]["samples"][0], "a\0b");

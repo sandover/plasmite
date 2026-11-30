@@ -17,7 +17,6 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
-	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
@@ -57,42 +56,6 @@ func (p *Pool) fetchView(opts ...api.ReadOption) (*viewStream, error) {
 		return nil, err
 	}
 	return &viewStream{stream: stream}, nil
-}
-
-func (p *Pool) followLite3(opts ...api.ReadOption) (*lite3Stream, error) {
-	return p.openLite3Read(false, opts)
-}
-
-func (p *Pool) fetchLite3(opts ...api.ReadOption) (*lite3Stream, error) {
-	return p.openLite3Read(true, opts)
-}
-
-func (p *Pool) openLite3Read(finite bool, opts []api.ReadOption) (*lite3Stream, error) {
-	if p == nil {
-		return nil, closedError("pool")
-	}
-	options, free, err := nativeReadOptions(opts)
-	if err != nil {
-		return nil, err
-	}
-	defer free()
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ptr == nil {
-		return nil, closedError("pool")
-	}
-	var stream *C.pls_lite3_stream_t
-	var nativeErr *C.pls_error_t
-	var status C.int
-	if finite {
-		status = C.pls_pool_fetch_lite3(p.ptr, &options, &stream, &nativeErr)
-	} else {
-		status = C.pls_pool_follow_lite3(p.ptr, &options, &stream, &nativeErr)
-	}
-	if status != 0 {
-		return nil, fromCError(nativeErr)
-	}
-	return &lite3Stream{ptr: stream, reading: make(chan struct{}, 1)}, nil
 }
 
 func nativeReadOptions(opts []api.ReadOption) (C.pls_read_options_t, func(), error) {
@@ -145,13 +108,6 @@ func (s *stream) Next(ctx context.Context) (*api.Message, error) {
 		return nil, closedError("stream")
 	}
 	return readStream(ctx, s.reading, s.nextMessage)
-}
-
-func (s *lite3Stream) Next(ctx context.Context) (*lite3Frame, error) {
-	if s == nil {
-		return nil, closedError("stream")
-	}
-	return readStream(ctx, s.reading, s.nextWait)
 }
 
 func readStream[T any](ctx context.Context, reading chan struct{}, poll func(uint64) (*T, int, error)) (*T, error) {
@@ -277,10 +233,8 @@ func (p *Pool) Feed(value any, tags []string, opts ...FeedOption) (*api.Message,
 		return p.Feed(&input, tags, opts...)
 	case *api.Message:
 		view, err = p.feedMessage(input, tags, opts...)
-	case message.Lite3:
-		view, err = p.feedLite3View(input, tags, opts...)
 	case api.JSON:
-		view, err = p.feedEncodedView(C.PLS_FEED_JSON, input, tags, opts...)
+		view, err = p.feedJSONView(input, tags, opts...)
 	default:
 		view, err = p.feedView(value, tags, opts...)
 	}
@@ -317,14 +271,7 @@ func (p *Pool) feedNativeReceipt(value any, tags []string, opts ...FeedOption) (
 type feedReceipt struct{ Seq, Time uint64 }
 
 func (p *Pool) feedJSONReceipt(payload []byte, tags []string, opts ...FeedOption) (*feedReceipt, error) {
-	return p.feedEncodedReceipt(payload, tags, api.ApplyFeedOptions(opts...).Durability, false)
-}
-
-func (p *Pool) feedLite3Receipt(payload []byte, opts ...FeedOption) (*feedReceipt, error) {
-	return p.feedEncodedReceipt(payload, nil, api.ApplyFeedOptions(opts...).Durability, true)
-}
-
-func (p *Pool) feedEncodedReceipt(payload []byte, tags []string, durability Durability, lite3 bool) (*feedReceipt, error) {
+	durability := api.ApplyFeedOptions(opts...).Durability
 	if p == nil {
 		return nil, closedError("pool")
 	}
@@ -347,12 +294,7 @@ func (p *Pool) feedEncodedReceipt(payload []byte, tags []string, durability Dura
 	var receipt C.pls_feed_receipt_t
 	var nativeErr *C.pls_error_t
 	bytes := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload)))
-	var status C.int
-	if lite3 {
-		status = C.pls_pool_feed_lite3_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
-	} else {
-		status = C.pls_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
-	}
+	status := C.pls_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}

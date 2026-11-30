@@ -42,10 +42,7 @@ func (s *stream) nextView(wait uint64) (*messageView, int, error) {
 	if status != 1 {
 		return nil, status, nil
 	}
-	if bool(result.text) {
-		return adoptText(result.owner), status, nil
-	}
-	view, err := copyBinaryOwner(result.owner)
+	view, err := adoptOwner(result.owner)
 	if err != nil {
 		return nil, -1, err
 	}

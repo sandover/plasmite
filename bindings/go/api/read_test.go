@@ -2,8 +2,6 @@ package api
 
 import (
 	"testing"
-
-	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
 func TestSinceAcceptsPositiveIntegers(t *testing.T) {
@@ -20,13 +18,4 @@ func TestSinceAcceptsPositiveIntegers(t *testing.T) {
 			t.Fatalf("Since(%T(%v)) accepted an invalid sequence", value, value)
 		}
 	}
-}
-
-func requireBinary(t testing.TB, value *message.Message) []byte {
-	t.Helper()
-	binary, err := message.Binary(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return binary
 }

@@ -33,7 +33,6 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
-	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
 type ErrorKind = api.ErrorKind
@@ -75,15 +74,6 @@ type stream struct {
 	ptr     *C.pls_reader_t
 }
 
-// lite3Stream serializes native reads and Close. A lite3Stream must not be copied.
-// Pass a context to Next to bound its wait. Close interrupts an idle read and stops subsequent reads.
-type lite3Stream struct {
-	closeMu sync.Mutex
-	mu      sync.Mutex
-	reading chan struct{}
-	ptr     *C.pls_lite3_stream_t
-}
-
 type Durability = api.Durability
 
 const (
@@ -101,14 +91,7 @@ func PoolRefURI(uri string) PoolRef { return api.PoolRefURI(uri) }
 
 type Message = api.Message
 type JSON = api.JSON
-type Lite3 = message.Lite3
 type PoolDescription = api.PoolDescription
-
-type lite3Frame struct {
-	Seq, Time uint64
-	Flags     uint32
-	Payload   []byte
-}
 
 type FeedOption = api.FeedOption
 
@@ -323,19 +306,6 @@ func (p *Pool) getJSON(seq uint64) ([]byte, error) {
 	return json.Marshal(message)
 }
 
-func (p *Pool) getLite3(seq uint64) (*lite3Frame, error) {
-	stream, err := p.fetchLite3(Since(seq))
-	if err != nil {
-		return nil, err
-	}
-	defer stream.Close()
-	frame, err := stream.Next(context.Background())
-	if err == io.EOF {
-		return nil, &Error{Kind: ErrorNotFound, Message: "message not found", Seq: &seq}
-	}
-	return frame, err
-}
-
 func (s *stream) Close() {
 	if s == nil {
 		return
@@ -350,23 +320,6 @@ func (s *stream) Close() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	C.pls_reader_free(s.ptr)
-	s.ptr = nil
-}
-
-func (s *lite3Stream) Close() {
-	if s == nil {
-		return
-	}
-	// Serialize close calls so the handle stays alive while we cancel a read.
-	s.closeMu.Lock()
-	defer s.closeMu.Unlock()
-	if s.ptr == nil {
-		return
-	}
-	C.pls_lite3_stream_cancel(s.ptr)
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	C.pls_lite3_stream_free(s.ptr)
 	s.ptr = nil
 }
 
@@ -388,24 +341,6 @@ func (s *stream) nextWait(wait uint64) ([]byte, int, error) {
 	return nil, status, nil
 }
 
-func (s *lite3Stream) nextWait(wait uint64) (*lite3Frame, int, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.ptr == nil {
-		return nil, -1, closedError("stream")
-	}
-	var frame C.pls_lite3_frame_t
-	var err *C.pls_error_t
-	status := int(C.pls_lite3_stream_next_wait(s.ptr, C.uint64_t(wait), &frame, &err))
-	if status < 0 {
-		return nil, status, fromCError(err)
-	}
-	if status == 1 {
-		return copyAndFreeLite3Frame(&frame), status, nil
-	}
-	return nil, status, nil
-}
-
 func copyAndFreeBuf(buf *C.pls_buf_t) []byte {
 	if buf == nil {
 		return nil
@@ -416,24 +351,6 @@ func copyAndFreeBuf(buf *C.pls_buf_t) []byte {
 	}
 	data := C.GoBytes(unsafe.Pointer(buf.data), C.int(buf.len))
 	return data
-}
-
-func copyAndFreeLite3Frame(frame *C.pls_lite3_frame_t) *lite3Frame {
-	if frame == nil {
-		return nil
-	}
-	var payload []byte
-	if frame.payload.data != nil && frame.payload.len != 0 {
-		payload = C.GoBytes(unsafe.Pointer(frame.payload.data), C.int(frame.payload.len))
-	}
-	out := &lite3Frame{
-		Seq:     uint64(frame.seq),
-		Time:    uint64(frame.time),
-		Flags:   uint32(frame.flags),
-		Payload: payload,
-	}
-	C.pls_lite3_frame_free(frame)
-	return out
 }
 
 func fromCError(cErr *C.pls_error_t) *Error {

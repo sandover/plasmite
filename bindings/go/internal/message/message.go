@@ -55,22 +55,6 @@ func messageTime(ns uint64) time.Time {
 	return time.Unix(int64(ns/nsPerSecond), int64(ns%nsPerSecond)).UTC()
 }
 
-// Lite3 is the former encoding used by internal compatibility paths.
-type Lite3 []byte
-
-func Binary(m *Message) ([]byte, error) {
-	if m == nil || m.record == nil {
-		return nil, errors.New("plasmite: empty message")
-	}
-	if encoded := Bytes(m); encoded != nil {
-		return slices.Clone(encoded), nil
-	}
-	if encoder, ok := m.record.encoding.(interface{ Lite3Bytes() ([]byte, error) }); ok {
-		return encoder.Lite3Bytes()
-	}
-	return nil, errors.New("plasmite: message has no binary representation")
-}
-
 // Bytes gives binding code a read-only borrow for forwarding.
 func Bytes(m *Message) []byte {
 	if m == nil || m.record == nil {

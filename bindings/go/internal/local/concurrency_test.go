@@ -22,11 +22,6 @@ func TestPoolConcurrentNativeCallsAndClose(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	frame, err := pool.getLite3(seed.Seq())
-	if err != nil {
-		t.Fatal(err)
-	}
-
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	// A reader that has already opened retains its independent native handle.
@@ -69,25 +64,25 @@ func TestPoolConcurrentNativeCallsAndClose(t *testing.T) {
 		return err
 	})
 	work(func() error {
-		seq, err := feedLite3Sequence(pool, frame.Payload, DurabilityFast)
+		written, err := pool.Feed(seed, nil)
 		if err != nil {
 			return err
 		}
-		read, err := pool.getLite3(seq)
-		if err == nil && (read.Seq != seq || !bytes.Equal(read.Payload, frame.Payload)) {
-			return fmt.Errorf("Lite3 read changed appended frame")
+		read, err := getTestMessage(pool, written.Seq())
+		if err == nil && !bytes.Equal(read.Data(), seed.Data()) {
+			return fmt.Errorf("forwarding changed the message data")
 		}
 		return err
 	})
 	work(func() error {
-		stream, err := pool.fetchLite3(Since(seed.Seq()))
+		stream, err := pool.Fetch(Since(seed.Seq()))
 		if err != nil {
 			return err
 		}
 		defer stream.Close()
 		read, err := stream.Next(ctx)
-		if err == nil && read.Seq != seed.Seq() {
-			return fmt.Errorf("independent Lite3 stream changed sequence")
+		if err == nil && read.Seq() != seed.Seq() {
+			return fmt.Errorf("independent stream changed sequence")
 		}
 		return err
 	})
@@ -209,62 +204,45 @@ func TestReadNextWithBackgroundWaitsWithoutDeadline(t *testing.T) {
 }
 
 func TestStreamsConcurrentReadAndClose(t *testing.T) {
-	for _, lite3 := range []bool{false, true} {
-		t.Run(fmt.Sprintf("lite3=%v", lite3), func(t *testing.T) {
-			client := newTestClient(t)
-			pool := newTestPool(t, client, "idle")
-			ctx := context.Background()
-			var next func() error
-			var closeStream func()
-			if lite3 {
-				stream, err := pool.followLite3()
-				if err != nil {
-					t.Fatal(err)
-				}
-				next = func() error { _, err := stream.Next(ctx); return err }
-				closeStream = stream.Close
-			} else {
-				stream, err := pool.Follow()
-				if err != nil {
-					t.Fatal(err)
-				}
-				next = func() error { _, err := stream.Next(ctx); return err }
-				closeStream = stream.Close
+	client := newTestClient(t)
+	pool := newTestPool(t, client, "idle")
+	stream, err := pool.Follow()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	next := func() error { _, err := stream.Next(context.Background()); return err }
+	start := make(chan struct{})
+	var workers sync.WaitGroup
+	failures := make(chan error, 4)
+	for reader := 0; reader < 4; reader++ {
+		workers.Add(1)
+		go func() {
+			defer workers.Done()
+			<-start
+			if err := next(); !errors.Is(err, io.EOF) && !isUsage(err) && !errors.Is(err, api.ErrBusy) {
+				failures <- fmt.Errorf("idle read: expected EOF, closed reader, or busy reader, got %v", err)
 			}
-			defer closeStream()
-			start := make(chan struct{})
-			var workers sync.WaitGroup
-			failures := make(chan error, 4)
-			for reader := 0; reader < 4; reader++ {
-				workers.Add(1)
-				go func() {
-					defer workers.Done()
-					<-start
-					if err := next(); !errors.Is(err, io.EOF) && !isUsage(err) && !errors.Is(err, api.ErrBusy) {
-						failures <- fmt.Errorf("idle read: expected EOF, closed reader, or busy reader, got %v", err)
-					}
-				}()
-			}
-			for closer := 0; closer < 2; closer++ {
-				workers.Add(1)
-				go func() { defer workers.Done(); <-start; closeStream() }()
-			}
-			close(start)
-			completed := make(chan struct{})
-			go func() { workers.Wait(); close(completed) }()
-			select {
-			case <-completed:
-			case <-time.After(2 * time.Second):
-				t.Fatal("idle stream did not finish reads and close")
-			}
-			close(failures)
-			for err := range failures {
-				t.Fatal(err)
-			}
-			if err := next(); !isUsage(err) {
-				t.Fatalf("read after close: expected ErrClosed, got %v", err)
-			}
-		})
+		}()
+	}
+	for closer := 0; closer < 2; closer++ {
+		workers.Add(1)
+		go func() { defer workers.Done(); <-start; stream.Close() }()
+	}
+	close(start)
+	completed := make(chan struct{})
+	go func() { workers.Wait(); close(completed) }()
+	select {
+	case <-completed:
+	case <-time.After(2 * time.Second):
+		t.Fatal("idle stream did not finish reads and close")
+	}
+	close(failures)
+	for err := range failures {
+		t.Fatal(err)
+	}
+	if err := next(); !isUsage(err) {
+		t.Fatalf("read after close: expected ErrClosed, got %v", err)
 	}
 }
 
@@ -275,11 +253,6 @@ func TestConcurrentReadReportsBusy(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer json.Close()
-	lite3, err := pool.followLite3()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer lite3.Close()
 	view, err := pool.followView()
 	if err != nil {
 		t.Fatal(err)
@@ -291,7 +264,6 @@ func TestConcurrentReadReportsBusy(t *testing.T) {
 		read    func(context.Context) error
 	}{
 		{"json", json.(*stream).reading, func(ctx context.Context) error { _, err := json.Next(ctx); return err }},
-		{"lite3", lite3.reading, func(ctx context.Context) error { _, err := lite3.Next(ctx); return err }},
 		{"view", view.stream.reading, func(ctx context.Context) error { _, err := view.Next(ctx); return err }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -355,13 +327,4 @@ func TestHandleOptionsCanCallBackIntoHandle(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("option callback could not use the same handle")
 	}
-}
-
-func requireBinary(t testing.TB, value *message.Message) []byte {
-	t.Helper()
-	binary, err := message.Binary(value)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return binary
 }
