@@ -225,6 +225,68 @@ The tested prototype passed focused Mac pool and publication checks. A
 production version still needs the complete integrity, byte-field, writer,
 and platform checks. End-to-end samples and candidate source (evidence archive `plaintext-line-e2e-2026-11-23.tar.gz`)
 
+## Two-line records with alignment
+
+The November 30 candidate preserves 64-byte alignment. Each record has an
+integrity line followed by the JSON line the CLI and HTTPS return. The small
+reading in this run used 320 bytes per record in both formats, excluding the
+guide, controls, and checkpoints. A stopped pool's message lines matched the
+CLI output byte for byte and passed `grep | jq`.
+
+The Apple silicon Mac ran seven alternating timed trials after warm-up.
+Ranges show the lowest and highest trial rates in thousands of records
+per second. Read rates count scanned records. The tag filter returns one
+message per hundred.
+
+| Workload | Wrapped JSON record | Two-line record |
+| --- | ---: | ---: |
+| CLI catch-up, small JSON | 1,036 (707–1,091) | 1,000 (951–1,074) |
+| HTTPS fetch, small JSON | 640 (478–704) | 622 (565–651) |
+| CLI tag scan, small JSON | 2,018 (1,951–2,039) | 1,420 (1,367–1,519) |
+| HTTPS tag scan, small JSON | 1,118 (1,016–1,131) | 889 (852–906) |
+| CLI catch-up, 16 KiB JSON | 47.0 (42.5–49.3) | 47.7 (42.3–51.4) |
+| HTTPS fetch, 16 KiB JSON | 62.0 (54.4–63.9) | 57.1 (48.4–57.4) |
+| Rust feed, small JSON | 335 (303–340) | 306 (294–311) |
+| Rust feed, 16 KiB JSON | 57.1 (49.1–58.5) | 53.1 (49.8–56.3) |
+
+Both lanes used 2.0 working builds. The runner checked every returned JSON
+value, every write sequence, and the exact HTTPS response bytes across
+both layouts. Small-message tag scans took the largest hit. The aligned
+record grew no larger for this fixture. The current read path checks the
+new line even when the tag filter skips it.
+
+Restore the trial data, artifact hashes, and scripts with
+`python3 scripts/benchmark_catalog.py restore pool-formats two-line-records-mac OUTPUT`.
+
+## Record padding
+
+Seven paired, alternating release-build trials on an Apple silicon Mac
+compared the same two-line format with and without record alignment.
+The pool wrapped in every trial. The Rust writer checked every receipt.
+Each catch-up pass verified the sequence and every data field in the
+retained range, including the native bytes. Median rates below are in
+thousands of messages per second. Parentheses show the trial range.
+
+| Pool and message | Retained, 64-byte → compact | Feed, 64-byte → compact | Catch-up, 64-byte → compact |
+| --- | ---: | ---: | ---: |
+| 1 MiB, small reading | 3,173 → 3,403 | 190 (184–203) → 189 (177–203) | 733 (723–753) → 730 (722–750) |
+| 1 MiB, 1 KiB text | 755 → 782 | 178 (176–187) → 174 (168–187) | 603 (595–614) → 601 (597–614) |
+| 1 MiB, 16 KiB bytes | 45 → 45 | 36 (34–46) → 37 (34–44) | 53 (50–58) → 54 (38–60) |
+| 8 MiB, small reading | 25,758 → 27,627 | 194 (184–204) → 195 (186–199) | 731 (715–753) → 738 (723–752) |
+| 8 MiB, 1 KiB text | 6,132 → 6,359 | 180 (178–190) → 180 (174–188) | 602 (598–617) → 603 (597–615) |
+| 8 MiB, 16 KiB bytes | 371 → 370 | 38 (35–45) → 42 (35–44) | 55 (52–61) → 56 (53–59) |
+
+The compact trial kept one checkpoint per 32 possible minimum-size
+records. It used 135 slots instead of 125 in the 1 MiB pool and 1,083
+instead of 1,008 in the 8 MiB pool. The larger table used 9,600 additional
+bytes in the 8 MiB pool. That cost outweighed the saved padding for the
+16 KiB attachment. The interrupted append and damaged-file tests passed in
+the compact trial. The tests exercise process interruption and mixed file
+contents. Physical power-loss validation remains open.
+
+Restore the experiment with
+`python3 scripts/benchmark_catalog.py restore pool-formats alignment-arm64-mac OUTPUT`.
+
 ## Large pools
 
 A sparse 50 GB file on the Mac allocated 4 KiB and created in under 1 ms.
