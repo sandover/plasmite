@@ -392,34 +392,50 @@ impl MessageView {
         }
         Ok(entries)
     }
-    fn collect_duplicates(&mut self, offset: usize) -> Result<(), Error> {
+    fn find_duplicate_keys(&self, offset: usize) -> Result<Option<HashMap<String, usize>>, Error> {
+        if self.node(offset).kind != sys::LITE3_TYPE_OBJECT {
+            return Ok(None);
+        }
         let entries = self.raw_entries(offset)?;
-        let object = self.node(offset).kind == sys::LITE3_TYPE_OBJECT;
+        if entries.len() < 2 {
+            return Ok(None);
+        }
         let mut seen = HashMap::new();
         let mut duplicate = false;
         for entry in entries {
-            if object {
-                let key = unsafe {
-                    std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-                        entry.key.cast(),
-                        entry.key_len,
-                    ))
-                };
-                duplicate |= seen.insert(key, entry.offset).is_some();
-            }
+            let key = unsafe {
+                std::str::from_utf8_unchecked(std::slice::from_raw_parts(
+                    entry.key.cast(),
+                    entry.key_len,
+                ))
+            };
+            duplicate |= seen.insert(key, entry.offset).is_some();
         }
-        if duplicate {
+        Ok(duplicate.then(|| {
+            seen.into_iter()
+                .map(|(key, offset)| (key.to_owned(), offset))
+                .collect()
+        }))
+    }
+
+    fn collect_duplicates(&mut self, offset: usize) -> Result<(), Error> {
+        if let Some(keys) = self.find_duplicate_keys(offset)? {
             std::sync::Arc::get_mut(&mut self.snapshot)
                 .expect("unpublished owner")
                 .duplicates
-                .insert(
-                    offset,
-                    seen.into_iter()
-                        .map(|(key, offset)| (key.to_owned(), offset))
-                        .collect(),
-                );
+                .insert(offset, keys);
         }
         Ok(())
+    }
+
+    fn text_duplicate_keys(&self, offset: usize) -> Result<Option<HashMap<String, usize>>, Error> {
+        if let Some(text) = self.text_snapshot()
+            && offset != 0
+            && text.parsed.root() + offset != text.meta
+        {
+            return self.find_duplicate_keys(offset);
+        }
+        Ok(None)
     }
     fn node(&self, offset: usize) -> sys::ValueView {
         if let Some(text) = self.text_snapshot() {
@@ -568,6 +584,11 @@ impl<'a> ValueRef<'a> {
             }
             let node = text.parsed.root() + self.offset;
             let count = unsafe { sys::plasmite_json_count(node) };
+            if count > 1
+                && let Some(keys) = self.owner.text_duplicate_keys(self.offset)?
+            {
+                return Ok(keys.len());
+            }
             return Ok(count - usize::from(node == text.meta && text.types != 0));
         }
         if let Some(keys) = self.owner.snapshot.duplicates.get(&self.offset) {
@@ -579,6 +600,9 @@ impl<'a> ValueRef<'a> {
         self.len().map(|n| n == 0)
     }
     pub fn entries(self) -> Result<Vec<(Option<&'a str>, Self)>, Error> {
+        if self.owner.text_snapshot().is_some() {
+            return self.iter()?.collect();
+        }
         let entries = self.owner.raw_entries(self.offset)?;
         let object = self.kind() == sys::LITE3_TYPE_OBJECT;
         let duplicates = self.owner.snapshot.duplicates.get(&self.offset);
@@ -666,6 +690,7 @@ pub(crate) type CursorEntry<'a> = (Option<&'a str>, usize, u32);
 pub(crate) struct NodeCursor {
     state: [u64; 32],
     offset: usize,
+    text_duplicates: Option<HashMap<String, usize>>,
     done: bool,
 }
 impl NodeCursor {
@@ -673,6 +698,7 @@ impl NodeCursor {
         let mut cursor = Self {
             state: [0; 32],
             offset,
+            text_duplicates: owner.text_duplicate_keys(offset)?,
             done: false,
         };
         let state = cursor.state.as_mut_ptr().cast();
@@ -744,7 +770,11 @@ impl NodeCursor {
                     .map_err(|_| corrupt())?,
                 )
             };
-            if let (Some(keys), Some(key)) = (owner.snapshot.duplicates.get(&self.offset), key)
+            let duplicates = self
+                .text_duplicates
+                .as_ref()
+                .or_else(|| owner.snapshot.duplicates.get(&self.offset));
+            if let (Some(keys), Some(key)) = (duplicates, key)
                 && keys.get(key) != Some(&entry.offset)
             {
                 continue;
@@ -780,6 +810,25 @@ impl<'a> Iterator for Entries<'a> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn text_objects_use_the_last_duplicate_value() {
+        #[derive(serde::Deserialize)]
+        struct Reading {
+            temperature: i32,
+        }
+        let view = super::MessageView::from_text_body(
+            br#"{"meta":{"tags":[]},"data":{"temperature":1,"temperature":2}}"#.to_vec(),
+            1,
+            0,
+            crate::view::text::CANONICAL_TEXT,
+        )
+        .unwrap();
+        let data = view.data();
+        assert_eq!(data.len().unwrap(), 1);
+        assert_eq!(data.iter().unwrap().count(), 1);
+        assert_eq!(data.decode::<Reading>().unwrap().temperature, 2);
+    }
+
     use super::*;
     use crate::core::lite3::Lite3Buf;
     fn bytes() -> Vec<u8> {
