@@ -13,9 +13,8 @@ fixtures. Record the actual bytes and how much of the data the reader
 uses. Reading a caption, making a full native object, forwarding a
 message, and exporting every image byte represent different jobs.
 
-Use released Binary 1.3.0 for the upgrade comparison. Compare both 2.0
-formats on the same task where both can do it. Use the previous accepted
-2.0 build to judge a patch. When a release or transport lacks an
+Compare the current plaintext build with released 1.3.0 on the same
+workflow. Use the previous accepted 2.0 build to judge a patch. When a release or transport lacks an
 equivalent operation or delivery guarantee, say so in the comparison.
 Match durability, receipt work and reader checks explicitly.
 
@@ -105,7 +104,7 @@ latency curves with links to the full report.
 
 Run the one/four writer by one/four reader local sweep on small JSON with
 independent processes and the same total offered write rate. Include released
-1.3.0 and both 2.0 formats. Find the rate where lag or delivery changes, then
+1.3.0 and the current plaintext build. Find the rate where lag or delivery changes, then
 repeat the revealing case with the writers split across pools and a quiet
 follower beside them. This tells us whether to work on the shared pool lock,
 reader wakeups, or a resource that all pools share. Use those same named jobs
