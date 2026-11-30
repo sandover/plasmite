@@ -1,16 +1,15 @@
 # Checked portable Node views
 
-The JavaScript HTTP client uses the same checked Lite3 snapshots and input
-builder as native bindings. The private JavaScript adapter supplies the Proxy
-protocols; it does not parse or write the physical format. The packaged Wasm
-module needs no native addon, compiler, WASI runtime, files, network or clock
-imports. The host loader supports Node.js 24 and newer.
+The JavaScript HTTP client uses the same checked JSON snapshots and input
+builder as the native bindings. JavaScript proxies expose the values, and
+the shared Rust and C code parses and writes JSON. Node.js 24 and newer
+can load the bundled WebAssembly module directly.
 
-`portable.js` privately exposes asynchronous `decodeMessage(bytes, seq, ns)` and
-`encodeMessage(data, tags)` operations. Their capture work runs synchronously
-before returning a Promise. Lazy synchronous compilation avoids suspending with
-mutable input or constructing an intermediate capture tree on the first call.
-`messageWithIdentity` creates another message wrapper over the same backend.
+`portable.js` accepts HTTP JSON through `decodeJsonMessage(bytes, seq, ns)`
+and checked snapshot input through `decodeMessage(bytes, seq, ns)`.
+`encodeMessage(data, tags)` captures input synchronously. The loader
+compiles the module on first use before collecting input.
+`messageWithIdentity` creates another wrapper over the same snapshot.
 
 The reader validates the complete envelope once and retains the resulting
 snapshot. Property lookup, bounded iteration, duplicate-key resolution, exact
@@ -19,10 +18,9 @@ integers cross as numbers; unsafe i64s cross as bigint. The adapter reads safe
 integer words without creating a temporary bigint, and writes safe integers as
 two 32-bit words rather than boxing each value for a Wasm i64 argument.
 
-Explicit `toNative` may use the VM's JSON parser when the immutable owner's
-checked scalar proof permits it. Unsafe integers and bytes use exact traversal.
-This optimization builds only a requested native result; views retain Lite3 as
-the record throughout their lifetime.
+An explicit `toNative` can use JavaScript's JSON parser when every value
+can round-trip through it. Larger integers and byte fields use the shared
+value traversal. The view retains its JSON snapshot for its full lifetime.
 
 ## Ownership and copies
 
@@ -31,10 +29,10 @@ the record throughout their lifetime.
 | Decode received bytes | One copy into private Wasm memory, then checked admission; no retained caller alias. |
 | Read a field/child | A scalar or small Proxy wrapper; children share the original owner. |
 | Walk an array | A fixed 16-entry cursor; no collection-sized descriptor buffer. |
-| Encode ordinary input | UTF-8/bytes enter a reusable per-operation workspace; the checked builder copies them into its encoding. |
-| Export an encoded HTTP body | One independent Buffer copy out of Wasm memory. |
-| Forward a complete MessageView with omitted tags | Copy its existing encoding for the HTTP body; preserve tags and avoid rebuilding. |
-| Supply explicit tags or copy a subtree | Write the required checked encoding; avoid JSON and native data trees. |
+| Encode ordinary input | Place UTF-8 strings and byte values in a per-operation workspace, then write their checked JSON representation. |
+| Export a JSON HTTP body | One independent Buffer copy out of Wasm memory. |
+| Forward a complete message with omitted tags | Copy its existing JSON for the HTTP body and keep the tags. |
+| Supply explicit tags or copy a subtree | Write checked JSON directly from the selected values. |
 | Make a mutable native/byte export | Copy the requested result. |
 
 Encoded-only producers release their temporary Wasm owner immediately. Read
@@ -73,22 +71,19 @@ The Rust target follows the [Rust target contract](https://doc.rust-lang.org/rus
 `CARGO_NET_OFFLINE=true` to reuse cached dependencies without network access.
 The build writes the Brotli-compressed `portable/plasmite_core.wasm.br` and a manifest with compiler,
 artifact and shared-source hashes. Normal npm installs use those checked-in
-files and run no build. Package tests install a tarball containing no native
-artifacts and exercise exact views, binary input and conversion.
+files. The remote-only package test packs just the portable runtime and
+exercises JSON views, native byte fields and conversion.
 
-Shared `abi_builder` has a storage-free internal sealing step; host appends use
-the same step before committing. Its public C signatures stay unchanged. The
-portable crate imports shared reader/writer source files directly, including
-all validation and duplicate rules. Its 32-bit `DocRef` import keeps the native
-method signature and documents the target-specific Clippy convention exception.
+The portable crate imports the shared JSON parser and input builder directly.
+It uses the same validation and duplicate-key rules as native readers.
 
 The private HTTP `prepareAppend(data, tags)` captures input synchronously and
-returns `{payload, message, discard}`. `payload` owns an independent Buffer;
-`message` retains the checked encoding that produced it. After receipt,
+returns `{payload, message, discard}`. Reading `payload` gives the caller
+an independent Buffer. `message` retains the checked JSON that produced it. After receipt,
 `messageWithIdentity` supplies committed sequence and time without importing or
 validating the body again. On request failure, the caller invokes `discard()`
-to free a newly built unpublished owner. Forwarding a whole MessageView with
-omitted tags shares its caller-owned backend, so `discard()` does nothing.
+to free a newly built unpublished owner. Forwarding a whole message with
+omitted tags shares the caller's snapshot.
 Explicit tags rebuild one owner. Successful requests leave release to the
 returned view's lifetime. The encoded-only helper still releases its temporary
 owner immediately.

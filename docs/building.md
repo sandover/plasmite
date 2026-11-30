@@ -3,8 +3,7 @@
 ## What gets built
 
 - The `plasmite` crate: the Rust library, the `plasmite` and `pls` binaries, and the C library. `Cargo.toml` builds the library as an `rlib` for Rust, a shared library for the bindings and a static archive for C programs.
-- Vendored Lite3 sources under `vendor/lite3/`, compiled by `build.rs`.
-- `c/lite3_shim.c` and `c/lite3_builder.c`, the C helpers Rust uses to read and build Lite3 values.
+- The vendored yyjson parser under `vendor/yyjson/` and `c/json_view.c`, the C interface Rust uses to inspect parsed JSON.
 - `c/notify_shim.c`, the macOS wake-up bridge, which uses shared-address waits only where the SDK and OS provide them.
 - The web UI font, vendored Inconsolata under `ui/fonts/` and embedded in the server binary (source and checksum in `ui/fonts/README.md`).
 
@@ -23,29 +22,27 @@ This replaces a Cargo-managed Plasmite installation. If `plasmite --version` sti
 
 On Windows, see [Windows builds](#windows-builds).
 
-## Lite3 vendoring
+## JSON parser vendoring
 
-Plasmite pins Lite3 to an exact upstream commit in `vendor/lite3.lock.json`. `vendor/lite3.sha256` holds checksums for the vendored files and the local read-safety patch. Builds and integrity checks use the local Lite3 snapshot. Cargo and Rustup can still need network access to fetch uncached crates and toolchains.
+Plasmite builds yyjson from the files in this repository. `vendor/yyjson.sha256`
+pins the source, header and license. See the [vendor notes](../vendor/README.md)
+for their provenance. Cargo and Rustup can still need network access to fetch
+uncached crates and toolchains.
 
-`build.rs` tracks the vendored files and local C helpers, then uses the `cc` crate to compile them into one static archive. On macOS it also compiles `c/notify_shim.c` into `libplasmite_notify.a`. A missing source file stops compilation. An empty or incomplete file can leave unresolved `lite3_*` symbols at link time.
+`build.rs` uses `cc` to compile `vendor/yyjson/yyjson.c` and
+`c/json_view.c` into the `plasmite_json` static archive. On macOS it also
+compiles `c/notify_shim.c` into `libplasmite_notify.a`.
 
 The macOS bridge weak-links the shared-address wait calls and uses them only on macOS 14.4 or later; an SDK without the header compiles a stub. Its deployment target follows `MACOSX_DEPLOYMENT_TARGET`, defaulting to macOS 10.12 on Intel and 11.0 on Apple Silicon, so the availability checks hold even when the SDK targets a newer OS. Older systems fall back to semaphores and polling with the same file format.
 
-Check the snapshot's metadata, file set and checksums:
+Verify the parser snapshot offline.
 
 ```bash
-just verify-lite3
+just verify-yyjson
 ```
 
-To adopt a new upstream revision, pick a full commit SHA and run:
-
-```bash
-just update-lite3 <40-character-commit>
-```
-
-The updater fetches the selected upstream commit, copies a fixed list of files into `vendor/lite3/`, and updates the provenance and checksums. Lite3 supplies the reader bounds, alignment, and iterator prefetch corrections in the pinned source.
-
-Scheduled CI reports new commits on Lite3's `main` branch. Run the same check on demand with `just check-lite3-upstream`. On Linux with Clang, `just test-lite3-sanitizers` builds the C sources with AddressSanitizer and UndefinedBehaviorSanitizer and runs the Lite3 tests and C append checks at `-O0` and `-O2`, as CI does.
+On Linux with Clang, `just test-json-sanitizers` tests JSON views and the C ABI
+with AddressSanitizer and UndefinedBehaviorSanitizer at `-O0` and `-O2`.
 
 ## Build profiles and disk use
 
@@ -145,11 +142,9 @@ LLVM 23.1.2 ran under x64 emulation and compiled for ARM64.
 
 Keep server state and saved connections on a filesystem that enforces Windows access control lists, such as NTFS. [Testing](record/testing.md#windows) lists the Windows-only test commands.
 
-Troubleshooting:
-
-- **`cl.exe` errors such as `__builtin_expect`, `__attribute__` or parse errors in `lite3.h`.** The build is using `cl.exe`; put `clang-cl` on `PATH`, or install through `uv tool install plasmite` or `npm i -g plasmite` instead.
-- **Lite3 parse errors near `case` labels.** Run `just verify-lite3`; Plasmite pins a C11-compatible revision, so these errors point to a modified or incomplete snapshot.
-- **`feed` fails with `failed to encode json as lite3`.** After `access connect`, feed through the HTTPS pool URL so the server encodes the message. See [secure sharing](record/serving.md#share-your-first-pool).
+If the build cannot find `clang-cl`, add the Visual Studio LLVM tools to
+`PATH` in the developer terminal. Use `just verify-yyjson` to check the
+parser files if compilation reports a problem in the vendored source.
 
 ## Portable Node view backend
 

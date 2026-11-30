@@ -7,7 +7,7 @@ Run the cheapest check that covers your change while you work, then widen the ne
 | When | Command | What it adds |
 | --- | --- | --- |
 | While editing | `cargo check`, then `cargo test --lib <name>` or `cargo test --test <target> <name>` | The one module or target that covers the change. |
-| Before every push | `just check` | Formatting, Clippy with warnings denied, the default Rust test suite, the benchmark-harness and dev-server script tests, version alignment, release-target checks and Lite3 integrity. Pull requests run the same command. |
+| Before every push | `just check` | Formatting, Clippy with warnings denied, the default Rust test suite, the benchmark-harness and dev-server script tests, version alignment, release-target checks and yyjson integrity. Pull requests run the same command. |
 | When a change touches bindings, the C ABI, packaging or cookbook examples | `just integration` | The OSC example, cookbook examples, C ABI smoke and misuse checks, all binding suites, the native-library contract smoke, cross-language artifact checks and the browser UI smoke. Needs Go, Node, Python and `uv`. |
 | Before merging, tagging or publishing | `just release-gate` | `check` plus `integration`, a release build of the shared library and the Python wheel install smoke. CI runs it on main and on a schedule, on Linux and macOS. |
 | Before a release | `just audit` | RustSec advisories, using a database kept under `.scratch/`. `just release-check` runs `release-gate` and `audit` together. |
@@ -18,7 +18,7 @@ For local checks, install `just`, `jq`, Python 3 and the Rust and C toolchains f
 
 ## Rust test targets
 
-`cargo test --lib` runs the library's unit tests: frame encoding, append planning, pool I/O and locking, cursor overwrite safety, error mapping, Lite3 validation, views and the C ABI. `cargo test --bin plasmite` runs the unit tests for the CLI and server modules.
+`cargo test --lib` runs the library's unit tests for stored records, append planning, pool I/O and locking, cursor overwrite safety, error mapping, JSON validation, message views and the C ABI. `cargo test --bin plasmite` runs the unit tests for the CLI and server modules.
 
 The integration targets in `tests/` run the real `plasmite` binary or the public Rust API. They share process, terminal, JSON, temporary-pool and server helpers in `tests/support/`. Tests that launch a server can use an OS-assigned port to avoid collisions.
 
@@ -30,7 +30,6 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 | `cli_duplex` | `duplex` input, independent replies and session end. |
 | `cli_history` | Finite history selection and local/remote parity. |
 | `cli_pipes` | Complete-message pipes between commands, closed pipes and stream failures. |
-| `cli_binary_pipes` | Exact Lite3 payloads through local and HTTP streams. |
 | `cli_yaml`, `cli_yaml_stream` | YAML reports and messages, and live YAML delivery. |
 | `cli_syntax`, `cli_global_options` | Accepted spellings and the placement of shared options. |
 | `cli_help_output` | Help, completions, color, JSON output, error envelopes and exit codes. |
@@ -92,7 +91,7 @@ Each suite covers message data and tags, structured errors, retention gaps, view
 
 `just cross-artifact-smoke` runs after the bindings and CLI are built: Go creates a pool, Node streams a message written by a separate CLI process, and Node, Python and the CLI read each other's messages from one file.
 
-`just abi-smoke` links a small C program against the library and runs `tests/abi_adversarial.c`, which checks documented failure and cleanup behavior such as null arguments and repeated cleanup. On Linux, `just test-lite3-sanitizers` runs the same harness against an AddressSanitizer and UndefinedBehaviorSanitizer build at `-O0` and `-O2`. The harness does not probe invalid addresses, stale handles, wrong nonzero lengths or double frees: `include/plasmite.h` makes those the caller's obligation, and they are undefined behavior before the library can check them.
+`just abi-smoke` links a small C program against the library and runs `tests/abi_adversarial.c`, which checks documented failure and cleanup behavior such as null arguments and repeated cleanup. On Linux, `just test-json-sanitizers` runs that harness and the Rust JSON view and C ABI tests with AddressSanitizer and UndefinedBehaviorSanitizer at `-O0` and `-O2`. The harness exercises the documented caller contract in `include/plasmite.h`.
 
 ## Windows
 
@@ -118,4 +117,4 @@ Tests can check saved service settings, status output and error recovery, but no
 
 ## Benchmarks
 
-Benchmarks are not tests. `just bench` runs the core benchmark harness in release mode; [performance](../performance/README.md) explains which report to use.
+The [performance guide](../performance/README.md) explains how to run the benchmark workloads and find the reports.

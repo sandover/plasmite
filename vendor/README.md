@@ -1,42 +1,22 @@
 # Vendored dependencies
 
-This directory contains source snapshots of third-party code that we build
-directly, rather than fetching at build time.
+Plasmite builds these source snapshots directly from the repository.
 
-## Lite3
+## yyjson
 
-Lite3 provides the binary JSON representation stored in Plasmite pool frames.
-Plasmite builds the pinned source from this repository. Cargo still needs its
-own dependencies in the local cache for an offline build.
+Plasmite uses yyjson to parse message JSON into immutable documents. The
+source and header in `vendor/yyjson/` report version 0.12.0. These files
+and their MIT license match the copies in the former Lite3 dependency,
+which Plasmite took from fastserial/lite3 commit
+`5993de835c6ed987a91f9cb19dd643627d08d3cf` from November 20, 2026.
 
-`lite3.lock.json` records the upstream repository, commit, and commit date.
-`lite3.sha256` covers the curated snapshot. Run the offline
-integrity check with:
-
-```bash
-just verify-lite3
-```
-
-### Updating Lite3
-
-Review upstream changes and select an immutable, full commit SHA. Refresh the
-snapshot with:
+Check the source, header and license against `vendor/yyjson.sha256`
+without network access.
 
 ```bash
-just update-lite3 <40-character-commit>
+just verify-yyjson
 ```
 
-The updater clones upstream into a temporary directory, checks out exactly that
-commit and copies an explicit list of source files, licenses and the upstream
-README, then updates the lock and checksums and verifies the snapshot.
-
-After an update, review the source diff and run `just check`. Add focused
-Plasmite regression tests for fixes that affect encoding, decoding, validation,
-or memory safety.
-
-### Tracking upstream
-
-The scheduled CI workflow runs `just check-lite3-upstream`. It fails when
-Lite3's `main` branch moves beyond the pinned commit and prints the exact
-comparison and update commands. This check accesses the network and is
-therefore separate from the deterministic `just check` gate.
+When updating the snapshot, record the exact source revision here, update
+all three checksums and review the source and license diff. Run
+`just check` and run `just test-json-sanitizers` on Linux with Clang.

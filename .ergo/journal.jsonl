@@ -1704,3 +1704,4 @@
 {"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-11-30T23:14:04.464163Z","text":"ARM64 candidate validators pass. VM has native Node and CLI, and still needs native Python and staged packages."}
 {"version":1,"task_id":"BTFKTW","kind":"result","at":"2026-11-30T23:15:26.69964Z","text":"Verified real HTTP and UDP admission counts and framing, numeric, and body-size boundaries on native and ARMv7 builds."}
 {"version":1,"task_id":"BTFKTW","kind":"result","at":"2026-11-30T23:17:52.800639Z","text":"Verified TLS descriptor-clamp math. Filesystems and descriptor ceilings still use host errors without numeric bounds."}
+{"version":1,"task_id":"N3KKQ3","kind":"result","at":"2026-11-30T23:18:48.138141Z","text":"Removed Lite3 code and vendoring in 1b5fd5b. C, Rust, Go, Python and Node passed. Full check and ARM recheck started."}

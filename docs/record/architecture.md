@@ -23,7 +23,7 @@ Interface layer  →  Core domain layer  →  Platform layer
 **Interface layer** (`src/main.rs`, `src/cli/`, `src/api/`, `src/serve.rs`, `src/http_v2.rs`, `src/mcp.rs`, `src/udp_input.rs`, `src/abi*.rs`):
 
 - Parses and validates input, invokes core operations and maps results to user-facing formats.
-- Uses core storage rules. For example, `plasmite doctor` calls `src/api/validation.rs` to assemble a report from the ring and frame checks in `src/core/validate.rs`.
+- Uses core storage rules. For example, `plasmite doctor` calls `src/api/validation.rs` to assemble a report from the ring and record checks in `src/core/text_pool.rs`.
 - May hold bounded subscription state for selection, routing, leases, cancellation and finite completion. Readers own their durable progress.
 - Releases pool mappings and cursors when delivery ends.
 
@@ -49,7 +49,6 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 | `src/core/cursor.rs` | Walks retained records in the ring and reports when a writer overwrites a reader's position. |
 | `src/core/notify.rs`, `src/core/notify/` | Best-effort wake-ups using Linux shared-file waits, a Windows event per sequence, and macOS address waits or named semaphores. |
 | `src/core/json/` | The Rust interface to the C JSON parser, value validation and Base64 byte fields. |
-| `src/core/lite3/` | Private compatibility code for the old snapshot encoding. |
 | `src/core/error.rs` | `ErrorKind`, `Error` and the exit-code mapping. |
 | `src/core/ring_layout.rs` | The ring map the web UI draws. |
 | `src/api/` | The public Rust API. `client.rs` resolves `PoolRef`s and opens local pools; `message.rs` holds `feed`, `fetch`, `follow` and the shared reader state; `remote.rs` and `remote/` are the HTTP client; `udp.rs` is the UDP client; `access*.rs` and `browser_trust.rs` manage saved connections. |
@@ -73,7 +72,8 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 | `src/access_store.rs`, `browser_session.rs`, `server_private.rs`, `windows_private.rs` | Server identity, access keys and browser sessions, stored in protected files. |
 | `src/serve_service.rs`, `src/serve_service/` | Installed servers: shared settings, then systemd and launchd (`unix.rs`) or the Windows Service Control Manager (`windows.rs`). |
 | `src/serve_registry.rs`, `activity.rs`, `share_addresses.rs` | `serve status` discovery, current activity, and suggested addresses for the Access page. |
-| `c/`, `vendor/lite3/` | The JSON parser, compatibility shim, Darwin wake-up bridge and pinned sources. See [building](../building.md). |
+| `c/json_view.c`, `vendor/yyjson/` | The checked C JSON parser interface and its pinned parser source. See [building](../building.md#json-parser-vendoring). |
+| `c/notify_shim.c` | The macOS wake-up bridge. |
 | `ui/` | Browser pages that `serve.rs` embeds. |
 | `bindings/` | Python, Go and Node libraries over the C ABI; Node also ships a WebAssembly core for HTTP use. |
 
@@ -97,7 +97,7 @@ Every stored record holds an integrity line and a JSON message line. A library r
 
 The libraries return a `Message` that owns an immutable JSON snapshot. `MessageView` (`src/view.rs`) holds the payload and its validation result. Metadata and selected-field reads use those bytes directly. Access to the full data object decodes and caches an ordinary language value. A retained child (`view/owned.rs`) keeps the whole snapshot alive.
 
-C gets retained message owners and borrowed references (`abi_views.rs`). Rust borrows values or takes an owned child. Python and Node keep the message owner alive through its wrapper. Go keeps its bytes and validation proof in its heap. A mutable byte export copies its payload.
+C gets retained message owners and borrowed references (`abi_views.rs`). Rust borrows values or takes an owned child. Python and Node keep the message owner alive through its wrapper. Go keeps the snapshot's JSON bytes in its heap. A mutable byte export copies its payload.
 
 Writers validate each input as they encode it. `view/ser.rs` and `abi_builder.rs` read each value once. A forwarded message keeps its data and tags. The destination assigns its own sequence, time and sender. It can reuse the bytes and proof when the stored metadata already matches.
 
@@ -105,9 +105,14 @@ Reader selection and loss checks live in `api/message.rs`. The CLI and wire code
 
 ### JSON output
 
-C JSON readers validate the frame, borrow its tags, keys and strings, and format the envelope directly through Serde. Temporary entry lists keep key order deterministic, and byte fields stream base64 into the same writer. No yyjson document or Rust data tree is built.
+C message readers keep checked JSON bytes and a yyjson document for field
+access. `pls_message_to_json` writes the sequence, time and metadata, then
+copies stored JSON data directly when it can preserve the message. Byte
+values appear as Base64 strings marked in `meta.types`.
 
-Rust's object API returns `serde_json::Value`. Its decoder exports JSON and parses it with `float_roundtrip`, so JSON output and object reads both preserve the stored binary64 values exactly. Raw reads return the encoded bytes.
+Rust's `message.data::<T>()` decodes into the requested type.
+`message.json()` returns the full JSON envelope. Both preserve stored
+integer and floating-point values according to their JSON types.
 
 ## Errors and wire shapes
 
@@ -130,47 +135,44 @@ Argument modules never execute commands, command modules never exit the process,
 
 The CLI keeps `follow --one` so a one-message wait works the same in every shell. It watches its output pipe where the platform can detect a closed reader. On a retention gap it warns and resumes from `next_seq`; library readers raise the gap so the application decides whether its state needs rebuilding. `duplex` opens its reader before sending and keeps receiving after input ends. Command capture is an ordinary shell pipe into `feed --input-format lines`.
 
-Binary output with tag filters checks metadata without decoding the data. JSON output decodes fully.
+The CLI checks each stored message and applies tag filters before emitting
+its JSON line. YAML and terminal output format the selected fields for display.
 
 ## Pool file layout
 
-A pool file is `header | index_region | ring`.
+A plaintext pool has a guide and description, two publication controls, a
+wake hint, sparse checkpoints and a message ring. The guide records where
+each region starts. The description holds the application's `about` text
+and example. Appends leave both regions alone.
 
-- Header: metadata, bounds and offsets. Optional description text and an example object occupy reserved bytes starting at offset 112. Appends update the frame bounds and leave the description bytes alone.
-- Index region: optional fixed-size `(u64 seq, u64 offset)` slots.
-- Ring: frames holding encoded `{meta, data}` payloads.
-
-Invariants:
-
-- Committed sequence numbers increase monotonically.
-- Readers see a frame only after its commit state validates.
-- Corrupt, torn or stale reads never return an invalid payload.
-- An index mismatch falls back to a scan.
-- A binary refuses a pool whose format version it does not understand, with an actionable error. `core/format.rs` lists the supported versions.
-- A breaking layout change requires a new format version.
+Each ring record starts on a 64-byte boundary and contains an integrity
+line and the complete JSON message line. The publication controls name
+the retained range. Checkpoints give readers a place to start scanning.
+If a checkpoint fails validation, the reader scans from an earlier valid
+position. See the [plaintext file specification](../../spec/plaintext/v1/SPEC.md#layout).
 
 ## Write and read paths
 
 An append runs in this order (`core/pool.rs`):
 
-1. Validate input and prepare the frame.
-2. Acquire the writer lock and refresh the header.
-3. Plan placement in the ring, including wrap and overwrite (`plan.rs`).
-4. Commit the frame bytes.
-5. Update the index slot, if the pool has an index.
-6. Publish the header, release the lock, then wake readers.
+1. Validate input and prepare each message body.
+2. Acquire the writer lock and read the current publication controls.
+3. Plan placement in the ring, including any wrap and records to retire (`plan.rs`).
+4. If the write will reuse retained space, publish the reduced range in both controls before overwriting its bytes.
+5. Write the new record bytes and any sparse checkpoints at their new positions.
+6. Publish the new range, apply the requested durability, release the lock and wake readers.
 
 Invariants:
 
-- The writer holds the lock from planning through header publication and releases it before the wake-up.
-- A frame left in `Writing` state never reaches a reader.
-- `plan.rs` stays pure: no writes, and its output depends only on its inputs.
+- The writer holds the lock from planning through publication and releases it before waking readers.
+- The controls set the reader's visible range. A record written before publication remains outside it.
+- `plan.rs` computes placement from its inputs without mutating the pool.
 
 Deletion takes the same writer lock before removing the file, and an append checks that its path still names the locked file. An open handle to a deleted or replaced pool therefore cannot acknowledge a write that new readers would miss. These checks coordinate Plasmite processes; another program that renames files without the pool lock can still race them.
 
 A point lookup takes a shared lock, captures the visible bounds, probes the index slot, falls back to a scan if the probe fails validation, and copies the payload before releasing the lock. Reads use the same OS lock as appends. A per-pool mutex serializes read-lock ownership because `flock` belongs to the shared file description. Scans do not copy skipped payloads. A corrupt committed frame returns `Corrupt` instead of retrying forever.
 
-A reader resolves its start position when it opens; `fetch` also records the end boundary then. It checks sequence continuity before tags, so a filtered reader still reports a gap. `follow` defaults to new messages and `fetch` to retained history; both accept `since` or `last`. A library lookup is the first item of `fetch(since=seq)`, and CLI `fetch POOL SEQ` is the shell shortcut for it. Each feed, including a forwarded message, gets a new destination sequence and a wall-clock time.
+A reader resolves its start position when it opens. `fetch` also records the end boundary then. It checks sequence continuity before tags, so a filtered reader still reports a gap. `follow` defaults to new messages and `fetch` to retained history. Both accept `since`, `after` or `last`. A library lookup is the first item of `fetch(since=seq)`, and CLI `fetch POOL SEQ` is the shell shortcut for it. Each feed, including a forwarded message, gets a new destination sequence and a wall-clock time.
 
 Callers stop readers, choose deadlines, decide whether to retry a write and filter application fields. Plasmite owns position, tag matching and durability because it can apply them while it holds the pool.
 
