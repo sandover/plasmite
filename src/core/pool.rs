@@ -30,6 +30,7 @@ fn legacy_pool_error(path: &Path) -> Error {
         .with_message(LEGACY_POOL_MESSAGE)
         .with_path(path)
         .with_hint(LEGACY_POOL_HINT)
+        .with_legacy_pool()
 }
 const DESCRIPTION_LIMIT: usize = 1024;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -272,7 +273,7 @@ pub struct PoolInfo {
 
 impl PoolInfo {
     pub(crate) fn legacy_entry(path: PathBuf, error: &Error) -> Option<Self> {
-        if error.kind() != ErrorKind::Usage || error.message() != Some(LEGACY_POOL_MESSAGE) {
+        if !error.is_legacy_pool() {
             return None;
         }
         Some(Self {

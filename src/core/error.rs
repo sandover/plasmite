@@ -37,6 +37,7 @@ enum ErrorDetail {
     None,
     Offset(u64),
     NextSeq(u64),
+    LegacyPool,
 }
 
 impl Error {
@@ -130,6 +131,15 @@ impl Error {
     pub fn with_offset(mut self, offset: u64) -> Self {
         self.detail = ErrorDetail::Offset(offset);
         self
+    }
+
+    pub(crate) fn with_legacy_pool(mut self) -> Self {
+        self.detail = ErrorDetail::LegacyPool;
+        self
+    }
+
+    pub(crate) fn is_legacy_pool(&self) -> bool {
+        matches!(self.detail, ErrorDetail::LegacyPool)
     }
 
     pub fn with_source(mut self, source: impl StdError + Send + Sync + 'static) -> Self {
