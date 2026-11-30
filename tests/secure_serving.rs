@@ -191,6 +191,53 @@ fn idle_tls_connections_expire_without_stopping_the_server()
 
 #[cfg(unix)]
 #[test]
+fn tls_rejects_the_connection_above_its_descriptor_budget() -> Result<(), Box<dyn std::error::Error>>
+{
+    use std::io::{ErrorKind, Read};
+    use std::net::{Ipv4Addr, SocketAddr, TcpStream};
+
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::try_start_with_descriptor_limit(temp.path(), 97)?;
+    let url = url::Url::parse(&server.remote_url)?;
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, url.port().ok_or("missing TLS port")?));
+    let connect = || TcpStream::connect_timeout(&address, Duration::from_secs(1));
+    let mut pending = (0..48)
+        .map(|_| connect())
+        .collect::<std::io::Result<Vec<_>>>()?;
+
+    let mut overflow = connect()?;
+    overflow.set_read_timeout(Some(Duration::from_secs(2)))?;
+    let mut byte = [0];
+    match overflow.read(&mut byte) {
+        Ok(0) => {}
+        Err(error) if error.kind() == ErrorKind::ConnectionReset => {}
+        result => {
+            return Err(format!("the 49th TLS connection was not refused: {result:?}").into());
+        }
+    }
+    for socket in &pending {
+        socket.set_nonblocking(true)?;
+        let error = socket
+            .peek(&mut byte)
+            .expect_err("a pending handshake must stay open");
+        assert_eq!(error.kind(), ErrorKind::WouldBlock);
+    }
+
+    drop(pending.pop());
+    let client = server.client()?;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        match client.list_pools() {
+            Ok(_) => break,
+            Err(_) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
 fn serve_exits_successfully_after_sigterm() -> Result<(), Box<dyn std::error::Error>> {
     let temp = tempfile::tempdir()?;
     let mut server = TestServer::try_start(temp.path())?;

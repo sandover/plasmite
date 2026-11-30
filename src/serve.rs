@@ -132,13 +132,16 @@ pub struct ServeConfig {
 
 #[derive(Clone)]
 struct StorageExecutor {
+    capacity: usize,
     permits: Arc<Semaphore>,
 }
 
 impl StorageExecutor {
     fn new(capacity: usize) -> Self {
+        let capacity = capacity.max(1);
         Self {
-            permits: Arc::new(Semaphore::new(capacity.max(1))),
+            capacity,
+            permits: Arc::new(Semaphore::new(capacity)),
         }
     }
 
@@ -149,7 +152,10 @@ impl StorageExecutor {
     {
         let permit = self.permits.clone().try_acquire_owned().map_err(|_| {
             Error::new(ErrorKind::Busy)
-                .with_message("server storage executor is saturated")
+                .with_message(format!(
+                    "server storage executor is saturated at its limit of {} concurrent operations",
+                    self.capacity
+                ))
                 .with_hint("Retry after an in-flight storage request completes.")
         })?;
         tokio::task::spawn_blocking(move || {
@@ -211,6 +217,7 @@ struct AppState {
     browser_sessions: BrowserSessions,
     local_admin: bool,
     max_tail_timeout_ms: u64,
+    max_concurrent_tails: usize,
     tail_semaphore: Arc<Semaphore>,
     fetch_semaphore: Arc<Semaphore>,
     mcp_semaphore: Arc<Semaphore>,
@@ -503,6 +510,7 @@ async fn prepare_server_with_access(
         browser_sessions,
         local_admin,
         max_tail_timeout_ms: config.max_tail_timeout_ms,
+        max_concurrent_tails: config.max_concurrent_tails,
         tail_semaphore: Arc::new(Semaphore::new(config.max_concurrent_tails)),
         mcp_semaphore: Arc::new(Semaphore::new(MCP_REQUEST_LIMIT)),
         fetch_semaphore: Arc::new(Semaphore::new(FETCH_LIMIT)),
@@ -1557,7 +1565,9 @@ async fn mcp_post(
         Err(_) => {
             return error_response(
                 Error::new(ErrorKind::Busy)
-                    .with_message("too many concurrent MCP requests")
+                    .with_message(format!(
+                        "too many concurrent MCP requests at the server limit of {MCP_REQUEST_LIMIT}"
+                    ))
                     .with_hint("Retry after an in-flight MCP request completes."),
             );
         }
@@ -1628,8 +1638,9 @@ fn mcp_activity_pool(payload: &Value) -> Option<(String, String)> {
 }
 
 async fn wait_for_mcp_messages(state: &AppState, request: &HostedFollowRequest) -> ToolCallResult {
-    let Ok(_permit) = acquire_tail_permit(state) else {
-        return mcp_wait_busy_tool_result();
+    let _permit = match acquire_tail_permit(state) {
+        Ok(permit) => permit,
+        Err(error) => return mcp_wait_busy_tool_result(error),
     };
     let selection = match request.selection() {
         Ok(selection) => selection,
@@ -1775,9 +1786,9 @@ fn mcp_revoked_tool_result() -> ToolCallResult {
     )
 }
 
-fn mcp_wait_busy_tool_result() -> ToolCallResult {
+fn mcp_wait_busy_tool_result(error: Error) -> ToolCallResult {
     ToolCallResult::execution_error_with_structured(
-        "busy: the server is at its limit of live reads (follows, MCP follow calls and event streams)",
+        format!("busy: {}", error.message().unwrap_or("the server is busy")),
         Some(json!({
             "error_kind": "Busy",
             "tool": "plasmite_follow",
@@ -2470,17 +2481,14 @@ fn tail_pool_ref_from_request(
 }
 
 fn acquire_tail_permit(state: &AppState) -> Result<OwnedSemaphorePermit, Error> {
-    state
-        .tail_semaphore
-        .clone()
-        .try_acquire_owned()
-        .map_err(|_| tail_busy_error())
-}
-
-fn tail_busy_error() -> Error {
-    Error::new(ErrorKind::Busy)
-        .with_message("the server is at its limit of live reads (follows, MCP follow calls and event streams)")
-        .with_hint("Try again after a live read closes.")
+    state.tail_semaphore.clone().try_acquire_owned().map_err(|_| {
+        Error::new(ErrorKind::Busy)
+            .with_message(format!(
+                "the server is at its limit of {} live reads (follows, MCP follow calls and event streams)",
+                state.max_concurrent_tails,
+            ))
+            .with_hint("Try again after a live read closes.")
+    })
 }
 
 fn apply_sse_headers(response: &mut Response) {
@@ -3085,6 +3093,17 @@ mod tests {
         use super::{FETCH_LIMIT, MCP_REQUEST_LIMIT, SHORT_STORAGE_LIMIT};
         use tower_service::Service;
 
+        async fn assert_busy(response: axum::response::Response, expected: &str) {
+            assert_eq!(response.status(), axum::http::StatusCode::LOCKED);
+            let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+                .await
+                .unwrap();
+            let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            assert_eq!(error["error"]["kind"], "Busy");
+            let message = error["error"]["message"].as_str().unwrap();
+            assert!(message.contains(expected), "{message}");
+        }
+
         let temp = tempfile::tempdir().unwrap();
         let state = Arc::new(AppState {
             client: LocalClient::new().with_pool_dir(temp.path()),
@@ -3093,6 +3112,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: true,
             max_tail_timeout_ms: 30_000,
+            max_concurrent_tails: 1,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(MCP_REQUEST_LIMIT)),
             fetch_semaphore: Arc::new(Semaphore::new(FETCH_LIMIT)),
@@ -3123,13 +3143,13 @@ mod tests {
             })
         };
         started_rx.await.unwrap();
-        assert_eq!(
+        assert_busy(
             list_pools(State(state.clone()), HeaderMap::new())
                 .await
-                .into_response()
-                .status(),
-            axum::http::StatusCode::LOCKED
-        );
+                .into_response(),
+            "limit of 64 concurrent operations",
+        )
+        .await;
         let payload = discovery_payload();
         let headers = discovery_headers();
         tokio::time::timeout(std::time::Duration::from_millis(100), async {
@@ -3157,19 +3177,19 @@ mod tests {
             .clone()
             .try_acquire_many_owned(MCP_REQUEST_LIMIT as u32)
             .unwrap();
-        assert_eq!(
+        assert_busy(
             mcp_post(
                 State(state.clone()),
                 axum::Extension(tokio::sync::watch::channel(false).1),
                 "/mcp".parse().unwrap(),
                 headers,
                 None,
-                Ok(Json(serde_json::value::to_raw_value(&payload).unwrap()))
+                Ok(Json(serde_json::value::to_raw_value(&payload).unwrap())),
             )
-            .await
-            .status(),
-            axum::http::StatusCode::LOCKED
-        );
+            .await,
+            "server limit of 64",
+        )
+        .await;
         release_tx.send(()).unwrap();
         active.await.unwrap().unwrap();
 
@@ -3183,10 +3203,11 @@ mod tests {
         let request = axum::http::Request::get("/pools/events/fetch")
             .body(axum::body::Body::empty())
             .unwrap();
-        assert_eq!(
-            http.call(request).await.unwrap().status(),
-            axum::http::StatusCode::LOCKED
-        );
+        assert_busy(
+            http.call(request).await.unwrap(),
+            "limit of 64 finite fetches",
+        )
+        .await;
     }
 
     #[tokio::test]
@@ -3199,6 +3220,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: false,
             max_tail_timeout_ms: 30_000,
+            max_concurrent_tails: 1,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
             fetch_semaphore: Arc::new(Semaphore::new(1)),
@@ -3236,6 +3258,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: false,
             max_tail_timeout_ms: 30_000,
+            max_concurrent_tails: 1,
             tail_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
             fetch_semaphore: Arc::new(Semaphore::new(1)),
@@ -3279,6 +3302,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: true,
             max_tail_timeout_ms: 30_000,
+            max_concurrent_tails: LIVE_READ_LIMIT,
             tail_semaphore: Arc::new(Semaphore::new(LIVE_READ_LIMIT)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),
             fetch_semaphore: Arc::new(Semaphore::new(1)),
@@ -3344,10 +3368,10 @@ mod tests {
         let denied = axum::body::to_bytes(denied.into_body(), 65536)
             .await
             .unwrap();
-        assert_eq!(
-            serde_json::from_slice::<Value>(&denied).unwrap()["result"]["structuredContent"]["error_kind"],
-            "Busy"
-        );
+        let denied: Value = serde_json::from_slice(&denied).unwrap();
+        assert_eq!(denied["result"]["structuredContent"]["error_kind"], "Busy");
+        let message = denied["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(message.contains("limit of 1536 live reads"), "{message}");
         pool.feed_json(br#"{"ready":true}"#, Feed::new()).unwrap();
         while let Some(response) = tasks.join_next().await {
             let body = axum::body::to_bytes(response.unwrap().into_body(), 65536)

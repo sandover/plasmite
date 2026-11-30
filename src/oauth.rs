@@ -1236,6 +1236,7 @@ mod tests {
             browser_sessions: BrowserSessions::new(None).unwrap(),
             local_admin: false,
             max_tail_timeout_ms: 30_000,
+            max_concurrent_tails: 1,
             tail_semaphore: slots.clone(),
             fetch_semaphore: Arc::new(Semaphore::new(1)),
             mcp_semaphore: Arc::new(Semaphore::new(1)),

@@ -42,6 +42,40 @@ impl TestServer {
         Self::try_start_with_options(pool_dir, &[], "https", &[])
     }
 
+    #[cfg(unix)]
+    pub fn try_start_with_descriptor_limit(
+        pool_dir: &Path,
+        descriptors: libc::rlim_t,
+    ) -> TestResult<Self> {
+        use std::os::unix::process::CommandExt;
+
+        Self::try_start_with_addresses(
+            pool_dir,
+            &[],
+            "https",
+            "127.0.0.1:0",
+            "https://localhost:9743",
+            &[],
+            |command| {
+                let limit = libc::rlimit {
+                    rlim_cur: descriptors,
+                    rlim_max: descriptors,
+                };
+                // Set the limit in the child only. This callback just invokes
+                // the system call and reads errno before exec.
+                unsafe {
+                    command.pre_exec(move || {
+                        if libc::setrlimit(libc::RLIMIT_NOFILE, &limit) == 0 {
+                            Ok(())
+                        } else {
+                            Err(std::io::Error::last_os_error())
+                        }
+                    });
+                }
+            },
+        )
+    }
+
     /// OAuth needs the shared address to name the server's port before it starts, so
     /// the test picks a free port and releases it. A parallel test can take it in
     /// between; then the start fails to bind, and another free port is tried.
@@ -68,6 +102,7 @@ impl TestServer {
             &format!("127.0.0.1:{port}"),
             &format!("https://localhost:{port}"),
             &[],
+            |_| {},
         )
     }
 
@@ -84,6 +119,7 @@ impl TestServer {
             "127.0.0.1:0",
             "https://localhost:9743",
             limits,
+            |_| {},
         )
     }
 
@@ -94,6 +130,7 @@ impl TestServer {
         remote_bind: &str,
         shared_address: &str,
         limits: &[(&str, &str)],
+        configure: impl FnOnce(&mut Command),
     ) -> TestResult<Self> {
         let scratch = tempfile::tempdir()?;
         let ready_path = scratch.path().join("address");
@@ -119,6 +156,7 @@ impl TestServer {
             .env_remove("XDG_CONFIG_HOME")
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
+        configure(&mut command);
         let mut child = command.spawn()?;
 
         let deadline = Instant::now() + Duration::from_secs(8);

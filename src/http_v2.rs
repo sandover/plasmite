@@ -149,7 +149,9 @@ async fn read<const LIVE: bool>(
             .try_acquire_owned()
             .map_err(|_| {
                 Error::new(ErrorKind::Busy)
-                    .with_message("the server is at its limit of finite fetches")
+                    .with_message(format!(
+                        "the server is at its limit of {FETCH_LIMIT} finite fetches"
+                    ))
                     .with_hint("Retry after an in-flight fetch completes.")
             })?
     };

@@ -414,6 +414,12 @@ fn udp_default_capacity_accepts_sixty_four_subscriptions() -> TestResult {
         panic!("server accepted the 65th subscription");
     };
     assert_eq!(error.kind(), ErrorKind::Busy);
+    assert!(
+        error
+            .message()
+            .unwrap()
+            .contains("limit of 64 subscriptions")
+    );
 
     for mut subscription in active {
         subscription.close();

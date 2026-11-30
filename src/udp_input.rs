@@ -733,7 +733,9 @@ pub(crate) async fn run(
             failure(
                 &outgoing,
                 key,
-                &Error::new(ErrorKind::Busy).with_message("UDP follower capacity reached"),
+                &Error::new(ErrorKind::Busy).with_message(format!(
+                    "UDP follower capacity reached at the limit of {capacity} subscriptions"
+                )),
             );
             continue;
         }
