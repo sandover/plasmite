@@ -227,8 +227,8 @@ fn plaintext_data_uses_the_exact_stored_line_and_reports_oversize() -> TestResul
     )?;
     let received = frame(&mut stream)?;
     let mut cursor = plasmite::api::Cursor::new();
-    cursor.next_stored(&pool)?;
-    let plasmite::api::CursorResult::Message(stored) = cursor.next_stored(&pool)? else {
+    cursor.next(&pool)?;
+    let plasmite::api::CursorResult::Message(stored) = cursor.next(&pool)? else {
         panic!("missing stored line")
     };
     assert_eq!(received.to_json()?, stored.payload);
@@ -301,7 +301,7 @@ fn pool_created_after_server_start_accepts_udp_append_and_follow() -> TestResult
     assert_eq!(received.seq, 1);
     assert_eq!(*received.data()?, value);
     let stored = local.open_pool(&PoolRef::name("later"), false)?.get(1)?;
-    assert_eq!(received.to_lite3().unwrap(), stored.payload);
+    assert_eq!(received.to_json()?, stored.payload);
     Ok(())
 }
 #[test]

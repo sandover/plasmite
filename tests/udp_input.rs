@@ -394,13 +394,9 @@ fn newest_sequence(path: &Path) -> TestResult<Option<u64>> {
     Ok(Pool::open(path)?.bounds()?.newest_seq)
 }
 
-fn message(path: &Path, seq: u64) -> TestResult<plasmite::api::MessageEnvelope> {
+fn message(path: &Path, seq: u64) -> TestResult<serde_json::Value> {
     let frame = Pool::open(path)?.get(seq)?;
-    Ok(plasmite::api::MessageEnvelope::from_lite3(
-        frame.seq,
-        frame.time,
-        &frame.payload,
-    )?)
+    Ok(serde_json::from_slice(&frame.payload)?)
 }
 
 fn json_body_with_length(body_len: usize) -> Vec<u8> {
@@ -543,15 +539,18 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     }
 
     let json_message = message(&home.pool_path(&home.pool_dir, "json"), 1)?;
-    assert_eq!(json_message.seq, 1);
-    assert_eq!(json_message.data["temperature_c"], json!(22.4));
-    assert_eq!(json_message.data["sample"], json!(81));
-    assert_eq!(json_message.data["text"], "before\0after");
-    assert_eq!(json_message.meta.tags, ["sensor", " udp ", "sensor"]);
-    assert!(json_message.time > 0);
+    assert_eq!(json_message["seq"], 1);
+    assert_eq!(json_message["data"]["temperature_c"], json!(22.4));
+    assert_eq!(json_message["data"]["sample"], json!(81));
+    assert_eq!(json_message["data"]["text"], "before\0after");
+    assert_eq!(
+        json_message["meta"]["tags"],
+        json!(["sensor", " udp ", "sensor"])
+    );
+    assert!(json_message["time"].as_str().unwrap().ends_with("Z"));
     let raw_message = message(&home.pool_path(&home.pool_dir, "raw"), 1)?;
-    assert_eq!(raw_message.data["bytes"], "AP8q");
-    assert!(raw_message.meta.tags.is_empty());
+    assert_eq!(raw_message["data"]["bytes"], "AP8q");
+    assert_eq!(raw_message["meta"]["tags"], json!([]));
     assert_http_pool_readers(&home.pool_dir)?;
 
     send(
@@ -562,7 +561,7 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     )?;
     let unicode_path = home.pool_path(&home.pool_dir, "温度");
     wait_for_sequence(&unicode_path, 1, Duration::from_secs(3))?;
-    assert_eq!(message(&unicode_path, 1)?.data["unicode_pool"], true);
+    assert_eq!(message(&unicode_path, 1)?["data"]["unicode_pool"], true);
 
     let missing = br#"{"data":{"must_not_create":true}}"#;
     send(&socket, address, "missing", missing)?;
@@ -619,9 +618,9 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     let json_path = home.pool_path(&home.pool_dir, "json");
     wait_for_sequence(&json_path, 2, Duration::from_secs(3))?;
     assert_eq!(newest_sequence(&json_path)?, Some(2));
-    assert_eq!(message(&json_path, 2)?.data["canary"], true);
+    assert_eq!(message(&json_path, 2)?["data"]["canary"], true);
     assert_eq!(
-        message(&json_path, 2)?.meta.source.as_deref(),
+        message(&json_path, 2)?["meta"]["source"].as_str(),
         Some("canary")
     );
     assert!(!home.pool_path(&home.pool_dir, "missing").exists());
@@ -639,7 +638,10 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         br#"{"data":{"created_after_start":true}}"#,
     )?;
     wait_for_sequence(&later_path, 1, Duration::from_secs(3))?;
-    assert_eq!(message(&later_path, 1)?.data["created_after_start"], true);
+    assert_eq!(
+        message(&later_path, 1)?["data"]["created_after_start"],
+        true
+    );
 
     let replacement_path = home.pool_path(&home.pool_dir, "replace");
     send(&socket, address, "replace", br#"{"data":{"generation":1}}"#)?;
@@ -663,7 +665,7 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     create_fixture(&home, &home.pool_dir, "replace")?;
     send(&socket, address, "replace", br#"{"data":{"generation":2}}"#)?;
     wait_for_sequence(&replacement_path, 1, Duration::from_secs(3))?;
-    assert_eq!(message(&replacement_path, 1)?.data["generation"], 2);
+    assert_eq!(message(&replacement_path, 1)?["data"]["generation"], 2);
 
     let small_path = home.pool_path(&home.pool_dir, "small");
     let large_body = json_body_with_length(60_000 - "small".len() - 1);
@@ -688,7 +690,10 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         br#"{"data":{"after_capacity_error":true}}"#,
     )?;
     wait_for_sequence(&small_path, 1, Duration::from_secs(3))?;
-    assert_eq!(message(&small_path, 1)?.data["after_capacity_error"], true);
+    assert_eq!(
+        message(&small_path, 1)?["data"]["after_capacity_error"],
+        true
+    );
 
     let repeated = br#"{"data":{"sample":8},"tags":["sender"]}"#;
     for expected in 3..=4 {
@@ -702,9 +707,9 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         br#"{"data":{"sample":7},"tags":["sender"]}"#,
     )?;
     wait_for_sequence(&json_path, 5, Duration::from_secs(3))?;
-    assert_eq!(message(&json_path, 3)?.data["sample"], 8);
-    assert_eq!(message(&json_path, 4)?.data["sample"], 8);
-    assert_eq!(message(&json_path, 5)?.data["sample"], 7);
+    assert_eq!(message(&json_path, 3)?["data"]["sample"], 8);
+    assert_eq!(message(&json_path, 4)?["data"]["sample"], 8);
+    assert_eq!(message(&json_path, 5)?["data"]["sample"], 7);
 
     let mut reply = [0; 1];
     assert!(matches!(
@@ -814,7 +819,7 @@ fn shutdown_waits_for_an_in_progress_pool_lock_and_does_not_append_queued_packet
     lock_file.unlock()?;
     wait_for_sequence(&locked_path, 1, Duration::from_secs(3))?;
     server.wait_for_exit(Duration::from_secs(5))?;
-    assert_eq!(message(&locked_path, 1)?.data["lock_holder"], true);
+    assert_eq!(message(&locked_path, 1)?["data"]["lock_holder"], true);
     assert_eq!(newest_sequence(&queued_path)?, Some(1));
     let summary = server
         .combined_log
@@ -845,7 +850,13 @@ fn ipv4_sender_accepts_the_shared_limit_and_rejects_a_larger_datagram() -> TestR
     let path = home.pool_path(&home.pool_dir, name);
     send(&socket, address, name, &body)?;
     wait_for_sequence(&path, 1, Duration::from_secs(3))?;
-    assert!(message(&path, 1)?.data["padding"].as_str().unwrap().len() > 64_000);
+    assert!(
+        message(&path, 1)?["data"]["padding"]
+            .as_str()
+            .unwrap()
+            .len()
+            > 64_000
+    );
 
     let mut too_large = Vec::with_capacity(65_508);
     too_large.extend_from_slice(name.as_bytes());
@@ -896,7 +907,7 @@ fn ipv6_listener_accepts_both_formats_at_the_limit_and_discards_oversized_datagr
     send(&socket, address, json_name, &max_json)?;
     wait_for_sequence(&json_path, 1, Duration::from_secs(3))?;
     assert!(
-        message(&json_path, 1)?.data["padding"]
+        message(&json_path, 1)?["data"]["padding"]
             .as_str()
             .unwrap()
             .len()
@@ -920,7 +931,7 @@ fn ipv6_listener_accepts_both_formats_at_the_limit_and_discards_oversized_datagr
     use base64::{Engine, engine::general_purpose::STANDARD};
     let raw = message(&raw_path, 1)?;
     assert_eq!(
-        STANDARD.decode(raw.data["bytes"].as_str().unwrap())?,
+        STANDARD.decode(raw["data"]["bytes"].as_str().unwrap())?,
         max_raw[1..]
     );
 
@@ -996,7 +1007,10 @@ fn default_pool_directory_and_udp_disabled_server_keep_existing_cli_behavior() -
     )?;
     let default_path = home.pool_path(&default_pool_dir, "default-pool");
     wait_for_sequence(&default_path, 1, Duration::from_secs(3))?;
-    assert_eq!(message(&default_path, 1)?.data["default_directory"], true);
+    assert_eq!(
+        message(&default_path, 1)?["data"]["default_directory"],
+        true
+    );
     assert_local_http_health(&default_pool_dir)?;
     server.stop_gracefully(Duration::from_secs(5))?;
 

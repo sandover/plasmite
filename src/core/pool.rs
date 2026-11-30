@@ -709,7 +709,7 @@ impl Pool {
     }
 
     pub fn get(&self, seq: u64) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.snapshot(seq, None)?.into_message_frame()
+        self.snapshot(seq, None)
     }
 
     fn get_via_index(
@@ -773,7 +773,7 @@ impl Pool {
         seq: u64,
         cache: &mut SeqOffsetCache,
     ) -> Result<crate::core::cursor::FrameRef, Error> {
-        self.snapshot(seq, Some(cache))?.into_message_frame()
+        self.snapshot(seq, Some(cache))
     }
 
     fn snapshot(
@@ -1404,7 +1404,6 @@ mod tests {
     use crate::api::internal::LocalPoolTransport;
     use crate::core::error::{Error, ErrorKind};
     use crate::core::lite3;
-    use crate::core::lite3::Lite3DocRef;
     use std::fs;
     use std::fs::OpenOptions;
     use std::io::{Seek, SeekFrom, Write};
@@ -1675,9 +1674,7 @@ mod tests {
         assert_eq!(bounds.newest_seq, Some(3));
 
         let frame = pool.get(2).expect("get");
-        let doc = Lite3DocRef::new(&frame.payload);
-        let json = doc.to_json(false).expect("json");
-        let value: serde_json::Value = serde_json::from_str(&json).expect("parse");
+        let value: serde_json::Value = serde_json::from_slice(&frame.payload).expect("parse");
         assert_eq!(value["data"]["x"], 2);
 
         let err = pool.get(4).expect_err("missing");
@@ -1713,14 +1710,14 @@ mod tests {
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn commit_without_notification_is_recovered() {
-        use crate::api::{Read, ReadPoll};
+        use crate::api::{Read, ReadStatus, select_view};
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("quiet-crash.plasmite");
         let pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
         if !crate::core::notify::shared_address_available() {
             return;
         }
-        let mut reader = pool.follow_lite3(Read::new()).unwrap();
+        let mut reader = pool.follow_view(Read::new()).unwrap();
         thread::scope(|scope| {
             let crash = scope.spawn(|| {
                 // Give the reader time to park before the child commits.
@@ -1731,15 +1728,18 @@ mod tests {
                     .status()
                     .unwrap()
             });
-            match reader.poll(Duration::from_secs(3)).unwrap() {
-                ReadPoll::Message(frame) => assert_eq!(frame.seq, 1),
+            match reader
+                .poll_selected(Duration::from_secs(3), select_view)
+                .unwrap()
+            {
+                ReadStatus::Message(frame) => assert_eq!(frame.seq, 1),
                 _ => panic!("reader failed to discover a committed message"),
             }
             assert_eq!(crash.join().unwrap().code(), Some(91));
         });
         assert!(matches!(
-            reader.poll(Duration::ZERO).unwrap(),
-            ReadPoll::Waiting
+            reader.poll_selected(Duration::ZERO, select_view).unwrap(),
+            ReadStatus::Waiting
         ));
     }
 

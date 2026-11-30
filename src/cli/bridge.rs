@@ -152,7 +152,7 @@ mod native {
             }
             if pending.is_empty() {
                 commands.check_current_path()?;
-                match cursor.next_stored(&commands)? {
+                match cursor.next(&commands)? {
                     CursorResult::Message(record) => {
                         if record.seq > next_seq {
                             return Err(Error::retention_gap(next_seq, record.seq));

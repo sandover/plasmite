@@ -2,7 +2,7 @@
 //! Usage: bench_view_streams local|udp LANE FIXTURE COUNT
 use plasmite::api::internal::{LocalPoolTransport, UdpPoolTransport};
 use plasmite::api::{
-    AppendOptions, Durability, Pool, PoolOptions, PoolRef, Read, Since, UdpClient, UdpEvent,
+    Cursor, CursorResult, Pool, PoolOptions, PoolRef, Read, Since, UdpClient, UdpEvent,
     UdpViewEvent,
 };
 use plasmite::view::MessageView;
@@ -78,12 +78,12 @@ fn main() {
     assert_eq!(sum, 7 * count as i64);
     println!(
         "{}",
-        json!({"transport":transport,"lane":lane,"fixture":fixture,"count":count,"bytes":source.to_lite3().unwrap().len(),"ns_per_message":elapsed.as_nanos() as f64/count as f64,"checksum":sum,"udp_policy":"one DATA in flight; exact delivery required"})
+        json!({"transport":transport,"lane":lane,"fixture":fixture,"count":count,"bytes":source.to_json().unwrap().len(),"ns_per_message":elapsed.as_nanos() as f64/count as f64,"checksum":sum,"udp_policy":"one DATA in flight; exact delivery required"})
     );
 }
 fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let dir = tempfile::tempdir().unwrap();
-    let capacity = (source.to_lite3().unwrap().len() + 128)
+    let capacity = (source.to_json().unwrap().len() + 128)
         .checked_mul(count)
         .unwrap()
         .checked_mul(2)
@@ -108,15 +108,10 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let mut sum = 0;
     match lane {
         "raw" | "raw_forward" => {
-            let mut tail = pool.fetch_lite3(Read::default()).unwrap();
-            while let Some(frame) = tail.next_frame().unwrap() {
+            let mut cursor = Cursor::new();
+            while let CursorResult::Message(frame) = cursor.next(&pool).unwrap() {
                 if lane == "raw_forward" {
-                    destination
-                        .append_with_options(
-                            &frame.payload,
-                            AppendOptions::new(456, Durability::Fast),
-                        )
-                        .unwrap();
+                    forward_line(&frame.payload, &mut destination);
                 }
                 black_box(frame.payload);
                 sum += 7;
@@ -127,7 +122,7 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
                 let message = message.unwrap();
                 sum += match lane {
                     "message_raw" => {
-                        black_box(message.to_lite3().unwrap());
+                        black_box(message.to_json().unwrap());
                         7
                     }
                     "message_selected" => {
@@ -164,15 +159,25 @@ fn local(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     }
     let elapsed = start.elapsed();
     if lane.ends_with("forward") {
-        assert_eq!(
-            destination.get(count as u64).unwrap().payload,
-            source.to_lite3().unwrap()
-        );
+        check_forwarded(&destination, source, count);
     }
     (elapsed, sum)
 }
+fn forward_line(line: &[u8], destination: &mut Pool) {
+    let view = MessageView::forwarded_json_line(line).unwrap().unwrap();
+    destination
+        .feed_view(&view, plasmite::api::Feed::new())
+        .unwrap();
+}
+fn check_forwarded(destination: &Pool, source: &MessageView, count: usize) {
+    let stored = destination.get(count as u64).unwrap();
+    let read: serde_json::Value = serde_json::from_slice(&stored.payload).unwrap();
+    let input: serde_json::Value = serde_json::from_slice(&source.to_json().unwrap()).unwrap();
+    assert_eq!(read["data"], input["data"]);
+    assert_eq!(read["meta"], input["meta"]);
+}
 fn packet(op: u8, id: &[u8], body: &[u8]) -> Vec<u8> {
-    let mut p = b"\0PUDP\x01".to_vec();
+    let mut p = b"\0PUDP\x02".to_vec();
     p.extend_from_slice(&[op, 0]);
     p.extend_from_slice(id);
     p.extend_from_slice(body);
@@ -182,7 +187,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     let dir = tempfile::tempdir().unwrap();
     let mut destination = Pool::create(
         dir.path().join("forward.plasmite"),
-        PoolOptions::new(((source.to_lite3().unwrap().len() + 128) * count * 2 + 65536) as u64),
+        PoolOptions::new(((source.to_json().unwrap().len() + 128) * count * 2 + 65536) as u64),
     )
     .unwrap();
     let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
@@ -191,24 +196,31 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
         .unwrap();
     peer.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
     let endpoint = peer.local_addr().unwrap();
-    let bytes = source.to_lite3().unwrap().to_vec();
+    let envelope = source.to_json().unwrap();
+    let suffix = &envelope[envelope.iter().position(|&b| b == b',').unwrap()..];
+    let suffix = suffix.to_vec();
     let (ack_tx, ack_rx) = mpsc::sync_channel(0);
     let sender = std::thread::spawn(move || {
         let mut request = [0u8; 4096];
         let (n, client) = peer.recv_from(&mut request).unwrap();
-        assert!(n >= 24);
+        assert!(n >= 24 && request[..8] == *b"\0PUDP\x02\x01\0");
         let id = request[8..24].to_vec();
-        // A direct PROGRESS response is valid for an already reachable test peer.
+        let challenge = br#"{"cookie":{"expires_ms":10000,"mac":"mock-cookie"}}"#;
+        peer.send_to(&packet(3, &id, challenge), client).unwrap();
+        let (n, verified) = peer.recv_from(&mut request).unwrap();
+        assert_eq!(verified, client);
+        let subscribe: serde_json::Value = serde_json::from_slice(&request[24..n]).unwrap();
+        assert_eq!(subscribe["cookie"]["mac"], "mock-cookie");
         let progress = serde_json::to_vec(
             &json!({"start_seq":1,"next_seq":1,"end_seq":null,"lease_ms":30000,"terminal":false}),
         )
         .unwrap();
         peer.send_to(&packet(4, &id, &progress), client).unwrap();
         ack_rx.recv().unwrap();
-        let mut body = vec![0u8; 16];
-        body.extend_from_slice(&bytes);
         for seq in 1..=count as u64 {
-            body[..8].copy_from_slice(&seq.to_be_bytes());
+            let mut body = format!(r#"{{"seq":{seq}"#).into_bytes();
+            body.extend_from_slice(&suffix);
+            body.push(b'\n');
             peer.send_to(&packet(7, &id, &body), client).unwrap();
             ack_rx.recv().unwrap();
         }
@@ -258,15 +270,11 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
                 sum += frame.data().unwrap()["value"].as_i64().unwrap();
             } else {
                 sum += 7;
+                let line = frame.to_json().unwrap();
                 if lane == "raw_forward" {
-                    destination
-                        .append_with_options(
-                            frame.to_lite3().unwrap(),
-                            AppendOptions::new(456, Durability::Fast),
-                        )
-                        .unwrap();
+                    forward_line(&line, &mut destination);
                 }
-                black_box(frame.to_lite3().unwrap());
+                black_box(line);
             }
             ack_tx.send(()).unwrap();
         }
@@ -274,10 +282,7 @@ fn udp(lane: &str, count: usize, source: &MessageView) -> (Duration, i64) {
     };
     sender.join().unwrap();
     if lane.ends_with("forward") {
-        assert_eq!(
-            destination.get(count as u64).unwrap().payload,
-            source.to_lite3().unwrap()
-        );
+        check_forwarded(&destination, source, count);
     }
     (elapsed, sum)
 }

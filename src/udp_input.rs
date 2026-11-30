@@ -277,7 +277,7 @@ fn select_start(
                     );
                 }
                 pool.check_current_path()?;
-                match cursor.next_stored(pool)? {
+                match cursor.next(pool)? {
                     CursorResult::Message(frame) if frame.seq <= upper => {
                         if frame.time >= timestamp {
                             return Ok((frame.seq, upper, cursor, Some(frame)));
@@ -421,7 +421,7 @@ impl Follow {
             }
             let next = match self.pending.take() {
                 Some(frame) => CursorResult::Message(frame),
-                None => self.cursor.next_stored(&self.pool)?,
+                None => self.cursor.next(&self.pool)?,
             };
             let next_retained = match next {
                 CursorResult::Message(frame) if frame.seq < self.progress.next_seq => continue,

@@ -434,10 +434,6 @@ pub trait LocalPoolTransport {
     fn fetch_view(&self, read: Read) -> Result<ViewFollow<'_>, Error>;
 
     fn continue_fetch_view(&self, read: Read, until: u64) -> Result<ViewFollow<'_>, Error>;
-
-    fn follow_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error>;
-
-    fn fetch_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error>;
 }
 
 impl LocalPoolTransport for Pool {
@@ -554,14 +550,6 @@ impl LocalPoolTransport for Pool {
             pool: self,
             state: self.read_state_until(read, false, Some(until), false)?,
         }))
-    }
-
-    fn follow_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error> {
-        self.open_read(read, true).map(Lite3Follow)
-    }
-
-    fn fetch_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error> {
-        self.open_read(read, false).map(Lite3Follow)
     }
 }
 
@@ -752,8 +740,6 @@ impl Pool {
         })
     }
 }
-
-pub struct Lite3Follow<'a>(TailReader<'a>);
 
 /// A live reader whose caller manages wake-ups and schedules bounded turns.
 #[doc(hidden)]
@@ -1314,57 +1300,12 @@ impl Iterator for ViewFollow<'_> {
     }
 }
 
-impl Lite3Follow<'_> {
-    pub fn next_frame(&mut self) -> Result<Option<FrameRef>, Error> {
-        self.0.next(select_lite3_frame)
-    }
-
-    /// Poll the reader without moving its end boundary or imposing a stream timeout.
-    #[doc(hidden)]
-    pub fn poll(&mut self, wait: Duration) -> Result<ReadPoll, Error> {
-        Ok(match self.poll_selected(wait, select_lite3_frame)? {
-            ReadStatus::Message(frame) => ReadPoll::Message(frame),
-            ReadStatus::Waiting => ReadPoll::Waiting,
-            ReadStatus::Complete => ReadPoll::Complete,
-            ReadStatus::Cancelled => ReadPoll::Cancelled,
-        })
-    }
-
-    pub(crate) fn poll_selected<T>(
-        &mut self,
-        wait: Duration,
-        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
-    ) -> Result<ReadStatus<T>, Error> {
-        self.0.poll_selected(wait, select)
-    }
-}
-
-#[doc(hidden)]
-pub enum ReadPoll {
-    Message(FrameRef),
-    Waiting,
-    Complete,
-    Cancelled,
-}
-
 #[doc(hidden)]
 pub enum ReadStatus<T> {
     Message(T),
     Waiting,
     Complete,
     Cancelled,
-}
-
-impl ReadPoll {
-    #[doc(hidden)]
-    pub fn map<T>(self, f: impl FnOnce(FrameRef) -> T) -> ReadStatus<T> {
-        match self {
-            Self::Message(frame) => ReadStatus::Message(f(frame)),
-            Self::Waiting => ReadStatus::Waiting,
-            Self::Complete => ReadStatus::Complete,
-            Self::Cancelled => ReadStatus::Cancelled,
-        }
-    }
 }
 
 pub(crate) fn select_view(
@@ -1392,40 +1333,6 @@ fn view_matches_tags(view: &crate::view::MessageView, tags: &[String]) -> Result
         .map(|item| item?.1.text().ok_or_else(corrupt))
         .collect::<Result<Vec<_>, _>>()?;
     Ok(has_required_tags(&labels, tags))
-}
-
-pub(crate) fn frame_matches_tags(frame: &FrameRef, tags: &[String]) -> Result<bool, Error> {
-    if tags.is_empty() {
-        return Ok(true);
-    }
-    let meta = Meta::from_lite3(&frame.payload)?;
-    Ok(has_required_tags(&meta.tags, tags))
-}
-
-pub(crate) fn select_lite3_frame(
-    frame: FrameRef,
-    tags: &[String],
-) -> Result<Option<FrameRef>, Error> {
-    let frame = frame.into_message_frame()?;
-    if tags.is_empty() {
-        let doc = Lite3DocRef::new(&frame.payload);
-        let (ofs, count) = meta_tags(doc)?;
-        for index in 0..count {
-            meta_tag(doc, ofs, index)?;
-        }
-        validate_data(doc)?;
-        Ok(Some(frame))
-    } else {
-        Ok(frame_matches_tags(&frame, tags)?.then_some(frame))
-    }
-}
-
-impl Iterator for Lite3Follow<'_> {
-    type Item = Result<FrameRef, Error>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.next_frame().transpose()
-    }
 }
 
 fn check_sequence(expected: Option<u64>, available: u64) -> Result<bool, Error> {
@@ -1667,13 +1574,13 @@ impl PoolApiExt for Pool {
 
     #[cfg(test)]
     fn get_message(&self, seq: u64) -> Result<MessageEnvelope, Error> {
-        let frame = self.get(seq)?;
+        let frame = self.get(seq)?.into_message_frame()?;
         message_from_frame(&frame)
     }
 
     #[cfg(test)]
     fn get_lite3(&self, seq: u64) -> Result<FrameRef, Error> {
-        self.get(seq)
+        self.get(seq)?.into_message_frame()
     }
 }
 
@@ -1930,7 +1837,7 @@ mod tests {
 
     #[test]
     fn v2_time_start_keeps_later_sequences_after_a_clock_step() {
-        use super::{Read, ReadPoll, Since};
+        use super::{Read, ReadStatus, Since, select_view};
 
         let dir = tempdir().unwrap();
         let path = dir.path().join("clock.plasmite");
@@ -1958,7 +1865,7 @@ mod tests {
         );
 
         let reader = Pool::open(&path).unwrap();
-        let mut live = reader.follow_lite3(Read::since(Since::At(100))).unwrap();
+        let mut live = reader.follow_view(Read::since(Since::At(100))).unwrap();
         pool.append_json(
             &json!({"live": true}),
             &[],
@@ -1966,8 +1873,8 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(
-            live.poll(std::time::Duration::ZERO).unwrap(),
-            ReadPoll::Message(frame) if frame.seq == 4
+            live.poll_selected(std::time::Duration::ZERO, select_view).unwrap(),
+            ReadStatus::Message(frame) if frame.seq == 4
         ));
     }
 
@@ -2646,27 +2553,23 @@ mod tests {
     }
 
     #[test]
-    fn append_get_follow_lite3() {
-        let dir = tempdir().expect("tempdir");
-        let path = dir.path().join("pool.plasmite");
-        let mut pool = Pool::create(&path, PoolOptions::new(1024 * 1024)).expect("create");
+    fn append_get_and_follow_keep_the_same_json_data() {
+        let dir = tempdir().unwrap();
+        let mut pool =
+            Pool::create(dir.path().join("pool.plasmite"), PoolOptions::new(65536)).unwrap();
+        let receipt = pool
+            .feed_json(br#"{"x":1}"#, super::Feed::new().tags(["tag"]))
+            .unwrap();
 
-        let payload = encode_message(&["tag".to_string()], &json!({"x": 1})).expect("payload");
-        let seq = pool
-            .append_lite3(
-                payload.as_slice(),
-                crate::core::pool::AppendOptions::default(),
-            )
-            .expect("append");
-
-        let frame = pool.get_lite3(seq).expect("get");
-        assert_eq!(frame.seq, seq);
-        assert_eq!(decode_payload(&frame.payload).unwrap().1, json!({"x": 1}));
-
-        let mut tail = pool.fetch_lite3(Read::since(Since::Seq(seq))).unwrap();
-        let frame = tail.next_frame().expect("tail").expect("frame");
-        assert_eq!(frame.seq, seq);
-        assert_eq!(decode_payload(&frame.payload).unwrap().1, json!({"x": 1}));
+        let frame = pool.get(receipt.seq).unwrap();
+        let stored: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
+        assert_eq!(stored["data"], json!({"x": 1}));
+        let mut tail = pool
+            .fetch_view(Read::since(Since::Seq(receipt.seq)))
+            .unwrap();
+        let message = tail.next_view().unwrap().unwrap();
+        assert_eq!(message.seq, receipt.seq);
+        assert_eq!(message.to_json().unwrap(), frame.payload);
     }
 
     #[test]
@@ -2709,8 +2612,8 @@ mod tests {
 
         let mut json = reader.follow(Read::new()).unwrap();
         json.0.state.notify = None;
-        let mut lite3 = reader.follow_lite3(Read::new()).unwrap();
-        lite3.0.state.notify = None;
+        let mut views = reader.follow_view(Read::new()).unwrap();
+        views.0.state.notify = None;
         std::thread::scope(|scope| {
             scope.spawn(|| {
                 writer
@@ -2718,7 +2621,7 @@ mod tests {
                     .expect("append after opening tails");
             });
             assert_eq!(json.next_message().unwrap().unwrap().seq, 1);
-            assert_eq!(lite3.next_frame().unwrap().unwrap().seq, 1);
+            assert_eq!(views.next_view().unwrap().unwrap().seq, 1);
         });
     }
 
@@ -2729,12 +2632,12 @@ mod tests {
         let cancel = Arc::new(AtomicBool::new(false));
         let options = Read::since(Since::Oldest).cancel(cancel.clone());
         let mut json = pool.follow(options.clone()).unwrap();
-        let mut lite3 = pool.follow_lite3(options).unwrap();
+        let mut views = pool.follow_view(options).unwrap();
         assert_eq!(json.next_message().unwrap().unwrap().seq, 1);
-        assert_eq!(lite3.next_frame().unwrap().unwrap().seq, 1);
+        assert_eq!(views.next_view().unwrap().unwrap().seq, 1);
         cancel.store(true, Ordering::Release);
         assert!(json.next_message().unwrap().is_none());
-        assert!(lite3.next_frame().unwrap().is_none());
+        assert!(views.next_view().unwrap().is_none());
     }
 
     fn append_until_oldest_after(pool: &mut Pool, seq: u64) {
@@ -2768,20 +2671,20 @@ mod tests {
             .unwrap();
         let pool = Pool::open(&path).unwrap();
         let mut reader = pool
-            .follow_lite3(Read::since(Since::Oldest).tags(["keep"]))
+            .follow_view(Read::since(Since::Oldest).tags(["keep"]))
             .unwrap();
-        assert_eq!(reader.next_frame().unwrap().unwrap().seq, 1);
+        assert_eq!(reader.next_view().unwrap().unwrap().seq, 1);
         append_until_oldest_after(&mut writer, 2);
         let oldest = writer.info().unwrap().bounds.oldest_seq.unwrap();
         for _ in 0..2 {
-            let gap = reader.next_frame().unwrap_err();
+            let gap = reader.next_view().err().expect("overwritten position");
             assert_eq!(gap.kind(), ErrorKind::RetentionGap);
             assert_eq!(gap.missing(), Some(2));
             assert_eq!(gap.next_seq(), Some(oldest));
         }
         for position in [Since::At(0), Since::Ago(Duration::from_secs(u64::MAX))] {
-            let mut history = pool.fetch_lite3(Read::since(position)).unwrap();
-            assert_eq!(history.next_frame().unwrap().unwrap().seq, oldest);
+            let mut history = pool.fetch_view(Read::since(position)).unwrap();
+            assert_eq!(history.next_view().unwrap().unwrap().seq, oldest);
         }
     }
 

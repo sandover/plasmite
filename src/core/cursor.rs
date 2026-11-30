@@ -58,6 +58,7 @@ impl FrameRef {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn into_message_frame(mut self) -> Result<Self, Error> {
         if self.flags & TEXT_FRAME != 0 {
             let view = crate::view::MessageView::from_text_line(
@@ -102,16 +103,8 @@ impl Cursor {
         self.observed_header.map_or(0, |header| header.newest_seq)
     }
 
-    pub fn next(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
-        match self.next_snapshot(pool, None)? {
-            CursorResult::Message(frame) => frame.into_message_frame().map(CursorResult::Message),
-            other => Ok(other),
-        }
-    }
-
     /// Return the stored record without changing its encoding.
-    #[doc(hidden)]
-    pub fn next_stored(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
+    pub fn next(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
         self.next_snapshot(pool, None)
     }
 

@@ -44,8 +44,7 @@ pub use client::{DEFAULT_POOL_SIZE, LocalClient, PoolRef};
 pub use message::{Feed, FeedInput, Follow, Message, Read, Since};
 #[doc(hidden)]
 pub use message::{
-    FeedReceipt, HostedRead, Lite3Follow, MessageEnvelope, Meta, ReadPoll, ReadStatus, ViewFollow,
-    message_json_from_frame,
+    FeedReceipt, HostedRead, MessageEnvelope, Meta, ReadStatus, ViewFollow, message_json_from_frame,
 };
 pub(crate) use message::{TailOutcome, TailState, format_ts, select_frame_json, select_view};
 pub(crate) use remote::{AsyncRead as AsyncHttpRead, stream_runtime};

@@ -587,7 +587,14 @@ pub(crate) fn text_frame_matches(
         return Ok(false);
     }
 
-    let (meta, data) = canonical_text_parts(body)?.ok_or_else(corrupt)?;
+    let envelope;
+    let (meta, data) = match canonical_text_parts(body)? {
+        Some(parts) => parts,
+        None => {
+            envelope = [b"{", body].concat();
+            text_parts(&envelope)?
+        }
+    };
     let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
     parsed.value().check_text_data()?;
     visit_byte_fields(&parsed, parsed.root(), &meta.types, |_, _, encoded| {

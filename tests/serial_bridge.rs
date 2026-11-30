@@ -40,9 +40,9 @@ fn serial_bridge_accepts_1khz_readings_and_sends_only_new_commands() {
     commands.feed(&json!({"op":"sample"}), Feed::new()).unwrap();
     let mut cursor = Cursor::new();
     for _ in 0..3 {
-        cursor.next_stored(&commands).unwrap();
+        cursor.next(&commands).unwrap();
     }
-    let CursorResult::Message(stored) = cursor.next_stored(&commands).unwrap() else {
+    let CursorResult::Message(stored) = cursor.next(&commands).unwrap() else {
         panic!("missing command")
     };
     let mut decoder = SerialDecoder::default();

@@ -30,12 +30,7 @@ fn duplex_receives_its_first_send_and_an_independent_reply_after_input_eof() {
         let request = loop {
             match writer.get(1) {
                 Ok(frame) => {
-                    break plasmite::api::MessageEnvelope::from_lite3(
-                        frame.seq,
-                        frame.time,
-                        &frame.payload,
-                    )
-                    .unwrap();
+                    break serde_json::from_slice::<serde_json::Value>(&frame.payload).unwrap();
                 }
                 Err(error)
                     if error.kind() == plasmite::api::ErrorKind::NotFound
@@ -46,7 +41,7 @@ fn duplex_receives_its_first_send_and_an_independent_reply_after_input_eof() {
                 other => panic!("request was not appended: {other:?}"),
             }
         };
-        assert_eq!(request.meta.tags, ["request"]);
+        assert_eq!(request["meta"]["tags"], json!(["request"]));
         // The independent application replies only after seeing the request.
         writer
             .feed(
@@ -153,9 +148,8 @@ fn duplex_input_error_preserves_prior_appends_and_stops_reception() {
         Some(2)
     );
     let frame = pool.get(1).unwrap();
-    let message =
-        plasmite::api::MessageEnvelope::from_lite3(frame.seq, frame.time, &frame.payload).unwrap();
-    assert_eq!(message.data, json!({"n":1}));
+    let message: serde_json::Value = serde_json::from_slice(&frame.payload).unwrap();
+    assert_eq!(message["data"], json!({"n":1}));
     assert_eq!(pool.info().unwrap().bounds.newest_seq, Some(1));
 }
 
