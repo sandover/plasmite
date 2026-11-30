@@ -1589,23 +1589,22 @@ pub(crate) fn message_from_frame(frame: &FrameRef) -> Result<MessageEnvelope, Er
     MessageEnvelope::from_lite3(frame.seq, frame.time, &frame.payload)
 }
 
-/// Produce the existing wire envelope while borrowing data from this owned frame.
+/// Return a validated copy of the committed JSON line.
 #[doc(hidden)]
 pub fn message_json_from_frame(frame: &FrameRef) -> Result<Vec<u8>, Error> {
-    frame_json(frame, None).map(|bytes| bytes.expect("unfiltered JSON"))
+    crate::view::text::text_frame_matches(frame, &[])?;
+    Ok(frame.payload.clone())
 }
 
 pub(crate) fn select_frame_json(
     frame: FrameRef,
     required: &[String],
 ) -> Result<Option<Vec<u8>>, Error> {
-    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        let matches = crate::view::text::text_frame_matches(&frame, required)?;
-        return Ok(matches.then_some(frame.payload));
-    }
-    frame_json(&frame, Some(required))
+    let matches = crate::view::text::text_frame_matches(&frame, required)?;
+    Ok(matches.then_some(frame.payload))
 }
 
+#[cfg(test)]
 impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::json::JsonValue<'_>, T> {
     pub(crate) fn to_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
         if estimated_size < 4096 {
@@ -1615,11 +1614,8 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::json::
     }
 }
 
-fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
-    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        return crate::view::text::text_frame_matches(frame, required.unwrap_or_default())
-            .map(|matches| matches.then(|| frame.payload.clone()));
-    }
+#[cfg(test)]
+fn legacy_frame_json(frame: &FrameRef) -> Result<Vec<u8>, Error> {
     let doc = Lite3DocRef::new(&frame.payload);
     let (tags_offset, count) = meta_tags(doc)?;
     let mut tags = Vec::with_capacity(count as usize);
@@ -1627,13 +1623,9 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
         tags.push(meta_tag(doc, tags_offset, index)?);
     }
     let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
-    if required.is_some_and(|required| !has_required_tags(&tags, required)) {
-        crate::core::json::JsonValue::for_stream(doc, offset)?;
-        return Ok(None);
-    }
     let view = crate::view::MessageView::from_bytes(&frame.payload, frame.seq, frame.time)?;
     if !view.json_native_safe() {
-        return view.to_json().map(Some);
+        return view.to_json();
     }
     let data = crate::core::json::JsonValue::new(doc, offset)?;
     let wire = crate::interface_wire::MessageWire::new(
@@ -1645,7 +1637,6 @@ fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Ve
     .with_sender(meta_sender(doc)?)
     .with_source(meta_text(doc, c"source")?);
     wire.to_json_bytes(frame.payload.len())
-        .map(Some)
         .map_err(payload_json_error)
 }
 
@@ -1767,6 +1758,7 @@ pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
     })
 }
 
+#[cfg(test)]
 fn format_frame_time(timestamp_ns: u64) -> Result<String, Error> {
     let ts =
         time::OffsetDateTime::from_unix_timestamp_nanos(timestamp_ns as i128).map_err(|err| {
@@ -2157,7 +2149,7 @@ mod tests {
             let old = message_from_frame(&frame);
             reset_json_counters();
             super::DATA_TREE_DECODES.with(|count| count.set(0));
-            let new = super::message_json_from_frame(&frame);
+            let new = super::legacy_frame_json(&frame);
             match (old, new) {
                 (Ok(message), Ok(bytes)) => {
                     let mut wire = crate::interface_wire::MessageWire::new(

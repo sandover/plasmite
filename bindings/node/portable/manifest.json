@@ -24,7 +24,7 @@
     "src/core/json/mod.rs": "2b89f9383984e6573c9100f8b46afff1d6b35ebe8d8678ad36262c47c293884e",
     "src/core/json/sys.rs": "225ec596dc4d5d2a21debc98e96bc536ca68eae14688e3bb29b78e2948debb6d",
     "src/core/json/text_base64.rs": "0019dbf1c28e3b43d192ff7df468a957271c96de03943ad7b59fb2f23d774cbe",
-    "src/core/json/value.rs": "7f170b1007a368358394af9b9736469caf485e9e90bfe30277b083a0c0358605",
+    "src/core/json/value.rs": "b110ab60a1e949d7ffdd684ac4218e5a61f7aaf6c733f021d185f127c1037083",
     "src/core/lite3/builder.rs": "f572bcd2f04537da98a9efbfab461ac3d78b45c7d4f1fe7de2afdb4de13f851a",
     "src/core/lite3/mod.rs": "31475321009c2b3c09145580f8e1fc6e809c7897ec105196a196c2894593099d",
     "src/core/lite3/sys.rs": "c7a356a67bd472a4cbdec260966c2e0c16237e84e0624e7f1de10e2bae529789",

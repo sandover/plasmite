@@ -953,7 +953,9 @@ impl Pool {
         self.append_view_with_options(&view, options)
     }
 
-    pub(crate) fn append_view_with_options(
+    /// Append a checked message with caller-provided storage options.
+    #[doc(hidden)]
+    pub fn append_view_with_options(
         &mut self,
         view: &crate::view::MessageView,
         options: AppendOptions,

@@ -51,11 +51,7 @@ pub(crate) use crate::view::text::CANONICAL_TEXT;
 
 impl FrameRef {
     pub(crate) fn into_view(self) -> Result<crate::view::MessageView, Error> {
-        if self.flags & TEXT_FRAME != 0 {
-            crate::view::MessageView::from_text_line(self.payload, self.seq, self.time, self.flags)
-        } else {
-            crate::view::MessageView::from_owned(self.payload, self.seq, self.time, self.flags)
-        }
+        crate::view::MessageView::from_text_line(self.payload, self.seq, self.time, self.flags)
     }
 
     #[cfg(test)]
