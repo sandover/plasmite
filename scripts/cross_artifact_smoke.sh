@@ -3,7 +3,7 @@
 # Key exports: N/A (script entry point).
 # Role: Guardrail smoke test that catches stale artifact/version mismatch early.
 # Invariants: Uses only workspace-local temp state under .scratch/.
-# Invariants: Asserts all created pools carry the current format version.
+# Invariants: Checks the plaintext guide in the pool shared across bindings.
 # Notes: Default mode checks local debug artifacts; tarball mode checks release SDK layout.
 
 set -euo pipefail
@@ -166,24 +166,6 @@ export PLASMITE_BIN="$LIB_DIR/plasmite"
 export GOCACHE="${GOCACHE:-$ROOT/.scratch/go-build}"
 mkdir -p "$GOCACHE"
 
-expected_version="$(
-  sed -n 's/^pub const POOL_FORMAT_VERSION: u32 = \([0-9][0-9]*\);/\1/p' "$ROOT/src/core/format.rs"
-)"
-if [[ -z "$expected_version" ]]; then
-  echo "failed to detect POOL_FORMAT_VERSION from src/core/format.rs"
-  exit 1
-fi
-
-check_pool_version() {
-  local pool_path="$1"
-  local actual
-  actual="$(od -An -j4 -N4 -tu4 "$pool_path" | tr -d '[:space:]')"
-  if [[ "$actual" != "$expected_version" ]]; then
-    echo "expected format version $expected_version, got $actual ($pool_path)"
-    exit 1
-  fi
-}
-
 echo "[smoke] Go -> Node, CLI -> open Node stream, Node -> Python -> CLI"
 POOL_DIR="$WORKDIR/pools"
 (
@@ -193,7 +175,7 @@ POOL_DIR="$WORKDIR/pools"
     CGO_LDFLAGS="-L$sdk_dir/lib" \
     go run ./cmd/cookbook-smoke-fixture "$POOL_DIR" >/dev/null
 )
-check_pool_version "$POOL_DIR/cookbook-smoke.plasmite"
+head -n 1 "$POOL_DIR/cookbook-smoke.plasmite" | stream_matches '"format":"plasmite-text-2"'
 
 (
   cd "$ROOT"
@@ -217,13 +199,13 @@ const poolDir = process.argv[2];
         "--dir", poolDir, "feed", "cookbook-smoke", '{"writer":"cli"}', "--tag", "external",
       ], { timeout: 10000 });
       const message = await stream.read({ timeoutMs: 5000 });
-      assert.equal(message.seq, 2n);
+      assert.equal(message.seq, 2);
       assert.deepEqual(message.data, { writer: "cli" });
       assert.deepEqual(message.meta.tags, ["external"]);
     } finally {
       await stream.return();
     }
-    assert.equal((await pool.feed({ writer: "node" }, { tags: ["handoff"] })).seq, 3n);
+    assert.equal((await pool.feed({ writer: "node" }, { tags: ["handoff"] })).seq, 3);
   } finally {
     pool.close();
     client.close();
