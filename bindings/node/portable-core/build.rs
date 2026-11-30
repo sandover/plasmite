@@ -33,6 +33,7 @@ fn main() {
         "vendor/lite3/lib/yyjson/yyjson.c",
         "vendor/lite3/lib/nibble_base64/base64.c",
         "c/lite3_shim.c",
+        "c/json_view.c",
         "c/lite3_builder.c",
     ] {
         let path = root.join(name);
