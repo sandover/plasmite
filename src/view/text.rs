@@ -241,6 +241,22 @@ fn text_input_error(error: Error) -> Error {
 }
 
 impl MessageView {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn from_text_line(
+        mut line: Vec<u8>,
+        seq: u64,
+        time: u64,
+        flags: u32,
+    ) -> Result<Self, Error> {
+        let body = stored_line_body(&line).ok_or_else(corrupt)?;
+        let body_len = body.len() + 1;
+        let body_start = line.len() - body.len();
+        line.copy_within(body_start.., 1);
+        line[0] = b'{';
+        line.truncate(body_len);
+        Self::from_text_body(line, seq, time, flags)
+    }
+
     pub(crate) fn from_text_body(
         body: Vec<u8>,
         seq: u64,
@@ -458,7 +474,7 @@ impl MessageView {
 // other metadata shapes go through the full parser.
 #[cfg(not(target_arch = "wasm32"))]
 fn literal_tag_miss<'a>(body: &'a [u8], required: &str) -> Option<&'a [u8]> {
-    let mut rest = body.strip_prefix(br#"{"meta":{"tags":["#)?;
+    let mut rest = body.strip_prefix(br#""meta":{"tags":["#)?;
     if !rest.starts_with(b"]") {
         loop {
             let (tag, after) = literal_string(rest)?;
@@ -492,58 +508,44 @@ fn literal_string(bytes: &[u8]) -> Option<(&str, &[u8])> {
     Some((value, &bytes[end + 1..]))
 }
 
-/// Render a stored text record through the same envelope formatter used for
-/// binary pools. Check byte markers and their encodings before filtering.
-/// JSON output needs the encoded strings, so it can discard the decoded bytes.
+#[cfg(not(target_arch = "wasm32"))]
+fn stored_line_body(line: &[u8]) -> Option<&[u8]> {
+    let time = &line[memchr::memchr(b',', line)? + 1..];
+    Some(&time[memchr::memchr(b',', time)? + 1..])
+}
+
+/// Check the message and any byte markers before applying the tag filter.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn text_frame_matches(
+    frame: &crate::core::cursor::FrameRef,
+    required: &[String],
+) -> Result<bool, Error> {
+    let body = stored_line_body(&frame.payload).ok_or_else(corrupt)?;
+    if let [tag] = required
+        && let Some(data) = literal_tag_miss(body, tag)
+    {
+        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        parsed.value().check_text_data()?;
+        return Ok(false);
+    }
+
+    let (meta, data) = canonical_text_parts(body)?.ok_or_else(corrupt)?;
+    let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+    parsed.value().check_text_data()?;
+    visit_byte_fields(&parsed, parsed.root(), &meta.types, |_, _, encoded| {
+        crate::core::lite3::text_base64::validate(encoded)
+    })?;
+
+    Ok(required.iter().all(|tag| meta.tags.contains(tag)))
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn text_frame_json(
     frame: &crate::core::cursor::FrameRef,
     required: &[String],
-    cli_order: bool,
+    _cli_order: bool,
 ) -> Result<Option<Vec<u8>>, Error> {
-    if let [tag] = required
-        && let Some(data) = literal_tag_miss(&frame.payload, tag)
-    {
-        // Tag misses still validate the full record. In particular, a bad
-        // payload must report corruption even on a reader filtering it out.
-        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
-        parsed.value().check_text_data()?;
-        return Ok(None);
-    }
-    let (meta, data) = text_parts(&frame.payload)?;
-    let tags: Vec<_> = meta.tags.iter().map(String::as_str).collect();
-    let (parsed, data_node) = if meta.types.is_empty() {
-        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
-        parsed.value().check_text_data()?;
-        (parsed, None)
-    } else {
-        let (parsed, data_node, _, _) = parse_text_body(&frame.payload)?;
-        visit_byte_fields(&parsed, data_node, &meta.types, |_, _, encoded| {
-            crate::core::lite3::text_base64::validate(encoded)
-        })?;
-        (parsed, Some(data_node))
-    };
-    if !required.iter().all(|tag| tags.contains(&tag.as_str())) {
-        return Ok(None);
-    }
-    // Leave room for the sequence and timestamp, including their JSON keys.
-    let estimated_size = frame.payload.len() + 80;
-    crate::interface_wire::MessageWire::new(frame.seq, crate::api::format_ts(frame.time)?, tags, ())
-        .with_sender(meta.sender)
-        .with_source(meta.source)
-        .write_json_envelope(estimated_size, cli_order, |output| {
-            if frame.flags & CANONICAL_TEXT == 0 {
-                let value = parsed.value();
-                return match data_node {
-                    Some(node) => value.child(node).write_json(output),
-                    None => value.write_json(output),
-                };
-            }
-            output.extend_from_slice(data);
-            Ok(())
-        })
-        .map(Some)
-        .map_err(|_| corrupt())
+    text_frame_matches(frame, required).map(|matches| matches.then(|| frame.payload.clone()))
 }
 
 pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {
@@ -566,6 +568,21 @@ pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error>
 
     let StoredBody { data, meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
     Ok((meta, data.get().as_bytes()))
+}
+
+fn canonical_text_parts(input: &[u8]) -> Result<Option<(StoredMetadata, &[u8])>, Error> {
+    let Some(rest) = input.strip_prefix(br#""meta":"#) else {
+        return Ok(None);
+    };
+    let mut metadata = serde_json::Deserializer::from_slice(rest).into_iter();
+    let meta = metadata
+        .next()
+        .ok_or_else(corrupt)?
+        .map_err(|_| corrupt())?;
+    let data = rest[metadata.byte_offset()..]
+        .strip_prefix(br#","data":"#)
+        .and_then(|data| data.strip_suffix(b"}"));
+    Ok(data.map(|data| (meta, data)))
 }
 
 fn append_segment(path: &mut String, key: Option<&str>, index: usize) {
@@ -711,24 +728,18 @@ mod tests {
             flags: CANONICAL_TEXT,
             payload: br#"{"meta":{"tags":["keep"],"sender":"reader","types":{"/data/a~1~0/0":"bytes/base64"}},"data":{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}}"#.to_vec(),
         };
-        for flags in [CANONICAL_TEXT, 0] {
-            frame.flags = flags;
-            let view =
-                MessageView::from_text_body(frame.payload.clone(), frame.seq, frame.time, flags)
-                    .unwrap();
-            for cli_order in [false, true] {
-                let tags = ["keep".to_owned()];
-                assert_eq!(
-                    text_frame_json(&frame, &tags, cli_order).unwrap().unwrap(),
-                    view.to_json_with_order(cli_order).unwrap()
-                );
-                assert!(
-                    text_frame_json(&frame, &["skip".to_owned()], cli_order)
-                        .unwrap()
-                        .is_none()
-                );
-            }
-        }
+        let prefix = crate::core::text_pool::line_prefix(frame.seq, frame.time).unwrap();
+        frame.payload = [prefix.as_bytes(), &frame.payload[1..]].concat();
+        let view =
+            MessageView::from_text_line(frame.payload.clone(), frame.seq, frame.time, frame.flags)
+                .unwrap();
+        assert!(text_frame_matches(&frame, &["keep".to_owned()]).unwrap());
+        assert!(!text_frame_matches(&frame, &["skip".to_owned()]).unwrap());
+        assert_eq!(
+            text_frame_json(&frame, &[], true).unwrap().unwrap(),
+            frame.payload
+        );
+        assert_eq!(view.seq, 7);
         for bad in [
             &br#"{"meta":{"tags":["different"],"source":"camera"},"data":{"bad":}}"#[..],
             &br#"{"meta":{"tags":["different"],"source":"camera"},"data":[]}"#[..],
@@ -736,9 +747,9 @@ mod tests {
                 .as_slice(),
             br#"{"meta":{"tags":[],"types":{"/data/missing":"bytes/base64"}},"data":{"a":"AP8="}}"#,
         ] {
-            frame.payload = bad.to_vec();
+            frame.payload = [prefix.as_bytes(), &bad[1..]].concat();
             assert_eq!(
-                text_frame_json(&frame, &["skip".to_owned()], true)
+                text_frame_matches(&frame, &["skip".to_owned()])
                     .unwrap_err()
                     .kind(),
                 ErrorKind::Corrupt
@@ -795,7 +806,7 @@ mod tests {
                 );
                 for tag in candidates {
                     for bytes in [&body[..], canonical.as_bytes()] {
-                        if let Some(data) = literal_tag_miss(bytes, tag) {
+                        if let Some(data) = literal_tag_miss(&bytes[1..], tag) {
                             assert!(!tags.contains(&tag));
                             assert_eq!(data, br#"{"known":3}"#);
                         }
@@ -804,7 +815,7 @@ mod tests {
             }
         }
         assert!(literal_tag_miss(
-            br#"{"meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#,
+            &br#"{"meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#[1..],
             "keep",
         ).is_some());
         for complex in [
@@ -813,7 +824,7 @@ mod tests {
             &br#"{"meta":{"tags":["\u006beep"]},"data":{"a":3}}"#[..],
             b"{\"meta\":{\"tags\":[\"bad\xff\"]},\"data\":{}}",
         ] {
-            assert!(literal_tag_miss(complex, "keep").is_none());
+            assert!(literal_tag_miss(&complex[1..], "keep").is_none());
         }
     }
 }

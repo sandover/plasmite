@@ -43,11 +43,19 @@ fn follow_lookback_wrap_and_forward_share_the_same_sequence_contract() {
         );
     }
     let (file, blocks) = guide(&source);
-    assert_eq!(blocks["format"], "plasmite-text-1");
+    assert_eq!(blocks["format"], "plasmite-text-2");
     assert!(std::str::from_utf8(&file).is_ok());
     assert!(file.iter().all(|&byte| byte >= 32 || byte == b'\n'));
     let oldest = writer.bounds().unwrap().oldest_seq.unwrap();
     assert!(oldest > 1);
+    let fetched = cli(&source, &["--format", "json", "fetch"]);
+    assert!(fetched.status.success());
+    let disk_lines: std::collections::HashSet<_> =
+        std::str::from_utf8(&file).unwrap().lines().collect();
+    let fetched = std::str::from_utf8(&fetched.stdout).unwrap();
+    assert_eq!(fetched.lines().count() as u64, 181 - oldest);
+    assert!(fetched.lines().all(|line| disk_lines.contains(line)));
+
     let mut reader = writer.fetch(Read::since(Since::Seq(oldest + 3))).unwrap();
     for seq in oldest + 3..=180 {
         let message = reader.next_message().unwrap().unwrap();

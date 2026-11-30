@@ -29,7 +29,7 @@
     "src/view/json.rs": "f79700c6a5d936dd0aaaaa0515a132c61b26b1e321c6f8e311e131ff5fc1e42c",
     "src/view/owned.rs": "58a67d12c49a035c4da0f22541bc84900bc220f045ddef52acfc1ab7772a44fd",
     "src/view/ser.rs": "d2196cccd7cd71e36538a654b0c9b4e4b14bd8a27c0854e97c550c724e232c21",
-    "src/view/text.rs": "fc02899c7ad0701647af7f2e5411d24af3aea1887ce01b7633c35cfa128720d9",
+    "src/view/text.rs": "55c061b312ad986cbed9bda0b51b3e1028eb687f990a25065fc5a29230e94a59",
     "vendor/lite3/include/lite3.h": "41d258cc574977bbfe8a59ba85a152adb4378611b3d5e7159567bae088d8861f",
     "vendor/lite3/include/lite3_context_api.h": "7f7c629e8e567103fd70a8352305b0d01890e2c7b12d1f14b394339ddfae09ed",
     "vendor/lite3/src/lite3.c": "4f4eef2c0cee3d9187192582e6c4a2bdd31a151d070769900f5e52bf10c761f3",

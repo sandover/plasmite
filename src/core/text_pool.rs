@@ -3,7 +3,6 @@
 
 use crate::core::cursor::{CANONICAL_TEXT, FrameView, ReadResult, TEXT_FRAME};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::frame::MAX_PAYLOAD_ABS;
 use crate::core::pool::{PoolDescription, PoolHeader};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
@@ -12,7 +11,8 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 pub(crate) const FLAG: u64 = 1 << 62;
-pub(crate) const MAGIC: &str = "plasmite-text-1";
+pub(crate) const MAX_PAYLOAD_ABS: usize = 256 * 1024 * 1024;
+pub(crate) const MAGIC: &str = "plasmite-text-2";
 const GUIDE: usize = 8192;
 const DESCRIPTION: usize = 8192;
 const CONTROL: usize = 256;
@@ -22,11 +22,11 @@ pub(crate) const WAKE_WORD: usize = WAKE + b"{\"kind\":\"wake\",\"value\":\"".le
 pub(crate) const INDEX: usize = WAKE + 64;
 pub(crate) const ENTRY: usize = 128;
 pub(crate) const STRIDE: u64 = 32;
-pub(crate) const PREFIX: usize = 180;
+pub(crate) const PREFIX: usize = 168;
 pub(crate) const MIN_RECORD: usize = 256;
 pub(crate) const MIN_FILE: u64 = 32768;
 const CHECKPOINT_SPAN: u64 = STRIDE * MIN_RECORD as u64 + ENTRY as u64;
-const MAX_FILE: u64 = INDEX as u64 + (u32::MAX as u64 - 1) * CHECKPOINT_SPAN;
+pub(crate) const MAX_FILE: u64 = INDEX as u64 + (u32::MAX as u64 - 1) * CHECKPOINT_SPAN;
 const FORMAT_GUIDE: &str = include_str!("text_pool_guide.txt");
 
 fn corrupt(message: &'static str) -> Error {
@@ -55,43 +55,46 @@ const fn make_crc_table() -> [u32; 256] {
 }
 
 pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
+    !extend_crc32c(!0, bytes)
+}
+
+fn extend_crc32c(crc: u32, bytes: &[u8]) -> u32 {
     #[cfg(target_arch = "aarch64")]
     if std::arch::is_aarch64_feature_detected!("crc") {
         // The runtime feature check covers every instruction in crc_arm.
-        return unsafe { crc_arm(bytes) };
+        return unsafe { crc_arm(crc, bytes) };
     }
     #[cfg(target_arch = "x86_64")]
     if std::arch::is_x86_feature_detected!("sse4.2") {
         // The runtime feature check covers every instruction in crc_x86.
-        return unsafe { crc_x86(bytes) };
+        return unsafe { crc_x86(crc, bytes) };
     }
     const TABLE: [u32; 256] = make_crc_table();
-    !bytes.iter().fold(!0, |crc, &byte| {
+    bytes.iter().fold(crc, |crc, &byte| {
         TABLE[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
     })
 }
 
 #[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "crc")]
-fn crc_arm(bytes: &[u8]) -> u32 {
+fn crc_arm(crc: u32, bytes: &[u8]) -> u32 {
     use std::arch::aarch64::{__crc32cb, __crc32cd};
     let (words, tail) = bytes.as_chunks::<8>();
     let crc = words
         .iter()
-        .fold(!0, |crc, word| __crc32cd(crc, u64::from_le_bytes(*word)));
-    !tail.iter().fold(crc, |crc, &byte| __crc32cb(crc, byte))
+        .fold(crc, |crc, word| __crc32cd(crc, u64::from_le_bytes(*word)));
+    tail.iter().fold(crc, |crc, &byte| __crc32cb(crc, byte))
 }
 
 #[cfg(target_arch = "x86_64")]
 #[target_feature(enable = "sse4.2")]
-fn crc_x86(bytes: &[u8]) -> u32 {
+fn crc_x86(crc: u32, bytes: &[u8]) -> u32 {
     use std::arch::x86_64::{_mm_crc32_u8, _mm_crc32_u64};
     let (words, tail) = bytes.as_chunks::<8>();
-    let crc = words.iter().fold(u32::MAX as u64, |crc, word| {
+    let crc = words.iter().fold(u64::from(crc), |crc, word| {
         _mm_crc32_u64(crc, u64::from_le_bytes(*word))
     });
-    !tail
-        .iter()
+    tail.iter()
         .fold(crc as u32, |crc, &byte| _mm_crc32_u8(crc, byte))
 }
 
@@ -148,11 +151,7 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn create(file_size: u64) -> Result<Self, Error> {
-        let header = geometry(file_size).ok_or_else(|| {
-            Error::new(ErrorKind::Usage).with_message(format!(
-                "plaintext pool size {file_size} bytes is outside {MIN_FILE}..={MAX_FILE} bytes"
-            ))
-        })?;
+        let header = checked_geometry(file_size)?;
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes).map_err(|err| {
             Error::new(ErrorKind::Io).with_message(format!("cannot allocate pool identity: {err}"))
@@ -366,13 +365,7 @@ impl Layout {
         })
     }
 
-    pub(crate) fn append(
-        &self,
-        raw: &mut [u8],
-        payload: &[u8],
-        body_crc: u32,
-        time: u64,
-    ) -> Result<PoolHeader, Error> {
+    fn validated_controls(&self, raw: &[u8]) -> Result<(usize, Control, PoolHeader), Error> {
         let (active, control) = self.controls(raw)?;
         let header = self.to_header(control)?;
         if header.oldest_seq != 0 {
@@ -385,90 +378,170 @@ impl Layout {
                 ));
             }
         }
-        let plan = super::plan::plan_append(header, raw, payload.len())?;
-        let mut generation = control.generation.0;
-        let mut active = active;
-        let mut retired = None;
-        if !plan.drops.is_empty() {
-            let remaining = (plan.next_header.oldest_seq != plan.seq).then_some(control.last.0);
-            let tail = if remaining.is_some() {
-                plan.next_header.tail_off
-            } else {
-                header.head_off
-            };
-            let reduced = PoolHeader {
-                oldest_seq: if remaining.is_some() {
-                    plan.next_header.oldest_seq
-                } else {
-                    0
-                },
-                tail_off: tail,
-                tail_next_off: tail,
-                ..header
-            };
-            let first = next_generation(generation)?;
-            let second = next_generation(first)?;
-            retired = Some((
-                Control::from_header(reduced, first, remaining).encode(),
-                Control::from_header(reduced, second, remaining).encode(),
-            ));
-            generation = second;
-        }
-        let ring = header.ring_offset as usize;
-        let start = ring + plan.frame_offset;
-        let end = start + plan.frame_len;
-        let published = Control::from_header(
-            plan.next_header,
-            next_generation(generation)?,
-            Some(start as u64),
-        )
-        .encode();
-        let prefix = encode_prefix(plan.seq, time, payload.len(), body_crc);
-        let checkpoint = plan
-            .seq
-            .is_multiple_of(STRIDE)
-            .then(|| encode_checkpoint(plan.seq, start as u64))
-            .transpose()?;
-
-        // Publish both reduced controls before overwriting any previously
-        // published bytes. All remaining work is bounded mapped writes.
-        if let Some((first, second)) = retired {
-            active = 1 - active;
-            write_control(raw, active, &first);
-            active = 1 - active;
-            write_control(raw, active, &second);
-            #[cfg(test)]
-            interrupt_append("retired");
-        }
-        for drop in &plan.drops {
-            let from = ring + drop.offset;
-            let until = from + drop.len;
-            if from < start {
-                raw[from..until.min(start)].fill(b' ');
-            }
-            if until > end {
-                raw[from.max(end)..until].fill(b' ');
-            }
-        }
-        if let Some(wrap) = plan.wrap_offset {
-            raw[ring + wrap..ring + header.ring_size as usize].fill(b' ');
-        }
-        raw[start..start + PREFIX].copy_from_slice(&prefix);
-        raw[start + PREFIX..start + PREFIX + payload.len()].copy_from_slice(payload);
-        raw[start + PREFIX + payload.len()..end - 2].fill(b' ');
-        raw[end - 2..end].copy_from_slice(b"}\n");
-        if let Some(checkpoint) = checkpoint {
-            let address = checkpoint_address(header, plan.seq);
-            raw[address..address + ENTRY].copy_from_slice(&checkpoint);
-        }
-        #[cfg(test)]
-        interrupt_append("written");
-        write_control(raw, 1 - active, &published);
-        #[cfg(test)]
-        interrupt_append("published");
-        publish_hint(raw, plan.seq);
-        Ok(plan.next_header)
+        Ok((active, control, header))
     }
+
+    pub(crate) fn append(
+        &self,
+        raw: &mut [u8],
+        payload: &[u8],
+        time: u64,
+    ) -> Result<PoolHeader, Error> {
+        let opening = self.validated_controls(raw)?;
+        let header = opening.2;
+        let seq = header
+            .newest_seq
+            .checked_add(1)
+            .ok_or_else(sequence_exhausted)?;
+        let record = PreparedRecord::new(seq, time, payload)?;
+        let plan = super::plan::plan_append(header, raw, record.len())?;
+        publish_records(raw, opening, plan, &[record])
+    }
+}
+
+fn sequence_exhausted() -> Error {
+    Error::new(ErrorKind::Usage).with_message("sequence space exhausted; create another pool")
+}
+
+struct PreparedRecord<'a> {
+    seq: u64,
+    time: u64,
+    identity: String,
+    body: &'a [u8],
+    width: usize,
+}
+
+impl<'a> PreparedRecord<'a> {
+    fn new(seq: u64, time: u64, body: &'a [u8]) -> Result<Self, Error> {
+        let identity = line_prefix(seq, time)?;
+        let body = body
+            .strip_prefix(b"{")
+            .ok_or_else(|| corrupt("invalid message body"))?;
+        let length = identity.len() + body.len();
+        if length > MAX_PAYLOAD_ABS {
+            return Err(Error::new(ErrorKind::Usage).with_message("message exceeds 256 MiB"));
+        }
+        let width = frame_len(length).expect("checked message size");
+        Ok(Self {
+            seq,
+            time,
+            identity,
+            body,
+            width,
+        })
+    }
+
+    fn len(&self) -> usize {
+        self.identity.len() + self.body.len()
+    }
+
+    fn write(&self, record: &mut [u8]) {
+        let identity = self.identity.as_bytes();
+        let checksum = !extend_crc32c(extend_crc32c(!0, identity), self.body);
+        record[..PREFIX].copy_from_slice(&encode_prefix(self.seq, self.time, self.len(), checksum));
+        let end = record.len();
+        let line_start = end - 1 - self.len();
+        let data_start = line_start + identity.len();
+        record[PREFIX..line_start - 1].fill(b' ');
+        record[line_start - 1] = b'\n';
+        record[line_start..data_start].copy_from_slice(identity);
+        record[data_start..end - 1].copy_from_slice(self.body);
+        record[end - 1] = b'\n';
+    }
+}
+
+fn publish_records(
+    raw: &mut [u8],
+    (active, control, header): (usize, Control, PoolHeader),
+    plan: super::plan::AppendPlan,
+    records: &[PreparedRecord<'_>],
+) -> Result<PoolHeader, Error> {
+    let mut generation = control.generation.0;
+    let mut retired = None;
+    if !plan.drops.is_empty() {
+        let remaining = (plan.next_header.oldest_seq != plan.seq).then_some(control.last.0);
+        let tail = if remaining.is_some() {
+            plan.next_header.tail_off
+        } else {
+            header.head_off
+        };
+        let reduced = PoolHeader {
+            oldest_seq: if remaining.is_some() {
+                plan.next_header.oldest_seq
+            } else {
+                0
+            },
+            tail_off: tail,
+            tail_next_off: tail,
+            ..header
+        };
+        let first = next_generation(generation)?;
+        let second = next_generation(first)?;
+        retired = Some((
+            Control::from_header(reduced, first, remaining).encode(),
+            Control::from_header(reduced, second, remaining).encode(),
+        ));
+        generation = second;
+    }
+    let ring = header.ring_offset as usize;
+    let start = ring + plan.frame_offset;
+    let end = start + plan.frame_len;
+    let mut offset = start;
+    let mut checkpoints = Vec::new();
+    for record in records {
+        if record.seq.is_multiple_of(STRIDE) {
+            let address = checkpoint_address(header, record.seq);
+            checkpoints.push((address, encode_checkpoint(record.seq, offset as u64)?));
+        }
+        offset += record.width;
+    }
+    let last = records.last().expect("nonempty record span");
+    let published = Control::from_header(
+        plan.next_header,
+        next_generation(generation)?,
+        Some((end - last.width) as u64),
+    )
+    .encode();
+
+    // Publish both reduced controls before overwriting any previously
+    // published bytes. All remaining work is bounded mapped writes.
+    if let Some((first, second)) = retired {
+        write_control(raw, 1 - active, &first);
+        write_control(raw, active, &second);
+        #[cfg(test)]
+        interrupt_append("retired");
+    }
+    for drop in &plan.drops {
+        let from = ring + drop.offset;
+        let until = from + drop.len;
+        if from < start {
+            raw[from..until.min(start)].fill(b' ');
+        }
+        if until > end {
+            raw[from.max(end)..until].fill(b' ');
+        }
+    }
+    if let Some(wrap) = plan.wrap_offset {
+        raw[ring + wrap..ring + header.ring_size as usize].fill(b' ');
+    }
+    let mut offset = start;
+    for record in records {
+        let after = offset + record.width;
+        record.write(&mut raw[offset..after]);
+        #[cfg(test)]
+        interrupt_append("record");
+        offset = after;
+    }
+    for (address, checkpoint) in checkpoints {
+        raw[address..address + ENTRY].copy_from_slice(&checkpoint);
+    }
+    #[cfg(test)]
+    interrupt_append("written");
+    write_control(raw, 1 - active, &published);
+    #[cfg(test)]
+    interrupt_append("published");
+    publish_hint(raw, plan.next_header.newest_seq);
+    Ok(plan.next_header)
 }
 
 #[cfg(test)]
@@ -479,7 +552,7 @@ fn interrupt_append(stage: &str) {
 }
 
 pub(crate) fn geometry(file_size: u64) -> Option<PoolHeader> {
-    if file_size < MIN_FILE {
+    if !(MIN_FILE..=MAX_FILE).contains(&file_size) {
         return None;
     }
     let entries = (file_size - INDEX as u64).div_ceil(CHECKPOINT_SPAN) + 1;
@@ -492,12 +565,20 @@ pub(crate) fn geometry(file_size: u64) -> Option<PoolHeader> {
         index_capacity,
         ring_offset,
         ring_size,
-        flags: FLAG,
         head_off: 0,
         tail_off: 0,
         tail_next_off: 0,
+        flags: FLAG,
         oldest_seq: 0,
         newest_seq: 0,
+    })
+}
+
+pub(crate) fn checked_geometry(file_size: u64) -> Result<PoolHeader, Error> {
+    geometry(file_size).ok_or_else(|| {
+        Error::new(ErrorKind::Usage).with_message(format!(
+            "plaintext pool size {file_size} bytes is outside {MIN_FILE}..={MAX_FILE} bytes"
+        ))
     })
 }
 
@@ -734,11 +815,23 @@ pub(crate) fn frame_len(payload: usize) -> Option<usize> {
     )
 }
 
-pub(crate) fn body_crc(payload: &[u8]) -> u32 {
-    crc32c(payload)
+pub(crate) fn line_prefix(seq: u64, time: u64) -> Result<String, Error> {
+    Ok(format!(
+        r#"{{"seq":{seq},"time":"{}","#,
+        crate::api::format_ts(time)?
+    ))
 }
 
-const PREFIX_JSON: &[u8; PREFIX] = br#"{"kind":"message","seq":"00000000000000000000","time_ns":"00000000000000000000","body_bytes":"00000000000000000000","body_crc32c":"00000000","header_crc32c":"00000000",  "message":"#;
+pub(crate) fn record_len_for_body(body: &[u8], seq: u64, time: u64) -> Option<usize> {
+    frame_len(
+        line_prefix(seq, time)
+            .ok()?
+            .len()
+            .checked_add(body.len().checked_sub(1)?)?,
+    )
+}
+
+const PREFIX_JSON: &[u8; PREFIX] = br#"{"kind":"message","seq":"00000000000000000000","time_ns":"00000000000000000000","body_bytes":"00000000000000000000","body_crc32c":"00000000","header_crc32c":"00000000"}"#;
 const PREFIX_FIELDS: [usize; 3] = [25, 58, 94];
 const BODY_CRC: usize = 131;
 const HEADER_CRC: usize = 158;
@@ -855,23 +948,27 @@ pub(crate) fn read_frame(
     let width = frame_len(len)
         .filter(|&width| width <= end - start)
         .ok_or_else(|| corrupt("plaintext record exceeds ring bounds"))?;
-    let payload = &raw[start + PREFIX..start + PREFIX + len];
-    if &raw[start + width - 2..start + width] != b"}\n" {
-        return Err(corrupt("invalid plaintext frame suffix").with_seq(seq));
+    let record_end = start + width;
+    let line_start = record_end - 1 - len;
+    let payload = &raw[line_start..record_end - 1];
+    if raw[line_start - 1] != b'\n' || raw[record_end - 1] != b'\n' {
+        return Err(corrupt("invalid plaintext record line ending").with_seq(seq));
     }
     if check_body {
-        if !raw[start + PREFIX + len..start + width - 2]
+        if !raw[start + PREFIX..line_start - 1]
             .iter()
             .all(|&b| b == b' ')
         {
-            return Err(corrupt("invalid plaintext frame padding").with_seq(seq));
+            return Err(corrupt("invalid plaintext record padding").with_seq(seq));
         }
         let checksum = read_hex(&prefix[BODY_CRC..BODY_CRC + 8])
             .ok_or_else(|| corrupt("invalid plaintext frame body checksum").with_seq(seq))?;
-        if crc32c(payload) != checksum {
-            return Err(corrupt("plaintext frame body checksum mismatch")
-                .with_seq(seq)
-                .with_offset(start as u64));
+        if crc32c(payload) != checksum || !payload.starts_with(line_prefix(seq, time)?.as_bytes()) {
+            return Err(
+                corrupt("plaintext frame body checksum or identity mismatch")
+                    .with_seq(seq)
+                    .with_offset(start as u64),
+            );
         }
     }
     Ok(ReadResult::Message {
@@ -978,13 +1075,7 @@ pub(crate) fn validate_records(header: PoolHeader, raw: &[u8]) -> Result<Option<
             };
         match result {
             Ok(ReadResult::Message { frame, next_off }) if frame.seq == expected => {
-                crate::view::MessageView::from_text_body(
-                    frame.payload.to_vec(),
-                    frame.seq,
-                    frame.time,
-                    frame.flags,
-                )
-                .map_err(|err| {
+                frame.into_owned().into_view().map_err(|err| {
                     err.with_seq(last.unwrap_or_default())
                         .with_offset(offset as u64)
                 })?;
@@ -1106,6 +1197,40 @@ mod tests {
     }
 
     #[test]
+    fn final_sequence_remains_readable_after_appends_exhaust_sequence_space() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("last.plasmite");
+        let layout = Layout::create(MIN_FILE).unwrap();
+        let mut bytes = vec![b' '; MIN_FILE as usize];
+        layout
+            .initialize(&mut bytes, &PoolDescription::default(), u64::MAX - 1)
+            .unwrap();
+        std::fs::write(&path, bytes).unwrap();
+
+        let mut pool = Pool::open(&path).unwrap();
+        let receipt = pool.feed(&json!({"final": true}), Feed::default()).unwrap();
+        assert_eq!(receipt.seq, u64::MAX);
+        let published = std::fs::read(&path).unwrap();
+        let error = pool
+            .feed(&json!({"extra": true}), Feed::default())
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Usage);
+        assert!(
+            error
+                .message()
+                .unwrap()
+                .contains("sequence space exhausted")
+        );
+        assert_eq!(std::fs::read(&path).unwrap(), published);
+
+        let mut reader = pool.fetch(Read::default()).unwrap();
+        let last = reader.next().unwrap().unwrap();
+        assert_eq!(last.seq, u64::MAX);
+        assert_eq!(last.data().unwrap(), &json!({"final": true}));
+        assert!(reader.next().is_none());
+    }
+
+    #[test]
     fn plaintext_format_geometry_bounds() {
         assert!(geometry(MIN_FILE - 1).is_none());
         assert!(geometry(MIN_FILE).is_some());
@@ -1154,5 +1279,9 @@ mod tests {
     #[test]
     fn crc_matches_the_standard_check_value() {
         assert_eq!(crc32c(b"123456789"), 0xe306_9283);
+        assert_eq!(
+            !extend_crc32c(extend_crc32c(!0, b"12345678"), b"9"),
+            0xe306_9283
+        );
     }
 }

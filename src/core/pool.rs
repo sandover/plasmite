@@ -782,7 +782,8 @@ impl Pool {
                     .with_path(&self.path)
                     .with_seq(seq));
             }
-            let width = text_pool::frame_len(body.len()).ok_or_else(needs_capacity)?;
+            let width =
+                text_pool::record_len_for_body(&body, seq, time).ok_or_else(needs_capacity)?;
             used = used
                 .checked_add(width)
                 .filter(|&bytes| bytes <= capacity)
@@ -791,8 +792,7 @@ impl Pool {
                 .plaintext
                 .as_ref()
                 .expect("migration creates plaintext");
-            target.header =
-                layout.append(&mut target.mmap, &body, text_pool::body_crc(&body), time)?;
+            target.header = layout.append(&mut target.mmap, &body, time)?;
         }
         #[cfg(unix)]
         target
@@ -1428,10 +1428,6 @@ impl Pool {
     ) -> Result<u64, Error> {
         // Exclusive Rust access excludes same-handle snapshots. Borrowing the
         // held file preserves its lock identity without duplicating a descriptor.
-        let checksum = self
-            .plaintext
-            .as_ref()
-            .map(|_| text_pool::body_crc(payload));
         let lock = lock_for_append_borrowed(&self.file, &self.path)?;
         #[cfg(unix)]
         require_path_identity(self.file_identity, &self.path)?;
@@ -1441,12 +1437,7 @@ impl Pool {
             #[cfg(windows)]
             let previous = layout.header(&self.mmap)?.newest_seq;
             self.header = layout
-                .append(
-                    &mut self.mmap,
-                    payload,
-                    checksum.expect("text checksum"),
-                    options.timestamp_ns,
-                )
+                .append(&mut self.mmap, payload, options.timestamp_ns)
                 .map_err(|err| err.with_path(&self.path))?;
             if options.durability == Durability::Flush {
                 // Retirement may touch both sides of the ring. The OS owns
