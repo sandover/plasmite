@@ -4,8 +4,8 @@ use super::{Reader, corrupt};
 use crate::abi::{borrow_pool, fail, pls_error, pls_pool};
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, ParsedJson, builder::Builder, sys};
-use crate::view::MessageView;
+use crate::core::lite3::{Lite3DocRef, ParsedJson, sys};
+use crate::view::{CodecError, JsonWriter, MessageView, ValueRef, ValueWriter};
 
 #[repr(C)]
 pub struct Span {
@@ -42,6 +42,34 @@ unsafe fn text<'a>(value: &Span) -> Result<&'a str, Error> {
 }
 unsafe fn tags<'a>(values: &[Span]) -> Result<Vec<&'a str>, Error> {
     values.iter().map(|value| unsafe { text(value) }).collect()
+}
+
+fn find_text_node(value: ValueRef<'_>, offset: usize) -> Result<Option<ValueRef<'_>>, Error> {
+    if value.offset() == offset {
+        return Ok(Some(value));
+    }
+    if matches!(value.kind(), sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+        for entry in value.iter()? {
+            if let Some(found) = find_text_node(entry?.1, offset)? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    Ok(None)
+}
+
+unsafe fn copy_text_node(
+    builder: &mut JsonWriter,
+    parent: usize,
+    key: Option<&str>,
+    node: &Node,
+    depth: usize,
+) -> Result<(), Error> {
+    let body = unsafe { span(&node.text) }?;
+    let view = MessageView::from_text_body(body.to_vec(), 0, 0, 0)?;
+    let offset = usize::try_from(node.integer).map_err(|_| usage("invalid source node"))?;
+    let value = find_text_node(view.root(), offset)?.ok_or_else(|| usage("invalid source node"))?;
+    crate::view::copy_serialized(builder, parent, key, &value, depth)
 }
 fn cursor(reader: &Reader<'_>, offset: usize) -> Result<[u64; 32], Error> {
     let mut state = [0u64; 32];
@@ -82,7 +110,7 @@ fn entry_key(entry: &sys::Entry) -> Option<&str> {
     })
 }
 fn copy_children(
-    builder: &mut Builder,
+    builder: &mut JsonWriter,
     parent: usize,
     reader: &Reader<'_>,
     source: usize,
@@ -102,7 +130,7 @@ fn copy_children(
     Ok(())
 }
 fn copy_source(
-    builder: &mut Builder,
+    builder: &mut JsonWriter,
     parent: usize,
     key: Option<&str>,
     reader: &Reader<'_>,
@@ -114,11 +142,17 @@ fn copy_source(
     if container && depth >= 32 {
         return Err(usage("container nesting exceeds limit"));
     }
-    // Source bytes already passed whole-envelope validation and remain immutable.
-    // Setters copy spans now; duplicate names overwrite in native iteration order.
-    let target = builder.put(parent, key, node)?;
+    // Source bytes already passed whole-message validation and remain immutable.
     if container {
-        copy_children(builder, target, reader, source, depth + 1)?
+        let target = builder
+            .open(parent, key, node.kind == sys::LITE3_TYPE_ARRAY)
+            .map_err(CodecError::usage)?;
+        copy_children(builder, target, reader, source, depth + 1)?;
+        builder.close(target).map_err(CodecError::usage)?;
+    } else {
+        builder
+            .write_scalar(parent, key, node)
+            .map_err(CodecError::usage)?;
     }
     Ok(())
 }
@@ -132,7 +166,7 @@ unsafe fn source_reader<'a>(value: &Span) -> Result<Reader<'a>, Error> {
 // Native-endian pinned spans live only through this synchronous Go call.
 // The collector snapshots mutable input before any later user hook can run.
 fn packed_scalars(
-    builder: &mut Builder,
+    builder: &mut JsonWriter,
     parent: usize,
     key: Option<&str>,
     node: &Node,
@@ -146,7 +180,7 @@ fn packed_scalars(
     if !bytes.len().is_multiple_of(width) {
         return Err(usage("invalid packed scalar span"));
     }
-    let array = builder.container(parent, key, true)?;
+    let array = builder.open(parent, key, true).map_err(CodecError::usage)?;
     for scalar in bytes.chunks_exact(width) {
         let mut value = sys::ValueView::default();
         match node.kind {
@@ -170,9 +204,11 @@ fn packed_scalars(
             }
             _ => unreachable!(),
         }
-        builder.put(array, None, value)?;
+        builder
+            .write_scalar(array, None, value)
+            .map_err(CodecError::usage)?;
     }
-    Ok(())
+    builder.close(array).map_err(CodecError::usage)
 }
 
 fn input_root(nodes: &[Node]) -> Result<&Node, Error> {
@@ -183,6 +219,29 @@ fn input_root(nodes: &[Node]) -> Result<&Node, Error> {
     Ok(root)
 }
 
+fn input_path(nodes: &[Node], mut index: usize) -> Result<String, Error> {
+    let mut segments = Vec::new();
+    while index != 0 {
+        let node = &nodes[index];
+        let segment = if node.flags & 1 != 0 {
+            unsafe { text(&node.key) }?.to_owned()
+        } else {
+            nodes[1..index]
+                .iter()
+                .filter(|sibling| sibling.parent == node.parent)
+                .count()
+                .to_string()
+        };
+        segments.push(segment);
+        index = node.parent;
+    }
+    let mut path = "/data".to_owned();
+    for segment in segments.iter().rev() {
+        crate::api::feed_numbers::push_segment(&mut path, segment);
+    }
+    Ok(path)
+}
+
 unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error> {
     let root = input_root(nodes)?;
     let tags = unsafe { tags(tag_spans) }?;
@@ -190,9 +249,19 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
         if nodes.len() != 1 {
             return Err(usage("invalid JSON root children"));
         }
-        return ParsedJson::parse_view(unsafe { span(&root.text) }?)?.encode_message_view(&tags);
+        return MessageView::from_text_json(unsafe { span(&root.text) }?, &tags, None);
     }
-    let mut builder = Builder::new(&tags)?;
+    let mut builder = JsonWriter::default();
+    if root.kind == 14 {
+        if nodes.len() != 1 {
+            return Err(usage("invalid source root children"));
+        }
+        unsafe { copy_text_node(&mut builder, 0, Some("data"), root, 1) }?;
+        return builder.finish(&tags, None);
+    }
+    let data = builder
+        .open(0, Some("data"), false)
+        .map_err(CodecError::usage)?;
     if root.kind == 10 {
         if nodes.len() != 1 {
             return Err(usage("invalid source root children"));
@@ -202,14 +271,13 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
         if reader.node(offset)?.kind != sys::LITE3_TYPE_OBJECT {
             return Err(usage("data must be object"));
         }
-        let parent = builder.data;
-        copy_children(&mut builder, parent, &reader, offset, 2)?;
+        copy_children(&mut builder, data, &reader, offset, 2)?;
+        builder.close(data).map_err(CodecError::usage)?;
     } else {
         if root.kind != 7 {
             return Err(usage("data must be object"));
         }
-        let mut offsets = Vec::with_capacity(nodes.len());
-        offsets.push(builder.data);
+        let mut ancestors = vec![0];
         for (index, node) in nodes.iter().enumerate().skip(1) {
             if node.parent >= index || !matches!(nodes[node.parent].kind, 7 | 8) {
                 return Err(usage("invalid native parent"));
@@ -227,11 +295,21 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
             } else {
                 None
             };
-            let parent = offsets[node.parent];
+            while ancestors.len() >= depth {
+                builder.close(ancestors.len()).map_err(CodecError::usage)?;
+                ancestors.pop();
+            }
+            if ancestors.last() != Some(&node.parent) {
+                return Err(usage(
+                    "native descriptors must visit children before siblings",
+                ));
+            }
+            let parent = ancestors.len();
             if node.kind == 9 {
-                let parsed = ParsedJson::parse_view(unsafe { span(&node.text) }?)?;
+                let json = unsafe { span(&node.text) }?;
+                crate::api::feed_numbers::check_at(json, || input_path(nodes, index))?;
+                let parsed = ParsedJson::parse_view(json)?;
                 crate::view::copy_serialized(&mut builder, parent, key, &parsed.value(), depth)?;
-                offsets.push(usize::MAX);
                 continue;
             }
             if node.kind == 10 {
@@ -239,12 +317,14 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
                 let source =
                     usize::try_from(node.integer).map_err(|_| usage("invalid source node"))?;
                 copy_source(&mut builder, parent, key, &reader, source, depth)?;
-                offsets.push(usize::MAX);
+                continue;
+            }
+            if node.kind == 14 {
+                unsafe { copy_text_node(&mut builder, parent, key, node, depth) }?;
                 continue;
             }
             if matches!(node.kind, 11..=13) {
                 packed_scalars(&mut builder, parent, key, node, depth)?;
-                offsets.push(usize::MAX);
                 continue;
             }
             let kind = match node.kind {
@@ -271,24 +351,32 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
             } else {
                 &[]
             };
-            let target = builder.put(
-                parent,
-                key,
-                sys::ValueView {
-                    kind,
-                    integer: node.integer,
-                    real: node.real,
-                    text: bytes.as_ptr().cast(),
-                    text_len: bytes.len(),
-                },
-            )?;
-            offsets.push(target);
+            if matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY) {
+                builder
+                    .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
+                    .map_err(CodecError::usage)?;
+                ancestors.push(index);
+            } else {
+                builder
+                    .write_scalar(
+                        parent,
+                        key,
+                        sys::ValueView {
+                            kind,
+                            integer: node.integer,
+                            real: node.real,
+                            text: bytes.as_ptr().cast(),
+                            text_len: bytes.len(),
+                        },
+                    )
+                    .map_err(CodecError::usage)?;
+            }
+        }
+        for parent in (1..=ancestors.len()).rev() {
+            builder.close(parent).map_err(CodecError::usage)?;
         }
     }
-    // Native setters establish structure and key indexes. Root shape is fixed;
-    // UTF-8/finite/depth checks above also cover JSON and checked source copies.
-    // Every mutable source was snapshotted before this call, and setters copy.
-    unsafe { builder.finish_proven() }
+    builder.finish(&tags, None)
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_go_append_nodes(
@@ -304,9 +392,13 @@ pub unsafe extern "C" fn pls_go_append_nodes(
     if out.is_null() {
         return fail(error, usage("null append result"));
     }
-    let pool = match borrow_pool(pool, error) {
-        Ok(pool) => pool,
-        Err(code) => return code,
+    let mut pool = if pool.is_null() {
+        None
+    } else {
+        match borrow_pool(pool, error) {
+            Ok(pool) => Some(pool),
+            Err(code) => return code,
+        }
     };
     super::finish(
         (|| {
@@ -317,7 +409,9 @@ pub unsafe extern "C" fn pls_go_append_nodes(
             };
             let nodes = unsafe { slice(nodes, count)? };
             let tag_spans = unsafe { slice(tag_spans, tag_count)? };
-            if pool.pool.stores_plaintext() {
+            if let Some(pool) = pool.as_mut()
+                && pool.pool.stores_plaintext()
+            {
                 let root = input_root(nodes)?;
                 if root.kind == 9 {
                     if nodes.len() != 1 {
@@ -332,7 +426,11 @@ pub unsafe extern "C" fn pls_go_append_nodes(
                 }
             }
             let view = unsafe { build(nodes, tag_spans) }?;
-            publish(pool.pool.feed_prepared_view(view, durability)?, out)
+            let view = match pool {
+                Some(pool) => pool.pool.feed_prepared_view(view, durability)?,
+                None => view,
+            };
+            publish(view, out)
         })(),
         error,
     )

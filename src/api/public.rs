@@ -306,6 +306,12 @@ impl Writer<'_> {
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
+        if let Storage::Local(local) = &self.pool.storage
+            && local.plaintext
+        {
+            let view = MessageView::encode_text_value(data, &tags, self.pool.source.as_deref())?;
+            return self.feed_view(view);
+        }
         let mut view = MessageView::encode(data, &tags)?;
         if let Some(source) = &self.pool.source {
             view = view.with_source(source)?;

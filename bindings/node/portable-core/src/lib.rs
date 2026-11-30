@@ -16,6 +16,7 @@ mod interface_wire;
 pub mod view;
 
 mod api {
+    pub(crate) use crate::feed_numbers;
     use crate::{Error, ErrorKind};
     pub(crate) fn format_ts(ns: u64) -> Result<String, Error> {
         time::OffsetDateTime::from_unix_timestamp_nanos(ns as i128)
@@ -24,6 +25,8 @@ mod api {
             .map_err(|err| Error::new(ErrorKind::Internal).with_source(err))
     }
 }
+#[path = "../../../../src/api/feed_numbers.rs"]
+pub(crate) mod feed_numbers;
 mod abi {
     use crate::Error;
     #[allow(non_camel_case_types)]

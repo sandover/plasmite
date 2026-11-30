@@ -327,6 +327,44 @@ impl MessageView {
         Ok(view)
     }
 
+    #[doc(hidden)]
+    pub fn from_typed_json_bytes(
+        data: &RawValue,
+        tags: Vec<String>,
+        source: Option<String>,
+        sender: Option<String>,
+        types: BTreeMap<String, String>,
+    ) -> Result<Self, Error> {
+        let raw = data.get().as_bytes();
+        crate::api::feed_numbers::check_feed_integers(raw)?;
+        if let Some(source) = &source {
+            super::validate_source(source)?;
+        }
+        let meta = StoredMetadata {
+            tags,
+            sender,
+            source,
+            types,
+        };
+        let mut body = Vec::with_capacity(raw.len() + 64);
+        body.extend_from_slice(br#"{"meta":"#);
+        serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
+        body.extend_from_slice(br#","data":"#);
+        if memchr::memchr2(b'\r', b'\n', raw).is_some() {
+            // JSON strings cannot contain literal line breaks. Keep each
+            // other byte, including key order and explicit float spelling.
+            body.extend(
+                raw.iter()
+                    .copied()
+                    .filter(|&byte| byte != b'\r' && byte != b'\n'),
+            );
+        } else {
+            body.extend_from_slice(raw);
+        }
+        body.push(b'}');
+        Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
+    }
+
     pub(crate) fn from_text_value(
         data: &serde_json::Value,
         tags: &[&str],

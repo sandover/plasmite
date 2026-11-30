@@ -9,6 +9,7 @@ crate-type = ["cdylib"]
 
 [dependencies]
 base64 = "0.22"
+memchr = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 time = { version = "0.3", features = ["formatting", "parsing"] }

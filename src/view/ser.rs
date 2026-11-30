@@ -5,14 +5,67 @@ use crate::core::{
     lite3::{builder::Builder, sys},
 };
 use serde::ser::{self, Serialize, SerializeSeq};
+use std::collections::BTreeMap;
+use std::ops::Bound;
 
-type CodecError = serde::de::value::Error;
+#[derive(Debug)]
+pub(crate) enum CodecError {
+    Other(String),
+    Integer {
+        value: String,
+        segments: Vec<String>,
+    },
+}
+
+impl CodecError {
+    fn integer(value: impl ToString) -> Self {
+        Self::Integer {
+            value: value.to_string(),
+            segments: Vec::new(),
+        }
+    }
+
+    fn add_segment(&mut self, segment: &str) {
+        if let Self::Integer { segments, .. } = self {
+            segments.push(segment.to_owned());
+        }
+    }
+
+    pub(crate) fn usage(self) -> Error {
+        Error::new(ErrorKind::Usage).with_message(self.to_string())
+    }
+}
+
+impl std::fmt::Display for CodecError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Other(message) => f.write_str(message),
+            Self::Integer { value, segments } => {
+                let mut path = "/data".to_owned();
+                for segment in segments.iter().rev() {
+                    crate::api::feed_numbers::push_segment(&mut path, segment);
+                }
+                f.write_str(&crate::api::feed_numbers::integer_message(value, &path))
+            }
+        }
+    }
+}
+
+impl std::error::Error for CodecError {}
+
+impl ser::Error for CodecError {
+    fn custom<T: std::fmt::Display>(message: T) -> Self {
+        Self::Other(message.to_string())
+    }
+}
+
 fn invalid(message: impl std::fmt::Display) -> CodecError {
     ser::Error::custom(message)
 }
 impl MessageView {
     /// Parse explicit JSON input once using the new exact integer contract.
     pub fn from_json(data: &[u8], tags: &[&str]) -> Result<Self, Error> {
+        crate::api::feed_numbers::check_feed_integers(data)?;
         crate::core::lite3::ParsedJson::parse_view(data)?.encode_message_view(tags)
     }
     /// Encode native data once. Storage assigns sequence/time when appending.
@@ -20,6 +73,22 @@ impl MessageView {
         // The writer checks shape, depth, and numbers. Text is UTF-8 and the
         // native setters preserve unique keys.
         unsafe { Self::build(data, tags)?.finish_proven() }
+    }
+
+    pub(crate) fn encode_text_value<T: Serialize + ?Sized>(
+        data: &T,
+        tags: &[&str],
+        source: Option<&str>,
+    ) -> Result<Self, Error> {
+        let mut builder = JsonWriter::default();
+        data.serialize(Writer {
+            builder: &mut builder,
+            parent: 0,
+            key: Some("data"),
+            depth: 1,
+        })
+        .map_err(CodecError::usage)?;
+        builder.finish(tags, source)
     }
 
     pub(crate) fn encode_legacy_value(
@@ -38,7 +107,7 @@ impl MessageView {
             key: Some("data"),
             depth: 1,
         })
-        .map_err(|e| Error::new(ErrorKind::Usage).with_message(e.to_string()))?;
+        .map_err(CodecError::usage)?;
         Ok(builder)
     }
 }
@@ -53,7 +122,7 @@ impl Serialize for ValueRef<'_> {
     }
 }
 pub(crate) fn copy_serialized<T: Serialize + ?Sized>(
-    builder: &mut Builder,
+    builder: &mut impl ValueWriter,
     parent: usize,
     key: Option<&str>,
     value: &T,
@@ -66,88 +135,281 @@ pub(crate) fn copy_serialized<T: Serialize + ?Sized>(
             key,
             depth,
         })
-        .map_err(|e| Error::new(ErrorKind::Usage).with_message(e.to_string()))
+        .map_err(|mut error| {
+            if let Some(key) = key {
+                error.add_segment(key);
+            }
+            error.usage()
+        })
 }
 
-struct Writer<'a> {
-    builder: &'a mut Builder,
+pub(crate) trait ValueWriter {
+    fn write_scalar(
+        &mut self,
+        parent: usize,
+        key: Option<&str>,
+        value: sys::ValueView,
+    ) -> Result<(), CodecError>;
+    fn open(&mut self, parent: usize, key: Option<&str>, array: bool) -> Result<usize, CodecError>;
+    fn close(&mut self, _parent: usize) -> Result<(), CodecError> {
+        Ok(())
+    }
+}
+
+impl ValueWriter for Builder {
+    fn write_scalar(
+        &mut self,
+        parent: usize,
+        key: Option<&str>,
+        value: sys::ValueView,
+    ) -> Result<(), CodecError> {
+        self.put(parent, key, value).map(|_| ()).map_err(invalid)
+    }
+
+    fn open(&mut self, parent: usize, key: Option<&str>, array: bool) -> Result<usize, CodecError> {
+        self.container(parent, key, array).map_err(invalid)
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct JsonWriter {
+    data: Vec<u8>,
+    path: String,
+    types: BTreeMap<String, String>,
+    containers: Vec<JsonContainer>,
+}
+
+struct JsonContainer {
+    path_len: usize,
+    count: usize,
+    array: bool,
+}
+
+impl JsonWriter {
+    pub(crate) fn finish(self, tags: &[&str], source: Option<&str>) -> Result<MessageView, Error> {
+        let raw: &serde_json::value::RawValue = serde_json::from_slice(&self.data)
+            .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
+        MessageView::from_typed_json_bytes(
+            raw,
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            source.map(str::to_owned),
+            None,
+            self.types,
+        )
+    }
+
+    fn start_value(&mut self, parent: usize, key: Option<&str>) -> Result<usize, CodecError> {
+        let path_len = self.path.len();
+        if parent == 0 {
+            self.path.push_str("/data");
+            return Ok(path_len);
+        }
+        let container = &mut self.containers[parent - 1];
+        if container.count > 0 {
+            self.data.push(b',');
+        }
+        match key {
+            Some(key) => {
+                if key.contains('\0') {
+                    return Err(invalid("key contains NUL"));
+                }
+                serde_json::to_writer(&mut self.data, key).map_err(invalid)?;
+                self.data.push(b':');
+                crate::api::feed_numbers::push_segment(&mut self.path, key);
+                self.clear_replaced_types();
+            }
+            None => {
+                use std::fmt::Write;
+                write!(&mut self.path, "/{}", container.count).expect("write to String");
+            }
+        }
+        self.containers[parent - 1].count += 1;
+        Ok(path_len)
+    }
+
+    fn clear_replaced_types(&mut self) {
+        if self.types.is_empty() {
+            return;
+        }
+        self.types.remove(self.path.as_str());
+        self.path.push('/');
+        let prefix = self.path.as_str();
+        if self
+            .types
+            .range::<str, _>((Bound::Included(prefix), Bound::Unbounded))
+            .next()
+            .is_some_and(|(path, _)| path.starts_with(prefix))
+        {
+            self.types.retain(|path, _| !path.starts_with(prefix));
+        }
+        self.path.pop();
+    }
+}
+
+impl ValueWriter for JsonWriter {
+    fn write_scalar(
+        &mut self,
+        parent: usize,
+        key: Option<&str>,
+        value: sys::ValueView,
+    ) -> Result<(), CodecError> {
+        let path_len = self.start_value(parent, key)?;
+        let output = &mut self.data;
+        match value.kind {
+            sys::LITE3_TYPE_NULL => output.extend_from_slice(b"null"),
+            sys::LITE3_TYPE_BOOL => {
+                serde_json::to_writer(output, &(value.integer != 0)).map_err(invalid)?;
+            }
+            sys::LITE3_TYPE_I64 => {
+                serde_json::to_writer(output, &value.integer).map_err(invalid)?
+            }
+            sys::LITE3_TYPE_F64 => serde_json::to_writer(output, &value.real).map_err(invalid)?,
+            sys::LITE3_TYPE_STRING | sys::LITE3_TYPE_BYTES => {
+                // Writer borrows these bytes for the duration of this call.
+                let bytes =
+                    unsafe { std::slice::from_raw_parts(value.text.cast(), value.text_len) };
+                if value.kind == sys::LITE3_TYPE_STRING {
+                    let text = std::str::from_utf8(bytes).map_err(invalid)?;
+                    serde_json::to_writer(output, text).map_err(invalid)?;
+                } else {
+                    use base64::{Engine, engine::general_purpose::STANDARD};
+                    serde_json::to_writer(output, &STANDARD.encode(bytes)).map_err(invalid)?;
+                    self.types
+                        .insert(self.path.clone(), "bytes/base64".to_owned());
+                }
+            }
+            _ => unreachable!("Writer only supplies scalar kinds"),
+        }
+        self.path.truncate(path_len);
+        Ok(())
+    }
+
+    fn open(&mut self, parent: usize, key: Option<&str>, array: bool) -> Result<usize, CodecError> {
+        let path_len = self.start_value(parent, key)?;
+        self.data.push(if array { b'[' } else { b'{' });
+        self.containers.push(JsonContainer {
+            path_len,
+            count: 0,
+            array,
+        });
+        Ok(self.containers.len())
+    }
+
+    fn close(&mut self, parent: usize) -> Result<(), CodecError> {
+        if parent != self.containers.len() {
+            return Err(invalid("unclosed JSON container"));
+        }
+        let container = self.containers.pop().expect("open container");
+        self.path.truncate(container.path_len);
+        self.data.push(if container.array { b']' } else { b'}' });
+        Ok(())
+    }
+}
+
+struct Writer<'a, W> {
+    builder: &'a mut W,
     parent: usize,
     key: Option<&'a str>,
     depth: usize,
 }
-impl<'a> Writer<'a> {
+impl<'a, W: ValueWriter> Writer<'a, W> {
     fn put(self, value: sys::ValueView) -> Result<(), CodecError> {
         if self.parent == 0 && self.key == Some("data") {
             return Err(invalid("data must be object"));
         }
-        self.builder
-            .put(self.parent, self.key, value)
-            .map(|_| ())
-            .map_err(invalid)
+        self.builder.write_scalar(self.parent, self.key, value)
     }
-    fn container(self, array: bool) -> Result<Compound<'a>, CodecError> {
+    fn container(self, array: bool) -> Result<Compound<'a, W>, CodecError> {
         if array && self.parent == 0 && self.key == Some("data") {
             return Err(invalid("data must be object"));
         }
         if self.depth >= 32 {
             return Err(invalid("container nesting exceeds limit"));
         }
-        let parent = self
-            .builder
-            .container(self.parent, self.key, array)
-            .map_err(invalid)?;
+        let parent = self.builder.open(self.parent, self.key, array)?;
         Ok(Compound {
             builder: self.builder,
             parent,
             depth: self.depth + 1,
             key: None,
+            index: 0,
+            variant: None,
+            outer: None,
         })
     }
-    fn variant(self, variant: &str, array: bool) -> Result<Compound<'a>, CodecError> {
+    fn variant(self, variant: &'static str, array: bool) -> Result<Compound<'a, W>, CodecError> {
         let mut outer = self.container(false)?;
         let depth = outer.depth;
         if depth >= 32 {
             return Err(invalid("container nesting exceeds limit"));
         }
-        let parent = outer
-            .builder
-            .container(outer.parent, Some(variant), array)
-            .map_err(invalid)?;
+        let parent = outer.builder.open(outer.parent, Some(variant), array)?;
+        outer.outer = Some(outer.parent);
         outer.parent = parent;
         outer.depth += 1;
+        outer.variant = Some(variant);
         Ok(outer)
     }
 }
-struct Compound<'a> {
-    builder: &'a mut Builder,
+struct Compound<'a, W> {
+    builder: &'a mut W,
     parent: usize,
     depth: usize,
     key: Option<MapKey>,
+    index: usize,
+    variant: Option<&'static str>,
+    outer: Option<usize>,
 }
-impl Compound<'_> {
+impl<W: ValueWriter> Compound<'_, W> {
+    fn finish(self) -> Result<(), CodecError> {
+        if self.key.is_some() {
+            return Err(invalid("map key has no value"));
+        }
+        self.builder.close(self.parent)?;
+        if let Some(outer) = self.outer {
+            self.builder.close(outer)?;
+        }
+        Ok(())
+    }
+
     fn child<T: Serialize + ?Sized>(
         &mut self,
         key: Option<&str>,
         value: &T,
     ) -> Result<(), CodecError> {
-        value.serialize(Writer {
+        let result = value.serialize(Writer {
             builder: self.builder,
             parent: self.parent,
             key,
             depth: self.depth,
-        })
+        });
+        let result = result.map_err(|mut error| {
+            if let Some(key) = key {
+                error.add_segment(key);
+            } else if matches!(error, CodecError::Integer { .. }) {
+                error.add_segment(&self.index.to_string());
+            }
+            if let Some(variant) = self.variant {
+                error.add_segment(variant);
+            }
+            error
+        });
+        if key.is_none() {
+            self.index += 1;
+        }
+        result
     }
 }
-impl<'a> ser::Serializer for Writer<'a> {
+impl<'a, W: ValueWriter> ser::Serializer for Writer<'a, W> {
     type Ok = ();
     type Error = CodecError;
-    type SerializeSeq = Compound<'a>;
-    type SerializeTuple = Compound<'a>;
-    type SerializeTupleStruct = Compound<'a>;
-    type SerializeTupleVariant = Compound<'a>;
-    type SerializeMap = Compound<'a>;
-    type SerializeStruct = Compound<'a>;
-    type SerializeStructVariant = Compound<'a>;
+    type SerializeSeq = Compound<'a, W>;
+    type SerializeTuple = Compound<'a, W>;
+    type SerializeTupleStruct = Compound<'a, W>;
+    type SerializeTupleVariant = Compound<'a, W>;
+    type SerializeMap = Compound<'a, W>;
+    type SerializeStruct = Compound<'a, W>;
+    type SerializeStructVariant = Compound<'a, W>;
     fn serialize_bool(self, value: bool) -> Result<(), CodecError> {
         self.put(sys::ValueView {
             kind: sys::LITE3_TYPE_BOOL,
@@ -172,11 +434,7 @@ impl<'a> ser::Serializer for Writer<'a> {
         })
     }
     fn serialize_i128(self, value: i128) -> Result<(), CodecError> {
-        self.serialize_i64(
-            value
-                .try_into()
-                .map_err(|_| invalid("integer exceeds signed 64-bit range"))?,
-        )
+        self.serialize_i64(value.try_into().map_err(|_| CodecError::integer(value))?)
     }
     fn serialize_u8(self, value: u8) -> Result<(), CodecError> {
         self.serialize_i64(value.into())
@@ -188,18 +446,10 @@ impl<'a> ser::Serializer for Writer<'a> {
         self.serialize_i64(value.into())
     }
     fn serialize_u64(self, value: u64) -> Result<(), CodecError> {
-        self.serialize_i64(
-            value
-                .try_into()
-                .map_err(|_| invalid("integer exceeds signed 64-bit range"))?,
-        )
+        self.serialize_i64(value.try_into().map_err(|_| CodecError::integer(value))?)
     }
     fn serialize_u128(self, value: u128) -> Result<(), CodecError> {
-        self.serialize_i64(
-            value
-                .try_into()
-                .map_err(|_| invalid("integer exceeds signed 64-bit range"))?,
-        )
+        self.serialize_i64(value.try_into().map_err(|_| CodecError::integer(value))?)
     }
     fn serialize_f32(self, value: f32) -> Result<(), CodecError> {
         self.serialize_f64(value.into())
@@ -270,7 +520,9 @@ impl<'a> ser::Serializer for Writer<'a> {
         variant: &'static str,
         value: &T,
     ) -> Result<(), CodecError> {
-        self.container(false)?.child(Some(variant), value)
+        let mut object = self.container(false)?;
+        object.child(Some(variant), value)?;
+        object.finish()
     }
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, CodecError> {
         self.container(true)
@@ -314,47 +566,47 @@ impl<'a> ser::Serializer for Writer<'a> {
         self.variant(variant, false)
     }
 }
-impl ser::SerializeSeq for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeSeq for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CodecError> {
         self.child(None, value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
-impl ser::SerializeTuple for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeTuple for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_element<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CodecError> {
         SerializeSeq::serialize_element(self, value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
-impl ser::SerializeTupleStruct for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeTupleStruct for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CodecError> {
         self.child(None, value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
-impl ser::SerializeTupleVariant for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeTupleVariant for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_field<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), CodecError> {
         self.child(None, value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
-impl ser::SerializeMap for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeMap for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_key<T: Serialize + ?Sized>(&mut self, key: &T) -> Result<(), CodecError> {
@@ -380,14 +632,10 @@ impl ser::SerializeMap for Compound<'_> {
         self.child(Some(key.as_str()), value)
     }
     fn end(self) -> Result<(), CodecError> {
-        if self.key.is_some() {
-            Err(invalid("map key has no value"))
-        } else {
-            Ok(())
-        }
+        self.finish()
     }
 }
-impl ser::SerializeStruct for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeStruct for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_field<T: Serialize + ?Sized>(
@@ -398,10 +646,10 @@ impl ser::SerializeStruct for Compound<'_> {
         self.child(Some(key), value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
-impl ser::SerializeStructVariant for Compound<'_> {
+impl<W: ValueWriter> ser::SerializeStructVariant for Compound<'_, W> {
     type Ok = ();
     type Error = CodecError;
     fn serialize_field<T: Serialize + ?Sized>(
@@ -412,7 +660,7 @@ impl ser::SerializeStructVariant for Compound<'_> {
         self.child(Some(key), value)
     }
     fn end(self) -> Result<(), CodecError> {
-        Ok(())
+        self.finish()
     }
 }
 
@@ -604,12 +852,16 @@ mod tests {
                 mode,
                 keys: BTreeMap::from([(7, "seven".into())]),
             };
-            let view = MessageView::encode(&record, &["sensor\0tag"]).unwrap();
-            assert_eq!(view.data().decode::<Record>().unwrap(), record);
-            assert_eq!(
-                view.data().decode::<serde_json::Value>().unwrap(),
-                serde_json::to_value(&record).unwrap()
-            );
+            for view in [
+                MessageView::encode(&record, &["sensor\0tag"]).unwrap(),
+                MessageView::encode_text_value(&record, &["sensor\0tag"], None).unwrap(),
+            ] {
+                assert_eq!(view.data().decode::<Record>().unwrap(), record);
+                assert_eq!(
+                    view.data().decode::<serde_json::Value>().unwrap(),
+                    serde_json::to_value(&record).unwrap()
+                );
+            }
         }
     }
     #[test]
@@ -759,6 +1011,39 @@ mod tests {
         let view = MessageView::encode(&BTreeMap::from([("blob", Blob(bytes))]), &[]).unwrap();
         let decoded: &[u8] = view.data().get("blob").unwrap().unwrap().decode().unwrap();
         assert_eq!(decoded, bytes);
+    }
+
+    #[test]
+    fn native_json_byte_markers_follow_the_final_value_and_escaping() {
+        use serde::ser::SerializeMap;
+        struct Repeated;
+        impl Serialize for Repeated {
+            fn serialize<S: ser::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                let mut map = serializer.serialize_map(Some(3))?;
+                map.serialize_entry("a", &BTreeMap::from([("old", Blob(b"old"))]))?;
+                map.serialize_entry("a-", &vec![BTreeMap::from([("/~", Blob(b"kept"))])])?;
+                map.serialize_entry("a", &"replacement")?;
+                map.end()
+            }
+        }
+        let view = MessageView::encode_text_value(&Repeated, &["sensor"], Some("source")).unwrap();
+        assert_eq!(
+            view.data().get("a").unwrap().unwrap().text(),
+            Some("replacement")
+        );
+        assert_eq!(view.source(), Some("source"));
+        let byte_field = view
+            .data()
+            .get("a-")
+            .unwrap()
+            .unwrap()
+            .index(0)
+            .unwrap()
+            .unwrap()
+            .get("/~")
+            .unwrap()
+            .unwrap();
+        assert_eq!(byte_field.span().unwrap(), b"kept");
     }
 }
 

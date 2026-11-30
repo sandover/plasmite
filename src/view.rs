@@ -14,6 +14,8 @@ use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
 pub use owned::OwnedValue;
 pub(crate) use ser::copy_serialized;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use ser::{CodecError, JsonWriter, ValueWriter};
 use std::collections::HashMap;
 
 fn corrupt() -> Error {
