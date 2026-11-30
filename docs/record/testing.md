@@ -59,6 +59,22 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 
 Run `just mcp-smoke` to check MCP interoperability with the pinned Python SDK. It builds the CLI and checks automatic discovery, then exercises tool calls and resource reads over stdio with both protocol revisions. CI runs it once on Linux for each workflow run. When OAuth or client setup changes, repeat the HTTPS sign-in and pool read with Claude Code and Codex using their default protocol settings. See the [agent setup guide](../agents.md#connect-an-agent).
 
+### Damaged plaintext pools
+
+`just plaintext-reader-test` checks the independent readers against
+known pool files, including records whose checked length exceeds the
+file. To run the Python extractor against 256 reproducible mutations, use
+`python3 -B scripts/check_plaintext_mutations.py`. Each read has a time
+limit. On Linux the runner also caps the extractor's address space.
+
+With Rust nightly and cargo-fuzz installed, generate the same seed files
+and fuzz the Rust reader with a time and memory limit.
+
+```sh
+python3 -B scripts/check_plaintext_mutations.py --corpus fuzz/corpus/plaintext_pool
+cargo +nightly fuzz run plaintext_pool -- -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=60
+```
+
 ## Bindings and the C ABI
 
 Each binding loads the major-versioned native library (`libplasmite.so.2`, `libplasmite.2.dylib` or `plasmite2.dll`). The `just` recipes build the library and stage that name with `scripts/stage_versioned_library.sh`, so run binding tests through them:
