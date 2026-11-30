@@ -197,7 +197,7 @@ C
       echo "error: $binary loaded the wrong major version" >&2
       return 1
     fi
-    if ! rg --fixed-strings --quiet "$expected_name" "$work_dir/loader.log"; then
+    if ! grep -Fq "$expected_name" "$work_dir/loader.log"; then
       cat "$work_dir/loader.log" >&2
       echo "error: loader did not name the required library $expected_name" >&2
       return 1

@@ -117,7 +117,7 @@ export SCENARIO=absent
 grep -qx 'Fixture notes' "$scratch/runtime/release-body.md"
 "$root/scripts/verify_public_release_assets.sh" "$TAG" "$scratch/build/sha256sums.txt" github_sdk >/dev/null
 update >/dev/null
-rg -Fq 'generate_completions_from_executable(bin/"plasmite", "completion")' "$scratch/tap/Formula/plasmite.rb"
+grep -Fq 'generate_completions_from_executable(bin/"plasmite", "completion")' "$scratch/tap/Formula/plasmite.rb"
 cp "$scratch/tap/Formula/plasmite.rb" "$scratch/aligned.rb"
 update >/dev/null
 cmp "$scratch/aligned.rb" "$scratch/tap/Formula/plasmite.rb"
