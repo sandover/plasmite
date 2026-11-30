@@ -422,17 +422,7 @@ Every 2.0 pool stores its messages as plaintext JSON, one message per line. The 
 
 **Bytes are ordinary values.** Feed `bytes` in Python, a `Buffer` or `Uint8Array` in JavaScript, `[]byte` in Go or `Vec<u8>` in Rust, and the reader gets the same type back. In the file and in every JSON line, a byte field is a Base64 string, and `meta.types` names the fields that hold bytes, so any JSON reader can recover them and a JSON pipe such as `plasmite follow a | plasmite feed b` keeps them as bytes.
 
-**Lite3 is an edge encoding, called `binary`.** JSON is the default everywhere. A caller who prefers Lite3 can hand Plasmite a Lite3 message and take one back; Plasmite converts at the boundary and never uses Lite3 inside a pool or between its own processes unless a caller asks for it.
-
-| Where | Name | Meaning |
-| --- | --- | --- |
-| Library input | `feed_binary(payload)` (`feedBinary`, `FeedBinary`, `pls_pool_feed_binary`) | Store one Lite3 message's data and tags. |
-| Library output | `message.to_binary()` (`toBinary`, `Binary()`, `pls_message_to_binary`) | The Lite3 encoding of one message, converted from the stored JSON. |
-| CLI | `--format binary` for a stream, `binary-raw` for a single payload, and `--input-format binary` | Read or write Lite3 instead of JSON lines. |
-| HTTP | a Lite3 media type on request and response bodies | Send or receive Lite3 when the client asks for it. |
-| UDP | a Lite3 datagram payload | The listener accepts Lite3 datagrams beside JSON ones. |
-
-Each place that offers `binary` says once that Plasmite's binary encoding is Lite3, with a link. The view types that read stored Lite3 without copying leave the public interface with binary storage.
+**JSON is the only message encoding.** The CLI, HTTP, UDP, MCP and every library read and write JSON. Plasmite has no binary encoding of its own. Data in another format, such as a Lite3 object, a CBOR document or a packed sensor struct, travels as a byte field: Plasmite carries it unchanged and never interprets it. The application converts at its own edge, for example with `pylite3` for Lite3.
 
 ## Open question to settle by measurement
 

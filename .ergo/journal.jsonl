@@ -1577,3 +1577,15 @@
 {"version":1,"task_id":"DWZP47","kind":"open","at":"2026-11-29T02:12:49.729083Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
 {"version":1,"task_id":"BTFKTW","kind":"open","at":"2026-11-29T02:12:49.77573Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
 {"version":1,"task_id":"RYRAMN","kind":"open","at":"2026-11-29T02:12:49.820352Z","text":"Pi is not a 2.0 blocker (Nov 28); continue on VM, QEMU and CI evidence."}
+{"version":1,"task_id":"4LSOSL","kind":"created","at":"2026-11-30T17:42:09.26325Z"}
+{"version":1,"task_id":"KZTQLX","kind":"created","at":"2026-11-30T17:42:09.263266Z"}
+{"version":1,"task_id":"VLN5M2","kind":"created","at":"2026-11-30T17:42:09.263269Z"}
+{"version":1,"task_id":"7MIMH3","kind":"created","at":"2026-11-30T17:42:09.31523Z"}
+{"version":1,"task_id":"T4ZSQE","kind":"created","at":"2026-11-30T17:42:09.31525Z"}
+{"version":1,"task_id":"DHHQOE","kind":"created","at":"2026-11-30T17:42:09.315253Z"}
+{"version":1,"task_id":"HDZK3M","kind":"created","at":"2026-11-30T17:42:09.315257Z"}
+{"version":1,"task_id":"SWGZA7","kind":"open","at":"2026-11-30T17:42:19.607785Z","text":"Brandon put batched feeds and reads in 2.0 on Nov 30 for device bursts."}
+{"version":1,"task_id":"DHHQOE","kind":"block","at":"2026-11-30T17:42:19.689885Z","text":"Aspirational: waits for Brandon to have a Pico 2, FRAM and IMU."}
+{"version":1,"task_id":"HDZK3M","kind":"block","at":"2026-11-30T17:42:19.734367Z","text":"Aspirational: waits for hardware and agreement with Brygg."}
+{"version":1,"task_id":"TX5ETI","kind":"result","at":"2026-11-30T17:42:24.87148Z","text":"Nov 30: inference was wrong; real workload is bursty binary IMU data at 400 Hz-1 kHz+ (see JX7LN2)."}
+{"version":1,"task_id":"N3KKQ3","kind":"open","at":"2026-11-30T17:42:24.916368Z","text":"Brandon decided Nov 30 to remove Lite3 from Plasmite."}
