@@ -65,21 +65,6 @@ impl PoolHandle {
         }
     }
 
-    pub(crate) fn feed_lite3(
-        &mut self,
-        bytes: &[u8],
-        feed: Feed,
-    ) -> Result<crate::api::MessageEnvelope, Error> {
-        match self {
-            Self::Local(pool) => pool.feed_lite3(bytes, feed),
-            Self::Remote(pool) => {
-                let view = MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?;
-                let view = pool.publish_view(&view, feed.encoded_durability()?)?;
-                crate::api::MessageEnvelope::from_lite3(view.seq, view.time, view.to_lite3()?)
-            }
-        }
-    }
-
     pub(crate) fn feed_lite3_receipt(
         &mut self,
         bytes: &[u8],

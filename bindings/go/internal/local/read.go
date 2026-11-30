@@ -356,10 +356,7 @@ func (p *Pool) feedEncodedReceipt(payload []byte, tags []string, durability Dura
 }
 
 func (p *Pool) feedJSON(payload []byte, tags []string, opts ...FeedOption) ([]byte, error) {
-	return p.feedEncoded(payload, tags, api.ApplyFeedOptions(opts...).Durability, false)
-}
-
-func (p *Pool) feedEncoded(payload []byte, tags []string, durability Durability, lite3 bool) ([]byte, error) {
+	durability := api.ApplyFeedOptions(opts...).Durability
 	if p == nil {
 		return nil, closedError("pool")
 	}
@@ -382,12 +379,7 @@ func (p *Pool) feedEncoded(payload []byte, tags []string, durability Durability,
 	var buf C.pls_buf_t
 	var nativeErr *C.pls_error_t
 	bytes := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload)))
-	var status C.int
-	if lite3 {
-		status = C.pls_pool_feed_lite3(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
-	} else {
-		status = C.pls_pool_feed_json_message(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
-	}
+	status := C.pls_pool_feed_json_message(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}

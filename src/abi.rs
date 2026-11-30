@@ -1450,35 +1450,6 @@ pub extern "C" fn pls_pool_feed_json_message(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "pls_internal_pool_feed_lite3")]
-pub extern "C" fn pls_pool_feed_lite3(
-    pool: *mut pls_pool,
-    bytes: *const u8,
-    len: usize,
-    options: *const pls_feed_options,
-    out: *mut pls_buf,
-    error: *mut *mut pls_error,
-) -> i32 {
-    if out.is_null() {
-        return fail(
-            error,
-            Error::new(ErrorKind::Usage).with_message("out_message is null"),
-        );
-    }
-    let pool = match borrow_pool(pool, error) {
-        Ok(pool) => pool,
-        Err(code) => return code,
-    };
-    let result = (|| {
-        let message = with_aligned_payload(
-            unsafe { feed_input_bytes(bytes, len, "lite3_bytes") }?,
-            |payload| pool.pool.feed_lite3(payload, parse_feed(options)?),
-        )?;
-        write_message_buf(out, message)
-    })();
-    result.map_or_else(|err| fail(error, err), |()| 0)
-}
-
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_pool_feed_json(
     pool: *mut pls_pool,
@@ -2441,20 +2412,6 @@ mod tests {
         unsafe {
             ptr::copy_nonoverlapping(frame.payload.as_ptr(), unaligned, frame.payload.len());
         }
-        assert_eq!(
-            pls_pool_feed_lite3(
-                pool,
-                unaligned,
-                frame.payload.len(),
-                ptr::null(),
-                &mut out,
-                &mut error
-            ),
-            0
-        );
-        assert_eq!(parse_buf(&out)["data"], stored["data"]);
-        pls_buf_free(&mut out);
-
         let mut identity = pls_feed_receipt { seq: 0, time: 0 };
         assert_eq!(
             pls_pool_feed_lite3_receipt(
@@ -2467,7 +2424,7 @@ mod tests {
             ),
             0
         );
-        assert_eq!(identity.seq, 3);
+        assert_eq!(identity.seq, 2);
         assert!(error.is_null());
     }
 

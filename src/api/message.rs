@@ -394,8 +394,6 @@ pub struct ViewFollow<'a>(TailReader<'a>);
 pub trait LocalPoolTransport {
     fn feed_json(&mut self, json: &[u8], options: Feed) -> Result<MessageEnvelope, Error>;
 
-    fn feed_lite3(&mut self, bytes: &[u8], options: Feed) -> Result<MessageEnvelope, Error>;
-
     fn feed_lite3_receipt(&mut self, bytes: &[u8], options: Feed) -> Result<FeedReceipt, Error>;
 
     fn feed_view(
@@ -464,20 +462,6 @@ impl LocalPoolTransport for Pool {
                 .map(str::to_owned)
                 .as_deref(),
         )
-    }
-
-    fn feed_lite3(&mut self, bytes: &[u8], options: Feed) -> Result<MessageEnvelope, Error> {
-        let durability = options.encoded_durability()?;
-        crate::core::lite3::validate_feed_bytes(bytes)?;
-        let prepared = self.forwarded_payload(bytes)?;
-        let (meta, data) = decode_payload(&prepared)?;
-        let FeedReceipt { seq, time } = self.append_prepared(&prepared, durability)?;
-        Ok(MessageEnvelope {
-            seq,
-            time,
-            meta,
-            data,
-        })
     }
 
     fn feed_lite3_receipt(&mut self, bytes: &[u8], options: Feed) -> Result<FeedReceipt, Error> {

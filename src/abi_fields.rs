@@ -1,21 +1,8 @@
-//! Select requested values from an owned frame without building a data tree.
+//! Validate JSON Pointers supplied to the native view selector.
 #![allow(clippy::result_large_err)]
-use crate::abi::{fail, pls_buf, pls_error, write_json_buf};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{Lite3DocRef, sys};
 use std::ffi::CStr;
 use std::os::raw::c_char;
-
-#[repr(C)]
-#[derive(Clone, Copy, Default, Debug)]
-pub struct pls_field_value {
-    kind: u32,
-    reserved: u32,
-    integer: i64,
-    real: f64,
-    offset: usize,
-    len: usize,
-}
 
 fn usage(message: &str) -> Error {
     Error::new(ErrorKind::Usage).with_message(message)
@@ -48,119 +35,6 @@ pub(crate) fn pointer_tokens(path: &str) -> Result<Vec<String>, Error> {
         .collect()
 }
 
-fn view(doc: Lite3DocRef<'_>, offset: usize) -> sys::ValueView {
-    let mut value = sys::ValueView::default();
-    // All offsets come from the validated immutable frame or checked lookups.
-    unsafe { sys::plasmite_lite3_value_view(doc.bytes().as_ptr(), offset, &mut value) };
-    value
-}
-
-fn lookup(doc: Lite3DocRef<'_>, root: usize, tokens: &[String]) -> Result<Option<usize>, Error> {
-    let mut offset = root;
-    for token in tokens {
-        match view(doc, offset).kind {
-            sys::LITE3_TYPE_OBJECT => match doc.key_offset_at(offset, token) {
-                Ok(next) => offset = next,
-                Err(_) => return Ok(None),
-            },
-            sys::LITE3_TYPE_ARRAY => {
-                if token.is_empty()
-                    || (token.len() > 1 && token.starts_with('0'))
-                    || !token.bytes().all(|c| c.is_ascii_digit())
-                {
-                    return Err(usage(
-                        "array field path requires a nonnegative decimal index",
-                    ));
-                }
-                let Ok(index) = token.parse::<u32>() else {
-                    return Ok(None);
-                };
-                if index >= doc.count_at(offset)? {
-                    return Ok(None);
-                }
-                let mut next = 0;
-                let result = unsafe {
-                    sys::plasmite_lite3_arr_get_val_ofs(
-                        doc.bytes().as_ptr(),
-                        doc.bytes().len(),
-                        offset,
-                        index,
-                        &mut next,
-                    )
-                };
-                if result < 0 {
-                    return Err(Error::new(ErrorKind::Corrupt).with_message("invalid array value"));
-                }
-                offset = next;
-            }
-            _ => return Ok(None),
-        }
-    }
-    Ok(Some(offset))
-}
-
-fn project(payload: &[u8], paths: &[&str]) -> Result<(Vec<pls_field_value>, Vec<u8>), Error> {
-    crate::abi::with_aligned_payload(payload, |payload| project_aligned(payload, paths))
-}
-
-fn project_aligned(
-    payload: &[u8],
-    paths: &[&str],
-) -> Result<(Vec<pls_field_value>, Vec<u8>), Error> {
-    let doc = Lite3DocRef::new(payload);
-    doc.validate()?;
-    let root = doc.key_offset("data")?;
-    let mut fields = Vec::with_capacity(paths.len());
-    let mut bytes = Vec::new();
-    for path in paths {
-        let Some(offset) = lookup(doc, root, &pointer_tokens(path)?)? else {
-            fields.push(pls_field_value::default());
-            continue;
-        };
-        let native = view(doc, offset);
-        let mut field = pls_field_value::default();
-        field.kind = match native.kind {
-            sys::LITE3_TYPE_NULL => 1,
-            sys::LITE3_TYPE_BOOL => {
-                field.integer = native.integer;
-                2
-            }
-            sys::LITE3_TYPE_I64 => {
-                field.integer = native.integer;
-                3
-            }
-            sys::LITE3_TYPE_F64 => {
-                field.real = native.real;
-                4
-            }
-            sys::LITE3_TYPE_STRING | sys::LITE3_TYPE_BYTES => {
-                field.offset = bytes.len();
-                field.len = native.text_len;
-                let source = unsafe {
-                    std::slice::from_raw_parts(native.text.cast::<u8>(), native.text_len)
-                };
-                bytes.extend_from_slice(source);
-                if native.kind == sys::LITE3_TYPE_STRING {
-                    5
-                } else {
-                    6
-                }
-            }
-            sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY => {
-                field.integer = i64::from(doc.count_at(offset)?);
-                if native.kind == sys::LITE3_TYPE_OBJECT {
-                    7
-                } else {
-                    8
-                }
-            }
-            _ => return Err(Error::new(ErrorKind::Corrupt).with_message("invalid selected value")),
-        };
-        fields.push(field);
-    }
-    Ok((fields, bytes))
-}
-
 pub(crate) unsafe fn paths<'a>(
     input: *const *const c_char,
     count: usize,
@@ -183,44 +57,4 @@ pub(crate) unsafe fn paths<'a>(
                 .map_err(|_| usage("field path is not UTF-8"))
         })
         .collect()
-}
-
-fn output(
-    fields: Vec<pls_field_value>,
-    bytes: Vec<u8>,
-    slots: *mut pls_field_value,
-    out_bytes: *mut pls_buf,
-) -> Result<(), Error> {
-    write_json_buf(out_bytes, bytes)?;
-    if !fields.is_empty() {
-        unsafe { std::ptr::copy_nonoverlapping(fields.as_ptr(), slots, fields.len()) };
-    }
-    Ok(())
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pls_lite3_select(
-    payload: *const u8,
-    len: usize,
-    input_paths: *const *const c_char,
-    count: usize,
-    out_values: *mut pls_field_value,
-    out_bytes: *mut pls_buf,
-    out_err: *mut *mut pls_error,
-) -> i32 {
-    let result = (|| {
-        if payload.is_null() || out_bytes.is_null() || (count > 0 && out_values.is_null()) {
-            return Err(usage(
-                "payload, output buffer and requested slots must be non-null",
-            ));
-        }
-        let paths = unsafe { paths(input_paths, count)? };
-        let payload = unsafe { std::slice::from_raw_parts(payload, len) };
-        let (values, bytes) = project(payload, &paths)?;
-        output(values, bytes, out_values, out_bytes)
-    })();
-    match result {
-        Ok(()) => 0,
-        Err(error) => fail(out_err, error),
-    }
 }

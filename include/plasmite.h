@@ -130,7 +130,6 @@ extern "C" {
 #define pls_pool_feed_builder_view pls_internal_pool_feed_builder_view
 #define pls_pool_feed_json_message pls_internal_pool_feed_json
 #define pls_pool_feed_json_view pls_internal_pool_feed_json_view
-#define pls_pool_feed_lite3 pls_internal_pool_feed_lite3
 #define pls_pool_feed_lite3_receipt pls_internal_pool_feed_lite3_receipt
 #define pls_pool_feed_view pls_internal_pool_feed_view
 #define pls_pool_fetch_lite3 pls_internal_pool_fetch_lite3
@@ -306,8 +305,6 @@ int pls_pool_delete(pls_client_t *, const char *, pls_error_t **);
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_feed_json_message(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_buf_t *, pls_error_t **);
-int pls_pool_feed_lite3(pls_pool_t *, const uint8_t *, size_t,
-    const pls_feed_options_t *, pls_buf_t *, pls_error_t **);
 int pls_pool_feed_lite3_receipt(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_feed_receipt_t *, pls_error_t **);
 #endif
@@ -432,37 +429,12 @@ void pls_reader_cancel(pls_reader_t *stream);
 void pls_lite3_stream_cancel(pls_lite3_stream_t *stream);
 #endif
 
-/* Coarse selection from data. Paths are JSON Pointers: /metrics/power,
- * /samples/0/name, or empty for data itself. ~0 means ~ and ~1 means /.
- * Missing members or traversal through a scalar produce MISSING. Array indices
- * use decimal digits without leading zeroes. OBJECT/ARRAY return their member
- * count in integer; other unused fields stay zero. STRING/BYTES refer to offset
- * and len inside out_bytes, which owns copies of only requested values.
- *
- * Supply count caller-owned slots and a zero-initialized out_bytes. Free the
- * bytes with pls_buf_free; slots contain no pointers and need no native free.
- * Keep payload/paths immutable for the call. Selection validates the frame once
- * per call, accepts unaligned payload bytes, and leaves outputs untouched on
- * error. Returned bytes survive source mutation, pool/stream close and overwrite.
- */
+/* Value kinds returned by native message views. */
 typedef enum pls_field_kind {
     PLS_FIELD_MISSING = 0, PLS_FIELD_NULL = 1, PLS_FIELD_BOOL = 2,
     PLS_FIELD_I64 = 3, PLS_FIELD_F64 = 4, PLS_FIELD_STRING = 5,
     PLS_FIELD_BYTES = 6, PLS_FIELD_OBJECT = 7, PLS_FIELD_ARRAY = 8
 } pls_field_kind_t;
-typedef struct pls_field_value {
-    uint32_t kind;
-    uint32_t reserved;
-    int64_t integer;
-    double real;
-    size_t offset;
-    size_t len;
-} pls_field_value_t;
-#ifdef PLS_INTERNAL_ABI
-int pls_lite3_select(const uint8_t *payload, size_t len,
-    const char *const *paths, size_t count, pls_field_value_t *out_values,
-    pls_buf_t *out_bytes, pls_error_t **out_err);
-#endif
 /* Additive immutable snapshot API. Owners retain four-byte-aligned private
  * bytes independently of pool/stream lifetime. Retain/release and immutable
  * reads may run concurrently on independently held references. Keep an owner
