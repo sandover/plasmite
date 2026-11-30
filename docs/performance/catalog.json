@@ -1329,6 +1329,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "finite-history-mac-debian",
+          "archive": "plasmite-finite-history-2026-11-30.tar.gz",
+          "prefix": "finite-history",
+          "sha256": "282c20207367dedb50ba940558efcb40190e89991838350bb70491642b24334c"
+        },
+        {
           "id": "https-read-ahead-mac-debian",
           "archive": "plasmite-https-read-ahead-2026-11-30.tar.gz",
           "prefix": "https-read-ahead",

@@ -1,5 +1,38 @@
 # Reading retained history
 
+## Finite CLI catch-up after HTTPS batching
+
+Five interleaved rounds on each host read and checked all 4,096 messages
+in each history. The reader checked the full JSON payload and sequence of
+every record, then verified that the finite read stopped. The comparison
+uses optimized builds from the `v1.3.0` source, `b1fc1b2` before the batching
+change, and `fbdd976` after it. Both hosts used loopback for HTTPS. The
+Debian ARM64 Fusion guest kept its scratch pools on ext4.
+
+| Host and read | Log bytes per message | 1.3.0 | Before | Candidate |
+| --- | ---: | ---: | ---: | ---: |
+| macOS ARM64, local | 96 | 14.9 (14.4–21.8) | 10.1 (9.4–10.2) | 10.5 (10.0–12.2) |
+| macOS ARM64, local | 16,384 | 147.7 (139.6–149.1) | 160.7 (159.3–176.3) | 161.9 (159.6–216.3) |
+| macOS ARM64, HTTPS | 96 | 80.1 (58.4–113.5) | 14.5 (13.7–16.6) | 14.4 (13.9–16.3) |
+| macOS ARM64, HTTPS | 16,384 | 255.6 (235.6–321.9) | 156.7 (155.0–158.9) | 155.3 (155.0–157.8) |
+| Debian ARM64, local | 96 | 7.7 (7.6–8.8) | 6.0 (5.8–6.5) | 6.1 (5.8–6.2) |
+| Debian ARM64, local | 16,384 | 131.3 (119.5–137.2) | 168.5 (159.1–176.5) | 172.6 (157.6–176.3) |
+| Debian ARM64, HTTPS | 96 | 350.6 (270.3–461.0) | 13.2 (10.1–28.1) | 18.1 (10.4–19.4) |
+| Debian ARM64, HTTPS | 16,384 | 224.2 (202.1–263.4) | 165.3 (136.2–178.6) | 152.0 (137.0–163.3) |
+
+The table gives median drain time and the measured range in milliseconds.
+The candidate beat 1.3.0 in both HTTPS cases on both hosts. The before and
+candidate ranges overlapped in every case. The Debian 16 KiB local read
+took 31% longer than 1.3.0 at the median. A profile of that workflow remains
+necessary before choosing another optimization.
+
+Restore the inputs and results with
+`python3 scripts/benchmark_catalog.py restore retained-reads finite-history-mac-debian PATH`.
+The archive contains the runner and its dependencies. Each result file
+records the three executable hashes and the exact payload size. Run
+`bench_retained_reads.py` with `--surface cli --lane fetch-time`, 4,096 seed
+records and depth, and five repeats for each transport and payload size.
+
 Plaintext 2.0 reached the first record of a timestamp-based CLI read in
 5.0 ms on the Mac and 1.6 ms in the Debian VM. Binary 1.3.0 took 36.9 ms
 and 27.3 ms in the same tests. Rust and Python also drained a saved
