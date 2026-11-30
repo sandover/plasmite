@@ -250,6 +250,31 @@ class PlaintextReaderTests(unittest.TestCase):
                 self.assertIn(f"sequence {U64_MAX}".encode(), result.stderr)
                 self.assertNotIn(b"Traceback", result.stderr)
 
+    def test_duplicate_keys_are_allowed_only_in_data(self):
+        good = b'{"meta":{"tags":[]},"data":{"count":1,"count":2}}'
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "duplicates.plasmite"
+            pool(path, bodies=(BODY, good))
+            result = extract(path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1])["message"]["data"], {"count": 2})
+            verify_plasmite(path, result.stdout)
+
+            for bad in (
+                b'{"meta":{"tags":[],"tags":[]},"data":{}}',
+                b'{"meta":{"tags":[]},"data":{},"data":{}}',
+            ):
+                with self.subTest(body=bad):
+                    pool(path, bodies=(BODY, bad))
+                    result = extract(path)
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertEqual(len(result.stdout.splitlines()), 1)
+                    if PLASMITE:
+                        native = subprocess.run([PLASMITE, "--format", "json", "fetch", path],
+                                                capture_output=True, timeout=5)
+                        self.assertNotEqual(native.returncode, 0, native.stdout)
+                        self.assertIn(b"Corrupt", native.stderr)
+
 
 if __name__ == "__main__":
     if "--with-go" in sys.argv:

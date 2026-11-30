@@ -118,12 +118,20 @@ def marker_target(body, pointer):
     return current
 
 
+class MessageObject(dict):
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.has_duplicates = len(pairs) != len(self)
+
+
 def verify_body(body):
-    if not isinstance(body, dict) or set(body) != {"meta", "data"} or not isinstance(body["data"], dict):
+    if (not isinstance(body, MessageObject) or body.has_duplicates
+            or set(body) != {"meta", "data"} or not isinstance(body["data"], dict)):
         raise ValueError("invalid message body")
     check_value(body, 0)
     meta = body["meta"]
-    if not isinstance(meta, dict) or set(meta) - {"tags", "sender", "source", "types"}:
+    if (not isinstance(meta, MessageObject) or meta.has_duplicates
+            or set(meta) - {"tags", "sender", "source", "types"}):
         raise ValueError("invalid message metadata")
     if not isinstance(meta["tags"], list) or any(not isinstance(tag, str) for tag in meta["tags"]):
         raise ValueError("invalid message tags")
@@ -275,7 +283,8 @@ def records(raw, guide, control, base, end):
             if checksum(line) != header["body_crc32c"]:
                 raise ValueError("body checksum mismatch")
             verify_body(json.loads(
-                body_bytes.decode("utf-8"), parse_constant=reject_non_json_constant
+                body_bytes.decode("utf-8"), parse_constant=reject_non_json_constant,
+                object_pairs_hook=MessageObject,
             ))
             if expected == control["newest"] and (address != control["last"]
                     or (after if after < end else base) != control["head"]):

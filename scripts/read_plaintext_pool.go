@@ -349,15 +349,55 @@ func checkValue(value any, depth int) error {
 	return nil
 }
 
+// Keep raw values here so only the envelope and metadata require unique keys.
+type uniqueFields map[string]json.RawMessage
+
+func (fields *uniqueFields) UnmarshalJSON(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	if first, err := decoder.Token(); err != nil || first != json.Delim('{') {
+		return fmt.Errorf("expected a JSON object")
+	}
+	*fields = make(uniqueFields)
+	for decoder.More() {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		key := token.(string)
+		if _, exists := (*fields)[key]; exists {
+			return fmt.Errorf("duplicate field %q", key)
+		}
+		var value json.RawMessage
+		if err := decoder.Decode(&value); err != nil {
+			return err
+		}
+		(*fields)[key] = value
+	}
+	_, err := decoder.Token()
+	return err
+}
+
 func checkMessage(raw []byte) error {
-	var body map[string]any
-	if err := strictJSON(raw, &body); err != nil {
+	var fields uniqueFields
+	if err := strictJSON(raw, &fields); err != nil {
 		return err
 	}
-	data, dataOK := body["data"].(map[string]any)
-	meta, metaOK := body["meta"].(map[string]any)
-	if len(body) != 2 || !dataOK || !metaOK {
+	if len(fields) != 2 {
 		return fmt.Errorf("invalid message body")
+	}
+	var metaFields uniqueFields
+	if err := json.Unmarshal(fields["meta"], &metaFields); err != nil {
+		return err
+	}
+	var meta map[string]any
+	if err := json.Unmarshal(fields["meta"], &meta); err != nil {
+		return err
+	}
+	var data map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(fields["data"]))
+	decoder.UseNumber()
+	if err := decoder.Decode(&data); err != nil || data == nil {
+		return fmt.Errorf("invalid message data")
 	}
 	if tags, ok := meta["tags"].([]any); ok {
 		for _, v := range tags {
