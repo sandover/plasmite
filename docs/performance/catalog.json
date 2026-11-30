@@ -861,6 +861,24 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "device-hub-mac",
+          "archive": "plasmite-device-hub-baseline-2026-11-30.tar.gz",
+          "prefix": "mac",
+          "sha256": "654e7b0f76a62f0d502fb2fbaec79db95648e42d185ae9214ad0fcd087175430"
+        },
+        {
+          "id": "device-hub-debian",
+          "archive": "plasmite-device-hub-baseline-2026-11-30.tar.gz",
+          "prefix": "debian",
+          "sha256": "654e7b0f76a62f0d502fb2fbaec79db95648e42d185ae9214ad0fcd087175430"
+        },
+        {
+          "id": "device-hub-reproducer",
+          "archive": "plasmite-device-hub-baseline-2026-11-30.tar.gz",
+          "prefix": "reproducer",
+          "sha256": "654e7b0f76a62f0d502fb2fbaec79db95648e42d185ae9214ad0fcd087175430"
+        },
+        {
           "id": "mac",
           "archive": "local-rust-load-mac-2026-11-23.tar.gz",
           "prefix": "mac-evidence",
@@ -1008,6 +1026,21 @@
       ]
     },
     {
+      "id": "local-batches",
+      "description": "Matched local Rust feed bursts and CLI piped feeds on two native ARM64 hosts.",
+      "labels": ["macOS", "Debian", "ARM64", "CLI", "Rust", "Batches", "1.3.0", "2.0"],
+      "report": "docs/performance/results/2.0-batches.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac-debian",
+          "archive": "plasmite-local-batches-2026-11-30.tar.gz",
+          "prefix": "evidence",
+          "sha256": "9fe72b1bf1452cec553f9a447947069c31c0dbe7a57493de5531a7cfb90a75d7"
+        }
+      ]
+    },
+    {
       "id": "retained-reads",
       "description": "Matched sequence and timestamp fetch, lookback, and the next live message through the CLI, Python, and Rust.",
       "labels": [
@@ -1027,6 +1060,18 @@
       "report": "docs/performance/retained-reads.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "https-read-ahead-mac-debian",
+          "archive": "plasmite-https-read-ahead-2026-11-30.tar.gz",
+          "prefix": "https-read-ahead",
+          "sha256": "0d925371a61d89628e9688e400fe8466c6331936c8db9c5319dcb0e6f912f813"
+        },
+        {
+          "id": "time-scan-writer-mac",
+          "archive": "plasmite-time-scan-writer-mac-2026-11-30.tar.gz",
+          "prefix": "time-scan",
+          "sha256": "5df830fdeab2c0e229ec445d0472889077a2498abed9c89e7431512ad408f96f"
+        },
         {
           "id": "mac",
           "archive": "retained-reads-2026-11-23.tar.gz",

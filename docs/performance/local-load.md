@@ -21,6 +21,31 @@ trial summaries to compare other topologies and rates. These are short
 trials on an Apple M5 Pro with macOS ARM64 and a temporary directory on
 APFS. They do not establish sustained capacity on other hosts.
 
+## Device hub baseline
+
+Four Rust writers offered bursts of eight 16-byte readings to one local
+reader. Each reading used a native byte field and one feed. Three five-second
+trials per build and rate verified all 8,000 readings at 1,600/s and all
+20,000 at 4,000/s. The queues rejected zero readings. The 2.0 build used
+plaintext pools with the earlier record layout.
+
+| Host and build at 4,000 readings/s | P99 from feed start to verified read | P99 from scheduled arrival to verified read |
+| --- | ---: | ---: |
+| Apple silicon Mac, 1.3.0 | 53.71–54.26 ms | 55.63–55.94 ms |
+| Apple silicon Mac, 2.0 candidate | 0.54–0.59 ms | 2.69–3.12 ms |
+| Constrained Debian ARM64 VM, 1.3.0 | 5.05–5.32 ms | 5.63–5.83 ms |
+| Constrained Debian ARM64 VM, 2.0 candidate | 0.70–0.79 ms | 2.11–5.31 ms |
+
+The Debian trials used a 25% CPU quota and 512 MiB memory limit. The
+proposed device target uses feed start, while the scheduled-arrival column
+also includes delays in the generator and writer queue. These trials did
+not record CPU consumption or exercise a physical device link. Repeat the
+test with the final layout and batch API to check the release target.
+
+The [catalog](catalog.json) has `device-hub-mac`, `device-hub-debian` and
+`device-hub-reproducer` under `local-rust-load`. The trial headers identify the
+exact artifacts and workload. The reproducer includes the measured drivers.
+
 ## What failed above the tested limit
 
 At 150,000 offered writes per second with four writers and four readers,

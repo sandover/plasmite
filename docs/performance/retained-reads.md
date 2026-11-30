@@ -28,6 +28,27 @@ A sequence number still gives the quickest starting point when a caller has
 one saved. In the same 2.0 Rust trials, a timestamp took another 1.4 ms on
 the Mac and 0.6 ms on the Debian VM to reach the first record.
 
+## Writes during a large time scan
+
+On the Apple silicon Mac, a time start searched 1.6 million records in a
+512 MiB plaintext pool. Only the last seeded record met the time condition.
+A second thread fed a small JSON record about once a millisecond while
+the scan ran. Both builds used the same file and checked the first result.
+Each lane ran 15 timed trials, alternating which lane went first.
+
+| Search | Median scan and first read | Writes issued during each scan | Longest write per trial |
+| --- | ---: | ---: | ---: |
+| One read lock | 106.96 ms | 1 | 102.70–109.22 ms |
+| Release every 1,024 record headers | 112.04 ms | 78–87 | 0.15–2.25 ms |
+
+The write times measure the full append, including time waiting for the lock.
+They describe this workload on the Mac. The scan still reads each preceding
+header, so reaching a match takes about the same time. A writer can acquire
+the lock between chunks.
+
+The catalog's `retained-reads/time-scan-writer-mac` dataset contains the
+matched samples, build hashes, and Rust workload.
+
 ## What the benchmark measures
 
 Both builds start with 4,096 records carrying 16 KiB of UTF-8 log text each.
@@ -136,6 +157,33 @@ The later comparison repeated HTTPS with builds matching the Mac test.
 ```sh
 python3 scripts/benchmark_catalog.py restore retained-reads debian-log-catch-up /tmp/debian-catch-up
 python3 scripts/benchmark_catalog.py restore retained-reads debian-current-https-log-catch-up /tmp/debian-current-catch-up
+```
+
+### HTTPS catch-up after batching and read-ahead
+
+The November 30 retest checked 10,000 retained 16 KiB messages and the
+next live message in each trial. All builds used authenticated loopback
+HTTPS. The runner alternated builds over five rounds per host. Times
+are medians in milliseconds, with the observed history drain range.
+
+| Build | Mac history | Debian ARM64 VM history | Mac next live | Debian next live |
+| --- | ---: | ---: | ---: | ---: |
+| Binary 1.3.0 | 988 (920–1,079) | 440 (381–451) | 65.33 | 3.55 |
+| Plaintext before the HTTPS changes | 664 (646–682) | 886 (878–894) | 0.92 | 0.72 |
+| Send one group per server worker turn | 592 (579–648) | 619 (322–638) | 0.95 | 0.70 |
+| Also read JSON lines directly in the CLI | 609 (602–614) | 447 (443–453) | 0.90 | 0.68 |
+| Also let the client read one HTTP chunk ahead | 604 (599–606) | 331 (311–351) | 0.96 | 0.73 |
+
+The server groups available records without waiting for a batch to fill.
+The CLI checks the JSON envelope and passes through the stored line.
+The HTTPS client starts reading the next chunk while it decodes the
+current one. Together, the changes cut Debian drain time by 63% against
+the 2.0 control and by 25% against the 1.3.0 build in these trials.
+The earlier tests above used different builds. This retest covers this
+one workload on two hosts.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads https-read-ahead-mac-debian /tmp/https-read-ahead
 ```
 
 ### Windows x64 under emulation

@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "scenario": "device-hub",
+  "writers": {"language": "rust", "transport": "local", "counts": [4]},
+  "readers": {"language": "rust", "transport": "local", "counts": [1], "consumption": "full"},
+  "pools": {"bytes": 67108864},
+  "fixture": "imu-native-bytes",
+  "rates": [1600, 4000],
+  "burst": 8,
+  "seconds": 5,
+  "durability": "fast",
+  "quiet_rate": 1
+}
