@@ -127,7 +127,7 @@ class Build:
                 "python": python, "sha256": {str(path.relative_to(self.root)): file_hash(path)
                                              for path in files}}
 
-    def prepare(self, directory, fixture, count, text, pool_bytes, exact_time):
+    def prepare(self, directory, fixture, count, text, pool_bytes, time_depths):
         self.path = directory / f"{self.name}.plasmite"
         command = [self.cli, "pool", "create", self.path, "--size", str(pool_bytes)]
         if self.format == "plaintext":
@@ -165,10 +165,14 @@ class Build:
                         raise ValueError("feed receipt time disagrees with stored time")
                 if process.stdout.readline() or process.wait(timeout=5):
                     raise RuntimeError("fixture verification did not finish cleanly")
-        if exact_time:
+        if time_depths:
             nanoseconds = list(map(timestamp_ns, self.times))
-            if any(a >= b for a, b in zip(nanoseconds, nanoseconds[1:])):
-                raise ValueError("exact-time fixture requires strictly increasing stored times")
+            if any(a > b for a, b in zip(nanoseconds, nanoseconds[1:])):
+                raise ValueError("time fixture must be ordered by timestamp")
+            for depth in time_depths:
+                first = count - depth
+                if first and nanoseconds[first - 1] == nanoseconds[first]:
+                    raise ValueError(f"time fixture depth {depth} starts inside a shared timestamp")
 
     def target(self):
         return f"{self.origin}/{self.path.stem}" if self.origin else self.path
@@ -299,15 +303,17 @@ def python_worker(path, lane, first, last, instant, fixture):
 def load_workload(path):
     profile = json.loads(path.read_text(encoding="utf-8"))
     if (profile["version"] != 1 or profile["surface"] not in SURFACES
-            or profile["lane"] not in LANES or profile["log_bytes"] != 16384):
+            or profile["lane"] not in LANES):
         raise ValueError("unsupported catch-up profile")
-    seed, depth, repeats = (profile[field] for field in ("seed_records", "depth", "repeats"))
-    if any(type(value) is not int for value in (seed, depth, repeats)) or not (
-        0 < depth <= seed and repeats > 0
+    seed, depth, repeats, log_bytes = (
+        profile[field] for field in ("seed_records", "depth", "repeats", "log_bytes")
+    )
+    if any(type(value) is not int for value in (seed, depth, repeats, log_bytes)) or not (
+        0 < depth <= seed and repeats > 0 and log_bytes > 0
     ):
-        raise ValueError("provide a positive depth up to the seed count and positive repeats")
+        raise ValueError("provide a positive depth up to the seed count, repeats and log size")
     return dict(surface=[profile["surface"]], lane=[profile["lane"]],
-                seed_records=seed, depth=[depth], repeats=repeats)
+                seed_records=seed, depth=[depth], repeats=repeats, log_bytes=log_bytes)
 
 
 def main():
@@ -326,6 +332,7 @@ def main():
     parser.add_argument("--seed-records", default=4096, type=int)
     parser.add_argument("--depth", default=[], action="append", type=int)
     parser.add_argument("--repeats", default=5, type=int)
+    parser.add_argument("--log-bytes", default=16384, type=int)
     if selected.workload is not None:
         try:
             parser.set_defaults(**load_workload(selected.workload))
@@ -337,15 +344,17 @@ def main():
     lanes = args.lane or LANES
     if args.transport == "https" and surfaces != ["cli"]:
         parser.error("select --surface cli for HTTPS")
-    if not 0 < max(depths) <= args.seed_records or min(depths) < 1 or args.repeats < 1:
-        parser.error("provide positive depths up to the seed count and positive repeats")
+    if not 0 < max(depths) <= args.seed_records or min(depths) < 1 or args.repeats < 1 or args.log_bytes < 1:
+        parser.error("provide positive depths up to the seed count, repeats and log size")
     builds = [Build(name, rev, Path(root).resolve(), fmt) for name, rev, root, fmt in args.build]
     if len({build.name for build in builds}) != len(builds) or any(
         build.format not in {"binary", "plaintext"} for build in builds
     ):
         parser.error("select a unique build name and binary or plaintext format")
-    text = (FIXTURE_LINE * 400).encode()[:16384].decode(errors="ignore")
-    pool_bytes = max(32 << 20, args.seed_records * 32768)
+    line = FIXTURE_LINE.encode()
+    text = (line * (args.log_bytes // len(line) + 1))[:args.log_bytes].decode(errors="ignore")
+    text += " " * (args.log_bytes - len(text.encode()))
+    pool_bytes = max(32 << 20, args.seed_records * max(32768, args.log_bytes * 2))
     with tempfile.TemporaryDirectory(prefix="plasmite-retained-") as scratch, tempfile.TemporaryFile(
         mode="w+", encoding="utf-8"
     ) as fixture, args.output.open("x") as output, ExitStack() as servers:
@@ -372,7 +381,7 @@ def main():
                 )
                 build.origin = origins["https"]
             build.prepare(pool_directory, fixture, args.seed_records, text, pool_bytes,
-                          exact_time="fetch-time" in lanes)
+                          time_depths=depths if "fetch-time" in lanes else [])
         cases = [(surface, lane, depth, build) for surface in surfaces for lane in lanes
                  for depth in depths for build in builds]
         for repeat in range(args.repeats):
