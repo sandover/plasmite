@@ -43,7 +43,7 @@ On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). 
 
 | Channel | Install Command | Provides CLI | Provides Library | Tier | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Homebrew (macOS and x86_64 Linux) | `brew install sandover/tap/plasmite` | Yes | Yes (system SDK) | `official` | Installs `bin/`, `lib/`, `include/` and pkg-config metadata. |
+| Homebrew (macOS and x86_64 Linux) | `brew install sandover/tap/plasmite` | Yes | Yes (system SDK) | `official` | Installs the CLI, SDK and shell completions for Bash, Zsh and Fish. |
 | crates.io (Rust) | `cargo install plasmite` | Yes | No | `official` | Builds from source into Cargo's bin directory. |
 | crates.io (Rust) | `cargo add plasmite` | No | Yes (Rust crate) | `official` | Standard Rust dependency. |
 | PyPI (Python) | `uv tool install plasmite` | Yes | Yes (Python bindings) | `official` (macOS x64/arm64; Linux/Windows x64) | Wheels bundle the native library and CLI. |
@@ -58,6 +58,17 @@ On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). 
 The npm package needs Node.js 24 or newer. This gives Plasmite a baseline with built-in JavaScript resource management such as `await using`. The Python package needs Python 3.10 or newer. Go code needs Go 1.24 or newer, and Go's local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
 
 Read the [2.0 upgrade guide](upgrading-2.0.md) before replacing a 1.x installation.
+
+## Pool directory
+
+All platforms default to `~/.plasmite/pools`. To follow local data-directory
+conventions, pass `--dir` with any of these paths when you run the CLI.
+
+| Platform | Directory |
+| --- | --- |
+| Linux | `${XDG_DATA_HOME:-$HOME/.local/share}/plasmite/pools` |
+| macOS | `$HOME/Library/Application Support/Plasmite/pools` |
+| Windows PowerShell | `$env:LOCALAPPDATA\Plasmite\pools` |
 
 ## Run without installing
 

@@ -140,6 +140,12 @@ when resuming from a saved sequence.
 
 A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--format`, `--color`) go before or after the command. Run `plasmite` with no command to list your pools.
 
+Use `--dir` to choose a platform-specific location for named pools. On Linux, pass
+`"${XDG_DATA_HOME:-$HOME/.local/share}/plasmite/pools"`. On macOS, pass
+`"$HOME/Library/Application Support/Plasmite/pools"`. In Windows PowerShell,
+pass `"$env:LOCALAPPDATA\Plasmite\pools"`. Use the same directory when you create,
+read or serve those pools.
+
 Remote pools use a URL in the same place:
 
 - `https://host:port/events` reaches a pool on a shared server, using the key you saved with `plasmite access connect`.

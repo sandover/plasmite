@@ -34,7 +34,8 @@ For an installed server, on each host:
 
 1. Install as the account that owns the pool and access keys; on Windows, approve the User Account Control prompt with that account. Check `plasmite serve status --all`, the public URL, the listener and a client request.
 2. On a host whose storage mounts without sign-in, reboot and leave the owner signed out. From another machine, read a pool over HTTPS through a saved connection. If a disk needs a person to unlock it, test recovery after the unlock and record that narrower result.
-3. Sign in as the owner. Check `plasmite serve status --all` and `plasmite serve logs`, then run `stop`, `start`, `restart` and `uninstall` for that directory.
+3. Sign in as the owner. Check `plasmite serve status --all` and `plasmite serve logs`, then run `stop`, `start`, and `restart` for that directory. Before uninstalling, save the service ID and the `setup.program` path from `plasmite serve status --all --format json`. The last directory in that path names the service ID.
+4. Run `serve uninstall` for that directory. Confirm that `serve status --all` no longer lists it and that its installation directory contains no executable or saved setup. Confirm the native registration is gone with `systemctl cat SERVICE_ID.service` on Linux, `sudo launchctl print system/SERVICE_ID` on macOS, or `sc.exe query SERVICE_ID` on Windows. On Linux and macOS, check that the matching unit or plist file is gone from `/etc/systemd/system` or `/Library/LaunchDaemons`. Read the retained pool and confirm the keys and certificate files still exist.
 
 For a Raspberry Pi, record the model, OS and architecture, archive version, the commands run and the pool sizes exercised. Hosted CI, a service restart and a physical reboot establish different facts, so name which one each result comes from.
 
