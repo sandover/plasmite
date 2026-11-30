@@ -337,6 +337,18 @@ mod tests {
             ("plasmite access revoke", vec!["format", "help"]),
             ("plasmite access status", vec!["format", "help"]),
             ("plasmite access untrust", vec!["format", "help"]),
+            (
+                "plasmite bridge",
+                vec![
+                    "baud",
+                    "commands",
+                    "format",
+                    "help",
+                    "into",
+                    "max-frame",
+                    "tag",
+                ],
+            ),
             ("plasmite completion", vec!["format", "help"]),
             ("plasmite doctor", vec!["all", "format", "help"]),
             (

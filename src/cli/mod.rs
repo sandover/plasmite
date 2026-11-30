@@ -5,6 +5,7 @@
 
 mod access;
 pub(crate) mod args;
+mod bridge;
 mod compact_output;
 mod context;
 mod doctor;
@@ -53,6 +54,24 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
                 durability,
                 create,
                 input,
+            },
+            &context,
+        ),
+        Command::Bridge {
+            endpoint,
+            into,
+            commands,
+            baud,
+            max_frame,
+            tag,
+        } => bridge::run(
+            bridge::Options {
+                endpoint,
+                into,
+                commands,
+                baud,
+                max_frame,
+                tags: tag,
             },
             &context,
         ),

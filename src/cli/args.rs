@@ -258,6 +258,33 @@ INPUT AND OUTPUT
         )]
         input: InputMode,
     },
+    #[command(about = "Move device readings and commands over a serial link")]
+    Bridge {
+        #[arg(
+            value_name = "SERIAL_URL",
+            help = "Serial device, for example serial:///dev/ttyACM0"
+        )]
+        endpoint: String,
+        #[arg(long, value_name = "POOL", help = "Local pool for device readings")]
+        into: String,
+        #[arg(
+            long,
+            value_name = "POOL",
+            help = "Separate local pool to follow for new commands"
+        )]
+        commands: String,
+        #[arg(long, default_value_t = 460_800, help = "Serial line speed in baud")]
+        baud: u32,
+        #[arg(
+            long,
+            default_value_t = 512,
+            value_name = "BYTES",
+            help = "Maximum outbound frame, including its delimiter"
+        )]
+        max_frame: usize,
+        #[arg(long, help = "Tag to add to every reading (repeatable)")]
+        tag: Vec<String>,
+    },
     #[command(
         args_conflicts_with_subcommands = true,
         display_order = 7,
