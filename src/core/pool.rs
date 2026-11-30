@@ -1405,13 +1405,19 @@ mod tests {
     use super::{AppendOptions, Durability, Pool, PoolOptions, SeqOffsetCache, text_pool};
     use crate::api::internal::LocalPoolTransport;
     use crate::core::error::{Error, ErrorKind};
-    use crate::core::lite3;
+    use crate::view::MessageView;
+    use serde_json::json;
     use std::fs;
     use std::fs::OpenOptions;
     use std::io::{Seek, SeekFrom, Write};
     use std::process::Command;
     use std::thread;
     use std::time::{Duration, Instant};
+
+    fn append_json(pool: &mut Pool, data: &serde_json::Value) -> Result<u64, Error> {
+        let message = MessageView::encode(data, &[])?;
+        pool.append_view_with_options(&message, AppendOptions::default())
+    }
 
     fn append_value(
         pool: &mut Pool,
@@ -1649,11 +1655,11 @@ mod tests {
     fn append_succeeds_when_notify_unavailable() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pool.plasmite");
-        let payload = lite3::encode_message(&[], &serde_json::json!({"x": 1})).expect("payload");
+        let message = MessageView::encode(&json!({"x": 1}), &[]).expect("message");
         let mut pool = Pool::create(&path, PoolOptions::new(32768)).expect("create");
 
         crate::core::notify::force_unavailable_for_tests(true);
-        let result = pool.append(payload.as_slice());
+        let result = pool.append_view_with_options(&message, AppendOptions::default());
         crate::core::notify::force_unavailable_for_tests(false);
 
         assert!(result.is_ok());
@@ -1666,9 +1672,7 @@ mod tests {
         let mut pool = Pool::create(&path, PoolOptions::new(32768)).expect("create");
 
         for value in 1..=3 {
-            let payload =
-                lite3::encode_message(&[], &serde_json::json!({"x": value})).expect("payload");
-            pool.append(payload.as_slice()).expect("append");
+            append_json(&mut pool, &json!({"x": value})).expect("append");
         }
 
         let bounds = pool.bounds().expect("bounds");
@@ -1826,8 +1830,7 @@ mod tests {
         };
         assert!(wait_for("ready"));
         for seq in 1..=128 {
-            let payload = lite3::encode_message(&[], &serde_json::json!({"n": seq})).unwrap();
-            assert_eq!(writer.append(payload.as_slice()).unwrap(), seq);
+            assert_eq!(append_json(&mut writer, &json!({"n": seq})).unwrap(), seq);
         }
         assert!(wait_for("received"));
         for id in 0..3 {
@@ -1860,9 +1863,10 @@ mod tests {
             panic!("reader did not register");
         }
         for seq in 1..=128 {
-            let payload =
-                lite3::encode_message(&[], &serde_json::json!({"n": seq})).expect("encode");
-            assert_eq!(writer.append(payload.as_slice()).expect("publish"), seq);
+            assert_eq!(
+                append_json(&mut writer, &json!({"n": seq})).expect("publish"),
+                seq
+            );
         }
         if !wait_for("received") {
             let _ = child.kill();
@@ -1879,9 +1883,7 @@ mod tests {
         let mut pool = Pool::create(&path, PoolOptions::new(32768)).expect("create");
 
         for value in 1..=3 {
-            let payload =
-                lite3::encode_message(&[], &serde_json::json!({"x": value})).expect("payload");
-            pool.append(payload.as_slice()).expect("append");
+            append_json(&mut pool, &json!({"x": value})).expect("append");
         }
 
         let mut cache = SeqOffsetCache::new(8);
@@ -2048,10 +2050,10 @@ mod tests {
                     .parse()
                     .expect("parse count");
                 let mut pool = Pool::open(&path).expect("open");
-                let payload =
-                    lite3::encode_message(&[], &serde_json::json!({"x": 1})).expect("payload");
+                let message = MessageView::encode(&json!({"x": 1}), &[]).expect("message");
                 for _ in 0..count {
-                    pool.append(payload.as_slice()).expect("append");
+                    pool.append_view_with_options(&message, AppendOptions::default())
+                        .expect("append");
                 }
             }
             "reader" => {
@@ -2451,9 +2453,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pool.plasmite");
         let mut pool = Pool::create(&path, PoolOptions::new(32768)).expect("create");
-        let payload = lite3::encode_message(&[], &serde_json::json!({"x": 1})).expect("payload");
-        pool.append(payload.as_slice()).expect("append 1");
-        pool.append(payload.as_slice()).expect("append 2");
+        let message = MessageView::encode(&json!({"x": 1}), &[]).expect("message");
+        pool.append_view_with_options(&message, AppendOptions::default())
+            .expect("append 1");
+        pool.append_view_with_options(&message, AppendOptions::default())
+            .expect("append 2");
 
         let info = pool.info().expect("info");
         let metrics = info.metrics.expect("metrics");
