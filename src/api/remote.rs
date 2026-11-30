@@ -302,16 +302,24 @@ impl RemoteClient {
         T: Serialize,
         R: DeserializeOwned,
     {
+        let payload = body
+            .map(serde_json::to_vec)
+            .transpose()
+            .map_err(request_encode_error)?;
+        self.request_json_bytes(method, url, payload.as_deref())
+    }
+
+    fn request_json_bytes<R: DeserializeOwned>(
+        &self,
+        method: &str,
+        url: &Url,
+        payload: Option<&[u8]>,
+    ) -> ApiResult<R> {
         let request = self.request(method, url)?.set("Accept", "application/json");
-        let response = if let Some(body) = body {
-            let payload = serde_json::to_string(body).map_err(|err| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("failed to encode request json")
-                    .with_source(err)
-            })?;
+        let response = if let Some(payload) = payload {
             request
                 .set("Content-Type", "application/json")
-                .send_string(&payload)
+                .send_bytes(payload)
         } else {
             request.call()
         };
@@ -418,10 +426,10 @@ impl RemotePool {
         view: &crate::view::MessageView,
         durability: Durability,
     ) -> ApiResult<FeedReceipt> {
-        let mut request = FeedRequest::from_view(view)?;
-        request.durability = Some(durability_to_str(durability));
+        let mut payload = Vec::new();
+        append_feed_request(&mut payload, view, Some(durability_to_str(durability)))?;
         let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
-        self.client.request_json("POST", &url, Some(&request))
+        self.client.request_json_bytes("POST", &url, Some(&payload))
     }
 
     #[doc(hidden)]
@@ -430,11 +438,6 @@ impl RemotePool {
         views: &[crate::view::MessageView],
         durability: Durability,
     ) -> ApiResult<Vec<FeedReceipt>> {
-        #[derive(Serialize)]
-        struct Batch<'a> {
-            messages: Vec<FeedRequest<'a>>,
-            durability: &'static str,
-        }
         #[derive(Deserialize)]
         struct Reply {
             receipts: Vec<FeedReceipt>,
@@ -443,19 +446,21 @@ impl RemotePool {
         if views.is_empty() {
             return Ok(Vec::new());
         }
-        let messages = views
-            .iter()
-            .map(FeedRequest::from_view)
-            .collect::<ApiResult<Vec<_>>>()?;
+        let mut payload = br#"{"messages":["#.to_vec();
+        for (index, view) in views.iter().enumerate() {
+            if index != 0 {
+                payload.push(b',');
+            }
+            append_feed_request(&mut payload, view, None)?;
+        }
+        payload.extend_from_slice(br#"],"durability":"#);
+        serde_json::to_writer(&mut payload, durability_to_str(durability))
+            .map_err(request_encode_error)?;
+        payload.push(b'}');
         let url = build_url(&self.base_url, &["pools", &self.pool, "feed-many"])?;
-        let reply: Reply = self.client.request_json(
-            "POST",
-            &url,
-            Some(&Batch {
-                messages,
-                durability: durability_to_str(durability),
-            }),
-        )?;
+        let reply: Reply = self
+            .client
+            .request_json_bytes("POST", &url, Some(&payload))?;
         if reply.receipts.len() != views.len() {
             return Err(Error::new(ErrorKind::Io)
                 .with_message("batch response has the wrong number of receipts"));
@@ -489,13 +494,9 @@ impl RemotePool {
             .map(std::borrow::Cow::into_owned);
         let mut submitted = false;
         tokio::time::timeout(REQUEST_TIMEOUT, async {
-            let mut request = FeedRequest::from_view(&view)?;
-            request.durability = Some(durability_to_str(durability));
-            let payload = bytes::Bytes::from(serde_json::to_vec(&request).map_err(|error| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("could not encode feed input")
-                    .with_source(error)
-            })?);
+            let mut payload = Vec::new();
+            append_feed_request(&mut payload, &view, Some(durability_to_str(durability)))?;
+            let payload = bytes::Bytes::from(payload);
             // Check out one idle sender without serializing concurrent publications.
             let idle = self
                 .client
@@ -552,8 +553,7 @@ impl RemotePool {
 }
 
 #[derive(Serialize)]
-struct FeedRequest<'a> {
-    data: std::borrow::Cow<'a, serde_json::value::RawValue>,
+struct FeedFields<'a> {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -569,32 +569,43 @@ struct FeedMetadata {
     types: std::collections::BTreeMap<String, String>,
 }
 
-impl<'a> FeedRequest<'a> {
-    fn from_view(view: &'a crate::view::MessageView) -> ApiResult<Self> {
-        let data = if let Some(data) = view.stored_json_data() {
-            std::borrow::Cow::Borrowed(serde_json::from_slice(data).map_err(|error| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("could not encode feed input")
-                    .with_source(error)
-            })?)
-        } else {
-            let wire: MessageWire<Box<serde_json::value::RawValue>> =
-                serde_json::from_slice(&view.to_json()?).map_err(|error| {
-                    Error::new(ErrorKind::Internal)
-                        .with_message("could not encode feed input")
-                        .with_source(error)
-                })?;
-            std::borrow::Cow::Owned(wire.data)
-        };
-        let types = view.json_byte_types()?;
-        Ok(Self {
-            data,
-            tags: view.tags()?,
-            source: view.source(),
-            meta: (!types.is_empty()).then_some(FeedMetadata { types }),
-            durability: None,
-        })
+fn append_feed_request(
+    payload: &mut Vec<u8>,
+    view: &crate::view::MessageView,
+    durability: Option<&'static str>,
+) -> ApiResult<()> {
+    let encoded;
+    let data = if let Some(data) = view.stored_json_data() {
+        // MessageView owns checked bytes. The destination validates its request
+        // and supplies its own sender and receipt.
+        data
+    } else {
+        let wire: MessageWire<Box<serde_json::value::RawValue>> =
+            serde_json::from_slice(&view.to_json()?).map_err(request_encode_error)?;
+        encoded = wire.data;
+        encoded.get().as_bytes()
+    };
+    let types = view.json_byte_types()?;
+    let fields = serde_json::to_vec(&FeedFields {
+        tags: view.tags()?,
+        source: view.source(),
+        meta: (!types.is_empty()).then_some(FeedMetadata { types }),
+        durability,
+    })
+    .map_err(request_encode_error)?;
+    payload.extend_from_slice(br#"{"data":"#);
+    payload.extend_from_slice(data);
+    if fields.len() > 2 {
+        payload.push(b',');
     }
+    payload.extend_from_slice(&fields[1..]);
+    Ok(())
+}
+
+fn request_encode_error(error: serde_json::Error) -> Error {
+    Error::new(ErrorKind::Internal)
+        .with_message("failed to encode request json")
+        .with_source(error)
 }
 
 fn uncertain_feed(error: Error) -> Error {

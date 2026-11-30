@@ -191,6 +191,38 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
     assert_eq!(first["time"], receipts[0]["time"]);
     assert_eq!(second["time"], receipts[1]["time"]);
     assert_eq!(second["data"]["n"], i64::MAX);
+
+    let original = r#"{"z":1e+20, "native":"AP8=","a":1}"#;
+    let incoming = format!(
+        r#"{{"seq":99,"time":"1970-01-01T00:00:00.000000000Z","meta":{{"tags":["pipe"],"sender":"source-writer","source":"cam","types":{{"/data/native":"bytes/base64"}}}},"data":{original}}}"#,
+    );
+    let forwarded = plasmite::view::MessageView::forwarded_json_line(incoming.as_bytes())?
+        .expect("checked compact message");
+    let second = plasmite::view::MessageView::from_typed_json(
+        &json!({"followup": true}),
+        Vec::new(),
+        None,
+        Default::default(),
+    )?;
+    let receipts =
+        remote.feed_many_views(&[forwarded, second], plasmite::api::Durability::Flush)?;
+    assert_eq!(
+        receipts
+            .iter()
+            .map(|receipt| receipt.seq)
+            .collect::<Vec<_>>(),
+        [3, 4]
+    );
+    let line = remote
+        .fetch(ReadOptions::after(2))?
+        .next_json_line()?
+        .expect("forwarded message");
+    assert!(line.contains(original), "{line}");
+    let record: Value = serde_json::from_str(&line)?;
+    assert_eq!(record["meta"]["sender"], "integration-test");
+    assert_eq!(record["meta"]["source"], "cam");
+    assert_eq!(record["meta"]["tags"], json!(["pipe"]));
+    assert_eq!(record["meta"]["types"]["/data/native"], "bytes/base64");
     Ok(())
 }
 
