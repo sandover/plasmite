@@ -1,16 +1,11 @@
-//! Read one complete CLI message at a time and write framed Lite3 messages.
+//! Read one complete CLI message at a time.
 
-use crate::interface_wire::{
-    LITE3_CONTROL_RECORD, LITE3_MESSAGE_ID_LEN, LITE3_MESSAGE_RECORD, LITE3_RECORD_HEADER_LEN,
-    encode_lite3_record_header,
-};
 use clap::ValueEnum;
-use plasmite::api::{Error, ErrorKind, lite3};
+use plasmite::api::{Error, ErrorKind};
 use serde_json::Value;
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, BufRead, BufReader, Read};
 
-pub(crate) const LITE3_STREAM_MAGIC: &[u8; 4] = b"PLS2";
-const MAX_PAYLOAD_BYTES: usize = lite3::MAX_LITE3_BUF;
+const MAX_PAYLOAD_BYTES: usize = 256 * 1024 * 1024;
 // A control byte can take six JSON bytes ("\\u00xx"). Leave room for the envelope.
 const MAX_TEXT_RECORD_BYTES: usize = 6 * MAX_PAYLOAD_BYTES + 64 * 1024;
 
@@ -19,21 +14,12 @@ pub(crate) enum InputFormat {
     Auto,
     Json,
     Yaml,
-    #[value(name = "binary")]
-    Lite3,
-    #[value(name = "binary-raw")]
-    Lite3Raw,
     Lines,
 }
 
-#[derive(Debug)]
 pub(crate) enum InputRecord {
     Json(Value),
-    Lite3 {
-        seq: u64,
-        timestamp_ns: u64,
-        payload: Vec<u8>,
-    },
+    Forwarded(plasmite::view::MessageView),
 }
 
 pub(crate) fn read_records<R, F>(
@@ -62,21 +48,11 @@ where
                     let prefix = io::Cursor::new(b"---");
                     read_yaml_records(BufReader::new(prefix.chain(reader)), &mut on_record)
                 }
-                b'P' => {
-                    let mut rest = [0; 3];
-                    read_required(&mut reader, &mut rest, "incomplete Lite3 stream prefix")?;
-                    if rest != LITE3_STREAM_MAGIC[1..] {
-                        return Err(input_error("unknown input format"));
-                    }
-                    read_lite3_records(&mut reader, true, &mut on_record)
-                }
                 _ => Err(input_error("unknown input format")),
             }
         }
         InputFormat::Json => read_json_records(&mut reader, None, &mut on_record),
         InputFormat::Yaml => read_yaml_records(reader, &mut on_record),
-        InputFormat::Lite3 => read_lite3_records(&mut reader, false, &mut on_record),
-        InputFormat::Lite3Raw => read_raw_lite3(&mut reader, &mut on_record),
         InputFormat::Lines => read_text_lines(&mut reader, &mut on_record),
     }
 }
@@ -164,8 +140,32 @@ where
             append_bounded(&mut record, &available[..consumed])?;
             reader.consume(consumed);
         }
-        let value = serde_json::from_slice(&record)
-            .map_err(|err| input_error("invalid JSON message").with_source(err))?;
+        use plasmite::api::internal::check_feed_integers;
+        use serde_json::value::RawValue;
+        if let Some(message) = plasmite::view::MessageView::forwarded_json_line(&record)? {
+            on_record(InputRecord::Forwarded(message))?;
+            count += 1;
+            continue;
+        }
+        let value = match serde_json::from_slice(&record) {
+            Ok(value) => value,
+            Err(err) => {
+                check_feed_integers(&record)?;
+                return Err(input_error("invalid JSON message").with_source(err));
+            }
+        };
+        if super::feed_support::is_message_shape(&value) {
+            #[derive(serde::Deserialize)]
+            struct Forwarded<'a> {
+                #[serde(borrow)]
+                data: &'a RawValue,
+            }
+            let forwarded: Forwarded<'_> = serde_json::from_slice(&record)
+                .map_err(|err| input_error("invalid complete message").with_source(err))?;
+            check_feed_integers(forwarded.data.get().as_bytes())?;
+        } else {
+            check_feed_integers(&record)?;
+        }
         on_record(InputRecord::Json(value))?;
         count += 1;
     }
@@ -243,123 +243,6 @@ where
     }
 }
 
-fn read_lite3_records<R, F>(
-    reader: &mut R,
-    prefix_consumed: bool,
-    on_record: &mut F,
-) -> Result<u64, Error>
-where
-    R: Read,
-    F: FnMut(InputRecord) -> Result<(), Error>,
-{
-    if !prefix_consumed {
-        let mut magic = [0; 4];
-        if !read_exact_or_eof(reader, &mut magic)? {
-            return Ok(0);
-        }
-        if magic != *LITE3_STREAM_MAGIC {
-            return Err(input_error("invalid Lite3 stream prefix"));
-        }
-    }
-    let mut count = 0;
-    loop {
-        let mut header = [0; LITE3_RECORD_HEADER_LEN];
-        if !read_exact_or_eof(reader, &mut header)? {
-            return Ok(count);
-        }
-        match header[0] {
-            LITE3_MESSAGE_RECORD => {}
-            LITE3_CONTROL_RECORD => {
-                return Err(input_error("Lite3 input cannot contain control records"));
-            }
-            _ => return Err(input_error("unknown Lite3 record kind")),
-        }
-        let body_len = u32::from_be_bytes(header[1..].try_into().expect("record length")) as usize;
-        let len = body_len
-            .checked_sub(LITE3_MESSAGE_ID_LEN)
-            .ok_or_else(|| input_error("Lite3 message record is missing its identity"))?;
-        if len > MAX_PAYLOAD_BYTES {
-            return Err(input_error("Lite3 payload exceeds 256 MiB"));
-        }
-        let mut identity = [0; LITE3_MESSAGE_ID_LEN];
-        read_required(reader, &mut identity, "incomplete Lite3 message identity")?;
-        let seq = u64::from_be_bytes(identity[..8].try_into().expect("sequence"));
-        let timestamp_ns = u64::from_be_bytes(identity[8..].try_into().expect("timestamp"));
-        let mut payload = vec![0; len];
-        read_required(reader, &mut payload, "incomplete Lite3 payload")?;
-        lite3::validate_bytes(&payload)?;
-        on_record(InputRecord::Lite3 {
-            seq,
-            timestamp_ns,
-            payload,
-        })?;
-        count += 1;
-    }
-}
-
-fn read_raw_lite3<R, F>(reader: &mut R, on_record: &mut F) -> Result<u64, Error>
-where
-    R: Read,
-    F: FnMut(InputRecord) -> Result<(), Error>,
-{
-    let mut payload = Vec::new();
-    reader
-        .take((MAX_PAYLOAD_BYTES + 1) as u64)
-        .read_to_end(&mut payload)
-        .map_err(read_error)?;
-    if payload.is_empty() {
-        return Ok(0);
-    }
-    if payload.len() > MAX_PAYLOAD_BYTES {
-        return Err(input_error("Lite3 payload exceeds 256 MiB"));
-    }
-    lite3::validate_bytes(&payload)?;
-    on_record(InputRecord::Lite3 {
-        seq: 0,
-        timestamp_ns: 0,
-        payload,
-    })?;
-    Ok(1)
-}
-
-pub(crate) fn write_header(writer: &mut impl Write) -> Result<(), Error> {
-    writer
-        .write_all(LITE3_STREAM_MAGIC)
-        .and_then(|()| writer.flush())
-        .map_err(write_error)
-}
-
-pub(crate) fn write_frame(
-    writer: &mut impl Write,
-    seq: u64,
-    timestamp_ns: u64,
-    payload: &[u8],
-) -> Result<(), Error> {
-    if payload.len() > MAX_PAYLOAD_BYTES {
-        return Err(input_error("Lite3 payload exceeds 256 MiB"));
-    }
-    let length =
-        u32::try_from(payload.len() + LITE3_MESSAGE_ID_LEN).expect("bounded message length");
-    let header = encode_lite3_record_header(LITE3_MESSAGE_RECORD, length);
-    writer
-        .write_all(&header)
-        .and_then(|()| writer.write_all(&seq.to_be_bytes()))
-        .and_then(|()| writer.write_all(&timestamp_ns.to_be_bytes()))
-        .and_then(|()| writer.write_all(payload))
-        .and_then(|()| writer.flush())
-        .map_err(write_error)
-}
-
-pub(crate) fn write_raw(writer: &mut impl Write, payload: &[u8]) -> Result<(), Error> {
-    if payload.len() > MAX_PAYLOAD_BYTES {
-        return Err(input_error("Lite3 payload exceeds 256 MiB"));
-    }
-    writer
-        .write_all(payload)
-        .and_then(|()| writer.flush())
-        .map_err(write_error)
-}
-
 fn next_non_whitespace(reader: &mut impl Read) -> Result<Option<u8>, Error> {
     loop {
         match read_byte(reader)? {
@@ -375,15 +258,6 @@ fn read_byte(reader: &mut impl Read) -> Result<Option<u8>, Error> {
         0 => Ok(None),
         _ => Ok(Some(byte[0])),
     }
-}
-
-fn read_exact_or_eof(reader: &mut impl Read, bytes: &mut [u8]) -> Result<bool, Error> {
-    let Some(first) = read_byte(reader)? else {
-        return Ok(false);
-    };
-    bytes[0] = first;
-    read_required(reader, &mut bytes[1..], "incomplete Lite3 frame")?;
-    Ok(true)
 }
 
 fn read_required(reader: &mut impl Read, bytes: &mut [u8], message: &str) -> Result<(), Error> {
@@ -432,12 +306,6 @@ fn input_error(message: &str) -> Error {
 fn read_error(err: io::Error) -> Error {
     Error::new(ErrorKind::Io)
         .with_message("failed to read message input")
-        .with_source(err)
-}
-
-fn write_error(err: io::Error) -> Error {
-    Error::new(ErrorKind::Io)
-        .with_message("failed to write message output")
         .with_source(err)
 }
 
@@ -606,94 +474,10 @@ mod tests {
     }
 
     #[test]
-    fn lite3_frames_round_trip_and_truncation_keeps_previous_record() {
-        let payload = lite3::encode_message(&["tag".into()], &json!({"x": 1})).unwrap();
-        let mut bytes = Vec::new();
-        write_header(&mut bytes).unwrap();
-        write_frame(&mut bytes, 7, 9, payload.as_slice()).unwrap();
-        write_frame(&mut bytes, 8, 10, payload.as_slice()).unwrap();
-        let mut seen = Vec::new();
-        assert_eq!(
-            read_records(Cursor::new(&bytes), InputFormat::Auto, |record| {
-                let InputRecord::Lite3 {
-                    seq,
-                    timestamp_ns,
-                    payload: found,
-                } = record
-                else {
-                    panic!("Lite3")
-                };
-                seen.push((seq, timestamp_ns, found));
-                Ok(())
-            })
-            .unwrap(),
-            2
-        );
-        assert_eq!(seen[0], (7, 9, payload.as_slice().to_vec()));
-        for cut in [bytes.len() - 1, bytes.len() - payload.len() - 1] {
-            let mut accepted = 0;
-            assert!(
-                read_records(Cursor::new(&bytes[..cut]), InputFormat::Lite3, |_| {
-                    accepted += 1;
-                    Ok(())
-                })
-                .is_err()
-            );
-            assert_eq!(accepted, 1);
-        }
-        assert_eq!(
-            read_records(Cursor::new(LITE3_STREAM_MAGIC), InputFormat::Lite3, |_| Ok(
-                ()
-            ))
-            .unwrap(),
-            0
-        );
-    }
-
-    #[test]
-    fn raw_lite3_requires_explicit_format() {
-        let payload = lite3::encode_message(&[], &json!({"x": 1})).unwrap();
-        assert!(
-            read_records(Cursor::new(payload.as_slice()), InputFormat::Auto, |_| Ok(
-                ()
-            ))
-            .is_err()
-        );
-        assert_eq!(
-            read_records(
-                Cursor::new(payload.as_slice()),
-                InputFormat::Lite3Raw,
-                |_| Ok(())
-            )
-            .unwrap(),
-            1
-        );
-    }
-
-    #[test]
     fn bounded_line_reader_stops_at_limit() {
         let mut reader = BufReader::new(Cursor::new(b"12345\n"));
         let mut line = Vec::new();
         let err = read_line_bounded(&mut reader, &mut line, 5).expect_err("limit");
         assert_eq!(err.message(), Some("text message exceeds the record limit"));
-    }
-
-    #[test]
-    fn binary_writer_preserves_broken_pipe_source() {
-        struct Closed;
-        impl Write for Closed {
-            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
-                Err(io::Error::from(io::ErrorKind::BrokenPipe))
-            }
-
-            fn flush(&mut self) -> io::Result<()> {
-                Ok(())
-            }
-        }
-        let err = write_header(&mut Closed).expect_err("closed output");
-        let source = std::error::Error::source(&err)
-            .and_then(|source| source.downcast_ref::<io::Error>())
-            .expect("I/O source");
-        assert_eq!(source.kind(), io::ErrorKind::BrokenPipe);
     }
 }

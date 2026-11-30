@@ -44,15 +44,24 @@ func run() error {
 	defer client.Close()
 
 	ctx := context.Background()
-	pool, err := client.Open(ctx, "cookbook-smoke", plasmite.Create())
+	pool, err := client.Open(ctx, "cookbook-smoke", plasmite.Create)
 	if err != nil {
 		return fmt.Errorf("pool open/create: %w", err)
 	}
 	defer pool.Close()
 
-	msg, err := pool.Feed(ctx, map[string]any{"task": "resize", "id": 1}, plasmite.Tags("cookbook"))
+	receipt, err := pool.Feed(ctx, map[string]any{"task": "resize", "id": 1}, plasmite.Tags("cookbook"))
 	if err != nil {
 		return fmt.Errorf("feed: %w", err)
+	}
+	reader, err := pool.Fetch(ctx, plasmite.Since(receipt.Seq))
+	if err != nil {
+		return err
+	}
+	msg, err := reader.Next(ctx)
+	reader.Close()
+	if err != nil {
+		return err
 	}
 	if msg.Seq() < 1 {
 		return errors.New("expected positive seq")

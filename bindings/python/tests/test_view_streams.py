@@ -40,8 +40,10 @@ class ViewStreams(unittest.TestCase):
         self.assertEqual(list(child), [4])
 
     def test_byte_limit_retry_and_poll(self):
-        message = self.pool.feed({"index": 0})
-        extent = len(message.to_binary())
+        sent = self.pool.feed({"index": 0})
+        with self.pool.fetch(since=sent.seq) as reader:
+            message = next(reader)
+        extent = len(message.json.encode("utf-8"))
         with self.pool.follow(since=1)._reader as stream:
             with self.assertRaises(plasmite.PlasmiteError):
                 stream.next_batch(16, extent - 1, 0)
@@ -52,24 +54,30 @@ class ViewStreams(unittest.TestCase):
 
     def test_byte_budget_ignores_records_before_requested_sequence(self):
         self.pool.feed({"padding": "x" * 65536})
-        wanted = self.pool.feed({"index": 2})
+        sent = self.pool.feed({"index": 2})
+        with self.pool.fetch(since=sent.seq) as reader:
+            wanted = next(reader)
         with self.pool.fetch(since=wanted.seq)._reader as stream:
-            result = stream.next_batch(16, len(wanted.to_binary()), 0)
+            result = stream.next_batch(16, len(wanted.json.encode("utf-8")), 0)
             self.assertEqual([message.seq for message in result], [wanted.seq])
 
     def test_batch_budget_applies_after_filtering(self):
         self.pool.feed({"padding": "x" * 65536}, ["skip"])
-        large = self.pool.feed({"padding": "x" * 65536}, ["keep"])
-        small = self.pool.feed({"index": 3}, ["small"])
+        sent = self.pool.feed({"padding": "x" * 65536}, ["keep"])
+        with self.pool.fetch(since=sent.seq) as reader:
+            large = next(reader)
+        sent = self.pool.feed({"index": 3}, ["small"])
+        with self.pool.fetch(since=sent.seq) as reader:
+            small = next(reader)
         for count in (1, 16):
             with self.subTest(count=count):
                 with self.pool.fetch(tags=["small"])._reader as stream:
-                    batch = stream.next_batch(count, len(small.to_binary()), 0)
+                    batch = stream.next_batch(count, len(small.json.encode("utf-8")), 0)
                     self.assertEqual([item.seq for item in batch], [small.seq])
                 with self.pool.fetch(tags=["keep"])._reader as stream:
                     with self.assertRaisesRegex(plasmite.PlasmiteError, "batch budget"):
                         stream.next_batch(count, 4096, 0)
-                    batch = stream.next_batch(count, len(large.to_binary()), 0)
+                    batch = stream.next_batch(count, len(large.json.encode("utf-8")), 0)
                     self.assertEqual([item.seq for item in batch], [large.seq])
 
     def test_cancel_after_native_pull_delivers_acquired_batch(self):
@@ -125,7 +133,7 @@ class ViewStreams(unittest.TestCase):
 
     def test_concurrent_writers_keep_per_record_order(self):
         failures = []
-        handles = [self.client.open_pool("streams") for _ in range(2)]
+        handles = [self.client.open("streams") for _ in range(2)]
 
         def publish(writer, handle):
             try:

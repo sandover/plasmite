@@ -2,7 +2,7 @@
 
 use super::{NotifyError, WaitOutcome, map_notify_error_with};
 use std::io;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 pub(crate) fn wake(word: &AtomicU32) {
@@ -19,32 +19,6 @@ fn wake_address(word: &AtomicU32, operation: libc::c_int) {
     // Hints can fail (for example under syscall filtering). Readers still
     // recheck storage at the recovery deadline.
     unsafe { libc::syscall(libc::SYS_futex, word.as_ptr(), operation, libc::c_int::MAX) };
-}
-
-pub(crate) fn wait(
-    word: &AtomicU32,
-    sequence: &AtomicU64,
-    expected: u64,
-    timeout: Duration,
-    cancel: Option<&super::CancelSignal>,
-) -> Result<WaitOutcome, NotifyError> {
-    if sequence.load(Ordering::Acquire) != expected.to_le() {
-        return Ok(WaitOutcome::Signaled);
-    }
-    if timeout.is_zero() {
-        return Ok(WaitOutcome::TimedOut);
-    }
-
-    let Some(armed) = super::arm(word) else {
-        return Ok(WaitOutcome::Signaled);
-    };
-    // Registration and the final sequence check cover writes racing with
-    // entry into the kernel, including writers that leave the wake word alone.
-    if sequence.load(Ordering::Acquire) != expected.to_le() {
-        return Ok(WaitOutcome::Signaled);
-    }
-
-    wait_word(word, armed, timeout, cancel)
 }
 
 pub(crate) fn wait_word(
@@ -210,18 +184,17 @@ mod tests {
         }
 
         let word = AtomicU32::new(0);
-        let sequence = AtomicU64::new(0);
         let cancel = super::super::CancelSignal::default();
         let start = std::time::Instant::now();
         // The ordinary wait still returns at the short flag-check interval.
         assert_eq!(
-            wait(&word, &sequence, 0, Duration::from_secs(5), Some(&cancel)).unwrap(),
+            wait_word(&word, 0, Duration::from_secs(5), Some(&cancel)).unwrap(),
             WaitOutcome::TimedOut
         );
         assert!(start.elapsed() < Duration::from_secs(2));
         cancel.cancel();
         assert_eq!(
-            wait(&word, &sequence, 0, Duration::from_secs(5), Some(&cancel)).unwrap(),
+            wait_word(&word, 0, Duration::from_secs(5), Some(&cancel)).unwrap(),
             WaitOutcome::Signaled
         );
     }

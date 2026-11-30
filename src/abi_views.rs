@@ -92,6 +92,37 @@ pub extern "C" fn pls_view_from_lite3(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_view_from_snapshot(
+    bytes: *const u8,
+    len: usize,
+    seq: u64,
+    time: u64,
+    out: *mut *const pls_message_view,
+    err: *mut *mut pls_error,
+) -> i32 {
+    finish(
+        (|| {
+            let bytes = unsafe { crate::abi::feed_input_bytes(bytes, len, "snapshot") }?;
+            publish(MessageView::from_snapshot(bytes.to_vec(), seq, time)?, out)
+        })(),
+        err,
+    )
+}
+
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_view_snapshot(
+    owner: *const pls_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    let (Some(view), Some(len)) = (unsafe { owner_view(owner) }, unsafe { len.as_mut() }) else {
+        return std::ptr::null();
+    };
+    let bytes = view.snapshot_bytes();
+    *len = bytes.len();
+    bytes.as_ptr()
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_message_retain(owner: *const pls_message_view) {
     if !owner.is_null() {
         unsafe {
@@ -279,7 +310,9 @@ pub unsafe extern "C" fn pls_view_root(owner: *const pls_message_view) -> pls_va
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_view_json_native_safe(owner: *const pls_message_view) -> bool {
-    unsafe { owner.as_ref() }.is_some_and(|owner| owner.view.json_native_safe())
+    // Text snapshots use native_json_data to choose when to parse stored JSON.
+    unsafe { owner.as_ref() }
+        .is_some_and(|owner| !owner.view.is_text_backed() && owner.view.json_native_safe())
 }
 
 #[unsafe(no_mangle)]
@@ -506,7 +539,7 @@ pub extern "C" fn pls_view_select(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pls_pool_feed(
+pub extern "C" fn pls_internal_pool_feed(
     pool: *mut pls_pool,
     kind: u32,
     input: *const std::ffi::c_void,
@@ -548,48 +581,6 @@ pub extern "C" fn pls_pool_feed(
             Error::new(ErrorKind::Usage).with_message("invalid feed input kind or length"),
         ),
     }
-}
-
-#[unsafe(no_mangle)]
-pub extern "C" fn pls_udp_pool_feed(
-    pool: *mut crate::abi::pls_udp_pool,
-    kind: u32,
-    input: *const std::ffi::c_void,
-    len: usize,
-    options: *const crate::abi::pls_feed_options,
-    err: *mut *mut pls_error,
-) -> i32 {
-    use crate::api::{FeedInput, Message};
-    if pool.is_null() || input.is_null() || len > isize::MAX as usize {
-        return fail(err, usage());
-    }
-    let pool = unsafe { &*pool };
-    finish(
-        (|| {
-            let options = crate::abi::parse_feed(options)?;
-            match kind {
-                1 | 2 => {
-                    let bytes = unsafe { std::slice::from_raw_parts(input.cast(), len) };
-                    let source = if kind == 1 {
-                        FeedInput::Json(bytes)
-                    } else {
-                        FeedInput::Lite3(bytes)
-                    };
-                    pool.pool.feed(source, options)
-                }
-                3 if len == 0 => {
-                    let source = unsafe { &*input.cast::<pls_message_view>() };
-                    let message = Message::from_view(source.view.clone());
-                    pool.pool.feed(&message, options)
-                }
-                _ => {
-                    Err(Error::new(ErrorKind::Usage)
-                        .with_message("invalid feed input kind or length"))
-                }
-            }
-        })(),
-        err,
-    )
 }
 
 #[unsafe(no_mangle)]
@@ -825,32 +816,19 @@ mod forwarding_tests {
             crate::abi::pls_pool_create(client, c"test".as_ptr(), 1024 * 1024, &mut pool, &mut err),
             0
         );
-        let bytes =
-            crate::core::lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":{"x":7}}"#)
-                .unwrap();
         let mut source = std::ptr::null();
         let mut forwarded = std::ptr::null();
-        assert_eq!(
-            pls_view_from_lite3(
-                bytes.as_slice().as_ptr(),
-                bytes.len(),
-                99,
-                123,
-                &mut source,
-                &mut err
-            ),
-            0
-        );
+        let view = MessageView::from_text_json(br#"{"x":7}"#, &[], None).unwrap();
+        publish(
+            view.with_identity(99, 123, crate::core::cursor::CANONICAL_TEXT),
+            &mut source,
+        )
+        .unwrap();
         assert_eq!(
             pls_pool_feed_view(pool, source, std::ptr::null(), &mut forwarded, &mut err),
             0
         );
-        let mut old_len = 0;
-        let mut new_len = 0;
-        assert_eq!(unsafe { pls_message_raw(source, &mut old_len) }, unsafe {
-            pls_message_raw(forwarded, &mut new_len)
-        });
-        assert_eq!(old_len, new_len);
+        assert!(unsafe { pls_internal_views_share_storage(source, forwarded) });
         assert_eq!(unsafe { pls_message_seq(forwarded) }, 1);
         assert_ne!(unsafe { pls_message_time(forwarded) }, 123);
         crate::abi::pls_pool_free(pool);

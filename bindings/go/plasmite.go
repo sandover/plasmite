@@ -54,7 +54,7 @@ var (
 )
 
 // Create opens an existing pool or creates a missing one with defaults.
-func Create() OpenOption { return api.Create(true) }
+var Create = api.Create(true)
 
 // Source gives newly written messages a self-declared label.
 func Source(name string) OpenOption {
@@ -228,11 +228,13 @@ func (option tagsOption) applyFeed(config *feedOptions) {
 
 func (option tagsOption) read() api.ReadOption { return api.Tags(option...) }
 
-// Feed stores data and returns its committed message. A successful UDP send
-// returns a nil receipt because the socket cannot report a commit.
-func (p *Pool) Feed(ctx context.Context, value any, options ...FeedOption) (*Message, error) {
+// Receipt gives the sequence and time a pool assigned to a write.
+type Receipt = api.Receipt
+
+// Feed stores data and returns its receipt. A UDP send returns a zero Receipt.
+func (p *Pool) Feed(ctx context.Context, value any, options ...FeedOption) (Receipt, error) {
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return Receipt{}, err
 	}
 	var config feedOptions
 	for _, option := range options {
@@ -243,17 +245,32 @@ func (p *Pool) Feed(ctx context.Context, value any, options ...FeedOption) (*Mes
 		durability = append(durability, api.WithDurability(config.durability))
 	}
 	if p.unreliable != nil {
-		return nil, p.unreliable.Feed(value, config.tags, durability...)
+		return Receipt{}, p.unreliable.Feed(value, config.tags, durability...)
 	}
-	return p.native.Feed(value, config.tags, durability...)
+	message, err := p.native.Feed(value, config.tags, durability...)
+	if err != nil {
+		return Receipt{}, err
+	}
+	return Receipt{Seq: message.Seq(), Time: message.Time()}, nil
 }
 
-func (p *Pool) FeedJSON(ctx context.Context, value []byte, options ...FeedOption) (*Message, error) {
+// FeedMany publishes every value in the batch together.
+func (p *Pool) FeedMany(ctx context.Context, values any, options ...FeedOption) ([]Receipt, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if p.unreliable != nil {
+		return nil, api.InvalidArgumentError("UDP does not support batched feed")
+	}
+	var config feedOptions
+	for _, option := range options {
+		option.applyFeed(&config)
+	}
+	return p.native.FeedMany(values, config.tags, config.durability)
+}
+
+func (p *Pool) FeedJSON(ctx context.Context, value []byte, options ...FeedOption) (Receipt, error) {
 	return p.Feed(ctx, api.JSON(value), options...)
-}
-
-func (p *Pool) FeedBinary(ctx context.Context, value []byte, options ...FeedOption) (*Message, error) {
-	return p.Feed(ctx, api.Lite3(value), options...)
 }
 
 // ReadOption selects a starting position or matching tags.
@@ -262,6 +279,7 @@ type selection api.ReadOption
 
 func (option selection) read() api.ReadOption { return api.ReadOption(option) }
 
+func After(seq uint64) ReadOption                { return selection(api.After(seq)) }
 func Since(seq uint64) ReadOption                { return selection(api.Since(seq)) }
 func SinceTime(instant time.Time) ReadOption     { return selection(api.Since(instant)) }
 func SinceAgo(duration time.Duration) ReadOption { return selection(api.Since(duration)) }
@@ -327,6 +345,14 @@ func (r *Reader) Next(ctx context.Context) (*Message, error) {
 			return frame.Message, nil
 		}
 	}
+}
+
+// NextMany waits for one message, then returns up to max available messages.
+func (r *Reader) NextMany(ctx context.Context, max int) ([]*Message, error) {
+	if r.unreliable != nil {
+		return nil, api.InvalidArgumentError("batched reads require an ordered reader")
+	}
+	return r.native.NextMany(ctx, max)
 }
 
 // NextEvent reads a received message, skip notice, or progress event on UDP.

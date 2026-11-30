@@ -228,7 +228,7 @@ fn access_list_rejects_unknown_versions_and_credential_bearing_destinations() {
 }
 
 #[test]
-fn feed_writes_complete_messages_and_explicit_json_ignores_color() {
+fn feed_writes_receipts_and_explicit_json_ignores_color() {
     let temp = tempfile::tempdir().unwrap();
     let pool = temp.path().join("events.plasmite");
     success(
@@ -249,8 +249,7 @@ fn feed_writes_complete_messages_and_explicit_json_ignores_color() {
     let default_message: Value = serde_json::from_slice(&default_message.stdout).unwrap();
     assert_eq!(default_message["seq"], 1);
     assert!(default_message["time"].is_string());
-    assert!(default_message["meta"]["tags"].is_array());
-    assert_eq!(default_message["data"]["value"], 1);
+    assert_eq!(default_message.as_object().unwrap().len(), 2);
     let machine = success(
         command(temp.path())
             .args(["--color", "always", "feed"])
@@ -261,7 +260,7 @@ fn feed_writes_complete_messages_and_explicit_json_ignores_color() {
     );
     let message: Value = serde_json::from_slice(&machine.stdout).unwrap();
     assert_eq!(message["seq"], 2);
-    assert_eq!(message["data"]["value"], 2);
+    assert_eq!(message.as_object().unwrap().len(), 2);
     assert!(!machine.stdout.contains(&0x1b));
     assert_eq!(
         machine.stdout.iter().filter(|byte| **byte == b'\n').count(),
@@ -432,45 +431,34 @@ fn explicit_access_json_remains_parseable_in_terminal_with_forced_color() {
 }
 
 #[test]
-fn pretty_and_json_feed_messages_preserve_literal_tag_data() {
+fn pretty_and_json_fetch_preserve_literal_tag_data() {
     let temp = tempfile::tempdir().unwrap();
     let pool = temp.path().join("events.plasmite");
     let label = "雪\x1b]52;c;value\x07\trow\nnext";
     success(
         command(temp.path())
-            .args(["pool", "create"])
-            .arg(&pool)
-            .output()
-            .unwrap(),
-    );
-    let human = success(
-        command(temp.path())
             .arg("feed")
             .arg(&pool)
-            .args(["{}", "--tag", label, "--format", "pretty"])
+            .args(["{}", "--create", "--tag", label])
             .output()
             .unwrap(),
     );
-    let text = String::from_utf8(human.stdout).unwrap();
-    let human_message: Value = serde_json::from_str(&text).unwrap();
-    assert_eq!(human_message["meta"]["tags"][0], label);
-    assert!(text.lines().count() > 1);
-    assert!(!text.contains('\x1b'));
-    let machine = success(
-        command(temp.path())
-            .arg("feed")
-            .arg(&pool)
-            .args(["{}", "--tag", label, "--format", "json"])
-            .output()
-            .unwrap(),
-    );
-    assert_eq!(
-        machine.stdout.iter().filter(|byte| **byte == b'\n').count(),
-        1
-    );
-    let message: Value = serde_json::from_slice(&machine.stdout).unwrap();
-    assert_eq!(message["meta"]["tags"][0], label);
-    assert_eq!(message["data"], json!({}));
+    for format in ["pretty", "json"] {
+        let fetched = success(
+            command(temp.path())
+                .arg("fetch")
+                .arg(&pool)
+                .args(["1", "--format", format])
+                .output()
+                .unwrap(),
+        );
+        let text = String::from_utf8(fetched.stdout).unwrap();
+        let message: Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(message["meta"]["tags"][0], label);
+        assert_eq!(message["data"], json!({}));
+        assert_eq!(text.lines().count() > 1, format == "pretty");
+        assert!(!text.contains('\x1b'));
+    }
 }
 
 #[cfg(unix)]

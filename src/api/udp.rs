@@ -6,7 +6,6 @@
 use super::message::ReadStart;
 use super::{Message, PoolRef, Read, Since};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::validate_bytes;
 use crate::pool_paths::{PoolNameResolveError, resolve_named_pool_path};
 use crate::udp_wire as wire;
 use serde::Deserialize;
@@ -85,7 +84,7 @@ struct FollowReader<F> {
     id: wire::Id,
     selection: wire::Selection,
     pending: VecDeque<UdpStreamEvent<F>>,
-    admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
+    admit: fn(crate::view::MessageView) -> Result<F, Error>,
     initial_bounds: Option<FollowBounds>,
     tags: Vec<String>,
     cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
@@ -151,19 +150,12 @@ impl UdpClient {
 }
 
 pub trait UdpPoolTransport {
-    fn feed_lite3(&self, bytes: &[u8], options: super::Feed) -> Result<(), Error>;
-
     fn follow_view(&self, read: Read) -> Result<UdpViewFollow, Error>;
 
     fn fetch_view(&self, read: Read) -> Result<UdpViewFollow, Error>;
 }
 
 impl UdpPoolTransport for UdpPool {
-    fn feed_lite3(&self, bytes: &[u8], options: super::Feed) -> Result<(), Error> {
-        check_udp_durability(options.encoded_durability()?)?;
-        self.send_lite3(bytes)
-    }
-
     fn follow_view(&self, read: Read) -> Result<UdpViewFollow, Error> {
         self.open_read(read, true, admit_view).map(UdpViewFollow)
     }
@@ -181,29 +173,20 @@ impl UdpPool {
         options: super::Feed,
     ) -> Result<(), Error> {
         let (view, durability) = options.prepare(input.into(), None)?;
-        self.feed_prepared(view.to_lite3()?, durability)
+        self.feed_prepared(&view, durability)
     }
 
-    pub(super) fn feed_prepared(
+    #[doc(hidden)]
+    pub fn feed_prepared(
         &self,
-        document: &[u8],
+        view: &crate::view::MessageView,
         durability: super::Durability,
     ) -> Result<(), Error> {
         check_udp_durability(durability)?;
-        self.send_payload(document)
+        self.send_payload(&super::device::encode_feed(view)?)
     }
 
-    /// Validate and send one complete Lite3 message without changing its bytes.
-    fn send_lite3(&self, document: &[u8]) -> Result<(), Error> {
-        check_datagram_sizes(self.name.as_bytes(), document.len())?;
-        // Lite3's native reader needs aligned storage. A caller can pass a slice
-        // starting at any byte, so validate a copy before forwarding the exact bytes.
-        let aligned = document.to_vec();
-        crate::core::lite3::validate_feed_bytes(&aligned)?;
-        self.send_payload(document)
-    }
-
-    fn send_payload(&self, document: &[u8]) -> Result<(), Error> {
+    pub(crate) fn send_payload(&self, document: &[u8]) -> Result<(), Error> {
         check_datagram_sizes(self.name.as_bytes(), document.len())?;
         let mut packet = Vec::with_capacity(self.name.len() + 1 + document.len());
         packet.extend_from_slice(self.name.as_bytes());
@@ -248,7 +231,7 @@ impl UdpPool {
         &self,
         read: Read,
         live: bool,
-        admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
+        admit: fn(crate::view::MessageView) -> Result<F, Error>,
     ) -> Result<FollowReader<F>, Error> {
         let mut follow = self.reader(read, live, admit)?;
         follow.open()?;
@@ -259,10 +242,11 @@ impl UdpPool {
         &self,
         read: Read,
         live: bool,
-        admit: fn(u64, u64, &[u8]) -> Result<F, Error>,
+        admit: fn(crate::view::MessageView) -> Result<F, Error>,
     ) -> Result<FollowReader<F>, Error> {
         let start = match read.start {
             ReadStart::Default => UdpStart::New,
+            ReadStart::After(seq) => UdpStart::Sequence(Read::sequence_after(seq)?),
             ReadStart::Since(Since::Oldest) => UdpStart::all(),
             ReadStart::Since(Since::Seq(0)) => {
                 return Err(
@@ -718,23 +702,14 @@ impl<F> FollowReader<F> {
     }
 
     fn accept_data(&mut self, body: &[u8]) -> Result<(), Error> {
-        if body.len() <= 16 {
-            return Err(protocol_error("UDP data packet has no Lite3 payload"));
-        }
-        let seq = u64::from_be_bytes(body[..8].try_into().expect("fixed sequence field"));
-        let time = u64::from_be_bytes(body[8..16].try_into().expect("fixed timestamp field"));
-        let frame = (self.admit)(seq, time, &body[16..]).map_err(|error| {
-            Error::new(ErrorKind::Corrupt)
-                .with_message("UDP data packet contains invalid Lite3")
-                .with_source(error)
-        })?;
-
+        let message = decode_data(body)?;
         let matches_tags = self.tags.is_empty() || {
-            let meta = super::message::Meta::from_lite3(&body[16..])?;
-            self.tags.iter().all(|tag| meta.tags.contains(tag))
+            let tags = message.tags()?;
+            self.tags.iter().all(|tag| tags.contains(&tag.as_str()))
         };
         if matches_tags {
-            self.pending.push_back(UdpStreamEvent::Frame(frame));
+            self.pending
+                .push_back(UdpStreamEvent::Frame((self.admit)(message)?));
         }
         Ok(())
     }
@@ -786,18 +761,58 @@ impl<F> Drop for FollowReader<F> {
     }
 }
 
-fn admit_frame(seq: u64, time: u64, bytes: &[u8]) -> Result<UdpFrame, Error> {
-    let payload = bytes.to_vec();
-    validate_bytes(&payload)?;
-    Ok(UdpFrame { seq, time, payload })
+fn decode_data(body: &[u8]) -> Result<crate::view::MessageView, Error> {
+    use crate::core::cursor::{CANONICAL_TEXT, TEXT_FRAME};
+    use serde_json::value::RawValue;
+
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Envelope<'a> {
+        seq: u64,
+        time: &'a str,
+        #[serde(borrow)]
+        meta: &'a RawValue,
+        #[serde(borrow)]
+        data: &'a RawValue,
+    }
+
+    let invalid = || protocol_error("UDP data packet must contain one complete JSON message line");
+    let line = body.strip_suffix(b"\n").ok_or_else(invalid)?;
+    if line.first() != Some(&b'{')
+        || line.last() != Some(&b'}')
+        || memchr::memchr2(b'\r', b'\n', line).is_some()
+    {
+        return Err(invalid());
+    }
+    let envelope: Envelope<'_> =
+        serde_json::from_slice(line).map_err(|error| invalid().with_source(error))?;
+    if envelope.seq == 0 {
+        return Err(invalid());
+    }
+    let time = super::message::parse_timestamp_ns(envelope.time).map_err(|_| invalid())?;
+    let body = format!(r#"{{"meta":{},"data":{}}}"#, envelope.meta, envelope.data);
+    crate::view::MessageView::from_text_body(
+        body.into_bytes(),
+        envelope.seq,
+        time,
+        TEXT_FRAME | CANONICAL_TEXT,
+    )
 }
 
-fn admit_message(seq: u64, time: u64, bytes: &[u8]) -> Result<Message, Error> {
-    Message::from_lite3(seq, time, bytes)
+fn admit_frame(view: crate::view::MessageView) -> Result<UdpFrame, Error> {
+    Ok(UdpFrame {
+        seq: view.seq,
+        time: view.time,
+        payload: view.to_lite3()?.to_vec(),
+    })
 }
 
-fn admit_view(seq: u64, time: u64, bytes: &[u8]) -> Result<crate::view::MessageView, Error> {
-    crate::view::MessageView::from_bytes(bytes, seq, time)
+fn admit_message(view: crate::view::MessageView) -> Result<Message, Error> {
+    Ok(Message::from_view(view))
+}
+
+fn admit_view(view: crate::view::MessageView) -> Result<crate::view::MessageView, Error> {
+    Ok(view)
 }
 
 macro_rules! follow_adapter {
@@ -974,7 +989,7 @@ fn validate_destination(address: IpAddr) -> Result<(), Error> {
     }
 }
 
-fn validate_pool_name(name: &str) -> Result<(), Error> {
+pub fn validate_pool_name(name: &str) -> Result<(), Error> {
     // A URL must route to the same name on Unix and Windows hosts.
     if name.contains('\\') || name.as_bytes().get(1) == Some(&b':') {
         return Err(Error::new(ErrorKind::Usage)
@@ -1031,13 +1046,6 @@ fn hex_value(byte: u8) -> Option<u8> {
 }
 
 fn check_datagram_sizes(pool: &[u8], payload_len: usize) -> Result<(), Error> {
-    let follow_size = wire::DATA_HEADER.saturating_add(payload_len);
-    if follow_size > wire::MAX_DATAGRAM {
-        return Err(Error::new(ErrorKind::Usage).with_message(format!(
-            "encoded UDP follow datagram is {follow_size} bytes; maximum is {}",
-            wire::MAX_DATAGRAM
-        )));
-    }
     let append_size = pool.len().saturating_add(1).saturating_add(payload_len);
     if append_size > wire::MAX_DATAGRAM {
         return Err(Error::new(ErrorKind::Usage).with_message(format!(

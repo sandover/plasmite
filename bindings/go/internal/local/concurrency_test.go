@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"io"
 	"math"
 	"sync"
@@ -356,9 +357,9 @@ func TestHandleOptionsCanCallBackIntoHandle(t *testing.T) {
 	}
 }
 
-func requireBinary(t testing.TB, message interface{ ToBinary() ([]byte, error) }) []byte {
+func requireBinary(t testing.TB, value *message.Message) []byte {
 	t.Helper()
-	binary, err := message.ToBinary()
+	binary, err := message.Binary(value)
 	if err != nil {
 		t.Fatal(err)
 	}

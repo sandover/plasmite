@@ -148,7 +148,7 @@ test('fixed root descriptors stay lazy and never repeat immutable lookups', () =
   backend.root = () => { roots++; return root(); };
   backend.lookup = (node, key) => { fields.push(key); return lookup(node, key); };
   const m = createMessageView(backend, 17n, 123n);
-  assert.equal(m.seq, 17n);
+  assert.equal(m.seq, 17);
   assert.equal(roots, 0);
   const data = m.data, meta = m.meta;
   assert.equal(m.data, data);

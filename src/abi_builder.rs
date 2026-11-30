@@ -1,4 +1,4 @@
-//! Native runtime walkers construct one checked encoding through narrow C calls.
+//! Build a JSON message from the C ABI and binding input descriptors.
 #![allow(clippy::result_large_err)] // Keep the shared structured Error ABI.
 #[cfg(not(target_arch = "wasm32"))]
 use crate::abi::{borrow_pool, pls_pool};
@@ -6,7 +6,10 @@ use crate::abi::{fail, pls_error};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
-use crate::core::lite3::{builder::Builder, sys};
+use crate::core::lite3::sys;
+use crate::view::{CodecError, JsonWriter, MessageView, ValueWriter};
+use std::collections::HashMap;
+use std::sync::Arc;
 
 #[allow(non_camel_case_types)]
 pub struct pls_builder {
@@ -18,8 +21,7 @@ impl pls_builder {
             .value
             .take()
             .ok_or_else(|| usage("builder already finished"))?;
-        // Only checked puts and checked subtree copies can mutate this builder.
-        unsafe { builder.finish_proven() }
+        builder.finish()
     }
 }
 #[repr(C)]
@@ -38,31 +40,163 @@ pub struct Input {
 fn usage(message: &str) -> Error {
     Error::new(ErrorKind::Usage).with_message(message)
 }
-// Destination nodes are opaque handles. Four-aligned offsets below 256 MiB
-// use 26 bits after division by four; five depth bits still fit a 32-bit host.
-// Keeping depth here proves nesting during insertion, without a side table.
-const DEPTH_BITS: usize = 5;
-const DEPTH_MASK: usize = (1 << DEPTH_BITS) - 1;
-const _: () = assert!(crate::core::lite3::MAX_LITE3_BUF <= 1 << 28);
-fn encode_node(offset: usize, depth: usize) -> usize {
-    debug_assert!(offset.is_multiple_of(4) && offset < crate::core::lite3::MAX_LITE3_BUF);
-    debug_assert!((1..=DEPTH_MASK).contains(&depth));
-    ((offset / 4) << DEPTH_BITS) | depth
+enum Entry {
+    Scalar(Scalar),
+    Container(usize),
 }
-fn decode_node(node: usize) -> Result<(usize, usize), Error> {
-    let depth = node & DEPTH_MASK;
-    let offset = (node >> DEPTH_BITS) * 4;
-    if depth == 0 || offset >= crate::core::lite3::MAX_LITE3_BUF {
-        return Err(usage("invalid parent node"));
+
+struct Scalar {
+    kind: u8,
+    integer: i64,
+    real: f64,
+    text: Vec<u8>,
+}
+
+struct Container {
+    depth: usize,
+    array: bool,
+    values: Vec<(Option<Arc<str>>, Entry)>,
+    keys: HashMap<Arc<str>, usize>,
+}
+
+impl Container {
+    fn new(depth: usize, array: bool) -> Self {
+        Self {
+            depth,
+            array,
+            values: Vec::new(),
+            keys: HashMap::new(),
+        }
     }
-    Ok((offset, depth))
+
+    fn insert(&mut self, key: Option<&str>, value: Entry) -> Result<(), CodecError> {
+        if key.is_some_and(|key| key.contains('\0')) {
+            return Err(CodecError::Other("key contains NUL".into()));
+        }
+        match key {
+            None if self.array => self.values.push((None, value)),
+            Some(key) if !self.array => {
+                if let Some(&index) = self.keys.get(key) {
+                    self.values[index].1 = value;
+                } else {
+                    let key: Arc<str> = key.into();
+                    self.keys.insert(key.clone(), self.values.len());
+                    self.values.push((Some(key), value));
+                }
+            }
+            _ => return Err(CodecError::Other("invalid key for parent container".into())),
+        }
+        Ok(())
+    }
 }
+
+struct Builder {
+    tags: Vec<String>,
+    containers: Vec<Container>,
+}
+
+impl Builder {
+    const DATA: usize = 1;
+
+    fn new(tags: Vec<String>) -> Self {
+        Self {
+            tags,
+            containers: vec![Container::new(1, false)],
+        }
+    }
+
+    fn container(&self, parent: usize) -> Result<&Container, CodecError> {
+        self.containers
+            .get(parent.wrapping_sub(1))
+            .ok_or_else(|| CodecError::Other("invalid parent node".into()))
+    }
+
+    fn finish(self) -> Result<MessageView, Error> {
+        let mut output = JsonWriter::default();
+        let data = output
+            .open(0, Some("data"), false)
+            .map_err(CodecError::usage)?;
+        self.write_children(Self::DATA, &mut output, data)
+            .map_err(CodecError::usage)?;
+        output.close(data).map_err(CodecError::usage)?;
+        let tags = self.tags.iter().map(String::as_str).collect::<Vec<_>>();
+        output.finish(&tags, None)
+    }
+
+    fn write_children(
+        &self,
+        parent: usize,
+        output: &mut JsonWriter,
+        target: usize,
+    ) -> Result<(), CodecError> {
+        for (key, value) in &self.container(parent)?.values {
+            match value {
+                Entry::Scalar(value) => output.write_scalar(
+                    target,
+                    key.as_deref(),
+                    sys::ValueView {
+                        kind: value.kind,
+                        integer: value.integer,
+                        real: value.real,
+                        text: value.text.as_ptr().cast(),
+                        text_len: value.text.len(),
+                    },
+                )?,
+                Entry::Container(child) => {
+                    let node =
+                        output.open(target, key.as_deref(), self.container(*child)?.array)?;
+                    self.write_children(*child, output, node)?;
+                    output.close(node)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+impl ValueWriter for Builder {
+    fn write_scalar(
+        &mut self,
+        parent: usize,
+        key: Option<&str>,
+        value: sys::ValueView,
+    ) -> Result<(), CodecError> {
+        self.container(parent)?;
+        let text = if matches!(value.kind, sys::LITE3_TYPE_STRING | sys::LITE3_TYPE_BYTES) {
+            // The writing API borrows a checked slice for this call.
+            unsafe { std::slice::from_raw_parts(value.text.cast(), value.text_len) }.to_vec()
+        } else {
+            Vec::new()
+        };
+        self.containers[parent - 1].insert(
+            key,
+            Entry::Scalar(Scalar {
+                kind: value.kind,
+                integer: value.integer,
+                real: value.real,
+                text,
+            }),
+        )
+    }
+
+    fn open(&mut self, parent: usize, key: Option<&str>, array: bool) -> Result<usize, CodecError> {
+        let depth = self.container(parent)?.depth + 1;
+        if depth >= 32 {
+            return Err(CodecError::Other("container nesting exceeds limit".into()));
+        }
+        let child = self.containers.len() + 1;
+        self.containers[parent - 1].insert(key, Entry::Container(child))?;
+        self.containers.push(Container::new(depth, array));
+        Ok(child)
+    }
+}
+
 unsafe fn span<'a>(data: *const u8, len: usize) -> Result<&'a [u8], Error> {
     if len == 0 {
         return Ok(&[]);
     }
-    if data.is_null() {
-        return Err(usage("null input span"));
+    if data.is_null() || len > isize::MAX as usize {
+        return Err(usage("invalid input span"));
     }
     Ok(unsafe { std::slice::from_raw_parts(data, len) })
 }
@@ -85,7 +219,11 @@ pub extern "C" fn pls_builder_new(
 ) -> i32 {
     finish(
         (|| {
-            if out.is_null() || data_node.is_null() || (count > 0 && tags.is_null()) {
+            if out.is_null()
+                || data_node.is_null()
+                || (count > 0 && tags.is_null())
+                || count > isize::MAX as usize / size_of::<Text>()
+            {
                 return Err(usage("null builder argument"));
             }
             let tags = if count == 0 {
@@ -95,11 +233,11 @@ pub extern "C" fn pls_builder_new(
             };
             let tags = tags
                 .iter()
-                .map(|s| text(unsafe { span(s.data, s.len) }?))
+                .map(|s| text(unsafe { span(s.data, s.len) }?).map(str::to_owned))
                 .collect::<Result<Vec<_>, _>>()?;
-            let builder = Builder::new(&tags)?;
+            let builder = Builder::new(tags);
             unsafe {
-                *data_node = encode_node(builder.data, 1);
+                *data_node = Builder::DATA;
                 *out = Box::into_raw(Box::new(pls_builder {
                     value: Some(builder),
                 }));
@@ -124,7 +262,6 @@ pub extern "C" fn pls_builder_put(
             let builder = unsafe { builder.as_mut() }
                 .and_then(|b| b.value.as_mut())
                 .ok_or_else(|| usage("builder is finished or null"))?;
-            let (parent, depth) = decode_node(parent)?;
             let value = unsafe { value.as_ref() }.ok_or_else(|| usage("null input value"))?;
             let key = if key.is_null() {
                 if key_len != 0 {
@@ -146,9 +283,6 @@ pub extern "C" fn pls_builder_put(
                 _ => return Err(usage("unsupported input kind")),
             };
             let container = matches!(kind, sys::LITE3_TYPE_OBJECT | sys::LITE3_TYPE_ARRAY);
-            if container && depth == DEPTH_MASK {
-                return Err(usage("container nesting exceeds limit"));
-            }
             if kind == sys::LITE3_TYPE_F64 && !value.real.is_finite() {
                 return Err(usage("number must be finite"));
             }
@@ -160,25 +294,28 @@ pub extern "C" fn pls_builder_put(
             if kind == sys::LITE3_TYPE_STRING {
                 text(bytes)?;
             }
-            let offset = builder.put(
-                parent,
-                key,
-                sys::ValueView {
-                    kind,
-                    integer: value.integer,
-                    real: value.real,
-                    text: bytes.as_ptr().cast(),
-                    text_len: bytes.len(),
-                },
-            )?;
+            let child_node = if container {
+                builder
+                    .open(parent, key, kind == sys::LITE3_TYPE_ARRAY)
+                    .map_err(CodecError::usage)?
+            } else {
+                builder
+                    .write_scalar(
+                        parent,
+                        key,
+                        sys::ValueView {
+                            kind,
+                            integer: value.integer,
+                            real: value.real,
+                            text: bytes.as_ptr().cast(),
+                            text_len: bytes.len(),
+                        },
+                    )
+                    .map_err(CodecError::usage)?;
+                0
+            };
             if !child.is_null() {
-                unsafe {
-                    *child = if container {
-                        encode_node(offset, depth + 1)
-                    } else {
-                        0
-                    };
-                }
+                unsafe { *child = child_node };
             }
             Ok(())
         })(),
@@ -205,19 +342,25 @@ pub extern "C" fn pls_builder_copy_value(
                 if !key.is_null() || key_len != 0 {
                     return Err(usage("root copy takes no key"));
                 }
-                if source.kind() != sys::LITE3_TYPE_OBJECT || !builder.data_is_empty()? {
+                if source.kind() != sys::LITE3_TYPE_OBJECT
+                    || !builder
+                        .container(Builder::DATA)
+                        .map_err(CodecError::usage)?
+                        .values
+                        .is_empty()
+                {
                     return Err(usage(
                         "root copy requires an object and empty data destination",
                     ));
                 }
-                let parent = builder.data;
+                let parent = Builder::DATA;
                 for entry in source.iter()? {
                     let (key, value) = entry?;
                     crate::view::copy_serialized(builder, parent, key, &value, 2)?;
                 }
                 return Ok(());
             }
-            let (parent, depth) = decode_node(parent)?;
+            let depth = builder.container(parent).map_err(CodecError::usage)?.depth;
             let key = if key.is_null() {
                 if key_len != 0 {
                     return Err(usage("null key span"));
@@ -423,11 +566,11 @@ mod tests {
             ),
             0
         );
-        let encoded = unsafe { (&mut *builder).value.take().unwrap().finish_proven() }.unwrap();
+        let encoded = unsafe { (&mut *builder).take_view() }.unwrap();
         unsafe {
             pls_builder_free(builder);
         }
-        crate::view::MessageView::from_bytes(encoded.bytes(), 0, 0).unwrap();
+        crate::view::MessageView::from_snapshot(encoded.snapshot_bytes().to_vec(), 0, 0).unwrap();
     }
     #[test]
     fn subtree_copy_checks_absolute_destination_depth() {
@@ -463,21 +606,45 @@ mod tests {
             pls_builder_copy_value(builder, usize::MAX, std::ptr::null(), 0, source, &mut err),
             0
         );
-        let copied = unsafe { (&mut *builder).value.take().unwrap().finish_proven() }.unwrap();
-        crate::view::MessageView::from_bytes(copied.bytes(), 0, 0).unwrap();
+        let copied = unsafe { (&mut *builder).take_view() }.unwrap();
+        crate::view::MessageView::from_snapshot(copied.snapshot_bytes().to_vec(), 0, 0).unwrap();
         unsafe {
             pls_builder_free(builder);
             pls_message_release(owner);
         }
     }
     #[test]
-    fn opaque_nodes_fit_32_bit_hosts_at_the_buffer_limit() {
-        let offset = crate::core::lite3::MAX_LITE3_BUF - 4;
-        let node = encode_node(offset, 31);
-        assert!(u32::try_from(node).is_ok());
-        assert_eq!(decode_node(node).unwrap(), (offset, 31));
-        assert!(decode_node(0).is_err());
-        assert!(decode_node(usize::MAX).is_err());
+    fn child_handles_can_be_used_after_a_sibling_is_written() {
+        let mut builder = Builder::new(Vec::new());
+        let array = builder.open(Builder::DATA, Some("array"), true).unwrap();
+        let object = builder.open(Builder::DATA, Some("object"), false).unwrap();
+        builder
+            .write_scalar(
+                array,
+                None,
+                sys::ValueView {
+                    kind: sys::LITE3_TYPE_I64,
+                    integer: 3,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        builder
+            .write_scalar(
+                object,
+                Some("ok"),
+                sys::ValueView {
+                    kind: sys::LITE3_TYPE_BOOL,
+                    integer: 1,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let view = builder.finish().unwrap();
+        assert_eq!(
+            view.data().decode::<serde_json::Value>().unwrap(),
+            serde_json::json!({"array":[3],"object":{"ok":true}})
+        );
     }
     fn input(kind: u32) -> Input {
         Input {

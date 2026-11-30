@@ -16,7 +16,7 @@ import plasmite
 
 
 def receive(directory, count, batch_count, ready, start, output):
-    with plasmite.Client(directory) as client, client.open_pool("events") as pool:
+    with plasmite.Client(directory) as client, client.open("events") as pool:
         with pool.follow_view(since=1) as stream:
             ready.put(True)
             start.wait()

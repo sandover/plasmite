@@ -123,8 +123,6 @@ pub(crate) fn colorize_label(label: &str, enabled: bool, color: AnsiColor) -> St
     format!("\u{1b}[{code}m{label}\u{1b}[0m")
 }
 
-pub(crate) use super::output::emit_lite3;
-
 pub(crate) fn emit_message(
     value: serde_json::Value,
     output_mode: OutputMode,
@@ -132,34 +130,6 @@ pub(crate) fn emit_message(
 ) -> Result<(), Error> {
     if output_mode.is_structured() {
         return emit_output(value, output_mode);
-    }
-    if output_mode.is_binary() {
-        let tags: Vec<String> =
-            serde_json::from_value(value["meta"]["tags"].clone()).map_err(|err| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("invalid message tags")
-                    .with_source(err)
-            })?;
-        let payload = plasmite::api::lite3::encode_message(&tags, &value["data"])?;
-        let seq = value["seq"].as_u64().ok_or_else(|| {
-            Error::new(ErrorKind::Internal).with_message("invalid message sequence")
-        })?;
-        let time = value["time"]
-            .as_str()
-            .ok_or_else(|| Error::new(ErrorKind::Internal).with_message("invalid message time"))?;
-        let ns = time::OffsetDateTime::parse(time, &time::format_description::well_known::Rfc3339)
-            .map_err(|err| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("invalid message time")
-                    .with_source(err)
-            })?
-            .unix_timestamp_nanos();
-        let ns = u64::try_from(ns).map_err(|err| {
-            Error::new(ErrorKind::Internal)
-                .with_message("invalid message time")
-                .with_source(err)
-        })?;
-        return emit_lite3(seq, ns, payload.as_slice(), output_mode);
     }
     let is_tty = io::stdout().is_terminal();
     let color = color_mode.use_color(is_tty);

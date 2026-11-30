@@ -17,6 +17,12 @@ type OpenConfig struct {
 }
 type OpenOption func(*OpenConfig)
 
+// Receipt gives the sequence and time a pool assigned to a write.
+type Receipt struct {
+	Seq  uint64
+	Time time.Time
+}
+
 func Create(create bool) OpenOption {
 	return func(cfg *OpenConfig) { cfg.Create = create }
 }
@@ -26,6 +32,7 @@ type PoolInfo struct {
 	Name     string `json:"name"`
 	Path     string `json:"path"`
 	FileSize uint64 `json:"file_size"`
+	Warning  string `json:"warning,omitempty"`
 	Bounds   struct {
 		Oldest *uint64 `json:"oldest"`
 		Newest *uint64 `json:"newest"`
@@ -40,6 +47,7 @@ type PoolDescription struct {
 
 type Reader interface {
 	Next(ctx context.Context) (*Message, error)
+	NextMany(ctx context.Context, max int) ([]*Message, error)
 	Close()
 }
 
@@ -52,6 +60,7 @@ const (
 	ReadTime
 	ReadAgo
 	ReadLast
+	ReadAfter
 )
 
 type ReadConfig struct {
@@ -69,7 +78,7 @@ func At(timeNS uint64) Instant { return Instant(timeNS) }
 func Since(selection any) ReadOption {
 	return func(cfg *ReadConfig) error {
 		if cfg.Kind != ReadDefault {
-			return &Error{Kind: ErrorUsage, Message: "choose one of since and last"}
+			return &Error{Kind: ErrorUsage, Message: "choose one of since, after, and last"}
 		}
 		kind, value, err := readSince(selection)
 		if err != nil {
@@ -80,12 +89,16 @@ func Since(selection any) ReadOption {
 	}
 }
 
-func Last(count uint64) ReadOption {
+func Last(count uint64) ReadOption { return readPosition(ReadLast, count) }
+
+func After(seq uint64) ReadOption { return readPosition(ReadAfter, seq) }
+
+func readPosition(kind ReadKind, value uint64) ReadOption {
 	return func(cfg *ReadConfig) error {
 		if cfg.Kind != ReadDefault {
-			return &Error{Kind: ErrorUsage, Message: "choose one of since and last"}
+			return &Error{Kind: ErrorUsage, Message: "choose one of since, after, and last"}
 		}
-		cfg.Kind, cfg.Value = ReadLast, count
+		cfg.Kind, cfg.Value = kind, value
 		return nil
 	}
 }

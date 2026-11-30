@@ -27,7 +27,7 @@ fn follow_lookback_wrap_and_forward_share_the_same_sequence_contract() {
     let temporary = tempfile::tempdir().unwrap();
     let source = temporary.path().join("weather.plasmite");
     assert!(
-        cli(&source, &["pool", "create", "--text", "--size", "32K"])
+        cli(&source, &["pool", "create", "--size", "32K"])
             .status
             .success()
     );
@@ -98,7 +98,7 @@ fn follow_lookback_wrap_and_forward_share_the_same_sequence_contract() {
 fn a_lost_publication_record_cannot_roll_back_sequence_identity() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("events.plasmite");
-    let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+    let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
     for number in 1..=180 {
         writer
             .feed(&json!({"x": "q".repeat(172), "n": number}), Feed::default())
@@ -129,7 +129,7 @@ fn a_lost_publication_record_cannot_roll_back_sequence_identity() {
     assert_eq!(std::fs::read(&damaged).unwrap(), file);
 
     let fresh = temporary.path().join("recovered.plasmite");
-    let mut fresh_pool = Pool::create(&fresh, PoolOptions::new(32768).with_plaintext()).unwrap();
+    let mut fresh_pool = Pool::create(&fresh, PoolOptions::new(32768)).unwrap();
     assert_ne!(self::guide(&fresh).1["pool_id"], guide["pool_id"]);
     assert_eq!(
         fresh_pool
@@ -146,7 +146,7 @@ fn mixed_persisted_controls_and_records_cannot_return_unverified_data() {
     for durability in [Durability::Fast, Durability::Flush] {
         let case = temporary.path().join(format!("{durability:?}"));
         let path = case.join("intact.plasmite");
-        let mut pool = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+        let mut pool = Pool::create(&path, PoolOptions::new(32768)).unwrap();
         for seq in 1..=180 {
             pool.feed(&json!({"n": seq}), Feed::default()).unwrap();
         }
@@ -174,7 +174,7 @@ fn mixed_persisted_controls_and_records_cannot_return_unverified_data() {
             let sample = case.join(format!("{name}.plasmite"));
             std::fs::write(&sample, mixed).unwrap();
             let read = (|| {
-                let pool = plasmite::open_pool(sample.as_path())?;
+                let pool = plasmite::Pool::open(sample.as_path())?;
                 let mut reader = pool.fetch()?;
                 while let Some(message) =
                     reader.recv_timeout(std::time::Duration::from_millis(50))?
@@ -201,7 +201,7 @@ fn mixed_persisted_controls_and_records_cannot_return_unverified_data() {
 fn invalid_large_input_cannot_evict_retained_plaintext_records() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("events.plasmite");
-    let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+    let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
     for number in 1..=180 {
         writer.feed(&json!({"n":number}), Feed::default()).unwrap();
     }
@@ -215,7 +215,7 @@ fn invalid_large_input_cannot_evict_retained_plaintext_records() {
     let oldest = writer.bounds().unwrap().oldest_seq.unwrap();
     assert!(oldest > 1);
     drop(writer);
-    let writer = plasmite::OpenOptions::new().open(path.as_path()).unwrap();
+    let writer = plasmite::Pool::options().open(path.as_path()).unwrap();
     let text = "x".repeat(10_000);
     let overflow = format!(r#"{{"text":"{text}","late":9223372036854775808}}"#);
     assert_eq!(
@@ -257,7 +257,7 @@ fn invalid_large_input_cannot_evict_retained_plaintext_records() {
 fn older_readers_ignore_advice_and_refuse_unknown_required_rules() {
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("events.plasmite");
-    drop(Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap());
+    drop(Pool::create(&path, PoolOptions::new(32768)).unwrap());
     let (mut file, mut guide) = guide(&path);
     let width = offset(&guide, "description_at");
     let write = |file: &mut [u8], guide: &mut Value| {
@@ -285,206 +285,11 @@ fn older_readers_ignore_advice_and_refuse_unknown_required_rules() {
 }
 
 #[test]
-fn migration_preserves_wrapped_sequences_times_and_bytes() {
-    use plasmite::api::PoolDescription;
-    use plasmite::view::MessageView;
-    use serde::ser::{Serialize, SerializeMap};
-
-    struct Native;
-    impl Serialize for Native {
-        fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-            struct Bytes;
-            impl Serialize for Bytes {
-                fn serialize<S: serde::Serializer>(
-                    &self,
-                    serializer: S,
-                ) -> Result<S::Ok, S::Error> {
-                    serializer.serialize_bytes(&[0, 1, 128, 255])
-                }
-            }
-            let mut map = serializer.serialize_map(Some(3))?;
-            map.serialize_entry("bytes", &Bytes)?;
-            map.serialize_entry("integer", &i64::MAX)?;
-            map.serialize_entry("signed_zero", &-0.0_f64)?;
-            map.end()
-        }
-    }
-
-    let temporary = tempfile::tempdir().unwrap();
-    let source = temporary.path().join("legacy.plasmite");
-    let converted = temporary.path().join("converted.plasmite");
-    let description = PoolDescription {
-        about: Some("roof readers".into()),
-        example: Some(json!({"n":10})),
-    };
-    let mut old = Pool::create(
-        &source,
-        PoolOptions::new(32768).with_description(description.clone()),
-    )
-    .unwrap();
-    let payload = MessageView::encode(&Native, &["camera", "roof"])
-        .unwrap()
-        .with_source("roof-camera")
-        .unwrap();
-    for seq in 1..=220 {
-        // Alternate forward and backward clock steps within the retained range.
-        let time = 1_000_000_000 + seq % 11;
-        assert_eq!(
-            old.append_with_timestamp(payload.to_lite3().unwrap(), time)
-                .unwrap(),
-            seq
-        );
-    }
-    let range = old.bounds().unwrap();
-    let first = range.oldest_seq.unwrap();
-    assert!(first > 1);
-    let last = range.newest_seq.unwrap();
-    let bytes = std::fs::read(&source).unwrap();
-    let run = |size: &str| {
-        Command::new(env!("CARGO_BIN_EXE_plasmite"))
-            .args(["pool", "migrate", "--size", size])
-            .arg(&source)
-            .arg(&converted)
-            .output()
-            .unwrap()
-    };
-    let insufficient = run("32K");
-    assert!(!insufficient.status.success());
-    assert!(String::from_utf8_lossy(&insufficient.stderr).contains("larger --size"));
-    assert!(!converted.exists());
-    assert_eq!(std::fs::read(&source).unwrap(), bytes);
-    let copied = run("256K");
-    assert!(copied.status.success(), "{copied:?}");
-    assert_eq!(std::fs::read(&source).unwrap(), bytes);
-    let mut new = Pool::open(&converted).unwrap();
-    assert!(new.stores_plaintext());
-    assert_eq!(new.info().unwrap().description, description);
-    let read = || Read::since(Since::Seq(first + 1));
-    {
-        let mut before = old.fetch(read()).unwrap();
-        let mut after = new.fetch(read()).unwrap();
-        for seq in first + 1..=last {
-            let original = before.next_message().unwrap().unwrap();
-            let actual = after.next_message().unwrap().unwrap();
-            assert_eq!(actual.seq, seq);
-            assert_eq!(actual.time, original.time);
-            assert_eq!(actual.tags().unwrap(), original.tags().unwrap());
-            assert_eq!(actual.source(), Some("roof-camera"));
-            let exported =
-                MessageView::from_bytes(actual.to_lite3().unwrap(), seq, actual.time).unwrap();
-            assert_eq!(exported.source(), Some("roof-camera"));
-            assert_eq!(actual.data().unwrap(), original.data().unwrap());
-            assert_eq!(
-                actual.field("bytes").unwrap().unwrap().span(),
-                Some(&[0, 1, 128, 255][..])
-            );
-            assert_eq!(
-                actual.field("integer").unwrap().unwrap().integer(),
-                Some(i64::MAX)
-            );
-            assert!(
-                actual
-                    .field("signed_zero")
-                    .unwrap()
-                    .unwrap()
-                    .real()
-                    .unwrap()
-                    .is_sign_negative()
-            );
-        }
-        assert!(after.next_message().unwrap().is_none());
-    }
-    assert_eq!(
-        new.feed(&json!({"next":true}), Feed::default())
-            .unwrap()
-            .seq,
-        last + 1
-    );
-    let already_copied = std::fs::read(&converted).unwrap();
-    assert!(!run("256K").status.success());
-    assert_eq!(std::fs::read(&converted).unwrap(), already_copied);
-}
-
-#[test]
-fn migration_reads_a_wrapped_v1_3_0_pool_file() {
-    // The v1.3.0 CLI and Python API (04db8c0) created an 8 KiB pool and
-    // appended the same typed fixture sixty times. It retained records 55–60.
-    const FIXTURE: &[u8] = include_bytes!("fixtures/wrapped-v1.3.0.plasmite");
-    let temporary = tempfile::tempdir().unwrap();
-    let source = temporary.path().join("legacy.plasmite");
-    let destination = temporary.path().join("text.plasmite");
-    std::fs::write(&source, FIXTURE).unwrap();
-    let copied = Command::new(env!("CARGO_BIN_EXE_plasmite"))
-        .args(["pool", "migrate"])
-        .arg(&source)
-        .arg(&destination)
-        .output()
-        .unwrap();
-    assert!(copied.status.success(), "{copied:?}");
-    assert_eq!(std::fs::read(&source).unwrap(), FIXTURE);
-    let old = Pool::open(source).unwrap();
-    let mut new = Pool::open(destination).unwrap();
-    assert!(new.stores_plaintext());
-    assert_eq!(new.bounds().unwrap().oldest_seq, Some(55));
-    assert_eq!(new.bounds().unwrap().newest_seq, Some(60));
-
-    {
-        let read = || Read::since(Since::Seq(55));
-        let mut before = old.fetch(read()).unwrap();
-        let mut after = new.fetch(read()).unwrap();
-        for seq in 55..=60 {
-            let original = before.next_message().unwrap().unwrap();
-            let actual = after.next_message().unwrap().unwrap();
-            assert_eq!(actual.seq, seq);
-            assert_eq!(actual.time, original.time);
-            if seq == 55 {
-                assert_eq!(actual.time, 1_795_465_260_451_979_000);
-            }
-            assert_eq!(actual.tags().unwrap(), ["roof", "sensor"]);
-            assert_eq!(actual.data().unwrap(), original.data().unwrap());
-
-            let exported = plasmite::view::MessageView::from_bytes(
-                actual.to_lite3().unwrap(),
-                actual.seq,
-                actual.time,
-            )
-            .unwrap();
-            assert_eq!(
-                exported.data().get("bytes").unwrap().unwrap().span(),
-                Some(&[0, 1, 128, 255][..])
-            );
-            assert_eq!(
-                exported.data().get("integer").unwrap().unwrap().integer(),
-                Some(i64::MAX)
-            );
-            assert!(
-                exported
-                    .data()
-                    .get("signed_zero")
-                    .unwrap()
-                    .unwrap()
-                    .real()
-                    .unwrap()
-                    .is_sign_negative()
-            );
-        }
-        assert!(before.next_message().unwrap().is_none());
-        assert!(after.next_message().unwrap().is_none());
-    }
-    assert_eq!(
-        new.feed(&json!({"next": true}), Feed::default())
-            .unwrap()
-            .seq,
-        61
-    );
-}
-
-#[test]
-fn plaintext_source_survives_json_feed_forward_and_lite3_export() {
+fn plaintext_source_survives_json_feed_and_forwarding() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("source.plasmite");
-    drop(Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap());
-    let writer = plasmite::OpenOptions::new()
+    drop(Pool::create(&path, PoolOptions::new(32768)).unwrap());
+    let writer = plasmite::Pool::options()
         .source("camera-west")
         .open(path)
         .unwrap();
@@ -492,14 +297,26 @@ fn plaintext_source_survives_json_feed_forward_and_lite3_export() {
         .feed_json(br#"{"image":"preview"}"#)
         .unwrap()
         .unwrap();
+    let first = writer
+        .reader()
+        .since(first.seq())
+        .fetch()
+        .unwrap()
+        .recv()
+        .unwrap();
     let second = writer.forward(&first).unwrap().unwrap();
+    let second = writer
+        .reader()
+        .since(second.seq())
+        .fetch()
+        .unwrap()
+        .recv()
+        .unwrap();
     assert_eq!(first.source(), Some("camera-west"));
     assert_eq!(second.source(), first.source());
     assert_ne!(first.seq(), second.seq());
-    let restored =
-        plasmite::view::MessageView::from_bytes(second.to_binary().unwrap(), second.seq(), 0)
-            .unwrap();
-    assert_eq!(restored.source(), first.source());
+    let restored: serde_json::Value = serde_json::from_slice(&second.json().unwrap()).unwrap();
+    assert_eq!(restored["meta"]["source"], "camera-west");
 }
 
 #[test]
@@ -526,25 +343,23 @@ fn public_plaintext_reads_preserve_typed_data_and_reject_damaged_records() {
         exact: i64,
         text: &'a str,
         zero: f64,
+        bytes: &'a [u8],
     }
 
     let temporary = tempfile::tempdir().unwrap();
     let path = temporary.path().join("reading.plasmite");
-    drop(Pool::create(&path, PoolOptions::new(32 * 1024).with_plaintext()).unwrap());
-    let pool = plasmite::open_pool(path.as_path()).unwrap();
+    drop(Pool::create(&path, PoolOptions::new(32 * 1024)).unwrap());
+    let pool = plasmite::Pool::open(path.as_path()).unwrap();
     let mut follow = pool.follow().unwrap();
-    let payload = plasmite::view::MessageView::encode(
-        &Sample {
+    let receipt = pool
+        .writer()
+        .tags(["fixture"])
+        .feed(&Sample {
             exact: i64::MAX,
             text: "line one\nline two 雪",
             zero: -0.0,
             bytes: &[0, 1, 128, 255],
-        },
-        &["fixture"],
-    )
-    .unwrap();
-    let receipt = pool
-        .feed_binary(payload.to_lite3().unwrap())
+        })
         .unwrap()
         .unwrap();
     let live = follow
@@ -554,21 +369,16 @@ fn public_plaintext_reads_preserve_typed_data_and_reject_damaged_records() {
     let mut fetch = pool.reader().since(receipt.seq()).fetch().unwrap();
     let retained = fetch.recv().unwrap();
 
+    assert_eq!(live.json().unwrap(), retained.json().unwrap());
     for message in [live, retained] {
         assert_eq!(message.seq(), receipt.seq());
         assert_eq!(message.time(), receipt.time());
         assert_eq!(message.tags(), ["fixture"]);
-        assert_eq!(message.json().unwrap(), receipt.json().unwrap());
         let reading: Reading = message.data().unwrap();
         assert_eq!(reading.exact, i64::MAX);
         assert_eq!(reading.text, "line one\nline two 雪");
         assert!(reading.zero.is_sign_negative());
-        let exported =
-            plasmite::view::MessageView::from_bytes(message.to_binary().unwrap(), 1, 0).unwrap();
-        assert_eq!(
-            exported.data().get("bytes").unwrap().unwrap().span(),
-            Some(&[0, 1, 128, 255][..])
-        );
+        assert_eq!(reading.bytes, [0, 1, 128, 255]);
     }
     assert!(fetch.next().is_none());
 
@@ -589,4 +399,167 @@ fn public_plaintext_reads_preserve_typed_data_and_reject_damaged_records() {
             .kind(),
         ErrorKind::Corrupt
     );
+}
+
+#[test]
+fn batches_reject_invalid_values_and_read_retained_sequences_after_wrap() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("batches.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(32768)).unwrap());
+    let pool = plasmite::Pool::open(path.as_path()).unwrap();
+    let writer = pool.writer().tags(["batch"]);
+    for first in (1..=201).step_by(10) {
+        let values = (first..first + 10)
+            .map(|n| json!({"n": n}))
+            .collect::<Vec<_>>();
+        let receipts = writer.feed_many(&values).unwrap();
+        assert_eq!(
+            receipts
+                .iter()
+                .map(|receipt| receipt.seq())
+                .collect::<Vec<_>>(),
+            (first..first + 10).collect::<Vec<_>>()
+        );
+    }
+    let before = std::fs::read(&path).unwrap();
+    let invalid = [json!({"n":211}), json!(212), json!({"n":213})];
+    assert_eq!(
+        writer.feed_many(&invalid).unwrap_err().kind(),
+        ErrorKind::Usage
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+
+    let oldest = pool.info().unwrap().bounds.oldest_seq.unwrap();
+    assert!(oldest > 1);
+    let mut reader = pool.reader().tags(["batch"]).fetch().unwrap();
+    let mut messages = Vec::new();
+    while reader.recv_many(&mut messages, 7).unwrap() > 0 {}
+    assert_eq!(
+        messages
+            .iter()
+            .map(|message| message.seq())
+            .collect::<Vec<_>>(),
+        (oldest..=210).collect::<Vec<_>>()
+    );
+    for message in messages {
+        assert_eq!(
+            message.data::<Value>().unwrap(),
+            json!({"n": message.seq()})
+        );
+    }
+    assert_eq!(writer.feed_many(&[json!({"n":211})]).unwrap()[0].seq(), 211);
+}
+
+#[test]
+fn follow_pipe_preserves_typed_bytes() {
+    use std::io::Write;
+    use std::process::Stdio;
+
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("source.plasmite");
+    let destination = temp.path().join("destination.plasmite");
+    for path in [&source, &destination] {
+        assert!(cli(path, &["pool", "create"]).status.success());
+    }
+
+    let mut feed = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .arg("feed")
+        .arg(&source)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    feed.stdin.take().unwrap().write_all(
+        br#"{"seq":1,"time":"2026-11-30T18:00:00Z","meta":{"tags":["imu"],"types":{"/data/samples/0":"bytes/base64"}},"data":{"samples":["AID/"]}}"#,
+    ).unwrap();
+    assert!(feed.wait().unwrap().success());
+
+    let output = cli(&source, &["--format", "json", "fetch"]);
+    assert!(output.status.success());
+    assert!(output.stdout.starts_with(b"{\"seq\":1,\"time\":"));
+    let file = std::fs::read(&source).unwrap();
+    assert!(
+        file.split_inclusive(|&byte| byte == b'\n')
+            .any(|line| line == output.stdout)
+    );
+    let mut follow = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .args(["--format", "json", "follow", "--since", "oldest", "--one"])
+        .arg(&source)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let copied = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .arg("feed")
+        .arg(&destination)
+        .stdin(follow.stdout.take().unwrap())
+        .stdout(Stdio::null())
+        .status()
+        .unwrap();
+    assert!(follow.wait().unwrap().success());
+    assert!(copied.success());
+
+    let pool = Pool::open(&destination).unwrap();
+    let message = pool
+        .fetch(Read::last(1))
+        .unwrap()
+        .next_message()
+        .unwrap()
+        .unwrap();
+    let samples = message.field("samples").unwrap().unwrap();
+    let (_, first) = samples.iter().unwrap().next().unwrap().unwrap();
+    assert_eq!(first.span(), Some(&[0, 128, 255][..]));
+    assert_eq!(message.tags().unwrap(), ["imu"]);
+}
+
+#[test]
+fn piped_feed_releases_a_receipt_while_the_producer_keeps_stdin_open() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::process::Stdio;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("piped.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(32768)).unwrap());
+    let mut feed = Command::new(env!("CARGO_BIN_EXE_plasmite"))
+        .arg("feed")
+        .arg(&path)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let (send, receive) = mpsc::channel();
+    let output = feed.stdout.take().unwrap();
+    let thread = std::thread::spawn(move || {
+        for line in BufReader::new(output).lines().map_while(Result::ok) {
+            if send.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    let mut stdin = feed.stdin.take().unwrap();
+    stdin.write_all(b"{\"id\":1}\n").unwrap();
+    let first = match receive.recv_timeout(Duration::from_secs(3)) {
+        Ok(line) => line,
+        Err(error) => {
+            let _ = feed.kill();
+            let _ = feed.wait();
+            panic!("receipt never arrived with stdin open: {error}");
+        }
+    };
+    assert_eq!(serde_json::from_str::<Value>(&first).unwrap()["seq"], 1);
+    stdin.write_all(b"[]\n{\"id\":2}\n").unwrap();
+    let result = feed.wait_with_output().unwrap();
+    drop(stdin);
+    assert_eq!(result.status.code(), Some(2));
+    assert!(
+        String::from_utf8_lossy(&result.stderr).contains("JSON input requires message objects")
+    );
+    assert!(receive.try_recv().is_err());
+    assert_eq!(
+        Pool::open(&path).unwrap().bounds().unwrap().newest_seq,
+        Some(1)
+    );
+    thread.join().unwrap();
 }

@@ -48,7 +48,7 @@ func main() {
 }
 
 func run(ctx context.Context) error {
-	pool, err := plasmite.Open(ctx, "events", plasmite.Create())
+	pool, err := plasmite.Open(ctx, "events", plasmite.Create)
 	if err != nil {
 		return err
 	}
@@ -120,16 +120,23 @@ The [cookbook](../../docs/cookbook.md#go) shows the full resume loop.
 
 ## Feed and forward
 
+Use `plasmite.After(seq)` to resume just after a saved sequence. Choose
+one of `Since`, `After`, and `Last` for each read.
+
+A local or HTTPS feed returns a `Receipt` with `Seq` and `Time`. UDP
+feeds return a zero receipt. Use `Message.Decode` to read native byte
+fields into `[]byte` fields in your Go struct.
+
 `pool.Feed(ctx, value, plasmite.Tags("deploy"), plasmite.Flush)` waits for
 a flushed write. Omit those options for an ordinary feed. Use
-`FeedJSON` for an encoded JSON object and `FeedBinary` for a Lite3 payload.
+`FeedJSON` for an encoded JSON object.
 Give `Feed` a `Message` to forward its data and tags. The destination
 assigns its own sequence and time.
 
 `message.Time()` returns a nanosecond-precision `time.Time`.
 `message.Data()` returns the JSON object. `message.JSON()` returns
 the full envelope. Use `message.Decode(&value)` to read it into a Go
-type. `message.ToBinary()` returns a copy of the Lite3 bytes or a conversion error. A message remains valid
+type. `message.JSON()` returns the JSON envelope. A message remains valid
 after the reader closes or the pool overwrites the record.
 
 
@@ -146,7 +153,7 @@ For an existing UDP pool, use `udp://127.0.0.1:9701/sensors`.
 UDP offers no creation or pool info. A successful UDP send returns a
 nil receipt because the socket cannot confirm a commit. `Next` yields
 messages in arrival order. Use `NextEvent` when you also need skip
-notices and progress. See the [UDP contract](../../spec/udp/v1/SPEC.md)
+notices and progress. See the [UDP contract](../../spec/udp/v2/SPEC.md)
 for delivery behavior and transport limits.
 
 ## Test the development build

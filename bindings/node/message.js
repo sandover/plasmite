@@ -9,7 +9,7 @@ Notes: Raw bytes are preserved when source buffers are available.
 
 const UINT64_MAX = (1n << 64n) - 1n;
 
-function normalizeMessageSeq(value) {
+function exactUint64(value) {
   let seq;
   if (typeof value === "bigint") {
     seq = value;
@@ -28,6 +28,14 @@ function normalizeMessageSeq(value) {
     throw new RangeError("message seq must fit an unsigned 64-bit integer");
   }
   return seq;
+}
+
+function normalizeMessageSeq(value) {
+  const seq = exactUint64(value);
+  if (seq > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError("sequence exceeds Number.MAX_SAFE_INTEGER");
+  }
+  return Number(seq);
 }
 
 // JSON.parse has already validated the token's syntax. Resolve its decimal
@@ -51,7 +59,7 @@ function sequenceFromJsonNumber(source) {
   const integerDigits = scale < 0
     ? digits.slice(0, integerLength)
     : digits + "0".repeat(scale);
-  return normalizeMessageSeq(integerDigits);
+  return exactUint64(integerDigits);
 }
 
 // Revivers visit children before their parents. Save source tokens by parent
@@ -135,7 +143,7 @@ function parsePoolInfo(input) {
     }
     const bounds = numbers.get(pool?.bounds);
     for (const key of ["oldest", "newest"]) {
-      if (bounds?.[key] !== undefined) pool.bounds[key] = BigInt(bounds[key]);
+      if (bounds?.[key] !== undefined) pool.bounds[key] = normalizeMessageSeq(bounds[key]);
     }
   }
   return result;
@@ -209,5 +217,5 @@ module.exports = {
   parseMessage,
   parseNativeMessage,
   parseMessageJson,
-  normalizeMessageSeq,
+  normalizeMessageSeq, exactUint64,
 };

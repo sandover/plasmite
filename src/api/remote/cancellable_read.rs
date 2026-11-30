@@ -16,7 +16,7 @@ use tokio_stream::StreamExt;
 use url::{Host, Position, Url};
 
 pub(super) struct Reader {
-    demand: async_mpsc::Sender<()>,
+    consumed: async_mpsc::Sender<()>,
     chunks: Mutex<mpsc::Receiver<io::Result<Bytes>>>,
     buffered: Bytes,
     pub(super) incarnation: Option<header::HeaderValue>,
@@ -30,9 +30,6 @@ impl io::Read for Reader {
             return Ok(0);
         }
         while self.buffered.is_empty() {
-            if self.demand.try_send(()).is_err() {
-                return Ok(0);
-            }
             let result = self
                 .chunks
                 .get_mut()
@@ -40,6 +37,8 @@ impl io::Read for Reader {
                 .recv();
             let Ok(chunk) = result else { return Ok(0) };
             self.buffered = chunk?;
+            // Let the network task fetch the next chunk while this one decodes.
+            let _ = self.consumed.try_send(());
         }
         let count = output.len().min(self.buffered.len());
         self.buffered.copy_to_slice(&mut output[..count]);
@@ -60,7 +59,7 @@ pub(super) fn open(
         return Ok(None);
     }
     let (stop, stopped) = oneshot::channel();
-    let (demand, mut requests) = async_mpsc::channel(1);
+    let (consumed, mut acknowledgments) = async_mpsc::channel(1);
     let (deliver, chunks) = mpsc::channel();
     let (ready, opened) = mpsc::channel();
     let flag = cancel.clone();
@@ -95,9 +94,11 @@ pub(super) fn open(
                     return;
                 }
                 let mut body = body.into_data_stream();
-                while requests.recv().await.is_some() {
-                    let Some(chunk) = body.next().await else { break };
-                    if deliver.send(chunk.map_err(io::Error::other)).is_err() {
+                while let Some(chunk) = body.next().await {
+                    // Keep at most one unread chunk in the handoff channel.
+                    if deliver.send(chunk.map_err(io::Error::other)).is_err()
+                        || acknowledgments.recv().await.is_none()
+                    {
                         break;
                     }
                 }
@@ -108,7 +109,7 @@ pub(super) fn open(
     match opened.recv() {
         Ok(result) => result.map(|incarnation| {
             Some(Reader {
-                demand,
+                consumed,
                 chunks: Mutex::new(chunks),
                 buffered: Bytes::new(),
                 incarnation,
@@ -246,7 +247,7 @@ pub(super) async fn request(
     };
     let target = &url[Position::BeforePath..Position::AfterQuery];
     let mut request = if payload.is_some() {
-        Request::post(target).header(header::CONTENT_TYPE, "application/x-plasmite-lite3")
+        Request::post(target).header(header::CONTENT_TYPE, "application/json")
     } else {
         Request::get(target).header(header::CONNECTION, "close")
     };
@@ -354,6 +355,10 @@ mod tests {
                             let requests = requests.clone();
                             let received = received.clone();
                             async move {
+                                assert_eq!(
+                                    request.headers()[header::CONTENT_TYPE],
+                                    "application/json"
+                                );
                                 let payload = to_bytes(Body::new(request.into_body()), 4096)
                                     .await
                                     .unwrap();
@@ -367,11 +372,17 @@ mod tests {
                                     }
                                     _ => {}
                                 }
-                                Ok(Response::builder()
-                                    .header("plasmite-seq", seq)
-                                    .header("plasmite-time-ns", 123)
-                                    .body(Body::from(payload))
-                                    .unwrap())
+                                let input: serde_json::Value =
+                                    serde_json::from_slice(&payload).unwrap();
+                                assert!(input["data"]["id"].as_u64().is_some());
+                                assert_eq!(input["durability"], "fast");
+                                let receipt = crate::api::FeedReceipt {
+                                    seq: seq as u64,
+                                    time: 123,
+                                };
+                                Ok(Response::new(Body::from(
+                                    serde_json::to_vec(&receipt).unwrap(),
+                                )))
                             }
                         });
                         let _ = hyper::server::conn::http1::Builder::new()

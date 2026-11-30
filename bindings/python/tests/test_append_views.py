@@ -77,7 +77,7 @@ class AppendViews(unittest.TestCase):
         )
         forwarded = self.append_view(original)
         self.assertEqual(list(forwarded.tags), ["original", "nul\0tag"])
-        self.assertEqual(bytes(plasmite.Message(forwarded).to_binary()), bytes(plasmite.Message(original).to_binary()))
+        self.assertEqual(bytes(plasmite.Message(forwarded)._snapshot()), bytes(plasmite.Message(original)._snapshot()))
         retagged = self.append_view(original.data, [])
         self.assertEqual(list(retagged.tags), [])
         self.assertEqual(
@@ -158,7 +158,9 @@ class AppendViews(unittest.TestCase):
             self.append_view({CustomString("key"): 1})
         self.assertEqual(calls, [])
         # Existing JSON behavior stays available explicitly.
-        self.assertEqual(self.pool.feed({"custom": CustomInt(2)}).data["custom"], 2)
+        receipt = self.pool.feed({"custom": CustomInt(2)})
+        with self.pool.fetch(since=receipt.seq) as reader:
+            self.assertEqual(next(reader).data["custom"], 2)
 
     def test_tag_iterator_can_close_handle_before_native_use(self):
         def tags():
@@ -221,7 +223,7 @@ import time
 import plasmite
 
 with TemporaryDirectory() as directory, plasmite.Client(directory) as client:
-    with client.open_pool("blocked", create=True) as pool:
+    with client.open("blocked", create=True) as pool:
         with (Path(directory) / "blocked.plasmite").open("r+b") as file:
             fcntl.flock(file, fcntl.LOCK_EX)
             output = []
@@ -232,16 +234,22 @@ with TemporaryDirectory() as directory, plasmite.Client(directory) as client:
             assert not output
             fcntl.flock(file, fcntl.LOCK_UN)
             worker.join(2)
-            assert not worker.is_alive() and output[0].data["value"] == 1
+            assert not worker.is_alive()
+            with pool.fetch(since=output[0].seq) as reader:
+                assert next(reader).data["value"] == 1
 """
         subprocess.run([sys.executable, "-c", code], check=True, timeout=5)
 
     def test_forwarding_uses_stored_bytes_after_editing_data(self):
-        message = self.pool.feed({"value": 7})
+        receipt = self.pool.feed({"value": 7})
+        with self.pool.fetch(since=receipt.seq) as reader:
+            message = next(reader)
         message.data["value"] = 9
         self.assertEqual(message.data["value"], 9)
-        self.assertEqual(self.pool.feed(message).data["value"], 7)
-        self.assertEqual(self.pool.feed(message.data).data["value"], 9)
+        forwarded = self.pool.feed(message)
+        self.pool.feed(message.data)
+        with self.pool.fetch(since=forwarded.seq) as reader:
+            self.assertEqual([item.data["value"] for item in reader], [7, 9])
 
 
 if __name__ == "__main__":

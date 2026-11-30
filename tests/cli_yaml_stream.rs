@@ -116,7 +116,15 @@ fn yaml_feed_appends_each_complete_document_before_stdin_closes() {
             .unwrap();
         let receipt: serde_json::Value = serde_json::from_str(&receipt).unwrap();
         assert_eq!(receipt["seq"], number);
-        assert_eq!(receipt["data"]["number"], number);
+        let stored = cmd()
+            .arg("--dir")
+            .arg(temp.path())
+            .args(["fetch", "stream", &number.to_string(), "--format", "json"])
+            .output()
+            .unwrap();
+        assert!(stored.status.success());
+        let message: serde_json::Value = serde_json::from_slice(&stored.stdout).unwrap();
+        assert_eq!(message["data"]["number"], number);
     }
     drop(stdin);
     assert!(process.0.wait().unwrap().success());

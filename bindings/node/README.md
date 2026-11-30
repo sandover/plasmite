@@ -34,7 +34,7 @@ pool.close();
 client.close();
 ```
 
-`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` and `time` are `bigint`s; `time` counts Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. `pool.info().fileSize` gives the pool size in bytes. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
+`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` is a safe integer number. `time` is a `bigint` in Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. `pool.info().fileSize` gives the pool size in bytes. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
 
 Open a pool with `{ source: "sensor-a" }` to label new messages on that handle. Readers see the label in `message.meta.source`. Forwarded messages keep their original source. Source defaults work with local and HTTP pools.
 
@@ -54,7 +54,7 @@ await pool.fetch({ last: 20 });                      // the 20 most recent messa
 await pool.follow({ tags: ["error"] });              // only messages carrying every listed tag
 ```
 
-`follow` takes the same options. Pass `since` or `last`, not both. Sequences accept `number` or `bigint`; use `bigint` above `Number.MAX_SAFE_INTEGER`.
+`follow` takes the same options. Choose one of `since`, `after`, and `last`. Use `pool.follow({ after: seq })` to resume just past a saved sequence. The binding throws when a sequence exceeds `Number.MAX_SAFE_INTEGER`.
 
 Resume after a restart by saving the next sequence to read. If the pool overwrote messages before you read them, opening or advancing the reader can throw a `RetentionGap` error.
 
@@ -63,16 +63,16 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ErrorKind } from "plasmite";
 
 const checkpoint = "sensors.seq";
-let start = existsSync(checkpoint) ? BigInt(readFileSync(checkpoint, "utf8")) : "oldest";
+let start = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : "oldest";
 for (;;) {
   try {
     for await (const message of await pool.follow({ since: start })) {
       console.log(message.data.temp_c);
-      writeFileSync(checkpoint, String(message.seq + 1n));
+      writeFileSync(checkpoint, String(message.seq + 1));
     }
   } catch (err) {
     if (err.kind !== ErrorKind.RetentionGap) throw err;
-    console.log(`lost ${err.missing}..${err.nextSeq - 1n}; resuming at ${err.nextSeq}`);
+    console.log(`lost ${err.missing}..${err.nextSeq - 1}; resuming at ${err.nextSeq}`);
     start = err.nextSeq;
     writeFileSync(checkpoint, String(start));
   }
@@ -108,19 +108,19 @@ for await (const message of await pool.follow({ since: "oldest" })) {
 }
 ```
 
-Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.read({ timeoutMs })` reads messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md) defines delivery and limits.
+Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.read({ timeoutMs })` reads messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery and limits.
 
 ## Errors and concurrency
 
 See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
 
-Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequences and offsets use `bigint`.
+Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequence fields use numbers. Byte offsets use `bigint`.
 
 Feeds and reads return promises. Open one reader per consumer. A second concurrent read on the same reader throws `Busy`.
 
 ## Messages
 
-The local, HTTP and UDP readers yield the same immutable `Message`. Local and HTTP `feed` return the stored message. UDP `feed` returns once it sends the datagram.
+The local, HTTP and UDP readers yield the same immutable `Message`. Local and HTTP `feed` return a receipt with `seq` and `time`. UDP `feed` returns `null` once it sends the datagram.
 
 Read `message.seq`, `message.time` and `message.meta` without decoding the payload. The metadata holds `tags`, the verified `sender` and the declared `source` when present. Use `message.field(name)` to decode one payload field. A missing field returns `undefined`. The message outlives the pool and reader.
 
@@ -131,11 +131,11 @@ if (message !== null) {
   console.log(message.seq, message.field("temp_c"));
   console.log(String(message));
   await pool.feed(message);
-  await pool.feed(message.toBinary(), { format: "binary" });
+  await pool.feed(message);
 }
 ```
 
-`message.json` returns the same JSON as `String(message)`, with exact integer digits. `message.toBinary()` copies the message in Plasmite's [Lite3 binary encoding](https://lite3.io/). A forward keeps data, tags and source. The next pool assigns a new sequence and time. To change tags, feed `message.data` with the new tags.
+`message.json`, `String(message)`, and `JSON.stringify(message)` return the same JSON, with exact integer digits and Base64 for marked byte fields. A forward keeps data, tags and source. The next pool assigns a new sequence and time. To change tags, feed `message.data` with the new tags.
 
 `message.data` decodes once and caches an ordinary JavaScript object. Edits to that object leave the original message intact. Plasmite reads large stored integers as `bigint` and accepts `Buffer` or `Uint8Array` values inside objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape. For encoded-field access, import `field`, `toNative` or `toJson` from `plasmite/advanced`.
 

@@ -1,15 +1,12 @@
 //! Shared pool references, parsing, retry, and payload conversion for CLI commands.
 
 use crate::PoolTarget;
-use crate::interface_wire::MessageWire;
 use crate::pool_paths::PoolNameResolveError;
 use crate::pool_paths::resolve_named_pool_path;
 use plasmite::api::Durability;
 use plasmite::api::Error;
 use plasmite::api::ErrorKind;
-use plasmite::api::FrameRef;
 use plasmite::api::RemoteClient;
-use serde_json::Value;
 use std::path::Path;
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -243,28 +240,4 @@ pub(crate) fn now_ns() -> Result<u64, Error> {
                 .with_source(err)
         })?;
     Ok(duration.as_nanos() as u64)
-}
-
-pub(crate) fn message_to_json(message: plasmite::api::MessageEnvelope) -> Value {
-    MessageWire::new(
-        message.seq,
-        message.time_rfc3339(),
-        message.meta.tags,
-        message.data,
-    )
-    .with_sender(message.meta.sender)
-    .with_source(message.meta.source)
-    .into_json()
-}
-
-pub(crate) fn message_from_frame(frame: &FrameRef) -> Result<Value, Error> {
-    message_from_lite3(frame.seq, frame.time, &frame.payload)
-}
-
-pub(crate) fn message_from_lite3(
-    seq: u64,
-    timestamp_ns: u64,
-    payload: &[u8],
-) -> Result<Value, Error> {
-    plasmite::api::MessageEnvelope::from_lite3(seq, timestamp_ns, payload).map(message_to_json)
 }

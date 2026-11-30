@@ -1,6 +1,7 @@
 //! Explicit bounded acquisition of independent message owners.
 use super::*;
 use crate::abi_views::{pls_message_view, publish};
+use crate::api::internal::LocalPoolTransport;
 
 #[repr(C)]
 pub struct ViewStreamText {
@@ -31,6 +32,125 @@ pub(super) unsafe fn tag_spans<'a>(
                 .map_err(|_| Error::new(ErrorKind::Usage).with_message("tag is not UTF-8"))
         })
         .collect()
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_feed_many_json(
+    pool: *mut pls_pool,
+    messages: *const ViewStreamText,
+    count: usize,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    error: *mut *mut pls_error,
+) -> i32 {
+    feed_batch(
+        pool,
+        messages,
+        count,
+        options,
+        out,
+        error,
+        |source, json, tags| crate::view::MessageView::from_text_json(json, tags, source),
+    )
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_pool_feed_many_json_messages(
+    pool: *mut pls_pool,
+    messages: *const ViewStreamText,
+    count: usize,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    error: *mut *mut pls_error,
+) -> i32 {
+    feed_batch(
+        pool,
+        messages,
+        count,
+        options,
+        out,
+        error,
+        |source, bytes, _| prepare_json_message(bytes, source),
+    )
+}
+
+pub(super) fn prepare_json_message(
+    bytes: &[u8],
+    source: Option<&str>,
+) -> Result<crate::view::MessageView, Error> {
+    let message: crate::interface_wire::MessageWire<&serde_json::value::RawValue> =
+        serde_json::from_slice(bytes).map_err(|error| {
+            Error::new(ErrorKind::Usage)
+                .with_message("invalid JSON message")
+                .with_source(error)
+        })?;
+    crate::view::MessageView::from_typed_json_bytes(
+        message.data,
+        message.meta.tags,
+        source.map(str::to_owned).or(message.meta.source),
+        None,
+        message.meta.types,
+    )
+}
+
+fn feed_batch(
+    pool: *mut pls_pool,
+    messages: *const ViewStreamText,
+    count: usize,
+    options: *const pls_feed_options,
+    out: *mut pls_feed_receipt,
+    error: *mut *mut pls_error,
+    prepare: impl Fn(Option<&str>, &[u8], &[&str]) -> Result<crate::view::MessageView, Error>,
+) -> i32 {
+    let pool = match borrow_pool(pool, error) {
+        Ok(pool) => pool,
+        Err(code) => return code,
+    };
+    let result = (|| {
+        if count == 0 {
+            return Ok(());
+        }
+        if messages.is_null() || count > isize::MAX as usize / size_of::<ViewStreamText>() {
+            return Err(Error::new(ErrorKind::Usage).with_message("invalid batch input array"));
+        }
+        let (durability, tags) = feed_arguments(options)?;
+        let tags = tags.unwrap_or_default();
+        let views = unsafe { std::slice::from_raw_parts(messages, count) }
+            .iter()
+            .map(|span| {
+                let bytes = unsafe { feed_input_bytes(span.data, span.len, "batch input") }?;
+                prepare(pool.pool.source(), bytes, &tags)
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        let receipts = match &mut pool.pool {
+            PoolHandle::Local(pool) => pool.feed_received_batch(&views, durability, None)?,
+            PoolHandle::Remote(pool) => pool.feed_many_views(&views, durability)?,
+        };
+        if !out.is_null() {
+            for (index, receipt) in receipts.into_iter().enumerate() {
+                unsafe {
+                    out.add(index).write(pls_feed_receipt {
+                        seq: receipt.seq,
+                        time: receipt.time,
+                    })
+                };
+            }
+        }
+        Ok(())
+    })();
+    result.map_or_else(|error_value| fail(error, error_value), |()| 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_reader_next_many(
+    stream: *mut pls_reader,
+    timeout_ms: u64,
+    max: usize,
+    out: *mut *const pls_message_view,
+    count: *mut usize,
+    error: *mut *mut pls_error,
+) -> i32 {
+    pls_view_stream_next(stream, timeout_ms, max, usize::MAX, out, count, error)
 }
 
 #[unsafe(export_name = "pls_internal_view_stream_next")]
@@ -89,20 +209,21 @@ pub extern "C" fn pls_view_stream_next(
             StreamState::Local { pool, state } => {
                 state.next_batch_wait(pool, wait, max_count, max_bytes, select)?
             }
-            StreamState::Remote(reader) => match reader.next(wait, max_bytes, select)? {
-                // A remote pull owns one complete frame. The caller may ask again
-                // while the network supplies later records.
-                TailOutcome::Item(message) => {
-                    publish(message, out)?;
-                    unsafe {
-                        *count = 1;
+            StreamState::Remote(reader) if max_count == 1 => {
+                match reader.next(wait, max_bytes, select)? {
+                    TailOutcome::Item(message) => {
+                        publish(message, out)?;
+                        unsafe {
+                            *count = 1;
+                        }
+                        TailOutcome::Item(Vec::new())
                     }
-                    TailOutcome::Item(Vec::new())
+                    TailOutcome::WaitExpired => TailOutcome::WaitExpired,
+                    TailOutcome::Finished => TailOutcome::Finished,
+                    TailOutcome::Cancelled => TailOutcome::Cancelled,
                 }
-                TailOutcome::WaitExpired => TailOutcome::WaitExpired,
-                TailOutcome::Finished => TailOutcome::Finished,
-                TailOutcome::Cancelled => TailOutcome::Cancelled,
-            },
+            }
+            StreamState::Remote(reader) => reader.next_many(wait, max_count, max_bytes)?,
         };
         Ok(batch)
     })();
@@ -122,5 +243,91 @@ pub extern "C" fn pls_view_stream_next(
         Ok(TailOutcome::Finished) => 2,
         Ok(TailOutcome::Cancelled) => 3,
         Err(err) => fail(error, err),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn c_batch_rejects_invalid_input_and_returns_owned_messages() {
+        let dir = tempfile::tempdir().unwrap();
+        let core =
+            Pool::create(dir.path().join("batch.plasmite"), PoolOptions::new(32768)).unwrap();
+        let mut pool = pls_pool { pool: core.into() };
+        let json = br#"{"sample":17}"#;
+        let invalid = b"false";
+        let mut messages = [
+            ViewStreamText {
+                data: json.as_ptr(),
+                len: json.len(),
+            },
+            ViewStreamText {
+                data: invalid.as_ptr(),
+                len: invalid.len(),
+            },
+        ];
+        let mut receipts = [pls_feed_receipt::default(), pls_feed_receipt::default()];
+        let mut error = ptr::null_mut();
+        assert_ne!(
+            pls_pool_feed_many_json(
+                &mut pool,
+                messages.as_ptr(),
+                messages.len(),
+                ptr::null(),
+                receipts.as_mut_ptr(),
+                &mut error
+            ),
+            0
+        );
+        assert!(!error.is_null());
+        crate::abi::pls_error_free(error);
+        assert_eq!(receipts[0].seq, 0);
+
+        messages[1] = ViewStreamText {
+            data: json.as_ptr(),
+            len: json.len(),
+        };
+        assert_eq!(
+            pls_pool_feed_many_json(
+                &mut pool,
+                messages.as_ptr(),
+                messages.len(),
+                ptr::null(),
+                receipts.as_mut_ptr(),
+                ptr::null_mut()
+            ),
+            0
+        );
+        assert_eq!([receipts[0].seq, receipts[1].seq], [1, 2]);
+
+        let mut reader = ptr::null_mut();
+        assert_eq!(
+            pls_pool_fetch(&mut pool, ptr::null(), &mut reader, ptr::null_mut()),
+            0
+        );
+        let mut batch = [ptr::null(); 3];
+        let mut count = 0;
+        assert_eq!(
+            pls_reader_next_many(
+                reader,
+                0,
+                batch.len(),
+                batch.as_mut_ptr(),
+                &mut count,
+                ptr::null_mut()
+            ),
+            1
+        );
+        pls_reader_free(reader);
+        assert_eq!(count, 2);
+        for (index, owner) in batch.into_iter().take(count).enumerate() {
+            assert_eq!(
+                unsafe { crate::abi_views::pls_message_seq(owner) },
+                receipts[index].seq
+            );
+            unsafe { crate::abi_views::pls_message_release(owner) };
+        }
     }
 }

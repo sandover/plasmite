@@ -92,8 +92,8 @@ function feedBytes(value, format) {
     if (format !== undefined) throw new TypeError('format applies only to encoded feed input');
     return;
   }
-  if (format !== 'json' && format !== 'binary') {
-    throw new TypeError("encoded feed input requires format 'json' or 'binary'");
+  if (format !== 'json') {
+    throw new TypeError("encoded feed input requires format 'json'");
   }
   const bytes = bytesOf(value);
   const buffer = getBuffer.call(bytes);
@@ -118,23 +118,38 @@ function normalize(walker, value, key) {
 }
 class InputShapeError extends TypeError {}
 
+class IntegerInputError extends InputShapeError {
+  constructor(value) { super(); this.value = value; this.path = []; }
+  get message() {
+    const path = this.path.slice().reverse().map(key => "/" + key.replace(/~/g, "~0").replace(/\//g, "~1")).join("");
+    return `integer ${this.value} at /data${path} is outside the signed 64-bit range; send it as a string`;
+  }
+}
+
 class InputWalker {
   normalKind = 0;
   stack = privateArray();
   members(parent, value, kind) {
     for (let i = 0; i < this.stack.length; i++) if (this.stack[i] === value) throw new TypeError('cannot encode a cyclic input');
-    if (this.stack.length >= 31) throw new TypeError('input exceeds Lite3 nesting depth');
+    if (this.stack.length >= 31) throw new TypeError('input exceeds the JSON nesting limit');
     this.stack[this.stack.length] = value;
     try {
       if (kind === 8) {
         const numeric = +value.length;
         const length = nanNumber(numeric) || numeric < 0 ? 0 : minNumber(floorNumber(numeric), 9007199254740991);
-        for (let i = 0; i < length; i++) this.value(parent, null, i, value[i], true);
+        for (let i = 0; i < length; i++) this.member(parent, null, i, value[i], true);
       } else {
         const keys = ownKeys(value);
-        for (let i = 0; i < keys.length; i++) { const key = keys[i]; this.value(parent, key, key, value[key], false); }
+        for (let i = 0; i < keys.length; i++) { const key = keys[i]; this.member(parent, key, key, value[key], false); }
       }
     } finally { this.stack.length--; }
+  }
+  member(parent, key, hookKey, value, array) {
+    try { this.value(parent, key, hookKey, value, array); }
+    catch (error) {
+      if (error instanceof IntegerInputError) error.path.push(String(hookKey));
+      throw error;
+    }
   }
   value(parent, key, hookKey, value, array) {
     // Argument evaluation has already performed Get; reject malformed keys
@@ -151,7 +166,7 @@ class InputWalker {
     } else if (item === null) this.put(parent, key, 1, null);
     else if (type === 'boolean') this.put(parent, key, 2, item);
     else if (type === 'bigint') {
-      if (item < -(1n << 63n) || item >= 1n << 63n) throw new TypeError('bigint must fit signed i64');
+      if (item < -(1n << 63n) || item >= 1n << 63n) throw new IntegerInputError(item);
       this.put(parent, key, 3, item);
     } else if (type === 'number') {
       if (!finiteNumber(item)) throw new TypeError('number must be finite');

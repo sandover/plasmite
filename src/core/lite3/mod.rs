@@ -141,6 +141,7 @@ impl ParsedJson {
         JsonValue::from_parsed(self)
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_message(&self, tags: &[&str]) -> Result<Lite3Buf, Error> {
         if self.value().kind() != sys::LITE3_TYPE_OBJECT {
             return Err(Error::new(ErrorKind::Usage).with_message("data must be object"));
@@ -155,6 +156,7 @@ impl ParsedJson {
         self.build(MAX_LITE3_BUF, Some(&tags))
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_message_view(
         &self,
         tags: &[&str],
@@ -162,6 +164,7 @@ impl ParsedJson {
         self.encode_message_view_with_sender(tags, None)
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_message_view_with_sender(
         &self,
         tags: &[&str],

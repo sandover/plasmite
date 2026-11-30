@@ -370,6 +370,7 @@ Invariants: Pool names are rendered as text (never injected as HTML).
           var written = newest ? new Date(newest).getTime() : NaN;
           return {
             name: pool.name,
+            warning: pool.warning,
             messages: metrics.message_count != null ? metrics.message_count : null,
             oldest: bounds.oldest != null ? bounds.oldest : null,
             newest: bounds.newest != null ? bounds.newest : null,
@@ -396,6 +397,10 @@ Invariants: Pool names are rendered as text (never injected as HTML).
         }
 
         function poolCellsMarkup(f) {
+          if (f.warning) {
+            return '<span role="cell" class="name">' + escapeHtml(f.name) + '</span>' +
+              '<span role="cell" class="error" style="grid-column: 2 / -1">' + escapeHtml(f.warning) + '</span>';
+          }
           var none = '<span class="none">–</span>';
           var count = function (n) { return n == null ? none : n.toLocaleString(); };
           // A sequence number is written in full, as the CLI prints it and `fetch` takes it;
@@ -478,6 +483,7 @@ Invariants: Pool names are rendered as text (never injected as HTML).
             var cells = poolCellsMarkup(f);
             if (row.dataset.cells !== cells) { row.innerHTML = cells; row.dataset.cells = cells; }
             row.classList.toggle("current", f.name === list.current);
+            row.toggleAttribute("data-unavailable", Boolean(f.warning));
             var before = list.newest.get(f.name);
             list.newest.set(f.name, f.newest);
             if (before != null && f.newest != null && f.newest > before) {
@@ -508,7 +514,7 @@ Invariants: Pool names are rendered as text (never injected as HTML).
           }
           var poolRow = event.target.closest(".pool-row");
           if (poolRow && !event.target.closest("a, button") && window.getSelection().isCollapsed) {
-            location.assign("/ui/pools/" + encodeURIComponent(poolRow.dataset.name));
+            if (!poolRow.hasAttribute("data-unavailable")) location.assign("/ui/pools/" + encodeURIComponent(poolRow.dataset.name));
             return;
           }
           var sort = event.target.closest("[data-sort]");
@@ -530,7 +536,10 @@ Invariants: Pool names are rendered as text (never injected as HTML).
           var at = names.indexOf(list.current);
           if (event.key === "j" || event.key === "ArrowDown") at = Math.min(names.length - 1, at + 1);
           else if (event.key === "k" || event.key === "ArrowUp") at = at < 0 ? names.length - 1 : Math.max(0, at - 1);
-          else if (event.key === "Enter" && list.current) { location.assign("/ui/pools/" + encodeURIComponent(list.current)); return; }
+          else if (event.key === "Enter" && list.current) {
+            if (!list.rows.get(list.current)?.hasAttribute("data-unavailable")) location.assign("/ui/pools/" + encodeURIComponent(list.current));
+            return;
+          }
           else return;
           event.preventDefault();
           list.current = names[at];

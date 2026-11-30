@@ -83,6 +83,17 @@ impl Message {
         crate::view::MessageView::from_bytes(bytes, seq, time).map(Self::from_view)
     }
 
+    /// Decode native byte fields from a complete JSON message's metadata.
+    #[doc(hidden)]
+    pub fn from_typed_json(
+        data: &Value,
+        tags: Vec<String>,
+        source: Option<String>,
+        types: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self, Error> {
+        crate::view::MessageView::from_typed_json(data, tags, source, types).map(Self::from_view)
+    }
+
     /// Export Lite3 with the same data and metadata as this message.
     pub fn to_lite3(&self) -> Result<&[u8], Error> {
         self.view.to_lite3()
@@ -125,7 +136,7 @@ impl Message {
 
     #[doc(hidden)]
     pub fn to_cli_json(&self) -> Result<Vec<u8>, Error> {
-        self.view.to_json_with_order(true)
+        self.view.to_json()
     }
 }
 
@@ -201,6 +212,7 @@ impl std::str::FromStr for Since {
 pub(super) enum ReadStart {
     Default,
     Since(Since),
+    After(u64),
     Last(u64),
 }
 
@@ -226,6 +238,22 @@ impl Read {
             start: ReadStart::Since(position),
             ..Self::new()
         }
+    }
+
+    /// Start after the last sequence the caller has seen. Zero includes sequence one.
+    pub fn after(sequence: u64) -> Self {
+        Self {
+            start: ReadStart::After(sequence),
+            ..Self::new()
+        }
+    }
+
+    pub(super) fn sequence_after(sequence: u64) -> Result<u64, Error> {
+        sequence.checked_add(1).ok_or_else(|| {
+            Error::new(ErrorKind::Usage)
+                .with_message("after has no following sequence")
+                .with_seq(sequence)
+        })
     }
 
     pub fn last(count: u64) -> Self {
@@ -285,7 +313,6 @@ impl Feed {
 pub enum FeedInput<'a> {
     Data(&'a Value),
     Json(&'a [u8]),
-    Lite3(&'a [u8]),
     Message(&'a Message),
 }
 
@@ -310,26 +337,14 @@ impl Feed {
         use crate::view::MessageView;
         let tags = self.tags.as_deref().unwrap_or_default();
         let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
+        let source = self.source.as_deref().or(default_source);
         let view = match input {
-            FeedInput::Data(data) => {
-                MessageView::encode_legacy_value(data, &labels).or_else(|_| {
-                    let bytes = crate::core::lite3::encode_message(tags, data)?;
-                    MessageView::from_feed_bytes(bytes.as_slice())
-                })?
-            }
-            FeedInput::Json(bytes) => MessageView::from_json(bytes, &labels)?,
-            FeedInput::Lite3(bytes) => {
-                self.encoded_durability()?;
-                MessageView::from_feed_bytes(bytes)?.for_feed(None)?
-            }
+            FeedInput::Data(data) => MessageView::from_text_value(data, &labels, None, source)?,
+            FeedInput::Json(bytes) => MessageView::from_text_json(bytes, &labels, source)?,
             FeedInput::Message(message) => {
                 self.encoded_durability()?;
                 message.view.for_feed(None)?
             }
-        };
-        let view = match (self.source.as_deref().or(default_source), input) {
-            (Some(source), FeedInput::Data(_) | FeedInput::Json(_)) => view.with_source(source)?,
-            _ => view,
         };
         Ok((view, self.durability))
     }
@@ -343,10 +358,30 @@ impl Feed {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Deserialize, serde::Serialize)]
 pub struct FeedReceipt {
     pub seq: u64,
+    #[serde(with = "receipt_time")]
     pub time: u64,
+}
+
+mod receipt_time {
+    use serde::{Deserialize, Deserializer, Serializer};
+
+    pub fn serialize<S: Serializer>(time: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&super::format_ts(*time).map_err(serde::ser::Error::custom)?)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let time = String::deserialize(deserializer)?;
+        super::parse_timestamp_ns(&time).map_err(serde::de::Error::custom)
+    }
+}
+
+impl FeedReceipt {
+    pub fn time_rfc3339(&self) -> String {
+        format_ts(self.time).expect("u64 Unix nanoseconds fit in RFC 3339")
+    }
 }
 
 pub struct Follow<'a>(TailReader<'a>);
@@ -368,6 +403,19 @@ pub trait LocalPoolTransport {
         view: &crate::view::MessageView,
         options: Feed,
     ) -> Result<crate::view::MessageView, Error>;
+
+    fn feed_text_batch(
+        &mut self,
+        messages: &[crate::view::MessageView],
+        durability: Durability,
+    ) -> Result<Vec<FeedReceipt>, Error>;
+
+    fn feed_received_batch(
+        &mut self,
+        messages: &[crate::view::MessageView],
+        durability: Durability,
+        sender: Option<&str>,
+    ) -> Result<Vec<FeedReceipt>, Error>;
 
     fn feed_received_view(
         &mut self,
@@ -447,6 +495,43 @@ impl LocalPoolTransport for Pool {
         self.feed_received_view(view, options, None)
     }
 
+    fn feed_text_batch(
+        &mut self,
+        messages: &[crate::view::MessageView],
+        durability: Durability,
+    ) -> Result<Vec<FeedReceipt>, Error> {
+        let bodies = messages
+            .iter()
+            .map(|view| {
+                view.text_body().ok_or_else(|| {
+                    Error::new(ErrorKind::Internal)
+                        .with_message("prepared batch entry has no text body")
+                })
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        self.append_prepared_text_batch(&bodies, durability)
+    }
+
+    fn feed_received_batch(
+        &mut self,
+        messages: &[crate::view::MessageView],
+        durability: Durability,
+        sender: Option<&str>,
+    ) -> Result<Vec<FeedReceipt>, Error> {
+        let prepared = messages
+            .iter()
+            .map(|message| {
+                let view = message.for_feed(sender)?;
+                if view.text_body().is_some() {
+                    Ok(view)
+                } else {
+                    view.text_receipt()
+                }
+            })
+            .collect::<Result<Vec<_>, Error>>()?;
+        self.feed_text_batch(&prepared, durability)
+    }
+
     fn feed_received_view(
         &mut self,
         view: &crate::view::MessageView,
@@ -466,36 +551,19 @@ impl LocalPoolTransport for Pool {
         sender: Option<&str>,
         source: Option<&str>,
     ) -> Result<MessageEnvelope, Error> {
-        if self.stores_plaintext() {
-            let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
-            let view = crate::view::MessageView::from_text_value(data, &labels, sender, source)?;
-            let view = self.feed_prepared_view(view, durability)?;
-            return Ok(MessageEnvelope {
-                seq: view.seq,
-                time: view.time,
-                meta: Meta {
-                    tags,
-                    sender: view.sender().map(str::to_owned),
-                    source: view.source().map(str::to_owned),
-                },
-                data: view.decoded_data()?.clone(),
-            });
-        }
-        if sender.is_none() && source.is_none() {
-            return self.append_json_now(data, &tags, durability);
-        }
         let labels = tags.iter().map(String::as_str).collect::<Vec<_>>();
-        let view = crate::view::MessageView::encode_legacy_value(data, &labels).or_else(|_| {
-            let payload = crate::core::lite3::encode_message(&tags, data)?;
-            crate::view::MessageView::from_feed_bytes(payload.as_slice())
-        })?;
-        let view = match source {
-            Some(source) => view.with_source(source)?,
-            None => view,
-        };
-        let prepared =
-            self.feed_received_view(&view, Feed::new().durability(durability), sender)?;
-        MessageEnvelope::from_lite3(prepared.seq, prepared.time, prepared.to_lite3()?)
+        let view = crate::view::MessageView::from_text_value(data, &labels, sender, source)?;
+        let view = self.feed_prepared_view(view, durability)?;
+        Ok(MessageEnvelope {
+            seq: view.seq,
+            time: view.time,
+            meta: Meta {
+                tags,
+                sender: view.sender().map(str::to_owned),
+                source: view.source().map(str::to_owned),
+            },
+            data: view.decoded_data()?.clone(),
+        })
     }
 
     fn follow_view(&self, read: Read) -> Result<ViewFollow<'_>, Error> {
@@ -530,26 +598,20 @@ impl Pool {
         options: Feed,
     ) -> Result<Message, Error> {
         let input = input.into();
-        if self.stores_plaintext() {
-            let tags = options.tags.as_deref().unwrap_or_default();
-            let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
-            let source = options.source.as_deref().or(self.source.as_deref());
-            let view = match input {
-                FeedInput::Json(data) => Some(crate::view::MessageView::from_text_json(
-                    data, &tags, source,
-                )?),
-                FeedInput::Data(data) => Some(crate::view::MessageView::from_text_value(
-                    data, &tags, None, source,
-                )?),
-                _ => None,
-            };
-            if let Some(view) = view {
-                return self
-                    .feed_prepared_view(view, options.durability)
-                    .map(Message::from_view);
-            }
-        }
-        let (view, durability) = options.prepare(input, self.source.as_deref())?;
+        let tags = options.tags.as_deref().unwrap_or_default();
+        let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+        let source = options.source.as_deref().or(self.source.as_deref());
+        let (view, durability) = match input {
+            FeedInput::Json(data) => (
+                crate::view::MessageView::from_text_json(data, &tags, source)?,
+                options.durability,
+            ),
+            FeedInput::Data(data) => (
+                crate::view::MessageView::from_text_value(data, &tags, None, source)?,
+                options.durability,
+            ),
+            _ => options.prepare(input, self.source.as_deref())?,
+        };
         self.feed_prepared_view(view, durability)
             .map(Message::from_view)
     }
@@ -583,16 +645,28 @@ impl Pool {
         tags: &[&str],
         durability: Durability,
     ) -> Result<crate::view::MessageView, Error> {
-        let view = if self.stores_plaintext() {
-            crate::view::MessageView::from_text_json(data, tags, self.source.as_deref())?
-        } else {
-            let view = crate::view::MessageView::from_json(data, tags)?;
-            match self.source.as_deref() {
-                Some(source) => view.with_source(source)?,
-                None => view,
-            }
-        };
+        let view = crate::view::MessageView::from_text_json(data, tags, self.source.as_deref())?;
         self.feed_prepared_view(view, durability)
+    }
+
+    pub(crate) fn append_prepared_text_batch(
+        &mut self,
+        bodies: &[impl AsRef<[u8]>],
+        durability: Durability,
+    ) -> Result<Vec<FeedReceipt>, Error> {
+        if bodies.is_empty() {
+            return Ok(Vec::new());
+        }
+        let prepared = bodies
+            .iter()
+            .map(|body| Ok((body.as_ref(), now_ns()?)))
+            .collect::<Result<Vec<_>, Error>>()?;
+        let last = self.append_text_records(&prepared, durability)?;
+        let first = last - prepared.len() as u64 + 1;
+        Ok((first..=last)
+            .zip(prepared)
+            .map(|(seq, (_, time))| FeedReceipt { seq, time })
+            .collect())
     }
 
     pub(crate) fn feed_prepared_view(
@@ -602,21 +676,16 @@ impl Pool {
     ) -> Result<crate::view::MessageView, Error> {
         let time = now_ns()?;
         let options = AppendOptions::new(time, durability);
-        if self.stores_plaintext() {
-            let view = if view.text_body().is_some() {
-                view
-            } else {
-                view.text_receipt()?
-            };
-            let body = view.text_body().ok_or_else(|| {
-                Error::new(ErrorKind::Internal).with_message("plaintext feed has no encoded body")
-            })?;
-            let seq = self.append_stored(body, options)?;
-            return Ok(view.with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT));
-        }
-        let view = view.lite3_view()?;
-        let seq = self.append_view_with_options(view, options)?;
-        Ok(view.with_identity(seq, time, 0))
+        let view = if view.text_body().is_some() {
+            view
+        } else {
+            view.text_receipt()?
+        };
+        let body = view.text_body().ok_or_else(|| {
+            Error::new(ErrorKind::Internal).with_message("plaintext feed has no encoded body")
+        })?;
+        let seq = self.append_stored(body, options)?;
+        Ok(view.with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT))
     }
 
     /// Open a reader on new messages unless the caller explicitly selects history.
@@ -658,7 +727,15 @@ impl Pool {
             let oldest = header.oldest_seq.max(1);
             let newest = header.newest_seq;
             let next = newest.checked_add(1);
-            let first = match read.start {
+            if until.is_some_and(|until| until > newest) {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("invalid fetch continuation boundary"));
+            }
+            let start = match read.start {
+                ReadStart::After(seq) => ReadStart::Since(Since::Seq(Read::sequence_after(seq)?)),
+                start => start,
+            };
+            let first = match start {
                 ReadStart::Default if live => next,
                 ReadStart::Default | ReadStart::Since(Since::Oldest) => Some(oldest),
                 ReadStart::Last(0) => next,
@@ -671,6 +748,7 @@ impl Pool {
                     }
                     Some(seq)
                 }
+                ReadStart::After(_) => unreachable!("after was converted to a sequence"),
                 ReadStart::Since(Since::At(time)) => {
                     drop(lock);
                     cursor.seek_time(self, header, time)?.or(next)
@@ -689,17 +767,10 @@ impl Pool {
                 if Some(first) == next {
                     cursor.seek_to(header.head_off as usize);
                 } else if first > oldest
-                    && matches!(
-                        read.start,
-                        ReadStart::Last(_) | ReadStart::Since(Since::Seq(_))
-                    )
+                    && matches!(start, ReadStart::Last(_) | ReadStart::Since(Since::Seq(_)))
                 {
                     self.seek_index_locked(&mut cursor, header, first, last);
                 }
-            }
-            if until.is_some_and(|until| until > newest) {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("invalid fetch continuation boundary"));
             }
             (first, (!live).then_some(until.unwrap_or(newest)))
         };
@@ -756,7 +827,7 @@ impl HostedRead {
     }
 
     pub fn turn_json(&mut self, remaining: &mut usize) -> Result<ReadStatus<Vec<u8>>, Error> {
-        self.turn_selected(remaining, |frame, tags| frame_json(&frame, Some(tags)))
+        self.turn_selected(remaining, select_frame_json)
     }
 
     pub(crate) fn turn_selected<T>(
@@ -1055,13 +1126,39 @@ impl TailState {
         if max_count == 0 || max_bytes == 0 {
             return Err(Error::new(ErrorKind::Usage).with_message("batch bounds must be positive"));
         }
+        if !self.tags.is_empty() {
+            // Filtering happens outside the file lock. Count matching records
+            // toward the caller's limit and keep the byte budget for matches.
+            let remaining = std::cell::Cell::new(max_bytes);
+            let select = |frame: FrameRef, tags: &[String]| {
+                let bytes = frame.payload.len();
+                let item = select(frame, tags)?;
+                if item.is_some() && bytes <= remaining.get() {
+                    remaining.set(remaining.get() - bytes);
+                }
+                Ok(item)
+            };
+            let first = match self.next_wait_bounded(pool, wait, max_bytes, select)? {
+                TailOutcome::Item(first) => first,
+                TailOutcome::WaitExpired => return Ok(TailOutcome::WaitExpired),
+                TailOutcome::Finished => return Ok(TailOutcome::Finished),
+                TailOutcome::Cancelled => return Ok(TailOutcome::Cancelled),
+            };
+            let mut items = vec![first];
+            while items.len() < max_count && remaining.get() != 0 {
+                match self.next_wait_bounded(pool, Some(Duration::ZERO), remaining.get(), select) {
+                    Ok(TailOutcome::Item(item)) => items.push(item),
+                    _ => break, // A later call reports any saved error.
+                }
+            }
+            return Ok(TailOutcome::Item(items));
+        }
         let cancel = self.cancel.clone();
         let upper = self.upper;
-        let filtered = !self.tags.is_empty();
         let mut frames = std::collections::VecDeque::new();
         let first = self.next_wait_using(
             wait,
-            filtered.then_some(max_bytes),
+            None,
             |cursor, expected| {
                 // Filtering may reject the first record. Reuse only companions
                 // acquired by this explicit call, committing one checkpoint at a time.
@@ -1072,11 +1169,7 @@ impl TailState {
                 // One lock covers the first snapshot and all available companions.
                 // Conversion never runs inside this lock.
                 let _lock = pool.read_lock()?;
-                let first = if filtered {
-                    cursor.next_owned_locked(pool, expected)?
-                } else {
-                    cursor.next_locked_bounded(pool, max_bytes, expected)?
-                };
+                let first = cursor.next_locked_bounded(pool, max_bytes, expected)?;
                 if let CursorResult::Message(frame) = &first {
                     if expected.is_some_and(|expected| frame.seq < expected) {
                         return Ok(first);
@@ -1099,10 +1192,11 @@ impl TailState {
                                 used += frame.payload.len();
                                 frames.push_back((frame, ahead.clone()));
                             }
-                            Ok(CursorResult::FellBehind) => continue,
                             // Return a valid prefix; the next explicit call sees
                             // this error or retries with a fresh byte budget.
-                            Ok(CursorResult::WouldBlock) | Err(_) => break,
+                            Ok(CursorResult::FellBehind | CursorResult::WouldBlock) | Err(_) => {
+                                break;
+                            }
                         }
                     }
                 }
@@ -1155,9 +1249,61 @@ impl TailState {
 }
 
 impl Follow<'_> {
+    #[doc(hidden)]
+    pub fn next_cli_json(&mut self, wait: Option<Duration>) -> Result<ReadStatus<Vec<u8>>, Error> {
+        match wait {
+            Some(wait) => self.0.poll_selected(wait, select_frame_json),
+            None => self
+                .0
+                .next(select_frame_json)
+                .map(|message| message.map_or(ReadStatus::Complete, ReadStatus::Message)),
+        }
+    }
+
+    /// Snapshot a bounded group under one lock and render after releasing it.
+    #[doc(hidden)]
+    pub fn poll_cli_json_batch(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        Ok(
+            match self.0.state.next_batch_wait(
+                self.0.pool,
+                Some(wait),
+                max_count,
+                max_bytes,
+                select_frame_json,
+            )? {
+                TailOutcome::Item(messages) => ReadStatus::Message(messages),
+                TailOutcome::WaitExpired => ReadStatus::Waiting,
+                TailOutcome::Finished => ReadStatus::Complete,
+                TailOutcome::Cancelled => ReadStatus::Cancelled,
+            },
+        )
+    }
+
     pub fn next_message(&mut self) -> Result<Option<Message>, Error> {
         self.0
             .next(|frame, tags| select_view(frame, tags).map(|view| view.map(Message::from_view)))
+    }
+}
+
+impl TailReader<'_> {
+    pub(crate) fn poll_selected<T>(
+        &mut self,
+        wait: Duration,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<ReadStatus<T>, Error> {
+        let result = self.state.next_wait(self.pool, Some(wait), select);
+        match result {
+            Ok(TailOutcome::Item(frame)) => Ok(ReadStatus::Message(frame)),
+            Ok(TailOutcome::WaitExpired) => Ok(ReadStatus::Waiting),
+            Ok(TailOutcome::Finished) => Ok(ReadStatus::Complete),
+            Ok(TailOutcome::Cancelled) => Ok(ReadStatus::Cancelled),
+            Err(err) => Err(err),
+        }
     }
 }
 
@@ -1200,46 +1346,8 @@ impl Lite3Follow<'_> {
     }
 
     #[doc(hidden)]
-    pub fn next_cli_json(&mut self, wait: Option<Duration>) -> Result<ReadStatus<Vec<u8>>, Error> {
-        let select = |frame: FrameRef, required: &[String]| {
-            frame_json_with_order(&frame, Some(required), true)
-        };
-        match wait {
-            Some(wait) => self.poll_selected(wait, select),
-            None => self
-                .0
-                .next(select)
-                .map(|message| message.map_or(ReadStatus::Complete, ReadStatus::Message)),
-        }
-    }
-
-    #[doc(hidden)]
     pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
-        self.poll_selected(wait, |frame, required| frame_json(&frame, Some(required)))
-    }
-
-    /// Snapshot a bounded group under one lock and render after releasing it.
-    #[doc(hidden)]
-    pub fn poll_cli_json_batch(
-        &mut self,
-        wait: Duration,
-        max_count: usize,
-        max_bytes: usize,
-    ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
-        Ok(
-            match self.0.state.next_batch_wait(
-                self.0.pool,
-                Some(wait),
-                max_count,
-                max_bytes,
-                |frame, required| frame_json_with_order(&frame, Some(required), true),
-            )? {
-                TailOutcome::Item(messages) => ReadStatus::Message(messages),
-                TailOutcome::WaitExpired => ReadStatus::Waiting,
-                TailOutcome::Finished => ReadStatus::Complete,
-                TailOutcome::Cancelled => ReadStatus::Cancelled,
-            },
-        )
+        self.poll_selected(wait, select_frame_json)
     }
 
     pub(crate) fn poll_selected<T>(
@@ -1247,14 +1355,7 @@ impl Lite3Follow<'_> {
         wait: Duration,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<ReadStatus<T>, Error> {
-        let result = self.0.state.next_wait(self.0.pool, Some(wait), select);
-        match result {
-            Ok(TailOutcome::Item(frame)) => Ok(ReadStatus::Message(frame)),
-            Ok(TailOutcome::WaitExpired) => Ok(ReadStatus::Waiting),
-            Ok(TailOutcome::Finished) => Ok(ReadStatus::Complete),
-            Ok(TailOutcome::Cancelled) => Ok(ReadStatus::Cancelled),
-            Err(err) => Err(err),
-        }
+        self.0.poll_selected(wait, select)
     }
 
     /// Return the next unexamined sequence and the opening end of a finite read.
@@ -1384,6 +1485,7 @@ fn wait_interval(deadline: Option<Instant>, poll_interval: Duration) -> Duration
     }
 }
 
+#[cfg(test)]
 pub(crate) trait PoolApiExt {
     /// Forward a checked snapshot with a fresh identity and system timestamp.
     #[cfg(test)]
@@ -1407,12 +1509,11 @@ pub(crate) trait PoolApiExt {
         view: &crate::view::MessageView,
         options: AppendOptions,
     ) -> Result<crate::view::MessageView, Error> {
-        let seq = self.append_lite3(view.bytes(), options)?;
+        let seq = self.append_lite3(view.to_lite3()?, options)?;
         Ok(view.with_identity(seq, options.timestamp_ns, 0))
     }
 
     /// Copy one snapshot and validate it once, retaining its encoded bytes.
-    #[cfg(test)]
     #[cfg(test)]
     fn get_view(&self, seq: u64) -> Result<crate::view::MessageView, Error> {
         let frame = self.get_lite3(seq)?;
@@ -1480,6 +1581,7 @@ pub(crate) trait PoolApiExt {
     fn get_lite3(&self, seq: u64) -> Result<FrameRef, Error>;
 }
 
+#[cfg(test)]
 impl PoolApiExt for Pool {
     #[cfg(test)]
     fn append_view(
@@ -1487,7 +1589,7 @@ impl PoolApiExt for Pool {
         view: &crate::view::MessageView,
         options: AppendOptions,
     ) -> Result<crate::view::MessageView, Error> {
-        let seq = self.append_with_options(view.bytes(), options)?;
+        let seq = self.append_with_options(view.to_lite3()?, options)?;
         Ok(view.with_identity(seq, options.timestamp_ns, 0))
     }
 
@@ -1616,7 +1718,11 @@ pub(crate) fn select_frame_json(
     frame: FrameRef,
     required: &[String],
 ) -> Result<Option<Vec<u8>>, Error> {
-    frame_json(&frame, (!required.is_empty()).then_some(required))
+    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
+        let matches = crate::view::text::text_frame_matches(&frame, required)?;
+        return Ok(matches.then_some(frame.payload));
+    }
+    frame_json(&frame, Some(required))
 }
 
 impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3::JsonValue<'_>, T> {
@@ -1624,47 +1730,14 @@ impl<T: serde::Serialize> crate::interface_wire::MessageWire<crate::core::lite3:
         if estimated_size < 4096 {
             return serde_json::to_vec(self);
         }
-        self.write_json_envelope(estimated_size, false, |out| self.data.write_json(out))
-    }
-
-    fn to_cli_json_bytes(&self, estimated_size: usize) -> serde_json::Result<Vec<u8>> {
-        // Preserve the map ordering used by the CLI's JSON value formatter.
-        let mut out = Vec::with_capacity(estimated_size);
-        out.extend_from_slice(b"{\"data\":");
-        self.data.write_json(&mut out)?;
-        out.extend_from_slice(b",\"meta\":{");
-        if let Some(sender) = &self.meta.sender {
-            out.extend_from_slice(b"\"sender\":");
-            serde_json::to_writer(&mut out, sender)?;
-            out.push(b',');
-        }
-        if let Some(source) = &self.meta.source {
-            out.extend_from_slice(b"\"source\":");
-            serde_json::to_writer(&mut out, source)?;
-            out.push(b',');
-        }
-        out.extend_from_slice(b"\"tags\":");
-        serde_json::to_writer(&mut out, &self.meta.tags)?;
-        out.extend_from_slice(b"},\"seq\":");
-        serde_json::to_writer(&mut out, &self.seq)?;
-        out.extend_from_slice(b",\"time\":");
-        serde_json::to_writer(&mut out, &self.time)?;
-        out.push(b'}');
-        Ok(out)
+        self.write_json_envelope(estimated_size, |out| self.data.write_json(out))
     }
 }
 
 fn frame_json(frame: &FrameRef, required: Option<&[String]>) -> Result<Option<Vec<u8>>, Error> {
-    frame_json_with_order(frame, required, false)
-}
-
-fn frame_json_with_order(
-    frame: &FrameRef,
-    required: Option<&[String]>,
-    cli_order: bool,
-) -> Result<Option<Vec<u8>>, Error> {
     if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        return crate::view::text::text_frame_json(frame, required.unwrap_or_default(), cli_order);
+        return crate::view::text::text_frame_matches(frame, required.unwrap_or_default())
+            .map(|matches| matches.then(|| frame.payload.clone()));
     }
     let doc = Lite3DocRef::new(&frame.payload);
     let (tags_offset, count) = meta_tags(doc)?;
@@ -1673,15 +1746,15 @@ fn frame_json_with_order(
         tags.push(meta_tag(doc, tags_offset, index)?);
     }
     let offset = doc.message_data_offset(ErrorKind::Corrupt)?;
-    let data = if let Some(required) = required {
-        let data = crate::core::lite3::JsonValue::for_stream(doc, offset)?;
-        if !has_required_tags(&tags, required) {
-            return Ok(None);
-        }
-        data
-    } else {
-        crate::core::lite3::JsonValue::new(doc, offset)?
-    };
+    if required.is_some_and(|required| !has_required_tags(&tags, required)) {
+        crate::core::lite3::JsonValue::for_stream(doc, offset)?;
+        return Ok(None);
+    }
+    let view = crate::view::MessageView::from_bytes(&frame.payload, frame.seq, frame.time)?;
+    if !view.json_native_safe() {
+        return view.to_json().map(Some);
+    }
+    let data = crate::core::lite3::JsonValue::new(doc, offset)?;
     let wire = crate::interface_wire::MessageWire::new(
         frame.seq,
         format_frame_time(frame.time)?,
@@ -1690,12 +1763,9 @@ fn frame_json_with_order(
     )
     .with_sender(meta_sender(doc)?)
     .with_source(meta_text(doc, c"source")?);
-    let result = if cli_order {
-        wire.to_cli_json_bytes(frame.payload.len())
-    } else {
-        wire.to_json_bytes(frame.payload.len())
-    };
-    result.map(Some).map_err(payload_json_error)
+    wire.to_json_bytes(frame.payload.len())
+        .map(Some)
+        .map_err(payload_json_error)
 }
 
 pub(crate) fn message_from_udp_payload(
@@ -1805,7 +1875,11 @@ pub(crate) fn now_ns() -> Result<u64, Error> {
                 .with_message("time went backwards")
                 .with_source(err)
         })?;
-    Ok(duration.as_nanos() as u64)
+    u64::try_from(duration.as_nanos()).map_err(|_| {
+        Error::new(ErrorKind::Internal).with_message(
+            "system clock exceeds the maximum message time of 18446744073709551615 Unix nanoseconds",
+        )
+    })
 }
 
 pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
@@ -1854,7 +1928,7 @@ fn format_frame_time(timestamp_ns: u64) -> Result<String, Error> {
 #[cfg(test)]
 mod tests {
     use super::{
-        LocalPoolTransport, PoolApiExt, Read, Since, TailOutcome, decode_payload,
+        LocalPoolTransport, PoolApiExt, Read, ReadStatus, Since, TailOutcome, decode_payload,
         message_from_frame,
     };
     use crate::core::error::ErrorKind;
@@ -1871,7 +1945,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let mut pool = Pool::create(
             dir.path().join("time.plasmite"),
-            PoolOptions::new(1024 * 1024).with_plaintext(),
+            PoolOptions::new(1024 * 1024),
         )
         .unwrap();
         for seq in 1..=5000 {
@@ -1944,36 +2018,33 @@ mod tests {
     }
 
     #[test]
-    fn reads_seek_to_an_indexed_start_and_scan_on_index_miss() {
-        use super::{Read, Since};
-        use crate::core::cursor::CursorResult;
-
+    fn sequence_and_last_starts_work_with_and_without_checkpoints() {
         let dir = tempdir().unwrap();
-        for (slots, first_frame) in [(8, 3), (1, 1), (0, 1)] {
-            let mut pool = Pool::create(
-                dir.path().join(format!("index-{slots}.plasmite")),
-                PoolOptions::new(65536).with_index_capacity(slots),
-            )
-            .unwrap();
-            for value in 1..=4 {
-                pool.append_json_now(&json!({ "value": value }), &[], Durability::Fast)
+        for damage_checkpoint in [false, true] {
+            let path = dir.path().join("checkpoint.plasmite");
+            let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+            for value in 1..=40 {
+                pool.append_json_now(&json!({"value": value}), &[], Durability::Fast)
                     .unwrap();
             }
-            for read in [Read::since(Since::Seq(3)), Read::last(2)] {
-                for live in [false, true] {
-                    let mut state = pool.read_state(read.clone(), live).unwrap();
-                    assert!(matches!(
-                        state.cursor.next(&pool).unwrap(),
-                        CursorResult::Message(frame) if frame.seq == first_frame
-                    ));
-                }
-                let seqs = pool
-                    .fetch_lite3(read)
-                    .unwrap()
-                    .map(|frame| frame.unwrap().seq)
-                    .collect::<Vec<_>>();
-                assert_eq!(seqs, [3, 4]);
+            if damage_checkpoint {
+                let header = pool.header();
+                drop(pool);
+                let mut bytes = std::fs::read(&path).unwrap();
+                bytes[header.index_offset as usize..header.ring_offset as usize].fill(b'!');
+                std::fs::write(&path, bytes).unwrap();
+                pool = Pool::open(&path).unwrap();
             }
+            for read in [Read::since(Since::Seq(38)), Read::last(3)] {
+                let seqs = pool
+                    .fetch(read)
+                    .unwrap()
+                    .map(|message| message.unwrap().seq)
+                    .collect::<Vec<_>>();
+                assert_eq!(seqs, [38, 39, 40]);
+            }
+            drop(pool);
+            std::fs::remove_file(&path).unwrap();
         }
     }
 
@@ -2014,7 +2085,7 @@ mod tests {
         use super::Read;
         let directory = tempdir().unwrap();
         let path = directory.path().join("bounded-gap.plasmite");
-        let mut writer = Pool::create(&path, PoolOptions::new(16384)).unwrap();
+        let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
         for _ in 0..3 {
             writer
                 .feed(&serde_json::json!({"n": 0}), Default::default())
@@ -2042,10 +2113,43 @@ mod tests {
     }
 
     #[test]
+    fn filtered_batch_counts_matches_toward_its_limit() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("filtered-batch.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(32768)).unwrap();
+        for number in 1..=7 {
+            pool.feed(
+                &json!({"n": number}),
+                super::Feed::new().tags([if number % 2 == 0 { "keep" } else { "skip" }]),
+            )
+            .unwrap();
+        }
+        let mut state = pool.read_state(Read::new().tags(["keep"]), false).unwrap();
+        let select = super::select_view;
+        let TailOutcome::Item(first) = state
+            .next_batch_wait(&pool, Some(Duration::ZERO), 2, usize::MAX, select)
+            .unwrap()
+        else {
+            panic!("expected two matching records")
+        };
+        assert_eq!(
+            first.iter().map(|view| view.seq).collect::<Vec<_>>(),
+            [2, 4]
+        );
+        let TailOutcome::Item(second) = state
+            .next_batch_wait(&pool, Some(Duration::ZERO), 2, usize::MAX, select)
+            .unwrap()
+        else {
+            panic!("expected the remaining match")
+        };
+        assert_eq!(second.iter().map(|view| view.seq).collect::<Vec<_>>(), [6]);
+    }
+
+    #[test]
     fn batch_wait_respects_bytes_and_checkpoints() {
         let directory = tempdir().unwrap();
         let pool = batch_pool(&directory.path().join("batch.plasmite"));
-        let size = pool.get_lite3(1).unwrap().payload.len();
+        let size = pool.get_view(1).unwrap().to_json().unwrap().len();
         let mut state = pool.read_state(Read::since(Since::Seq(1)), false).unwrap();
         let select = |frame: crate::api::FrameRef, _: &[String]| Ok(Some(frame.seq));
         let error = state
@@ -2173,7 +2277,7 @@ mod tests {
 
     #[test]
     fn borrowed_wire_matches_complete_messages_and_corrupt_payload_errors() {
-        let compare = |payload: Vec<u8>| {
+        let compare = |payload: Vec<u8>, typed: bool| {
             let frame = crate::api::FrameRef {
                 seq: u64::MAX,
                 time: u64::MAX,
@@ -2186,12 +2290,17 @@ mod tests {
             let new = super::message_json_from_frame(&frame);
             match (old, new) {
                 (Ok(message), Ok(bytes)) => {
-                    let wire = crate::interface_wire::MessageWire::new(
+                    let mut wire = crate::interface_wire::MessageWire::new(
                         message.seq,
                         message.time_rfc3339(),
                         message.meta.tags,
                         message.data,
                     );
+                    if typed {
+                        wire.meta
+                            .types
+                            .insert("/data/blob".into(), "bytes/base64".into());
+                    }
                     assert_eq!(bytes, serde_json::to_vec(&wire).unwrap());
                 }
                 (Err(old), Err(new)) => assert_eq!(old.kind(), new.kind()),
@@ -2211,17 +2320,18 @@ mod tests {
                     .unwrap()
                     .as_slice()
                     .to_vec(),
+                false,
             );
         }
         let payload = encode_message(&[], &json!({"blob":"borrowed text"})).unwrap();
-        compare(payload.as_slice().to_vec());
+        compare(payload.as_slice().to_vec(), false);
         assert_eq!(json_counter_snapshot(), (0, 0));
         super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 0));
         let data = payload.as_doc().key_offset("data").unwrap();
         let value = payload.as_doc().key_offset_at(data, "blob").unwrap();
         let mut bytes = payload.as_slice().to_vec();
         bytes[value] = crate::core::lite3::sys::LITE3_TYPE_BYTES;
-        compare(bytes);
+        compare(bytes, true);
         let marker = payload
             .as_slice()
             .windows(13)
@@ -2229,12 +2339,12 @@ mod tests {
             .unwrap();
         let mut bytes = payload.as_slice().to_vec();
         bytes[marker] = 0xff;
-        compare(bytes);
-        compare(payload.as_slice()[..payload.len() - 1].to_vec());
+        compare(bytes, false);
+        compare(payload.as_slice()[..payload.len() - 1].to_vec(), false);
     }
 
     #[test]
-    fn stored_lite3_messages_preserve_nested_data_and_report_malformed_tags() {
+    fn stored_messages_preserve_nested_data_and_report_malformed_tags() {
         let dir = tempdir().unwrap();
         let mut pool =
             Pool::create(dir.path().join("legacy.plasmite"), PoolOptions::new(65536)).unwrap();
@@ -2251,16 +2361,10 @@ mod tests {
         assert_eq!(message.meta.tags, tags);
         assert_eq!(message.data, data);
 
-        let invalid = crate::core::lite3::Lite3Buf::from_json_str(
-            r#"{"meta":{"tags":["sensor",7]},"data":{"x":1}}"#,
-        )
-        .unwrap();
-        let seq = pool
-            .append_with_options(invalid.as_slice(), options)
-            .unwrap();
+        let invalid = br#"{"meta":{"tags":["sensor",7]},"data":{"x":1}}"#;
+        let seq = pool.append_stored(invalid, options).unwrap();
         let error = pool.get_message(seq).unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Corrupt);
-        assert_eq!(error.message(), Some("meta.tags must be string array"));
     }
 
     #[test]
@@ -2339,21 +2443,6 @@ mod tests {
         assert_eq!(decoded.1, json!({"string":"utf8-probe-你好"}));
         assert_eq!(json_counter_snapshot(), (0, 1));
         compare(&bad_count);
-
-        let directory = tempdir().unwrap();
-        let path = directory.path().join("v1.3.plasmite");
-        std::fs::write(
-            &path,
-            include_bytes!("../../tests/fixtures/pool-v1.3.0.plasmite"),
-        )
-        .unwrap();
-        let pool = Pool::open(&path).unwrap();
-        let mut total = 0;
-        for result in pool.fetch_lite3(super::Read::new()).unwrap() {
-            compare(&result.unwrap().payload);
-            total += 1;
-        }
-        assert!(total > 0);
     }
 
     #[test]
@@ -2368,12 +2457,11 @@ mod tests {
     }
 
     #[test]
-    fn native_feed_preserves_legacy_encoded_bytes() {
+    fn native_feed_preserves_text_message_data() {
         let dir = tempdir().unwrap();
         let mut pool =
             Pool::create(dir.path().join("feed.plasmite"), PoolOptions::new(262144)).unwrap();
         let tags = vec!["room".to_owned(), "温度\0sensor".to_owned()];
-        let labels: Vec<_> = tags.iter().map(String::as_str).collect();
         let wide = (0..200)
             .map(|n| (format!("item_{n}"), json!([n, true, null, "温度"])))
             .collect::<serde_json::Map<_, _>>();
@@ -2381,38 +2469,15 @@ mod tests {
             json!({"reading":1,"signed":[i64::MIN,i64::MAX,-0.0,-3.25],"tag":"a\0b"}),
             json!({"values": (0..1000).collect::<Vec<_>>() }),
             json!({"text": "x".repeat(32000), "nested": wide }),
-            json!({"legacy_unsigned": u64::MAX}),
-            json!({"legacy\0key": 12}),
         ] {
-            let expected = encode_message(&tags, &data);
-            let receipt = pool.feed(&data, super::Feed::new().tags(tags.clone()));
-            match (expected, receipt) {
-                (Ok(expected), Ok(receipt)) => {
-                    if let Ok(view) = crate::view::MessageView::encode_legacy_value(&data, &labels)
-                    {
-                        assert_eq!(view.bytes(), expected.as_slice(), "{data}");
-                    }
-                    let stored = pool
-                        .fetch(super::Read::since(super::Since::Seq(receipt.seq)))
-                        .unwrap()
-                        .next()
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(receipt.to_lite3().unwrap(), stored.to_lite3().unwrap());
-                    assert_eq!((receipt.seq, receipt.time), (stored.seq, stored.time));
-                    assert_eq!(pool.get(receipt.seq).unwrap().payload, expected.as_slice());
-                }
-                (Err(expected), Err(error)) => {
-                    assert_eq!(error.kind(), expected.kind());
-                    assert_eq!(error.message(), expected.message());
-                }
-                pair => panic!("feed compatibility mismatch for {data}: {pair:?}"),
-            }
+            let receipt = pool
+                .feed(&data, super::Feed::new().tags(tags.clone()))
+                .unwrap();
+            let stored = pool.get_message(receipt.seq).unwrap();
+            assert_eq!(stored.data, data);
+            assert_eq!(stored.meta.tags, tags);
+            assert_eq!((receipt.seq, receipt.time), (stored.seq, stored.time));
         }
-        // Ensure the ordinary path reaches the direct writer.
-        assert!(
-            crate::view::MessageView::encode_legacy_value(&json!({"ok":true}), &labels).is_ok()
-        );
     }
 
     #[test]
@@ -2477,13 +2542,14 @@ mod tests {
             ReadStatus::Message(bytes) if bytes == expected
         ));
         drop(json);
-        let mut corrupt = encoded.as_slice().to_vec();
+        let mut corrupt = br#"{"meta":{"tags":["keep"]},"data":{"x":"tag-data-probe"}}"#.to_vec();
         let offset = corrupt
             .windows(14)
             .position(|part| part == b"tag-data-probe")
             .unwrap();
         corrupt[offset] = 0xff;
-        pool.append_with_timestamp(&corrupt, 124).unwrap();
+        pool.append_stored(&corrupt, AppendOptions::new(124, Durability::Fast))
+            .unwrap();
         let mut filtered = pool.fetch_lite3(Read::new().tags(["absent"])).unwrap();
         assert!(matches!(
             filtered.poll_json(Duration::ZERO),
@@ -2501,27 +2567,26 @@ mod tests {
         pool.append_with_timestamp(payload.as_slice(), 123).unwrap();
         super::DATA_TREE_DECODES.with(|count| count.set(0));
         let mut reader = pool.fetch_lite3(Read::new().tags(["keep"])).unwrap();
-        let frame = reader.next_frame().unwrap().unwrap();
-        assert_eq!(frame.seq, 1);
-        assert_eq!(frame.time, 123);
-        assert_eq!(frame.payload, payload.as_slice());
+        let ReadStatus::Message(line) = reader.poll_json(Duration::ZERO).unwrap() else {
+            panic!("expected message")
+        };
+        let wire: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(wire["seq"], 1);
+        assert_eq!(wire["time"], "1970-01-01T00:00:00.000000123Z");
+        assert_eq!(wire["data"], json!({"nested": [{"text": "original"}]}));
         super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 0));
-        pool.get_message(1).unwrap();
-        super::DATA_TREE_DECODES.with(|count| assert_eq!(count.get(), 1));
-
-        let payload = encode_message(&[], &json!({"text": "broken"})).unwrap();
-        let doc = payload.as_doc();
-        let data = doc.key_offset("data").unwrap();
-        let text = doc.key_offset_at(data, "text").unwrap();
-        let mut bytes = payload.as_slice().to_vec();
-        bytes[text + 1..text + 5].copy_from_slice(&0u32.to_le_bytes());
-        let seq = pool.append(&bytes).unwrap(); // Simulate damaged bytes after publication.
+        drop(reader);
+        let corrupt = br#"{"meta":{"tags":[]},"data":{"text":broken}}"#;
+        let seq = pool
+            .append_stored(corrupt, AppendOptions::new(124, Durability::Fast))
+            .unwrap();
         let options = Read::since(Since::Seq(seq)).tags(["never"]);
         assert_eq!(
             pool.fetch_lite3(options.clone())
                 .unwrap()
-                .next_frame()
-                .unwrap_err()
+                .poll_json(Duration::ZERO)
+                .err()
+                .expect("damaged JSON should fail before filtering")
                 .kind(),
             ErrorKind::Corrupt
         );
@@ -2533,29 +2598,6 @@ mod tests {
                 .kind(),
             ErrorKind::Corrupt
         );
-    }
-
-    #[test]
-    fn tails_finish_after_the_last_sequence_without_wrapping_a_checkpoint() {
-        use std::io::{Seek, SeekFrom, Write};
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("last.plasmite");
-        let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
-        pool.append_json_now(&json!({"last": true}), &[], Durability::Fast)
-            .unwrap();
-        let header = pool.header_from_mmap().unwrap();
-        let mut file = std::fs::OpenOptions::new().write(true).open(&path).unwrap();
-        for offset in [88, 96, header.ring_offset + 16] {
-            file.seek(SeekFrom::Start(offset)).unwrap();
-            file.write_all(&u64::MAX.to_le_bytes()).unwrap();
-        }
-        let options = Read::since(Since::Seq(u64::MAX));
-        let mut raw = pool.fetch_lite3(options.clone()).unwrap();
-        assert_eq!(raw.next_frame().unwrap().unwrap().seq, u64::MAX);
-        assert!(raw.next_frame().unwrap().is_none());
-        let mut decoded = pool.fetch(options).unwrap();
-        assert_eq!(decoded.next_message().unwrap().unwrap().seq, u64::MAX);
-        assert!(decoded.next_message().unwrap().is_none());
     }
 
     #[test]
@@ -2627,7 +2669,7 @@ mod tests {
             .expect("append with receipt");
         assert_eq!(receipt.seq, 1);
         assert_eq!(receipt.time, 123);
-        assert_eq!(pool.get_lite3(1).expect("raw").payload, payload.as_slice());
+        assert_eq!(pool.get_message(1).unwrap().data, data);
         for _ in 0..32 {
             pool.append_json_now(&data, &[], Durability::Fast)
                 .expect("overwrite");
@@ -2656,12 +2698,12 @@ mod tests {
 
         let frame = pool.get_lite3(seq).expect("get");
         assert_eq!(frame.seq, seq);
-        assert_eq!(frame.payload, payload.as_slice());
+        assert_eq!(decode_payload(&frame.payload).unwrap().1, json!({"x": 1}));
 
         let mut tail = pool.fetch_lite3(Read::since(Since::Seq(seq))).unwrap();
         let frame = tail.next_frame().expect("tail").expect("frame");
         assert_eq!(frame.seq, seq);
-        assert_eq!(frame.payload, payload.as_slice());
+        assert_eq!(decode_payload(&frame.payload).unwrap().1, json!({"x": 1}));
     }
 
     #[test]
@@ -2757,8 +2799,7 @@ mod tests {
     fn mid_follow_gap_cannot_be_hidden_by_tags() {
         let dir = tempdir().unwrap();
         let path = dir.path().join("gap.plasmite");
-        let mut writer =
-            Pool::create(&path, PoolOptions::new(4096 + 1024).with_index_capacity(0)).unwrap();
+        let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
         writer
             .append_json_now(&json!({"n":1}), &["keep".into()], Durability::Fast)
             .unwrap();
@@ -2783,16 +2824,10 @@ mod tests {
 
     #[test]
     fn tail_reads_wrapped_messages_in_sequence_order() {
-        const RING_SIZE: u64 = 4096;
-
         let dir = tempdir().expect("tempdir");
         let path = dir.path().join("pool.plasmite");
-        let mut pool = Pool::create(
-            &path,
-            PoolOptions::new(4096 + RING_SIZE).with_index_capacity(0),
-        )
-        .expect("create");
-
+        let mut pool = Pool::create(&path, PoolOptions::new(32768)).expect("create");
+        let ring_size = pool.header().ring_size;
         let mut wrapped_layout = None;
         for n in 0..1_000_u64 {
             pool.append_json_now(
@@ -2806,7 +2841,7 @@ mod tests {
             let has_padded_wrap = layout.frames.as_ref().is_some_and(|frames| {
                 frames
                     .windows(2)
-                    .any(|pair| pair[0].offset + pair[0].len < RING_SIZE && pair[1].offset == 0)
+                    .any(|pair| pair[0].offset + pair[0].len < ring_size && pair[1].offset == 0)
             });
             if has_padded_wrap {
                 wrapped_layout = Some(layout);

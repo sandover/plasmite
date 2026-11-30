@@ -17,7 +17,7 @@ pub mod view;
 
 mod api {
     pub(crate) use crate::feed_numbers;
-    use crate::{Error, ErrorKind};
+    pub(crate) use crate::{Error, ErrorKind};
     pub(crate) fn format_ts(ns: u64) -> Result<String, Error> {
         time::OffsetDateTime::from_unix_timestamp_nanos(ns as i128)
             .map_err(|err| Error::new(ErrorKind::Internal).with_source(err))?
@@ -213,16 +213,34 @@ fn own(view: view::MessageView) -> *mut Owner {
     Box::into_raw(Box::new(Owner { view }))
 }
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize) -> *mut Owner {
+pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize, json: bool) -> *mut Owner {
     // input_alloc and the JS adapter establish this allocation/layout and fill it.
     let bytes = if len == 0 {
         Vec::new()
     } else {
         unsafe { Vec::from_raw_parts(ptr, len, len) }
     };
-    result(
-        view::MessageView::from_owned(bytes, 0, 0, 0).map(own),
-        std::ptr::null_mut(),
+    let view = if json {
+        decode_json(&bytes)
+    } else {
+        view::MessageView::from_snapshot(bytes, 0, 0)
+    };
+    result(view.map(own), std::ptr::null_mut())
+}
+
+fn decode_json(bytes: &[u8]) -> Result<view::MessageView, Error> {
+    let wire: interface_wire::MessageWire<&serde_json::value::RawValue> =
+        serde_json::from_slice(bytes).map_err(|error| {
+            Error::new(ErrorKind::Corrupt)
+                .with_message("invalid HTTP message envelope")
+                .with_source(error)
+        })?;
+    view::MessageView::from_typed_json_bytes(
+        wire.data,
+        wire.meta.tags,
+        wire.meta.source,
+        wire.meta.sender,
+        wire.meta.types,
     )
 }
 #[unsafe(no_mangle)]
@@ -233,15 +251,16 @@ pub(crate) unsafe extern "C" fn owner_free(owner: *mut Owner) {
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_ptr(owner: *const Owner) -> *const u8 {
-    unsafe { (*owner).view.bytes().as_ptr() }
+    unsafe { (*owner).view.snapshot_bytes().as_ptr() }
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_len(owner: *const Owner) -> usize {
-    unsafe { (*owner).view.bytes().len() }
+    unsafe { (*owner).view.snapshot_bytes().len() }
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_safe(owner: *const Owner) -> bool {
-    unsafe { (*owner).view.json_native_safe() }
+    let view = unsafe { &(*owner).view };
+    !view.is_text_backed() && view.json_native_safe()
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_retained(owner: *const Owner) -> usize {

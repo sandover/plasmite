@@ -41,16 +41,16 @@ import os
 import plasmite
 
 ref = os.environ["PLASMITE_TEST_HTTPS_ORIGIN"] + "/python"
-with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "python"}) as created, plasmite.open_pool(ref) as pool:
+with plasmite.create_pool(ref, 65536, about="Python smoke", example={"from": "python"}) as created, plasmite.open(ref) as pool:
     assert pool.info()["about"] == "Python smoke"
     assert pool.info()["example"] == {"from": "python"}
     with pool.follow(tags=["test"]) as live:
         assert live.get(timeout=0.01) is None
         first = created.feed({"from": "python"}, tags=["test"])
         received = live.get(timeout=3)
-        assert type(received) is type(first) is plasmite.Message
-        assert received.seq == first.seq and received.to_binary() == first.to_binary()
-        assert received.sender == first.sender == "binding-test"
+        assert type(received) is plasmite.Message and type(first) is plasmite.Receipt
+        assert (received.seq, received.time) == (first.seq, first.time)
+        assert received.sender == "binding-test"
         assert received.field("from") == "python"
     with pool.fetch(last=1) as reader:
         messages = list(reader)
@@ -75,12 +75,11 @@ const { Message, openPool, createPool } = require(process.argv[2]);
       assert.equal(await live.read({ timeoutMs: 10 }), null);
       const first = await created.feed({ from: "node" }, { tags: ["test"] });
       const received = await live.read({ timeoutMs: 3000 });
-      assert.ok(first instanceof Message);
       assert.ok(received instanceof Message);
       assert.equal(received.seq, first.seq);
       assert.equal(received.meta.sender, "binding-test");
       assert.equal(received.field("from"), "node");
-      assert.deepEqual(received.toBinary(), first.toBinary());
+      assert.equal(received.time, first.time);
     } finally { live.close(); }
     const reader = await pool.fetch({ last: 1 });
     const messages = [];

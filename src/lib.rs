@@ -2,11 +2,11 @@
 //! Open a named pool, follow it, and feed a value using the same handle.
 //!
 //! ```no_run
-//! use plasmite::OpenOptions;
+//! use plasmite::Pool;
 //! use serde_json::json;
 //!
 //! fn main() -> Result<(), Box<dyn std::error::Error>> {
-//!     let pool = OpenOptions::new().create(true).open("events")?;
+//!     let pool = Pool::options().create(true).open("events")?;
 //!     let mut reader = pool.follow()?;
 //!     pool.feed(&json!({"hello": "world"}))?;
 //!     println!("{}", reader.recv()?);
@@ -26,7 +26,7 @@ mod core;
 #[doc(hidden)]
 pub mod view;
 pub use api::public::{
-    Client, Message, OpenOptions, Pool, ReadOptions, Reader, UdpEvent, Writer, open_pool,
+    Client, Message, Pool, PoolOpen, ReadOptions, Reader, Receipt, UdpEvent, Writer,
 };
 pub use api::{
     Bounds, Durability, PoolAgeMetrics, PoolDescription, PoolInfo, PoolMetrics, PoolOptions,

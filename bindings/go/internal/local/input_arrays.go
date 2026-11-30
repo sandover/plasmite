@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"math"
 	"reflect"
+	"strconv"
 	"unsafe"
 )
 
@@ -61,7 +62,7 @@ func (in *nativeInput) collectScalars(value reflect.Value, parent uintptr, key s
 			case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 				number := item.Uint()
 				if number > math.MaxInt64 {
-					return true, invalidArgumentError("integer exceeds i64")
+					return true, &inputIntegerError{value: number, path: []string{strconv.Itoa(i)}}
 				}
 				binary.NativeEndian.PutUint64(snapshot[i*8:], number)
 			default:

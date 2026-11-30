@@ -219,7 +219,7 @@ function backend(owner) {
     encodedBytes: () => owner.encodedBytes(),
   };
 }
-function decodeOwner(payload) {
+function decodeOwner(payload, json = false) {
   const bytes = bytesOf(payload);
   const pointer = bytes.byteLength ? allocate(bytes.byteLength) : 0;
   try { if (bytes.byteLength) memory().u8.set(bytes, pointer); } catch (err) {
@@ -227,7 +227,7 @@ function decodeOwner(payload) {
     throw err;
   }
   // The core consumes input_alloc's allocation even when validation fails.
-  const owner = core().wasm.owner_decode(pointer, bytes.byteLength);
+  const owner = core().wasm.owner_decode(pointer, bytes.byteLength, json);
   if (!owner) throw error();
   return new PortableOwner(owner);
 }
@@ -238,6 +238,10 @@ function identity(value, name) {
 async function decodeMessage(payload, seq, timestampNs) {
   identity(seq, 'seq'); identity(timestampNs, 'timestampNs');
   return createMessageView(backend(decodeOwner(payload)), seq, timestampNs);
+}
+function decodeJsonMessage(payload, seq, timestampNs) {
+  identity(seq, 'seq'); identity(timestampNs, 'timestampNs');
+  return createMessageView(backend(decodeOwner(payload, true)), seq, timestampNs);
 }
 function encoded(reference) {
   const owner = inputHelpers.existingOwner?.(reference.backend) ?? reference.backend.owner;
@@ -328,11 +332,11 @@ function encodeMessage(data, tags) {
 function prepareAppend(data, tags) {
   const reference = messageReference(data);
   if (reference && tags === undefined) {
-    return { payload: encoded(reference), message: data, discard() {} };
+    return { get payload() { return encoded(reference); }, message: data, discard() {} };
   }
   const owner = encodeOwner(data, tags);
   try {
-    return { payload: owner.encodedBytes(),
+    return { get payload() { return owner.encodedBytes(); },
       message: createMessageView(backend(owner), 0n, 0n),
       discard() { releaseOwner(owner); } };
   } catch (err) { releaseOwner(owner); throw err; }
@@ -350,4 +354,4 @@ function diagnostics() {
     ownerCount: core().wasm.live_owners(), backingBytes: core().wasm.live_bytes(),
     lookupWorkspaceBytes: runtime.lookupPointer ? 256 : 0 };
 }
-module.exports = { decodeMessage, encodeMessage, prepareAppend, messageWithIdentity, diagnostics };
+module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, prepareAppend, messageWithIdentity, diagnostics };

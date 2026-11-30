@@ -1,13 +1,13 @@
 use super::Fixture;
 pub use plasmite::Pool;
-use plasmite::{Durability, Reader, open_pool};
+use plasmite::{Durability, Reader};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 use serde_json::Value;
 use std::fmt;
 use std::path::Path;
 
 pub fn open(path: &str) -> Result<Pool, String> {
-    open_pool(Path::new(path)).map_err(|error| error.to_string())
+    plasmite::Pool::open(Path::new(path)).map_err(|error| error.to_string())
 }
 
 pub fn feed(pool: &mut Pool, data: &impl Serialize, flush: bool) -> Result<u64, String> {
@@ -80,7 +80,7 @@ struct BinaryRead<'a> {
     end: Option<bool>,
 }
 
-pub fn follow(pool: &Pool) -> Reader {
+pub fn follow(pool: &Pool, _fixture: &Fixture) -> Reader {
     pool.follow().unwrap()
 }
 

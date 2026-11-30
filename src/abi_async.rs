@@ -29,7 +29,10 @@ enum Reader {
 enum Item {
     Reader(NetworkRead),
     Message(MessageView),
+    Batch(NetworkBatch),
 }
+
+pub struct NetworkBatch(Vec<Option<MessageView>>);
 
 fn start(
     token: u64,
@@ -70,6 +73,14 @@ fn start(
                     Ok(()) => report(token, 1, owner.cast(), ptr::null_mut()),
                     Err(err) => report_error(token, report, err),
                 }
+            }
+            Ok(Some(Item::Batch(batch))) => {
+                report(
+                    token,
+                    5,
+                    Box::into_raw(Box::new(batch)).cast(),
+                    ptr::null_mut(),
+                );
             }
             Ok(None) => report(token, 2, ptr::null(), ptr::null_mut()),
             Err(err) => report_error(token, report, err),
@@ -161,6 +172,65 @@ pub extern "C" fn pls_internal_async_network_next(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_async_network_next_many(
+    reader: *const NetworkRead,
+    max: usize,
+    token: u64,
+    report: Report,
+    out: *mut *mut Job,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let Some(reader) = (unsafe { reader.as_ref() }) else {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("reader is closed"),
+        );
+    };
+    if max == 0 {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("batch size must be positive"),
+        );
+    }
+    let reader = reader.0.clone();
+    start(token, report, out, error, async move {
+        let Reader::Http(reader) = &mut *reader.lock().await else {
+            return Err(Error::new(ErrorKind::Usage).with_message("UDP does not support batches"));
+        };
+        let messages = reader.next_many(max).await?;
+        if messages.is_empty() {
+            Ok(None)
+        } else {
+            Ok(Some(Item::Batch(NetworkBatch(
+                messages.into_iter().map(Some).collect(),
+            ))))
+        }
+    })
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_async_batch_take(
+    batch: *mut NetworkBatch,
+    index: usize,
+) -> *const pls_message_view {
+    let mut owner = ptr::null();
+    if let Some(message) = unsafe { batch.as_mut() }
+        .and_then(|batch| batch.0.get_mut(index))
+        .and_then(Option::take)
+    {
+        publish(message, &mut owner).expect("valid output pointer");
+    }
+    owner
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_async_batch_free(batch: *mut NetworkBatch) {
+    if !batch.is_null() {
+        unsafe { drop(Box::from_raw(batch)) };
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_async_http_feed(
     pool: *const pls_pool,
     kind: u32,
@@ -181,19 +251,18 @@ pub extern "C" fn pls_internal_async_http_feed(
     let pool = pool.clone();
     let prepared = (|| {
         let bytes = unsafe { feed_input_bytes(input, len, "message") }?;
-        let input = match kind {
-            1 => FeedInput::Json(bytes),
-            2 | 3 => FeedInput::Lite3(bytes),
-            _ => return Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
-        };
+        let feed = parse_feed(options)?;
         let source = pool.source.as_deref();
-        let (mut view, durability) = parse_feed(options)?.prepare(input, source)?;
-        // Kind 3 is application data encoded in Python before crossing the ABI.
-        // Kind 2 carries an existing message and keeps its source as-is.
-        if let Some(source) = source.filter(|_| kind == 3) {
-            view = view.with_source(source)?;
+        match kind {
+            1 => feed.prepare(FeedInput::Json(bytes), source),
+            2 | 3 => {
+                let durability = feed.encoded_durability()?;
+                let source = source.filter(|_| kind == 3);
+                let view = crate::abi::batches::prepare_json_message(bytes, source)?;
+                Ok((view, durability))
+            }
+            _ => Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
         }
-        Ok((view, durability))
     })();
     let (view, durability) = match prepared {
         Ok(prepared) => prepared,

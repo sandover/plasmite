@@ -4,7 +4,6 @@
 //! Invariants: Never returns `Writing` or invalid frames; retained damage is corruption.
 //! Invariants: Detects overwrite (fell-behind) and resynchronizes to the current tail.
 use crate::core::error::{Error, ErrorKind};
-use crate::core::frame::{self, FRAME_HEADER_LEN, FrameHeader, FrameState};
 use crate::core::pool::{Pool, PoolHeader};
 
 #[derive(Debug, PartialEq)]
@@ -46,7 +45,7 @@ impl FrameView<'_> {
     }
 }
 
-// Marks frames that hold a canonical text body. Callers still consume Lite3.
+// Marks frames that hold a stored JSON message line.
 pub(crate) const TEXT_FRAME: u32 = 1 << 31;
 pub(crate) use crate::view::text::CANONICAL_TEXT;
 
@@ -108,6 +107,12 @@ impl Cursor {
             CursorResult::Message(frame) => frame.into_message_frame().map(CursorResult::Message),
             other => Ok(other),
         }
+    }
+
+    /// Return the stored record without changing its encoding.
+    #[doc(hidden)]
+    pub fn next_stored(&mut self, pool: &Pool) -> Result<CursorResult, Error> {
+        self.next_snapshot(pool, None)
     }
 
     pub(crate) fn next_snapshot(
@@ -189,7 +194,7 @@ impl Cursor {
         }
     }
 
-    /// Position the cursor at the first matching frame in the opening range.
+    /// Fix the search range at opening and release the lock between chunks.
     pub(crate) fn seek_time(
         &mut self,
         pool: &Pool,
@@ -250,9 +255,7 @@ impl Cursor {
             && seq > header.oldest_seq
             && seq <= header.newest_seq
         {
-            if header.is_plaintext() {
-                pool.seek_index_locked(self, header, seq, None);
-            }
+            pool.seek_index_locked(self, header, seq, None);
             if !self.started
                 && let Some((offset, _)) =
                     pool.scan_history_locked(header, None, |frame| frame.seq >= seq)?
@@ -291,13 +294,18 @@ impl Cursor {
 
         let tail = header.tail_off as usize;
         let head = header.head_off as usize;
+        if self.last_seq != 0 && self.last_seq < header.oldest_seq.saturating_sub(1) {
+            self.next_off = tail;
+            self.last_seq = 0;
+            return Ok(CursorViewResult::FellBehind);
+        }
         if !self.started {
             self.next_off = tail;
             self.started = true;
         }
         let is_full = head == tail && header.oldest_seq != 0;
         if !is_full && self.next_off == head {
-            if header.is_plaintext() && expected.is_some_and(|seq| seq <= header.newest_seq) {
+            if expected.is_some_and(|seq| seq <= header.newest_seq) {
                 return Err(pool.malformed_frame_error(self.next_off));
             }
             return Ok(CursorViewResult::WouldBlock);
@@ -308,7 +316,7 @@ impl Cursor {
         {
             // With the same plaintext publication, rewinding to the same
             // tail cannot repair a record that crossed the published range.
-            if header.is_plaintext() && !position_may_be_stale {
+            if !position_may_be_stale {
                 return Err(pool.malformed_frame_error(self.next_off));
             }
             self.next_off = tail;
@@ -335,11 +343,9 @@ impl Cursor {
                     return Ok(CursorViewResult::FellBehind);
                 }
                 ReadResult::Message { frame, next_off } => {
-                    if header.is_plaintext()
-                        && expected.is_some_and(|seq| {
-                            seq >= header.oldest_seq && seq <= header.newest_seq && frame.seq > seq
-                        })
-                    {
+                    if expected.is_some_and(|seq| {
+                        seq >= header.oldest_seq && seq <= header.newest_seq && frame.seq > seq
+                    }) {
                         return Err(pool.malformed_frame_error(self.next_off));
                     }
                     if frame.seq < header.oldest_seq
@@ -348,7 +354,7 @@ impl Cursor {
                     {
                         if frame.seq < header.oldest_seq
                             && self.next_off != tail
-                            && (!header.is_plaintext() || position_may_be_stale)
+                            && position_may_be_stale
                         {
                             self.next_off = tail;
                             self.last_seq = 0;
@@ -386,73 +392,6 @@ pub(crate) enum ReadResult<'a> {
     FellBehind,
 }
 
-pub(crate) fn read_frame_at<'a>(
-    mmap: &'a [u8],
-    ring_offset: usize,
-    ring_size: usize,
-    offset: usize,
-) -> Result<ReadResult<'a>, Error> {
-    if offset >= ring_size {
-        return Ok(ReadResult::FellBehind);
-    }
-    let start = ring_offset + offset;
-    let end = start + FRAME_HEADER_LEN;
-    if end > ring_offset + ring_size {
-        // The planner leaves short end padding when a wrap marker cannot fit.
-        return Ok(ReadResult::Wrap);
-    }
-
-    let h1 = match FrameHeader::decode(&mmap[start..end]) {
-        Ok(header) => header,
-        Err(_) => return Ok(ReadResult::FellBehind),
-    };
-
-    match h1.state {
-        FrameState::Wrap => return Ok(ReadResult::Wrap),
-        FrameState::Committed => {}
-        // Writers are excluded by the caller's shared lock. A retained frame
-        // left Writing/Empty after a crash is invalid, not future publication.
-        _ => return Ok(ReadResult::FellBehind),
-    }
-
-    if h1.validate(ring_size).is_err() {
-        return Ok(ReadResult::FellBehind);
-    }
-
-    let frame_len = match frame::frame_total_len(FRAME_HEADER_LEN, h1.payload_len as usize) {
-        Some(len) => len,
-        None => return Ok(ReadResult::FellBehind),
-    };
-    if offset + frame_len > ring_size {
-        return Ok(ReadResult::FellBehind);
-    }
-
-    let payload_start = start + FRAME_HEADER_LEN;
-    let payload_end = payload_start + h1.payload_len as usize;
-    let payload = &mmap[payload_start..payload_end];
-
-    let marker_start = payload_end;
-    let marker_end = marker_start + frame::FRAME_COMMIT_MARKER_LEN;
-    if &mmap[marker_start..marker_end] != frame::FRAME_COMMIT_MARKER.as_slice() {
-        return Ok(ReadResult::FellBehind);
-    }
-
-    let mut next_off = offset + frame_len;
-    if next_off == ring_size {
-        next_off = 0;
-    }
-
-    Ok(ReadResult::Message {
-        frame: FrameView {
-            seq: h1.seq,
-            time: h1.timestamp_ns,
-            flags: h1.flags,
-            payload,
-        },
-        next_off,
-    })
-}
-
 fn offset_in_range(
     offset: usize,
     tail: usize,
@@ -480,120 +419,32 @@ fn offset_in_range(
 
 #[cfg(test)]
 mod tests {
-    use super::{Cursor, CursorResult, ReadResult, read_frame_at};
-    use crate::core::frame::{self, FRAME_HEADER_LEN, FrameHeader, FrameState};
-    use crate::core::lite3;
+    use super::{Cursor, CursorResult};
+    use crate::api::Feed;
     use crate::core::pool::{Pool, PoolOptions};
-    use serde_json::json;
-
-    #[test]
-    fn missing_commit_marker_is_rejected() {
-        let payload = lite3::encode_message(&[], &json!({"x": 1})).expect("payload");
-        let ring_size = frame::frame_total_len(FRAME_HEADER_LEN, payload.len()).expect("len");
-        let mut buf = vec![0u8; ring_size];
-
-        let header = FrameHeader::new(FrameState::Committed, 0, 1, 1, payload.len() as u32, 0);
-        buf[0..FRAME_HEADER_LEN].copy_from_slice(&header.encode());
-        buf[FRAME_HEADER_LEN..FRAME_HEADER_LEN + payload.len()].copy_from_slice(payload.as_slice());
-        // Intentionally omit the commit marker.
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::FellBehind));
-    }
-
-    #[test]
-    fn wrap_marker_is_reported() {
-        let ring_size = FRAME_HEADER_LEN * 2;
-        let mut buf = vec![0u8; ring_size];
-        let header = FrameHeader::new(FrameState::Wrap, 0, 0, 0, 0, 0);
-        buf[0..FRAME_HEADER_LEN].copy_from_slice(&header.encode());
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::Wrap));
-    }
-
-    #[test]
-    fn invalid_magic_falls_behind() {
-        let ring_size = FRAME_HEADER_LEN * 2;
-        let mut buf = vec![0u8; ring_size];
-        buf[0..4].copy_from_slice(b"NOPE");
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::FellBehind));
-    }
-
-    #[test]
-    fn writing_state_is_invalid_under_a_snapshot_lock() {
-        let payload = lite3::encode_message(&[], &json!({"x": 1})).expect("payload");
-        let ring_size = FRAME_HEADER_LEN + payload.len();
-        let mut buf = vec![0u8; ring_size];
-        let header = FrameHeader::new(FrameState::Writing, 0, 1, 1, payload.len() as u32, 0);
-        buf[0..FRAME_HEADER_LEN].copy_from_slice(&header.encode());
-        buf[FRAME_HEADER_LEN..FRAME_HEADER_LEN + payload.len()].copy_from_slice(payload.as_slice());
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::FellBehind));
-    }
-
-    #[test]
-    fn header_length_mismatch_falls_behind() {
-        let payload = lite3::encode_message(&[], &json!({"x": 1})).expect("payload");
-        let ring_size = frame::frame_total_len(FRAME_HEADER_LEN, payload.len()).expect("len");
-        let mut buf = vec![0u8; ring_size];
-        let mut header = FrameHeader::new(FrameState::Committed, 0, 1, 1, payload.len() as u32, 0);
-        header.header_len = 0;
-        buf[0..FRAME_HEADER_LEN].copy_from_slice(&header.encode());
-        write_payload_and_marker(&mut buf, payload.as_slice());
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::FellBehind));
-    }
-
-    #[test]
-    fn payload_length_xor_mismatch_falls_behind() {
-        let payload = lite3::encode_message(&[], &json!({"x": 1})).expect("payload");
-        let ring_size = frame::frame_total_len(FRAME_HEADER_LEN, payload.len()).expect("len");
-        let mut buf = vec![0u8; ring_size];
-        let mut header = FrameHeader::new(FrameState::Committed, 0, 1, 1, payload.len() as u32, 0);
-        header.payload_len_xor ^= 0xFF;
-        buf[0..FRAME_HEADER_LEN].copy_from_slice(&header.encode());
-        write_payload_and_marker(&mut buf, payload.as_slice());
-
-        let result = read_frame_at(&buf, 0, ring_size, 0).expect("read");
-        assert!(matches!(result, ReadResult::FellBehind));
-    }
 
     #[test]
     fn cursor_resyncs_on_overwrite() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let path = dir.path().join("pool.plasmite");
-        let payload = lite3::encode_message(&[], &json!({"x": 2})).expect("payload");
-        let frame_len = frame::frame_total_len(FRAME_HEADER_LEN, payload.len()).expect("len");
-        let ring_size = frame_len + FRAME_HEADER_LEN;
-        let mut pool = Pool::create(
-            &path,
-            PoolOptions::new(4096 + ring_size as u64).with_index_capacity(0),
-        )
-        .expect("create");
-        pool.append(payload.as_slice()).expect("append 1");
+        let dir = tempfile::tempdir().unwrap();
+        let mut pool =
+            Pool::create(dir.path().join("pool.plasmite"), PoolOptions::new(32768)).unwrap();
+        let data = serde_json::json!({"sample": "x".repeat(1024)});
+        pool.feed(&data, Feed::default()).unwrap();
         let mut cursor = Cursor::new();
-        let result = cursor.next(&pool).expect("next");
-        assert!(matches!(result, CursorResult::Message(_)));
-
-        pool.append(payload.as_slice()).expect("append 2");
-        cursor.next_off = ring_size + 8;
-        let result = cursor.next(&pool).expect("next");
-        assert!(matches!(result, CursorResult::FellBehind));
-        let result = cursor.next(&pool).expect("next");
-        assert!(matches!(result, CursorResult::Message(_)));
-    }
-
-    fn write_payload_and_marker(buf: &mut [u8], payload: &[u8]) {
-        let payload_start = FRAME_HEADER_LEN;
-        let payload_end = payload_start + payload.len();
-        buf[payload_start..payload_end].copy_from_slice(payload);
-        let marker_start = payload_end;
-        let marker_end = marker_start + frame::FRAME_COMMIT_MARKER_LEN;
-        buf[marker_start..marker_end].copy_from_slice(&frame::FRAME_COMMIT_MARKER);
+        assert!(
+            matches!(cursor.next(&pool).unwrap(), CursorResult::Message(frame) if frame.seq == 1)
+        );
+        for _ in 0..25 {
+            pool.feed(&data, Feed::default()).unwrap();
+        }
+        let oldest = pool.bounds().unwrap().oldest_seq.unwrap();
+        assert!(oldest > 1);
+        assert!(matches!(
+            cursor.next(&pool).unwrap(),
+            CursorResult::FellBehind
+        ));
+        assert!(
+            matches!(cursor.next(&pool).unwrap(), CursorResult::Message(frame) if frame.seq == oldest)
+        );
     }
 }

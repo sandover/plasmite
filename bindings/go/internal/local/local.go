@@ -33,6 +33,7 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 )
 
 type ErrorKind = api.ErrorKind
@@ -100,7 +101,7 @@ func PoolRefURI(uri string) PoolRef { return api.PoolRefURI(uri) }
 
 type Message = api.Message
 type JSON = api.JSON
-type Lite3 = api.Lite3
+type Lite3 = message.Lite3
 type PoolDescription = api.PoolDescription
 
 type lite3Frame struct {

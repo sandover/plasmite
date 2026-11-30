@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -15,6 +16,51 @@ import (
 var _ io.Closer = (*plasmite.Pool)(nil)
 var _ io.Closer = (*plasmite.Reader)(nil)
 var _ io.Closer = (*plasmite.Client)(nil)
+
+func TestPlaintextBatch(t *testing.T) {
+	ctx := context.Background()
+	client, err := plasmite.NewClient(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	pool, err := client.CreatePool("samples", 65536)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	type sample struct {
+		Reading []byte `json:"reading"`
+	}
+	if _, err = pool.FeedMany(ctx, []any{sample{[]byte{42}}, 3}); !errors.Is(err, plasmite.ErrUsage) {
+		t.Fatalf("invalid batch returned %v", err)
+	}
+	values := []sample{{[]byte{42}}, {[]byte{0, 255}}}
+	receipts, err := pool.FeedMany(ctx, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader, err := pool.Fetch(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	messages, err := reader.NextMany(ctx, 10)
+	if err != nil || len(messages) != len(values) || len(receipts) != len(values) {
+		t.Fatalf("batch returned %d receipts, %d messages and %v", len(receipts), len(messages), err)
+	}
+	for index, message := range messages {
+		var decoded sample
+		if err = message.Decode(&decoded); err != nil {
+			t.Fatal(err)
+		}
+		receipt := receipts[index]
+		if receipt.Seq != uint64(index+1) || message.Seq() != receipt.Seq ||
+			!message.Time().Equal(receipt.Time) || !slices.Equal(decoded.Reading, values[index].Reading) {
+			t.Fatalf("message %d did not match its receipt and payload", index)
+		}
+	}
+}
 
 func TestPublicPoolWorkflow(t *testing.T) {
 	ctx := context.Background()
@@ -28,7 +74,7 @@ func TestPublicPoolWorkflow(t *testing.T) {
 	if !errors.Is(err, plasmite.ErrNotFound) {
 		t.Fatalf("missing pool returned %v", err)
 	}
-	pool, err := client.Open(ctx, "events", plasmite.Create())
+	pool, err := client.Open(ctx, "events", plasmite.Create)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,12 +98,12 @@ func TestPublicPoolWorkflow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if read.Seq() != written.Seq() || !read.Time().Equal(written.Time()) ||
+	if read.Seq() != written.Seq || !read.Time().Equal(written.Time) ||
 		string(read.Data()) != `{"hello":"world"}` || !json.Valid([]byte(read.String())) {
 		t.Fatalf("feed did not round-trip: %v", read)
 	}
 
-	history, err := pool.Fetch(ctx, plasmite.Since(written.Seq()), plasmite.Tags("deploy"))
+	history, err := pool.Fetch(ctx, plasmite.After(written.Seq-1), plasmite.Tags("deploy"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +115,7 @@ func TestPublicPoolWorkflow(t *testing.T) {
 		}
 		sequences = append(sequences, message.Seq())
 	}
-	if len(sequences) != 1 || sequences[0] != written.Seq() {
+	if len(sequences) != 1 || sequences[0] != written.Seq {
 		t.Fatalf("fetch returned %v", sequences)
 	}
 }
@@ -77,12 +123,12 @@ func TestPublicPoolWorkflow(t *testing.T) {
 func TestOpenFileAndUDPOptions(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "direct.plasmite")
-	pool, err := plasmite.Open(ctx, path, plasmite.Create())
+	pool, err := plasmite.Open(ctx, path, plasmite.Create)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer pool.Close()
-	if _, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/events", plasmite.Create()); !errors.Is(err, plasmite.ErrUsage) {
+	if _, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/events", plasmite.Create); !errors.Is(err, plasmite.ErrUsage) {
 		t.Fatalf("UDP open with creation returned %v", err)
 	}
 	udp, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/does-not-exist")
@@ -103,20 +149,25 @@ func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
 	}
 	defer client.Close()
 
-	source, err := client.Open(ctx, "source", plasmite.Create(), plasmite.Source("kitchen-pi"))
+	source, err := client.Open(ctx, "source", plasmite.Create, plasmite.Source("kitchen-pi"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer source.Close()
-	message, err := source.Feed(ctx, map[string]int{"value": 21})
+	type sample struct {
+		Value int    `json:"value"`
+		Bytes []byte `json:"bytes"`
+	}
+	receipt, err := source.Feed(ctx, sample{21, []byte{0, 1, 255}})
 	if err != nil {
 		t.Fatal(err)
 	}
+	message := fetchOne(t, ctx, source, receipt.Seq)
 	if message.Source() != "kitchen-pi" || message.Sender() != "" {
 		t.Fatalf("fresh message declaration missing: %v", message)
 	}
 
-	destination, err := client.Open(ctx, "destination", plasmite.Create(), plasmite.Source("archiver"))
+	destination, err := client.Open(ctx, "destination", plasmite.Create, plasmite.Source("archiver"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -125,11 +176,30 @@ func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forwarded.Source() != "kitchen-pi" || forwarded.Sender() != "" {
-		t.Fatalf("forwarded message lost its declaration: %v", forwarded)
+	copy := fetchOne(t, ctx, destination, forwarded.Seq)
+	if copy.Source() != "kitchen-pi" || copy.Sender() != "" {
+		t.Fatalf("forwarded message lost its declaration: %v", copy)
+	}
+	var decoded sample
+	if err := copy.Decode(&decoded); err != nil || decoded.Value != 21 || string(decoded.Bytes) != "\x00\x01\xff" {
+		t.Fatalf("forwarded bytes differ: %v, %v", decoded, err)
 	}
 
 	if _, err := client.Open(ctx, "source", plasmite.Source("bad\x00label")); !errors.Is(err, plasmite.ErrUsage) {
 		t.Fatalf("open accepted a source containing NUL: %v", err)
 	}
+}
+
+func fetchOne(t *testing.T, ctx context.Context, pool *plasmite.Pool, seq uint64) *plasmite.Message {
+	t.Helper()
+	reader, err := pool.Fetch(ctx, plasmite.Since(seq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	message, err := reader.Next(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return message
 }

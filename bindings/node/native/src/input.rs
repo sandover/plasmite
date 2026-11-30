@@ -504,15 +504,6 @@ impl NativeAppendTarget {
         }))
     }
     #[napi]
-    pub fn lite3(&mut self, env: Env, bytes: Buffer) -> Result<AsyncTask<AppendTask>> {
-        let (handle, _) = self.consume(env)?;
-        Ok(AsyncTask::new(AppendTask {
-            handle,
-            input: AppendInput::Lite3(bytes.to_vec()),
-            durability: self.durability,
-        }))
-    }
-    #[napi]
     pub fn forward(
         &mut self,
         env: Env,
@@ -538,7 +529,6 @@ enum AppendInput {
         bytes: Vec<u8>,
         tags: Vec<String>,
     },
-    Lite3(Vec<u8>),
     Forwarded(Option<views::NativeView>),
 }
 pub struct AppendTask {
@@ -646,20 +636,6 @@ impl Task for AppendTask {
                         bytes.as_ptr(),
                         bytes.len(),
                         &options,
-                        &mut owner,
-                        &mut error,
-                    )
-                }
-            }
-            AppendInput::Lite3(bytes) => {
-                let _operation = lock()?;
-                unsafe {
-                    pls_pool_feed(
-                        self.handle.ptr,
-                        2,
-                        bytes.as_ptr().cast(),
-                        bytes.len(),
-                        &feed_options,
                         &mut owner,
                         &mut error,
                     )

@@ -2,19 +2,18 @@
 Purpose: Provide an HTTP RemoteClient for the Node binding.
 Key Exports: RemoteClient, RemotePool.
 Role: JavaScript client for Plasmite HTTP API 2.0.
-Invariants: Uses the JSON and binary streams defined in spec/v2.
+Invariants: Uses the JSON streams defined in spec/v2.
 Invariants: Base URL must be http(s) without a path.
 Invariants: Readers expose async iteration and propagate terminal records.
 */
 
 const { PlasmiteError } = require("./errors");
-const { parseMessageJson, normalizeMessageSeq, timeText, parsePoolInfo } = require("./message");
+const { parseMessageJson, normalizeMessageSeq, exactUint64, timeText, parseTimeNs, parsePoolInfo } = require("./message");
 const { feedBytes, snapshotTags, InputShapeError, validateSource } = require("./input");
 const { messageReference } = require("./views");
 const { ERROR_KIND_VALUES, mapDurability, mapErrorKind } = require("./mappings");
 const { readStart, timeoutMillis } = require("./follow");
 const MAX_FRAME_BYTES = 256 * 1024 * 1024;
-const LITE3_TYPE = "application/x-plasmite-lite3";
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
 function remoteError(payload, status) {
@@ -25,7 +24,7 @@ function remoteError(payload, status) {
     hint: error?.hint,
     path: error?.path,
     seq: error?.seq === undefined ? undefined : normalizeMessageSeq(error.seq),
-    offset: error?.offset === undefined ? undefined : normalizeMessageSeq(error.offset),
+    offset: error?.offset === undefined ? undefined : exactUint64(error.offset),
     missing: error?.missing === undefined ? undefined : normalizeMessageSeq(error.missing),
     nextSeq: error?.next_seq === undefined ? undefined : normalizeMessageSeq(error.next_seq),
   });
@@ -205,13 +204,16 @@ class RemotePool {
   }
 
   async feed(data, { tags, durability = "fast", format } = {}) {
+    if (format === "binary") {
+      throw remoteError({ kind: "Usage", message: "HTTPS feed accepts JSON input" }, 400);
+    }
     let bytes;
     try { bytes = feedBytes(data, format); } catch (err) {
       throw remoteError({ kind: "Usage", message: err.message }, 400);
     }
     if (bytes && bytes.length > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");
     const forwarded = messageReference(data);
-    if ((forwarded || format === "binary") && tags !== undefined) {
+    if (forwarded && tags !== undefined) {
       throw remoteError({ kind: "Usage", message: "cannot supply tags when forwarding a message" }, 400);
     }
     const backend = require("./portable");
@@ -220,50 +222,61 @@ class RemotePool {
     catch (err) { throw remoteError({ kind: "Usage", message: err.message }, 400); }
     const url = buildUrl(this.client.baseUrl, ["pools", this.pool, "feed"]);
     let body;
-    let contentType;
-    let prepared;
-    if (format === "json") {
-      let text, parsed;
-      try {
-        text = decoder.decode(bytes);
-        parsed = JSON.parse(text);
-      } catch (err) {
-        throw remoteError({ kind: "Usage", message: err.message }, 400);
-      }
-      if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-        throw remoteError({ kind: "Usage", message: "feed requires an object" }, 400);
-      }
-      body = JSON.stringify({ tags: snapshotTags(tags), durability: policy, source: this.#source }).slice(0, -1)
-        + ',"data":' + text + '}';
-      contentType = "application/json";
-    } else {
-      try {
-        if (bytes) body = Buffer.from(bytes);
-        else {
-          prepared = backend.prepareAppend(data, tags);
-          body = prepared.payload;
-        }
-      } catch (err) {
-        if (!(err instanceof InputShapeError)) throw err;
-        throw remoteError({ kind: "Usage", message: err.message }, 400);
-      }
-      contentType = LITE3_TYPE;
-      if (policy !== "fast") url.searchParams.set("durability", policy);
-      if (!forwarded && !bytes && this.#source !== undefined) url.searchParams.set("source", this.#source);
-    }
+
     try {
-      if (Buffer.byteLength(body) > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");
-      const response = await this.client._request("POST", url, { body, contentType, accept: LITE3_TYPE });
-      const seq = frameHeader(response.headers.get("plasmite-seq"), "plasmite-seq");
-      const time = frameHeader(response.headers.get("plasmite-time-ns"), "plasmite-time-ns");
-      const stored = await readBody(response);
-      if (prepared && stored.equals(prepared.payload)) {
-        const message = backend.messageWithIdentity(prepared.message, seq, time);
-        prepared = undefined;
-        return message;
+      if (format === "json") {
+        // Keep the original number tokens so the server can validate their range.
+        const json = decoder.decode(bytes);
+        const parsed = JSON.parse(json);
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+          throw new InputShapeError("feed requires an object");
+        }
+        body = JSON.stringify({ tags: snapshotTags(tags), durability: policy, source: this.#source }).slice(0, -1)
+          + ',"data":' + json + '}';
+      } else {
+        const prepared = forwarded ? undefined : backend.prepareAppend(data, tags);
+        try {
+          body = JSON.stringify(feedEnvelope(prepared?.message ?? data, forwarded ? undefined : this.#source, policy));
+        } finally { prepared?.discard(); }
       }
-      return backend.decodeMessage(stored, seq, time);
-    } finally { prepared?.discard(); }
+    } catch (err) {
+      if (format !== "json" && !(err instanceof InputShapeError)) throw err;
+      throw remoteError({ kind: "Usage", message: err.message }, 400);
+    }
+    if (Buffer.byteLength(body) > MAX_FRAME_BYTES) throw new RangeError("request exceeds maximum frame size");
+    const response = await this.client._request("POST", url, { body, contentType: "application/json" });
+    const receipt = parseMessageJson(decoder.decode(await readBody(response)));
+    return { seq: normalizeMessageSeq(receipt.seq), time: parseTimeNs(receipt.time) };
+  }
+
+  async feedMany(values, { tags, durability = "fast" } = {}) {
+    if (!Array.isArray(values)) {
+      throw remoteError({ kind: "Usage", message: "batch values must be an array" }, 400);
+    }
+    const backend = require("./portable");
+    let messages, policy;
+    try {
+      const labels = snapshotTags(tags);
+      policy = mapDurability(durability);
+      messages = Array.from(values, value => {
+        if (messageReference(value)) throw new InputShapeError("batch values must be data objects");
+        const prepared = backend.prepareAppend(value, labels);
+        try {
+          return feedEnvelope(prepared.message, this.#source);
+        } finally { prepared.discard(); }
+      });
+    } catch (error) {
+      throw remoteError({ kind: "Usage", message: error.message }, 400);
+    }
+    if (messages.length === 0) return [];
+    const url = buildUrl(this.client.baseUrl, ["pools", this.pool, "feed-many"]);
+    const result = await this.client._requestJson("POST", url, { messages, durability: policy }, text =>
+      JSON.parse(text, (key, value, context) => key === "seq" && typeof value === "number"
+        ? normalizeMessageSeq(context.source) : value));
+    if (!Array.isArray(result?.receipts) || result.receipts.length !== messages.length) {
+      throw remoteError({ kind: "Io", message: "batch response has the wrong number of receipts" }, 0);
+    }
+    return result.receipts.map(({ seq, time }) => ({ seq, time: parseTimeNs(time) }));
   }
 
   follow(options = {}) {
@@ -277,13 +290,18 @@ class RemotePool {
   async [Symbol.asyncDispose]() {}
 }
 
+function feedEnvelope(message, source, durability) {
+  const { meta, data } = message.toJSON();
+  return { data, tags: meta.tags, source: meta.source ?? source, meta: { types: meta.types }, durability };
+}
+
 async function openV2Reader(pool, live, options = {}) {
-  const { since, last, tags, signal, ...extra } = options;
+  const { since, last, after, tags, signal, ...extra } = options;
   if (Object.keys(extra).length) {
-    throw remoteError({ kind: "Usage", message: "read options are since, last, tags and signal" }, 400);
+    throw remoteError({ kind: "Usage", message: "read options are since, after, last, tags and signal" }, 400);
   }
   let kind, value;
-  try { [kind, value] = readStart(since, last); } catch (err) {
+  try { [kind, value] = readStart(since, last, after); } catch (err) {
     throw remoteError({ kind: "Usage", message: err.message }, 400);
   }
   const route = live ? "follow" : "fetch";
@@ -297,9 +315,10 @@ async function openV2Reader(pool, live, options = {}) {
     case 3: initial.searchParams.set("since", timeText(value)); break;
     case 4: initial.searchParams.set("since", `${value}ns`); break;
     case 5: initial.searchParams.set("last", value.toString()); break;
+    case 6: initial.searchParams.set("after", value.toString()); break;
   }
   const request = requestController(signal);
-  const accept = "application/x-plasmite-lite3-stream";
+  const accept = "application/jsonl";
   const open = url => pool.client._requestStream(url, request.controller, accept);
   let response;
   try {
@@ -335,7 +354,7 @@ async function openV2Reader(pool, live, options = {}) {
       if (!cutoff) throw invalid("read response ended without a control record");
       const next = normalizeMessageSeq(cutoff.next_seq);
       const until = normalizeMessageSeq(cutoff.until);
-      if (next === 0n || (lastMessage !== undefined && next <= lastMessage)
+      if (next === 0 || (lastMessage !== undefined && next <= lastMessage)
           || next > until
           || (continuation && (until !== continuation.until || next < continuation.next))) {
         throw invalid("invalid stream cutoff");
@@ -358,6 +377,7 @@ async function openV2Reader(pool, live, options = {}) {
   const iterator = read();
   let pending;
   let reading = false;
+  let failure;
   let shutdown;
   const finish = { done: true, value: undefined };
   const close = () => {
@@ -367,7 +387,8 @@ async function openV2Reader(pool, live, options = {}) {
     shutdown = Promise.allSettled([cancelBody, iterator.return()]);
     return shutdown;
   };
-  async function next(wait) {
+  async function pull(wait) {
+    if (failure) throw failure;
     if (shutdown || request.controller.signal.aborted) {
       await close();
       return finish;
@@ -377,8 +398,6 @@ async function openV2Reader(pool, live, options = {}) {
         throw remoteError({ kind: "Usage", message: err.message }, 400);
       }
     }
-    if (reading) throw remoteError({ kind: "Busy", message: "stream already has an active reader" }, 0);
-    reading = true;
     const item = pending ??= iterator.next();
     // A timed-out call leaves one pull pending for the next caller.
     item.catch(() => {});
@@ -397,13 +416,40 @@ async function openV2Reader(pool, live, options = {}) {
       if (err instanceof PlasmiteError) throw err;
       throw invalid(err.message);
     } finally {
-      reading = false;
       clearTimeout(timer);
     }
   }
+  async function readLocked(action) {
+    if (reading) throw remoteError({ kind: "Busy", message: "stream already has an active reader" }, 0);
+    reading = true;
+    try { return await action(); }
+    finally { reading = false; }
+  }
   return {
-    next() { return next(); },
-    async read({ timeoutMs } = {}) { return (await next(timeoutMs)).value ?? null; },
+    next() { return readLocked(() => pull()); },
+    async read({ timeoutMs } = {}) {
+      return readLocked(async () => (await pull(timeoutMs)).value ?? null);
+    },
+    async readMany({ max, timeoutMs } = {}) {
+      if (!Number.isInteger(max) || max < 1 || max > 0xffffffff) {
+        throw remoteError({ kind: "Usage", message: "batch size must be a positive 32-bit integer" }, 0);
+      }
+      return readLocked(async () => {
+        const messages = [];
+        while (messages.length < max) {
+          try {
+            const { value } = await pull(messages.length === 0 ? timeoutMs : 0);
+            if (value === undefined) break;
+            messages.push(value);
+          } catch (error) {
+            if (messages.length === 0) throw error;
+            failure = error;
+            break;
+          }
+        }
+        return messages;
+      });
+    },
     close() { void close(); },
     async return() { await close(); return finish; },
     async [Symbol.asyncDispose]() { await close(); },
@@ -413,25 +459,39 @@ async function openV2Reader(pool, live, options = {}) {
 
 async function* responseRecords(body, invalid) {
   const input = body.getReader();
+  let parts = [];
+  let length = 0;
+  const { decodeJsonMessage } = require("./portable");
   try {
-    const source = new FrameReader(input);
     for (;;) {
-      const header = await source.read(5, true);
-      if (header === null) return;
-      const kind = header[0];
-      const length = header.readUInt32BE(1);
-      if (kind === 0x43 && length > 0 && length <= MAX_FRAME_BYTES) {
-        const control = parseMessageJson((await source.read(length)).toString("utf8"));
-        if (!["complete", "error", "cutoff"].includes(control.type)) throw invalid("invalid binary control");
-        yield control;
-      } else if (kind === 0x4d && length >= 16 && length <= MAX_FRAME_BYTES + 16) {
-        const identity = await source.read(16);
-        const seq = identity.readBigUInt64BE(0);
-        const time = identity.readBigUInt64BE(8);
-        const payload = await source.read(length - 16);
-        yield await require("./portable").decodeMessage(payload, seq, time);
-      } else {
-        throw invalid("invalid binary read record");
+      const { done, value } = await input.read();
+      if (done) {
+        if (length) throw invalid("truncated JSON stream record");
+        return;
+      }
+      const chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+      let offset = 0;
+      while (offset < chunk.length) {
+        const end = chunk.indexOf(0x0a, offset);
+        const part = chunk.subarray(offset, end < 0 ? chunk.length : end);
+        length += part.length;
+        if (length > MAX_FRAME_BYTES) throw invalid("JSON stream record exceeds maximum size");
+        if (end < 0) {
+          parts.push(part);
+          break;
+        }
+        const line = parts.length ? Buffer.concat([...parts, part], length) : part;
+        parts = [];
+        length = 0;
+        offset = end + 1;
+        const envelope = parseMessageJson(decoder.decode(line));
+        if (["complete", "error", "cutoff"].includes(envelope?.type)) {
+          yield envelope;
+        } else {
+          const seq = exactUint64(envelope?.seq);
+          if (seq === 0n) throw invalid("invalid JSON message sequence");
+          yield decodeJsonMessage(line, seq, parseTimeNs(envelope.time));
+        }
       }
     }
   } finally {
@@ -446,46 +506,6 @@ function requestController(signal) {
   signal?.addEventListener("abort", abort, { once: true });
   if (signal?.aborted) abort();
   return { controller, dispose() { signal?.removeEventListener("abort", abort); controller.abort(); } };
-}
-
-function frameHeader(value, name) {
-  if (value === null || !/^[0-9]{1,20}$/.test(value)) throw new Error(`missing or invalid ${name} header`);
-  return normalizeMessageSeq(BigInt(value));
-}
-
-// Hold one transport chunk and assemble only a fragmented requested frame.
-// Yielding a frame leaves the next read to the consumer, preserving backpressure.
-class FrameReader {
-  constructor(reader) { this.reader = reader; this.chunk = Buffer.alloc(0); this.offset = 0; }
-  async read(length, allowEof = false) {
-    if (length === 0) return Buffer.alloc(0);
-    let output;
-    let copied = 0;
-    while (copied < length) {
-      if (this.offset === this.chunk.length) {
-        const { done, value } = await this.reader.read();
-        if (done) {
-          if (allowEof && copied === 0) return null;
-          throw new Error("truncated Lite3 frame");
-        }
-        this.chunk = Buffer.from(value.buffer, value.byteOffset, value.byteLength);
-        this.offset = 0;
-        if (this.chunk.length === 0) continue;
-      }
-      const available = this.chunk.length - this.offset;
-      if (copied === 0 && available >= length) {
-        const result = this.chunk.subarray(this.offset, this.offset + length);
-        this.offset += length;
-        return result;
-      }
-      output ||= Buffer.allocUnsafe(length);
-      const take = Math.min(available, length - copied);
-      this.chunk.copy(output, copied, this.offset, this.offset + take);
-      copied += take;
-      this.offset += take;
-    }
-    return output;
-  }
 }
 
 async function readBody(response) {

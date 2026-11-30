@@ -3,15 +3,16 @@ package udp
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"io"
 	"math"
 	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
 	"strconv"
@@ -82,7 +83,6 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
-	originalLite3 := requireBinary(t, original)
 
 	port, err := reserveUDPPort()
 	if err != nil {
@@ -176,17 +176,22 @@ func TestSDKSendsJSONAndOriginalLite3ThroughServer(t *testing.T) {
 		t.Fatal("followed record changed its stored bytes or timestamp")
 	}
 
-	for _, input := range []any{Lite3(originalLite3), original} {
-		if err := udpPool.Feed(input, []string{}); !isUsage(err) {
-			t.Fatalf("expected Usage for a tag override, got %v", err)
-		}
-		if err := udpPool.Feed(input, nil); err != nil {
-			t.Fatalf("forward %T: %v", input, err)
-		}
-		forwarded := nextFrame(t, follow).Message
-		if !bytes.Equal(requireBinary(t, forwarded), originalLite3) || !bytes.Equal(forwarded.Data(), original.Data()) {
-			t.Fatal("forwarded record differs from source")
-		}
+	if err := udpPool.Feed(original, []string{}); !isUsage(err) {
+		t.Fatalf("expected Usage for a tag override, got %v", err)
+	}
+	if err := udpPool.Feed(original, nil); err != nil {
+		t.Fatalf("forward message: %v", err)
+	}
+	forwarded := nextFrame(t, follow).Message
+	var data, originalData map[string]any
+	if err := forwarded.Decode(&data); err != nil {
+		t.Fatal(err)
+	}
+	if err := original.Decode(&originalData); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(data, originalData) || !reflect.DeepEqual(forwarded.Tags(), original.Tags()) {
+		t.Fatal("forwarded record differs from source")
 	}
 	follow.Close()
 	if !bytes.Equal(requireBinary(t, storedJSON), requireBinary(t, fromJSON)) {
@@ -341,21 +346,6 @@ func repositoryRoot(t *testing.T) string {
 }
 
 func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
-	localClient, err := local.NewClient(t.TempDir())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer localClient.Close()
-	localPool, err := localClient.CreatePool(local.PoolRefName("udp-order"), testPoolSizeBytes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer localPool.Close()
-	original, err := localPool.Feed(map[string]any{"value": 17, "exact": int64(math.MaxInt64), "negative": math.Copysign(0, -1), "blob": []byte{0, 255}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	stored := requireBinary(t, original)
 	peer, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
 	if err != nil {
 		t.Fatal(err)
@@ -376,7 +366,7 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 			}
 			id := append([]byte(nil), buffer[8:24]...)
 			send := func(op byte, body []byte) error {
-				packet := append([]byte{0, 'P', 'U', 'D', 'P', 1, op, 0}, id...)
+				packet := append([]byte{0, 'P', 'U', 'D', 'P', 2, op, 0}, id...)
 				_, err := peer.WriteToUDP(append(packet, body...), address)
 				return err
 			}
@@ -387,10 +377,8 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 				return err
 			}
 			data := func(seq uint64) error {
-				body := make([]byte, 16)
-				binary.BigEndian.PutUint64(body, seq)
-				binary.BigEndian.PutUint64(body[8:], timestamp)
-				return send(7, append(body, stored...))
+				body := fmt.Sprintf(`{"seq":%d,"time":"2023-11-14T22:13:20.000000001Z","meta":{"tags":[],"types":{"/data/blob":"bytes/base64"}},"data":{"blob":"AP8=","exact":9223372036854775807,"negative":-0.0,"value":17}}`, seq)
+				return send(7, []byte(body+"\n"))
 			}
 			progress := func(terminal bool) error {
 				return send(4, []byte(fmt.Sprintf(`{"start_seq":%d,"next_seq":%d,"end_seq":%d,"lease_ms":30000,"terminal":%t}`, base+10, base+13, base+12, terminal)))
@@ -445,8 +433,8 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 		case *Frame:
 			message := event.Message
 			sequences = append(sequences, message.Seq())
-			if uint64(message.Time().UnixNano()) != timestamp || !bytes.Equal(requireBinary(t, message), stored) {
-				t.Fatal("message identity or bytes changed")
+			if uint64(message.Time().UnixNano()) != timestamp {
+				t.Fatal("message timestamp changed")
 			}
 			retained = append(retained, message)
 		case *Skip:
@@ -470,7 +458,6 @@ func TestNativeFramesRetainArrivalOrderAndDuplicates(t *testing.T) {
 	follow.Close()
 	pool.Close()
 	client.Close()
-	localPool.Close()
 	for _, view := range retained {
 		var out struct {
 			Value    int
@@ -502,7 +489,7 @@ func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 			ready <- fmt.Errorf("short request")
 			return
 		}
-		packet := append([]byte{0, 'P', 'U', 'D', 'P', 1, 4, 0}, buffer[8:24]...)
+		packet := append([]byte{0, 'P', 'U', 'D', 'P', 2, 4, 0}, buffer[8:24]...)
 		_, e = peer.WriteToUDP(append(packet, []byte(`{"start_seq":1,"next_seq":1,"lease_ms":30000,"terminal":false}`)...), address)
 		ready <- e
 	}()
@@ -555,9 +542,9 @@ func isUsage(err error) bool {
 	return errors.As(err, &typed) && typed.Kind == api.ErrorUsage
 }
 
-func requireBinary(t testing.TB, message interface{ ToBinary() ([]byte, error) }) []byte {
+func requireBinary(t testing.TB, value *message.Message) []byte {
 	t.Helper()
-	binary, err := message.ToBinary()
+	binary, err := message.Binary(value)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -145,17 +145,13 @@ fn run() -> Result<RunOutcome, (Error, ColorMode, OutputMode)> {
         OutputMode::Human if reading_messages => OutputMode::Compact,
         mode => mode,
     });
-    if (output_mode.is_binary() || output_mode == OutputMode::Compact)
+    if output_mode == OutputMode::Compact
         && !reading_messages
         && !matches!(command, cli::args::Command::Feed { .. })
     {
         return Err((
             Error::new(ErrorKind::Usage)
-                .with_message(if output_mode.is_binary() {
-                    "binary output requires a message command"
-                } else {
-                    "compact output requires a message command"
-                })
+                .with_message("compact output requires a message command")
                 .with_hint("Use --format json or yaml for reports."),
             color_mode,
             OutputMode::Human,
@@ -345,7 +341,7 @@ mod tests {
             ("plasmite doctor", vec!["all", "format", "help"]),
             (
                 "plasmite duplex",
-                vec!["create", "format", "help", "last", "since"],
+                vec!["after", "create", "format", "help", "last", "since"],
             ),
             (
                 "plasmite feed",
@@ -360,12 +356,12 @@ mod tests {
             ),
             (
                 "plasmite fetch",
-                vec!["format", "help", "last", "since", "tag"],
+                vec!["after", "format", "help", "last", "since", "tag"],
             ),
             (
                 "plasmite follow",
                 vec![
-                    "create", "format", "help", "last", "one", "since", "tag", "timeout",
+                    "after", "create", "format", "help", "last", "one", "since", "tag", "timeout",
                 ],
             ),
             ("plasmite help", vec![]),
@@ -373,15 +369,7 @@ mod tests {
             ("plasmite pool", vec!["format", "help"]),
             (
                 "plasmite pool create",
-                vec![
-                    "about",
-                    "example",
-                    "format",
-                    "help",
-                    "index-capacity",
-                    "size",
-                    "text",
-                ],
+                vec!["about", "example", "format", "help", "size"],
             ),
             ("plasmite pool delete", vec!["format", "help"]),
             (
@@ -390,7 +378,6 @@ mod tests {
             ),
             ("plasmite pool info", vec!["format", "help"]),
             ("plasmite pool list", vec!["format", "help"]),
-            ("plasmite pool migrate", vec!["format", "help", "size"]),
             (
                 "plasmite serve",
                 vec![

@@ -76,12 +76,8 @@ impl ValueRef<'_> {
 impl MessageView {
     /// Format the complete envelope directly from its immutable data.
     pub fn to_json(&self) -> Result<Vec<u8>, Error> {
-        self.to_json_with_order(false)
-    }
-
-    pub(crate) fn to_json_with_order(&self, cli_order: bool) -> Result<Vec<u8>, Error> {
         let tags = self.tags()?;
-        let wire = crate::interface_wire::MessageWire::new(
+        let mut wire = crate::interface_wire::MessageWire::new(
             self.seq,
             crate::api::format_ts(self.time)?,
             tags,
@@ -89,7 +85,8 @@ impl MessageView {
         )
         .with_sender(self.sender().map(str::to_owned))
         .with_source(self.source().map(str::to_owned));
-        wire.write_json_envelope(self.retained_bytes(), cli_order, |out| {
+        wire.meta.types = self.json_byte_types()?;
+        wire.write_json_envelope(self.retained_bytes(), |out| {
             if let Some(data) = self.stored_json_data() {
                 out.extend_from_slice(data);
                 return Ok(());
@@ -110,34 +107,9 @@ impl<D, T: serde::Serialize> crate::interface_wire::MessageWire<D, T> {
     pub(crate) fn write_json_envelope(
         &self,
         estimated_size: usize,
-        cli_order: bool,
         write_data: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
     ) -> serde_json::Result<Vec<u8>> {
         let mut out = Vec::with_capacity(estimated_size);
-        if cli_order {
-            // The CLI has historically written the keys in map order.
-            out.extend_from_slice(b"{\"data\":");
-            write_data(&mut out)?;
-            out.extend_from_slice(b",\"meta\":{");
-            if let Some(sender) = &self.meta.sender {
-                out.extend_from_slice(b"\"sender\":");
-                serde_json::to_writer(&mut out, sender)?;
-                out.push(b',');
-            }
-            if let Some(source) = &self.meta.source {
-                out.extend_from_slice(b"\"source\":");
-                serde_json::to_writer(&mut out, source)?;
-                out.push(b',');
-            }
-            out.extend_from_slice(b"\"tags\":");
-            serde_json::to_writer(&mut out, &self.meta.tags)?;
-            out.extend_from_slice(b"},\"seq\":");
-            serde_json::to_writer(&mut out, &self.seq)?;
-            out.extend_from_slice(b",\"time\":");
-            serde_json::to_writer(&mut out, &self.time)?;
-            out.push(b'}');
-            return Ok(out);
-        }
         // Match the field order of MessageWire's Serde implementation.
         out.extend_from_slice(b"{\"seq\":");
         serde_json::to_writer(&mut out, &self.seq)?;

@@ -265,115 +265,33 @@ fn pool_info_json_includes_metrics() {
 }
 
 #[test]
-fn pool_create_supports_explicit_and_zero_index_capacity() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let pool_dir = temp.path().join("pools");
-
-    let create_explicit = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "--size",
-            "1M",
-            "--index-capacity",
-            "1024",
-            "indexed",
-        ])
-        .args(["--format", "json"])
-        .output()
-        .expect("create");
-    assert!(create_explicit.status.success());
-
-    let info_explicit = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "info",
-            "indexed",
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("info");
-    assert!(info_explicit.status.success());
-    let json_explicit = parse_json(std::str::from_utf8(&info_explicit.stdout).expect("utf8"));
-    assert_eq!(json_explicit["index_capacity"], json!(1024));
-    assert_eq!(json_explicit["index_size_bytes"], json!(1024 * 16));
-
-    let create_scan_only = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "--size",
-            "1M",
-            "--index-capacity",
-            "0",
-            "scanonly",
-        ])
-        .args(["--format", "json"])
-        .output()
-        .expect("create");
-    assert!(create_scan_only.status.success());
-
-    let info_scan_only = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "info",
-            "scanonly",
-            "--format",
-            "json",
-        ])
-        .output()
-        .expect("info");
-    assert!(info_scan_only.status.success());
-    let json_scan_only = parse_json(std::str::from_utf8(&info_scan_only.stdout).expect("utf8"));
-    assert_eq!(json_scan_only["index_capacity"], json!(0));
-    assert_eq!(json_scan_only["index_size_bytes"], json!(0));
-    assert_eq!(json_scan_only["ring_offset"], json!(4096));
-}
-
-#[test]
-fn pool_create_rejects_oversized_index_capacity() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let pool_dir = temp.path().join("pools");
-
+fn pool_create_uses_plaintext_without_format_flags() {
+    let temp = tempfile::tempdir().unwrap();
+    let pool_path = temp.path().join("default.plasmite");
     let create = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "--size",
-            "64K",
-            "--index-capacity",
-            "5000",
-            "too-big",
-        ])
-        .args(["--format", "json"])
+        .args(["pool", "create", "--size", "32K", "--format", "json"])
+        .arg(&pool_path)
         .output()
-        .expect("create");
-    assert!(!create.status.success());
+        .unwrap();
+    assert!(create.status.success(), "{:?}", create.stderr);
+    let bytes = std::fs::read(&pool_path).unwrap();
+    let guide = bytes.split(|&byte| byte == b'\n').next().unwrap();
+    let guide: serde_json::Value = serde_json::from_slice(guide).unwrap();
+    assert_eq!(guide["format"], "plasmite-text-2");
+    assert_eq!(bytes.len(), 32768);
+    assert!(std::str::from_utf8(&bytes).is_ok());
 
-    let err = parse_error_json(&create.stderr);
-    assert_eq!(
-        err.get("error")
-            .and_then(|v| v.get("kind"))
-            .and_then(|v| v.as_str()),
-        Some("Usage")
-    );
-    let message = err
-        .get("error")
-        .and_then(|v| v.get("message"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    assert!(message.contains("index capacity"));
+    let rejected_path = temp.path().join("rejected.plasmite");
+    for removed_option in [&["--text"][..], &["--index-capacity", "0"][..]] {
+        let result = cmd()
+            .args(["pool", "create"])
+            .arg(&rejected_path)
+            .args(removed_option)
+            .output()
+            .unwrap();
+        assert!(!result.status.success());
+        assert!(!rejected_path.exists());
+    }
 }
 
 #[test]
@@ -460,8 +378,12 @@ fn pool_info_tty_is_compact_and_hides_ring_offset() {
     assert!(stdout.contains("messages:  empty"));
     assert!(stdout.contains("oldest:    —"));
     assert!(stdout.contains("newest:    —"));
-    assert!(stdout.contains("index:     4096 slots (64K)"));
-    assert!(stdout.contains("ring:      956K"));
+    assert!(stdout.contains("index:") && stdout.contains("slots"));
+    assert!(
+        stdout
+            .lines()
+            .any(|line| line.trim_start().starts_with("ring:"))
+    );
     assert!(!stdout.contains("offset"));
 }
 
@@ -1265,9 +1187,7 @@ fn doctor_reports_corrupt_and_exit_code() {
 }
 
 #[test]
-fn doctor_detects_wrong_tail_next_offset() {
-    use std::io::{Seek, SeekFrom, Write};
-
+fn doctor_detects_a_damaged_plaintext_record() {
     let temp = tempfile::tempdir().expect("tempdir");
     let pool_dir = temp.path().join("pools");
     let create = cmd()
@@ -1296,14 +1216,14 @@ fn doctor_detects_wrong_tail_next_offset() {
     assert!(feed.status.success());
 
     let pool_path = pool_dir.join("doctorpool.plasmite");
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .open(pool_path)
-        .expect("open pool");
-    file.seek(SeekFrom::Start(80)).expect("seek tail_next_off");
-    file.write_all(&0u64.to_le_bytes())
-        .expect("damage tail_next_off");
-    file.flush().expect("flush");
+    let mut bytes = std::fs::read(&pool_path).unwrap();
+    let record = b"\"data\":{}";
+    let at = bytes
+        .windows(record.len())
+        .rposition(|part| part == record)
+        .unwrap();
+    bytes[at + record.len() - 1] = b' ';
+    std::fs::write(&pool_path, bytes).unwrap();
 
     let doctor = cmd()
         .args([
@@ -1323,7 +1243,7 @@ fn doctor_detects_wrong_tail_next_offset() {
         output["reports"][0]["issues"][0]["message"]
             .as_str()
             .expect("issue")
-            .contains("tail_next mismatch")
+            .contains("checksum")
     );
 }
 

@@ -36,9 +36,9 @@ mod tests {
     #[test]
     fn owned_child_outlives_parent_without_copying_snapshot() {
         let parent = MessageView::from_json(br#"{"nested":{"n":7},"other":[1,2,3]}"#, &[]).unwrap();
-        let pointer = parent.bytes().as_ptr();
+        let pointer = parent.snapshot_bytes().as_ptr();
         let child = parent.data().get("nested").unwrap().unwrap().into_owned();
-        assert_eq!(child.owner.bytes().as_ptr(), pointer);
+        assert_eq!(child.owner.snapshot_bytes().as_ptr(), pointer);
         drop(parent);
         assert_eq!(
             child

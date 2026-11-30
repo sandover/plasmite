@@ -60,15 +60,23 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
             pool,
             seq,
             since,
+            after,
             last,
             tags,
-        } => feed::fetch(&pool, seq, since.as_deref(), last, tags, &context),
+        } => {
+            let read = match seq {
+                Some(seq) => plasmite::api::Read::since(plasmite::api::Since::Seq(seq)),
+                None => stream::read_options(since.as_deref(), after, last)?,
+            };
+            feed::fetch(&pool, seq, read.tags(tags), &context)
+        }
         Command::Follow {
             pool,
             create,
             last,
             one,
             since,
+            after,
             tags,
             timeout,
         } => stream::follow(
@@ -78,6 +86,7 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
                 last,
                 one,
                 since,
+                after,
                 tags,
                 timeout,
             },
@@ -88,6 +97,7 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
             create,
             last,
             since,
+            after,
             ..
         } => stream::duplex(
             stream::DuplexArgs {
@@ -95,6 +105,7 @@ pub(super) fn dispatch(command: Command, context: CliContext) -> Result<CommandR
                 create,
                 last,
                 since,
+                after,
             },
             &context,
         ),

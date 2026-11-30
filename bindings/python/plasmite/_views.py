@@ -1,4 +1,4 @@
-"""Immutable Lite3 views; keep native protocols separate from legacy Messages."""
+"""Immutable message views for the native and ctypes backends."""
 
 import base64
 import ctypes
@@ -128,7 +128,7 @@ def to_json(value):
     raise TypeError("to_json expects a Plasmite view or scalar")
 
 
-def from_lite3(payload, seq=0, time=0):
+def from_snapshot(payload, seq=0, time=0):
     if not isinstance(payload, (bytes, bytearray, memoryview)):
         raise TypeError("payload must be bytes-like")
     if not all(isinstance(n, int) and 0 <= n < 1 << 64 for n in [seq, time]):

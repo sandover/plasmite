@@ -3,8 +3,7 @@ const assert = require("node:assert/strict");
 const { RemoteClient, remoteError } = require("../remote");
 const { PlasmiteError } = require("../errors");
 const { mapDurability } = require("../mappings");
-const { frame, control } = require("./http_records");
-const { encodeMessage } = require("../portable");
+const { message, control } = require("./http_records");
 
 async function withFetchStub(fetchImpl, callback) {
   const originalFetch = global.fetch;
@@ -120,13 +119,13 @@ test("stream requests also enforce transport security and reject redirects", asy
 });
 
 
-test("HTTP errors retain exact uint64 seq and offset tokens", async () => {
+test("HTTP errors carry safe sequences and exact uint64 offsets", async () => {
   for (const value of ["0", "9007199254740992", "9007199254740993", "18446744073709551615"]) {
-    await withFetchStub(() => new Response(`{"error":{"kind":"Corrupt","message":"bad","seq":${value},"offset":${value},"hint":"repair","path":"pool"}}`, { status: 500 }), async () => {
+    await withFetchStub(() => new Response(`{"error":{"kind":"Corrupt","message":"bad","seq":9007199254740991,"offset":${value},"hint":"repair","path":"pool"}}`, { status: 500 }), async () => {
       const client = new RemoteClient("http://localhost:9700");
       await assert.rejects(client.listPools(), (err) => {
         assert.ok(err instanceof PlasmiteError);
-        assert.equal(err.seq, BigInt(value));
+        assert.equal(err.seq, Number.MAX_SAFE_INTEGER);
         assert.equal(err.offset, BigInt(value));
         assert.equal(err.path, "pool");
         assert.equal(err.hint, "repair");
@@ -144,10 +143,9 @@ test("2.0 fetch opens eagerly and keeps its bound through cutoff", async () => {
   globalThis.fetch = async url => {
     const request = new URL(url);
     calls.push(request);
-    const payload = encodeMessage({}, ["keep"]);
-    const message = seq => frame(BigInt(seq), 123456789n, payload);
+    const record = seq => message(seq, 123456789n, {}, { tags: ["keep"] });
     const cutoff = control({ type: "cutoff", next_seq: 2, until: 3 });
-    const body = [Buffer.concat([message(1), cutoff]), cutoff, Buffer.concat([message(3), control({ type: "complete" })])];
+    const body = [Buffer.concat([record(1), cutoff]), cutoff, Buffer.concat([record(3), control({ type: "complete" })])];
     return new Response(body[calls.length - 1], { headers: { "Plasmite-Incarnation": "original" } });
   };
   try {
@@ -157,9 +155,9 @@ test("2.0 fetch opens eagerly and keeps its bound through cutoff", async () => {
     assert.equal(calls[0].pathname, "/pools/events/fetch");
     assert.equal(calls[0].searchParams.get("last"), "3");
     const first = (await read.next()).value;
-    assert.equal(first.seq, 1n);
+    assert.equal(first.seq, 1);
     assert.equal(first.time % 1_000_000_000n, 123456789n);
-    assert.equal((await read.next()).value.seq, 3n);
+    assert.equal((await read.next()).value.seq, 3);
     assert.equal((await read.next()).done, true);
     assert.equal(calls[1].searchParams.get("since"), "2");
     assert.equal(calls[1].searchParams.get("until"), "3");
@@ -181,7 +179,7 @@ test("HTTP continuation rejects another pool or a missing identity before readin
           headers: { "Plasmite-Incarnation": "original" },
         });
       }
-      return new Response(frame(2n, 1n, encodeMessage({})), {
+      return new Response(message(2n, 1n, {}), {
         headers: identity === null ? {} : { "Plasmite-Incarnation": identity },
       });
     }, async () => {

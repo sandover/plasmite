@@ -1,7 +1,7 @@
 //! CLI output and cancellation for local, HTTPS and UDP readers.
 
+use super::output::OutputMode;
 use crate::RunOutcome;
-use plasmite::api::internal::{LocalPoolTransport, RemotePoolTransport};
 use plasmite::api::{Error, Pool, UdpEvent};
 use plasmite::notice::Notice;
 use serde_json::{Map, json};
@@ -22,8 +22,7 @@ fn wait_for(deadline: Option<Instant>, watch: bool) -> Option<Duration> {
     }
 }
 
-use super::output_support::{emit_error, emit_lite3, emit_message, emit_notice, notice_time_now};
-use super::support::message_from_lite3;
+use super::output_support::{emit_error, emit_notice, notice_time_now};
 
 // Redirected output can have a downstream reader, including a socketpair.
 fn watches_stdout() -> bool {
@@ -71,20 +70,6 @@ fn report_read_gap(
     Ok(plasmite::api::Read::since(plasmite::api::Since::Seq(next_seq)).tags(args.tags.clone()))
 }
 
-fn emit_frame(
-    seq: u64,
-    time: u64,
-    payload: &[u8],
-    context: &super::context::CliContext,
-) -> Result<(), Error> {
-    let mode = context.output_mode();
-    if mode.is_binary() {
-        return emit_lite3(seq, time, payload, mode);
-    }
-    let message = message_from_lite3(seq, time, payload)?;
-    emit_message(message, mode, context.color_mode())
-}
-
 pub(super) fn follow_local(
     pool: &Pool,
     args: &super::stream::FollowArgs,
@@ -92,7 +77,7 @@ pub(super) fn follow_local(
     context: &super::context::CliContext,
     signal: &mut dyn FnMut(),
 ) -> Result<RunOutcome, Error> {
-    use plasmite::api::ReadPoll;
+    use plasmite::api::ReadStatus;
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
     let deadline = args
@@ -100,7 +85,7 @@ pub(super) fn follow_local(
         .and_then(|duration| Instant::now().checked_add(duration));
     loop {
         let result = (|| {
-            let mut reader = pool.follow_lite3(options)?;
+            let mut reader = pool.follow(options)?;
             signal();
             if context.output_mode() == super::output::OutputMode::Json
                 && !args.one
@@ -127,41 +112,19 @@ pub(super) fn follow_local(
                 if wait == Some(Duration::ZERO) {
                     return Ok(());
                 }
-                if pool.stores_plaintext() && !context.output_mode().is_binary() {
-                    use plasmite::api::ReadStatus;
-                    match reader.next_cli_json(wait)? {
-                        ReadStatus::Message(line) => {
-                            super::output::emit_json_line(
-                                line,
-                                context.output_mode(),
-                                context.color_mode(),
-                            )?;
-                            if args.one {
-                                return Ok(());
-                            }
-                        }
-                        ReadStatus::Waiting => {}
-                        ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),
-                    }
-                    continue;
-                }
-                let status = if let Some(wait) = wait {
-                    reader.poll(wait)?
-                } else {
-                    match reader.next_frame()? {
-                        Some(frame) => ReadPoll::Message(frame),
-                        None => ReadPoll::Complete,
-                    }
-                };
-                match status {
-                    ReadPoll::Message(frame) => {
-                        emit_frame(frame.seq, frame.time, &frame.payload, context)?;
+                match reader.next_cli_json(wait)? {
+                    ReadStatus::Message(line) => {
+                        super::output::emit_json_line(
+                            line,
+                            context.output_mode(),
+                            context.color_mode(),
+                        )?;
                         if args.one {
                             return Ok(());
                         }
                     }
-                    ReadPoll::Waiting => {}
-                    ReadPoll::Complete | ReadPoll::Cancelled => return Ok(()),
+                    ReadStatus::Waiting => {}
+                    ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),
                 }
             }
         })();
@@ -230,7 +193,11 @@ pub(super) fn follow_udp(
                 if let Some(event) = event {
                     match event {
                         UdpEvent::Frame(frame) => {
-                            emit_frame(frame.seq, frame.time, frame.to_lite3()?, context)?;
+                            super::output::emit_json_line(
+                                frame.to_json()?,
+                                context.output_mode(),
+                                context.color_mode(),
+                            )?;
                             if args.one {
                                 return Ok(());
                             }
@@ -291,11 +258,18 @@ pub(super) fn follow_remote(
                     options = options.cancel(cancel.clone());
                 }
                 let result = (|| {
-                    let reader = pool.follow_lite3(options)?;
+                    let mut reader = pool.follow(options)?;
                     signal();
-                    for frame in reader {
-                        let frame = frame?;
-                        emit_frame(frame.seq, frame.time, &frame.payload, context)?;
+                    while let Some(line) = reader.next_json_line()? {
+                        if context.output_mode() == OutputMode::Json {
+                            super::output::write_stdout(line.as_bytes())?;
+                        } else {
+                            super::output::emit_json_line(
+                                line.into_bytes(),
+                                context.output_mode(),
+                                context.color_mode(),
+                            )?;
+                        }
                         if args.one {
                             break;
                         }

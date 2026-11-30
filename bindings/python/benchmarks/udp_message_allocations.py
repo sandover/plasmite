@@ -37,7 +37,7 @@ def main():
         "runs": [],
     }
     with TemporaryDirectory() as directory, plasmite.Client(directory) as client:
-        with client.open_pool("udp", create=True) as pool:
+        with client.open("udp", create=True) as pool:
             for shape, data in [
                 ("small", {"value": 7}),
                 ("long_string", {"value": "x" * 65536}),

@@ -10,7 +10,7 @@ export interface BytesView extends Iterable<number> {
 export type View<T> = T extends Uint8Array ? BytesView
   : T extends object ? { readonly [K in keyof T]: View<T[K]> } : T
 export type Native<T> = T extends Message<infer D>
-  ? { seq: bigint; time: bigint; meta: { tags: string[]; sender?: string; source?: string }; data: Native<View<D>> }
+  ? { seq: number; time: bigint; meta: { tags: string[]; sender?: string; source?: string }; data: Native<View<D>> }
   : T extends BytesView ? Uint8Array
   : T extends Uint8Array ? T
   : T extends object ? { -readonly [K in keyof T]: Native<T[K]> } : T

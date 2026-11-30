@@ -6,7 +6,6 @@ use serde_json::Value;
 use std::error::Error as StdError;
 use std::fmt;
 use std::io::{self, Write};
-use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ValueEnum)]
 pub(crate) enum OutputMode {
@@ -16,16 +15,9 @@ pub(crate) enum OutputMode {
     Compact,
     Json,
     Yaml,
-    #[value(name = "binary")]
-    Lite3,
-    #[value(name = "binary-raw")]
-    Lite3Raw,
 }
 
 impl OutputMode {
-    pub(crate) fn is_binary(self) -> bool {
-        matches!(self, Self::Lite3 | Self::Lite3Raw)
-    }
     pub(crate) fn is_structured(self) -> bool {
         matches!(self, Self::Json | Self::Yaml)
     }
@@ -40,11 +32,7 @@ pub(crate) fn render_output(value: &Value, mode: OutputMode) -> String {
                 .expect("JSON values serialize as YAML");
             format!("---\n{}\n...\n", body.trim_end_matches('\n'))
         }
-        OutputMode::Human
-        | OutputMode::Compact
-        | OutputMode::Json
-        | OutputMode::Lite3
-        | OutputMode::Lite3Raw => {
+        OutputMode::Human | OutputMode::Compact | OutputMode::Json => {
             format!(
                 "{}\n",
                 serde_json::to_string(value).expect("JSON value serializes")
@@ -85,9 +73,6 @@ fn stdout_error(source: impl StdError + Send + Sync + 'static) -> Error {
         })
 }
 
-// Serialize stdout writes so duplex cannot interleave records or write two prefixes.
-static BINARY_STARTED: Mutex<bool> = Mutex::new(false);
-
 pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
     let mut stdout = io::stdout().lock();
     stdout
@@ -97,7 +82,7 @@ pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
 }
 
 pub(crate) fn read_available_json_lines(
-    reader: &mut plasmite::api::Lite3Follow<'_>,
+    reader: &mut plasmite::api::Follow<'_>,
 ) -> Result<plasmite::api::ReadStatus<Vec<Vec<u8>>>, Error> {
     let wait = std::time::Duration::ZERO;
     match reader.poll_cli_json_batch(wait, 32, 1024 * 1024) {
@@ -144,39 +129,6 @@ pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
 
 pub(crate) fn emit_output(value: Value, mode: OutputMode) -> Result<(), Error> {
     write_stdout(render_output(&value, mode).as_bytes())
-}
-
-pub(crate) fn emit_lite3_header() -> Result<(), Error> {
-    let mut started = BINARY_STARTED
-        .lock()
-        .map_err(|_| Error::new(ErrorKind::Internal).with_message("stdout lock failed"))?;
-    start_lite3(&mut io::stdout().lock(), &mut started)
-}
-
-fn start_lite3(stdout: &mut impl Write, started: &mut bool) -> Result<(), Error> {
-    if !*started {
-        super::message_stream::write_header(stdout).map_err(stdout_error)?;
-        *started = true;
-    }
-    Ok(())
-}
-
-pub(crate) fn emit_lite3(
-    seq: u64,
-    timestamp_ns: u64,
-    payload: &[u8],
-    mode: OutputMode,
-) -> Result<(), Error> {
-    let mut started = BINARY_STARTED
-        .lock()
-        .map_err(|_| Error::new(ErrorKind::Internal).with_message("stdout lock failed"))?;
-    let mut stdout = io::stdout().lock();
-    if mode == OutputMode::Lite3Raw {
-        return super::message_stream::write_raw(&mut stdout, payload).map_err(stdout_error);
-    }
-    start_lite3(&mut stdout, &mut started)?;
-    super::message_stream::write_frame(&mut stdout, seq, timestamp_ns, payload)
-        .map_err(stdout_error)
 }
 
 #[cfg(test)]

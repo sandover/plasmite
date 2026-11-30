@@ -157,10 +157,9 @@ fn browser_session_obeys_origin_logout_and_key_revocation() -> Result<(), Box<dy
         .set("Origin", origin)
         .send_json(json!({"sender":"pretend","data":{"text":"<img src=x onerror=alert(1)>"}}))?
         .into_json()?;
-    assert_eq!(appended["message"]["meta"]["sender"], "integration-test");
-    let seq = appended["message"]["seq"]
-        .as_u64()
-        .ok_or("missing sequence")?;
+    assert_eq!(appended.as_object().unwrap().len(), 2);
+    assert!(appended["time"].is_string());
+    let seq = appended["seq"].as_u64().ok_or("missing sequence")?;
     let read_body = agent
         .get(&format!("{origin}/pools/browser/fetch?since={seq}"))
         .set("Cookie", cookie)
@@ -169,6 +168,7 @@ fn browser_session_obeys_origin_logout_and_key_revocation() -> Result<(), Box<dy
     let read: Value = serde_json::from_str(read_body.lines().next().ok_or("missing message")?)?;
     assert_eq!(read["data"]["text"], "<img src=x onerror=alert(1)>");
     assert_eq!(read["meta"]["sender"], "integration-test");
+    assert_eq!(read["time"], appended["time"]);
 
     assert_read_only_access(&agent, &server, temp.path(), seq)?;
 

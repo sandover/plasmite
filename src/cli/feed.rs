@@ -3,17 +3,16 @@
 use super::context::CliContext;
 use super::feed_support::{
     FeedIngestContext, RemoteFeedIngestContext, ingest_from_stdin, ingest_from_stdin_remote,
-    missing_feed_data_error,
+    ingest_text_batches, missing_feed_data_error,
 };
 use super::message_stream::InputFormat;
-use super::output_support::{emit_lite3, emit_message};
 use super::result::CommandResult;
 use super::support::{
-    add_missing_pool_create_hint, add_missing_pool_hint, add_missing_seq_hint, message_from_frame,
-    parse_durability, remote_client, resolve_pool_target,
+    add_missing_pool_create_hint, add_missing_pool_hint, add_missing_seq_hint, parse_durability,
+    remote_client, resolve_pool_target,
 };
 use crate::PoolTarget;
-use plasmite::api::internal::{LocalPoolTransport, RemotePoolTransport};
+use plasmite::api::internal::LocalPoolTransport;
 use plasmite::api::{Error, ErrorKind, LocalClient, Pool, PoolRef};
 use std::io::{self, IsTerminal, Read};
 
@@ -28,18 +27,6 @@ pub(super) struct FeedArgs {
 
 pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult, Error> {
     let target = resolve_pool_target(&args.pool, context.optional_pool_dir())?;
-    if context.output_mode() == super::output::OutputMode::Lite3Raw {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("raw Lite3 output requires fetch")
-            .with_hint("Use --format binary for feed output."));
-    }
-    if matches!(args.input, InputFormat::Lite3 | InputFormat::Lite3Raw)
-        && (!args.tags.is_empty() || args.data.is_some())
-    {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("binary input requires complete messages on stdin")
-            .with_hint("Remove --tag and the inline argument for Lite3 input."));
-    }
     let durability = parse_durability(&args.durability)?;
     if matches!(target, PoolTarget::Udp { .. })
         && (args.create || durability != plasmite::api::Durability::Fast)
@@ -59,6 +46,18 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
             let mut pool = LocalClient::new()
                 .open_pool(&PoolRef::path(path), args.create)
                 .map_err(add_missing_pool_create_hint)?;
+            if args.data.is_none() {
+                ingest_text_batches(
+                    pool.header_from_mmap()?.ring_size,
+                    args.tags,
+                    context.source.clone(),
+                    args.input,
+                    context.output_mode(),
+                    context.color_mode(),
+                    |batch| pool.feed_text_batch(batch, durability),
+                )?;
+                return Ok(CommandResult::ok());
+            }
             ingest_from_stdin(
                 reader,
                 FeedIngestContext {
@@ -66,8 +65,8 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                     source: context.source.as_deref(),
                     durability,
                     pool_handle: &mut pool,
-                    color_mode: context.color_mode(),
                     output_mode: context.output_mode(),
+                    color_mode: context.color_mode(),
                     input: args.input,
                     stop: None,
                 },
@@ -82,6 +81,20 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
             let pool = client
                 .open_pool(&PoolRef::name(&name), args.create)
                 .map_err(|err| add_missing_pool_hint(err, &args.pool))?;
+            if args.data.is_none() {
+                // The server adds its verified sender to each record.
+                let ring_bytes = pool.info()?.ring_size / 2;
+                ingest_text_batches(
+                    ring_bytes,
+                    args.tags,
+                    context.source.clone(),
+                    args.input,
+                    context.output_mode(),
+                    context.color_mode(),
+                    |batch| pool.feed_many_views(batch, durability),
+                )?;
+                return Ok(CommandResult::ok());
+            }
             ingest_from_stdin_remote(
                 reader,
                 RemoteFeedIngestContext {
@@ -89,8 +102,8 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                     source: context.source.as_deref(),
                     durability,
                     remote_pool: &pool,
-                    color_mode: context.color_mode(),
                     output_mode: context.output_mode(),
+                    color_mode: context.color_mode(),
                     input: args.input,
                     stop: None,
                 },
@@ -128,26 +141,10 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
 pub(super) fn fetch(
     pool: &str,
     seq: Option<u64>,
-    since: Option<&str>,
-    last: Option<u64>,
-    tags: Vec<String>,
+    options: plasmite::api::Read,
     context: &CliContext,
 ) -> Result<CommandResult, Error> {
-    use plasmite::api::{Read as ReadOptions, Since};
-
     let mode = context.output_mode();
-    if mode == super::output::OutputMode::Lite3Raw && seq.is_none() {
-        return Err(
-            Error::new(ErrorKind::Usage).with_message("binary-raw requires an exact sequence")
-        );
-    }
-    let options = match (seq, since, last) {
-        (Some(seq), _, _) => ReadOptions::since(Since::Seq(seq)),
-        (_, Some(since), _) => ReadOptions::since(since.parse()?),
-        (_, _, Some(last)) => ReadOptions::last(last),
-        _ => ReadOptions::new(),
-    }
-    .tags(tags);
     let read_error = |error: Error| match seq {
         Some(seq) if error.kind() == ErrorKind::Usage => error
             .with_message("SEQ must be a positive sequence at or before the next unwritten message")
@@ -159,7 +156,7 @@ pub(super) fn fetch(
         PoolTarget::LocalPath(path) => {
             let handle = Pool::open(&path).map_err(|err| add_missing_pool_hint(err, pool))?;
             if mode == super::output::OutputMode::Json && seq.is_none() {
-                let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
+                let mut reader = handle.fetch(options).map_err(read_error)?;
                 loop {
                     use plasmite::api::ReadStatus;
                     match super::output::read_available_json_lines(&mut reader)? {
@@ -170,27 +167,12 @@ pub(super) fn fetch(
                 }
                 return Ok(CommandResult::ok());
             }
-            if handle.stores_plaintext() && !mode.is_binary() {
-                let mut reader = handle.fetch_lite3(options).map_err(read_error)?;
-                while let plasmite::api::ReadStatus::Message(line) = reader.next_cli_json(None)? {
-                    super::output::emit_json_line(line, mode, context.color_mode())?;
-                    found = true;
-                    if seq.is_some() {
-                        break;
-                    }
-                }
-            } else {
-                for frame in handle.fetch_lite3(options).map_err(read_error)? {
-                    let frame = frame?;
-                    if mode.is_binary() {
-                        emit_lite3(frame.seq, frame.time, &frame.payload, mode)?;
-                    } else {
-                        emit_message(message_from_frame(&frame)?, mode, context.color_mode())?;
-                    }
-                    found = true;
-                    if seq.is_some() {
-                        break;
-                    }
+            let mut reader = handle.fetch(options).map_err(read_error)?;
+            while let plasmite::api::ReadStatus::Message(line) = reader.next_cli_json(None)? {
+                super::output::emit_json_line(line, mode, context.color_mode())?;
+                found = true;
+                if seq.is_some() {
+                    break;
                 }
             }
         }
@@ -202,31 +184,16 @@ pub(super) fn fetch(
             let handle = client
                 .open_pool(&PoolRef::name(name), false)
                 .map_err(|err| add_missing_pool_hint(err, pool))?;
-            if mode.is_binary() {
-                for frame in handle.fetch_lite3(options).map_err(read_error)? {
-                    let frame = frame?;
-                    emit_lite3(frame.seq, frame.time, &frame.payload, mode)?;
-                    found = true;
-                    if seq.is_some() {
-                        break;
-                    }
+            let mut reader = handle.fetch(options).map_err(read_error)?;
+            while let Some(line) = reader.next_json_line()? {
+                if mode == super::output::OutputMode::Json {
+                    super::output::write_stdout(line.as_bytes())?;
+                } else {
+                    super::output::emit_json_line(line.into_bytes(), mode, context.color_mode())?;
                 }
-            } else {
-                for message in handle.fetch(options).map_err(read_error)? {
-                    let message = message?;
-                    emit_message(
-                        super::support::message_from_lite3(
-                            message.seq,
-                            message.time,
-                            message.to_lite3()?,
-                        )?,
-                        mode,
-                        context.color_mode(),
-                    )?;
-                    found = true;
-                    if seq.is_some() {
-                        break;
-                    }
+                found = true;
+                if seq.is_some() {
+                    break;
                 }
             }
         }
@@ -244,19 +211,11 @@ pub(super) fn fetch(
                         if seq.is_some_and(|seq| frame.seq != seq) {
                             continue;
                         }
-                        if mode.is_binary() {
-                            emit_lite3(frame.seq, frame.time, frame.to_lite3()?, mode)?;
-                        } else {
-                            emit_message(
-                                super::support::message_from_lite3(
-                                    frame.seq,
-                                    frame.time,
-                                    frame.to_lite3()?,
-                                )?,
-                                mode,
-                                context.color_mode(),
-                            )?;
-                        }
+                        super::output::emit_json_line(
+                            frame.to_json()?,
+                            mode,
+                            context.color_mode(),
+                        )?;
                         found = true;
                         if seq.is_some() {
                             break;
@@ -290,9 +249,6 @@ pub(super) fn fetch(
                 .with_seq(seq),
             pool,
         ));
-    }
-    if mode == super::output::OutputMode::Lite3 {
-        super::output::emit_lite3_header()?;
     }
     Ok(CommandResult::ok())
 }

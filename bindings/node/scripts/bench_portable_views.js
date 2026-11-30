@@ -177,7 +177,7 @@ async function startup() {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-portable-cold-'));
   try {
     const input = fixtures()[0][1];
-    const fixture = path.join(directory, 'fixture.lite3'), json = path.join(directory, 'fixture.json');
+    const fixture = path.join(directory, 'fixture.snapshot.json'), json = path.join(directory, 'fixture.json');
     fs.writeFileSync(fixture, await portable.encodeMessage(input));
     fs.writeFileSync(json, JSON.stringify({ seq: 1, time: '1970-01-01T00:00:00Z', meta: { tags: [] }, data: input }));
     const rows = [];

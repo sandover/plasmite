@@ -118,10 +118,7 @@ fn every_public_command_has_usable_help() {
 #[test]
 fn short_help_exposes_material_command_constraints() {
     let cases: &[(&[&str], &[&str])] = &[
-        (
-            &["pool", "create", "-h"],
-            &["index slots", "at most half the pool"],
-        ),
+        (&["pool", "create", "-h"], &["--size", "K/M/G"]),
         (
             &["feed", "-h"],
             &[
@@ -137,7 +134,7 @@ fn short_help_exposes_material_command_constraints() {
         (
             &["duplex", "-h"],
             &[
-                "JSON, marked YAML, and framed Lite3 use the same rules as feed.",
+                "JSON and marked YAML use the same rules as feed.",
                 "Input EOF closes sending while reception continues.",
                 "including your own appends",
             ],

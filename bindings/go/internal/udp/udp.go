@@ -18,7 +18,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -26,7 +25,6 @@ import (
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/local"
-	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
@@ -36,7 +34,6 @@ type Frame = api.UDPFrame
 
 type Message = api.Message
 type JSON = api.JSON
-type Lite3 = api.Lite3
 
 // Skip reports a range the server explicitly skipped.
 type Skip = api.UDPSkip
@@ -115,38 +112,6 @@ func (c *Client) Close() {
 	}
 }
 
-func (p *Pool) feedLite3(payload []byte, opts ...api.FeedOption) error {
-	if p == nil {
-		return closedError("UDP pool")
-	}
-	durability := api.ApplyFeedOptions(opts...).Durability
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ptr == nil {
-		return closedError("UDP pool")
-	}
-	if len(payload) == 0 {
-		return invalidArgument("Lite3 payload is required")
-	}
-	options := C.pls_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
-		durability:  C.uint32_t(durability),
-	}
-	var cErr *C.pls_error_t
-	rc := C.pls_udp_pool_feed_lite3(
-		p.ptr,
-		(*C.uint8_t)(unsafe.Pointer(&payload[0])),
-		C.size_t(len(payload)),
-		&options,
-		&cErr,
-	)
-	runtime.KeepAlive(payload)
-	if rc != 0 {
-		return fromCError(cErr)
-	}
-	return nil
-}
-
 // Feed sends one datagram. A nil error means the OS accepted the send.
 func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 	var payload []byte
@@ -157,22 +122,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 		if tags != nil {
 			return invalidArgument("cannot supply tags when forwarding a message")
 		}
-		if bytes := message.Bytes(input); bytes != nil {
-			return p.feedLite3(bytes, opts...)
-		}
-		bytes, err := input.ToBinary()
-		if err != nil {
-			return err
-		}
-		return p.feedLite3(bytes, opts...)
-	case api.Lite3:
-		if tags != nil {
-			return invalidArgument("cannot supply tags when forwarding a message")
-		}
-		if len(opts) > 0 {
-			input = append(api.Lite3(nil), input...)
-		}
-		return p.feedLite3(input, opts...)
+		return p.forwardJSON(input, opts...)
 	case api.JSON:
 		payload = input
 		if len(opts) > 0 {
@@ -205,6 +155,33 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 	var nativeErr *C.pls_error_t
 	if C.pls_udp_pool_feed_json(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload))),
 		C.size_t(len(payload)), &options, &nativeErr) != 0 {
+		return fromCError(nativeErr)
+	}
+	return nil
+}
+
+func (p *Pool) forwardJSON(input *api.Message, opts ...api.FeedOption) error {
+	if p == nil {
+		return closedError("UDP pool")
+	}
+	if input == nil {
+		return invalidArgument("message is required")
+	}
+	if api.ApplyFeedOptions(opts...).Durability != api.DurabilityFast {
+		return invalidArgument("UDP feed supports fast durability only")
+	}
+	payload, err := input.JSON()
+	if err != nil {
+		return err
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.ptr == nil {
+		return closedError("UDP pool")
+	}
+	var nativeErr *C.pls_error_t
+	if C.pls_internal_udp_pool_forward_json(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload))),
+		C.size_t(len(payload)), &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
 	return nil
@@ -317,12 +294,12 @@ func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 			continue
 		case 1:
 			if event.kind == C.PLS_UDP_EVENT_FRAME {
-				snapshot, err := nativeview.CopyAndRelease(unsafe.Pointer(owner))
+				message, err := local.AdoptMessage(unsafe.Pointer(owner))
 				C.pls_go_udp_event_destroy(event)
 				if err != nil {
 					return nil, err
 				}
-				return &Frame{Message: local.AdoptMessage(snapshot)}, nil
+				return &Frame{Message: message}, nil
 			}
 			return eventFromC(event)
 		case 2:

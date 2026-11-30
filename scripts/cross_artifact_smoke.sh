@@ -240,7 +240,7 @@ import sys
 from plasmite import Client
 
 pool_dir = sys.argv[1]
-with Client(pool_dir) as client, client.open_pool("cookbook-smoke") as pool:
+with Client(pool_dir) as client, client.open("cookbook-smoke") as pool:
     with pool.fetch(since=3) as reader:
         message = next(reader)
     assert message.data == {"writer": "node"}

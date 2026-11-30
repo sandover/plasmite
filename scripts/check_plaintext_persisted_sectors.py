@@ -28,7 +28,7 @@ def check(binary, extractor, root, durability):
     intact = root / "intact.plasmite"
     mixed = root / "mixed.plasmite"
     base = [binary, "--format", "json"]
-    subprocess.run(base + ["pool", "create", "--text", "--size", "64K", str(intact)],
+    subprocess.run(base + ["pool", "create", "--size", "64K", str(intact)],
                    check=True, capture_output=True, timeout=5)
     expected = {seq: {"n": seq, "text": "λ" * 64} for seq in range(1, 201)}
     contents = "".join(json.dumps(item) + "\n" for item in expected.values()).encode()

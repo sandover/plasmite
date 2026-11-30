@@ -60,6 +60,54 @@ func (s *stream) nextMessage(wait uint64) (*api.Message, int, error) {
 	return view.message(), status, nil
 }
 
+func (s *stream) NextMany(ctx context.Context, max int) ([]*api.Message, error) {
+	if s == nil {
+		return nil, closedError("stream")
+	}
+	if max < 1 {
+		return nil, invalidArgumentError("batch count must be positive")
+	}
+	messages, err := readStream(ctx, s.reading, func(wait uint64) (*[]*api.Message, int, error) {
+		owners := make([]*C.pls_message_t, max)
+		var count C.size_t
+		var nativeErr *C.pls_error_t
+		s.mu.Lock()
+		if s.ptr == nil {
+			s.mu.Unlock()
+			return nil, -1, closedError("stream")
+		}
+		status := int(C.pls_reader_next_many(s.ptr, C.uint64_t(wait), C.size_t(max),
+			&owners[0], &count, &nativeErr))
+		s.mu.Unlock()
+		owners = owners[:int(count)]
+		if status < 0 {
+			for _, owner := range owners {
+				C.pls_message_release(owner)
+			}
+			return nil, status, fromCError(nativeErr)
+		}
+		if status != 1 {
+			return nil, status, nil
+		}
+		messages := make([]*api.Message, 0, len(owners))
+		for index, owner := range owners {
+			view, err := adoptOwner(owner)
+			if err != nil {
+				for _, pending := range owners[index+1:] {
+					C.pls_message_release(pending)
+				}
+				return nil, -1, err
+			}
+			messages = append(messages, view.message())
+		}
+		return &messages, status, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return *messages, nil
+}
+
 // Next blocks until a view arrives, the context ends, or this finite stream
 // finishes. Close interrupts an idle read. A cancellable context bounds each wait.
 func (s *viewStream) Next(ctx context.Context) (*messageView, error) {

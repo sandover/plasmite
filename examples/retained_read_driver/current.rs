@@ -4,7 +4,7 @@ use std::path::Path;
 use std::time::{Duration, UNIX_EPOCH};
 
 pub fn open(path: &Path) -> Pool {
-    plasmite::open_pool(path).unwrap()
+    plasmite::Pool::open(path).unwrap()
 }
 
 pub fn read(pool: &Pool, lane: &str, first: u64, last: u64, instant: u64) -> Reader {

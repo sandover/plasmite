@@ -44,7 +44,7 @@ test('queued local waits keep an absolute budget and preserve their cursor', asy
       for (const stream of streams) {
         const read = await stream.nextJsonWait(0);
         assert.equal(read.status, 1);
-        assert.equal(read.view.seq, message.seq);
+        assert.equal(read.view.seq, BigInt(message.seq));
       }
     } finally { streams.forEach(stream => stream.close()); }
   });

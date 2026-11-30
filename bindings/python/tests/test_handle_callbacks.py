@@ -54,14 +54,14 @@ class HandleCallbacks(unittest.TestCase):
 
     def fresh_pool(self):
         self.pool.close()
-        self.pool = self.client.open_pool("callbacks")
+        self.pool = self.client.open("callbacks")
         return self.pool
 
     def test_client_and_udp_arguments_finish_before_handle_check(self):
         with plasmite.Client(self.directory.name) as client:
             self.assert_closed_before_native(
                 "pls_pool_open",
-                lambda: client.open_pool("callbacks", create=closing_int(client.close)),
+                lambda: client.open("callbacks", create=closing_int(client.close)),
             )
 
         with plasmite.Client(self.directory.name) as client:
@@ -75,25 +75,23 @@ class HandleCallbacks(unittest.TestCase):
             )
 
         with plasmite.UdpClient("udp://127.0.0.1:9701") as client:
-            with client.open_pool("callbacks") as pool:
+            with client.open("callbacks") as pool:
                 self.assert_closed_before_native(
-                    "pls_internal_udp_pool_feed_lite3",
-                    lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="binary"),
+                    "pls_internal_udp_pool_feed_device",
+                    lambda: pool.feed(b"unused", durability=closing_int(pool.close), format="raw"),
                 )
 
     def test_append_durability(self):
-        for format, payload in [("json", b"{}"), ("binary", b"unused")]:
-            with self.subTest(format=format):
-                pool = self.fresh_pool()
-                self.assert_closed_before_native(
-                    "pls_pool_feed",
-                    lambda: pool.feed(payload, format=format, durability=closing_int(pool.close)),
-                )
+        pool = self.fresh_pool()
+        self.assert_closed_before_native(
+            "pls_internal_pool_feed",
+            lambda: pool.feed(b"{}", format="json", durability=closing_int(pool.close)),
+        )
 
     def test_append_tags(self):
         pool = self.fresh_pool()
         self.assert_closed_before_native(
-            "pls_pool_feed",
+            "pls_internal_pool_feed",
             lambda: pool.feed(b"{}", format="json", tags=closing_tags(pool.close)),
         )
 
@@ -120,7 +118,7 @@ class HandleCallbacks(unittest.TestCase):
                 return b"callbacks"
 
         for method, symbol in [
-            ("open_pool", "pls_pool_open"),
+            ("open", "pls_pool_open"),
             ("create_pool", "pls_pool_create"),
         ]:
             with self.subTest(method=method):
@@ -138,7 +136,7 @@ class HandleCallbacks(unittest.TestCase):
             (
                 plasmite.UdpClient,
                 plasmite.pls_udp_client_t,
-                "open_pool",
+                "open",
                 "pls_udp_client_open_pool",
                 "name",
             ),
@@ -146,7 +144,7 @@ class HandleCallbacks(unittest.TestCase):
                 plasmite.UdpPool,
                 plasmite.pls_udp_pool_t,
                 "feed",
-                "pls_internal_udp_pool_feed_json",
+                "pls_internal_udp_pool_feed_device",
                 "tags",
             ),
             (
@@ -179,7 +177,7 @@ class HandleCallbacks(unittest.TestCase):
                             handle.close()
                             return b"pool"
 
-                    call = lambda: handle.open_pool(Name("pool"))
+                    call = lambda: handle.open(Name("pool"))
                 elif args == "tags":
                     call = lambda: handle.feed({}, tags=closing_tags(handle.close))
                 elif args == "read_tags":
@@ -209,7 +207,9 @@ class HandleCallbacks(unittest.TestCase):
         self.assertEqual(value, b"{}")
         sent = self.pool.feed(Payload(b"{}"), format="json")
         with self.pool.fetch(since=sent.seq) as reader:
-            self.assertEqual(next(reader).to_binary(), sent.to_binary())
+            message = next(reader)
+            self.assertEqual((message.seq, message.time), (sent.seq, sent.time))
+            self.assertEqual(message.data, {})
 
 
 if __name__ == "__main__":

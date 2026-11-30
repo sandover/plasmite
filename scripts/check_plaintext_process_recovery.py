@@ -27,7 +27,7 @@ def rows(output):
 
 with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
     base = [binary, "--dir", directory, "--format", "json"]
-    subprocess.run(base + ["pool", "create", "--text", "--size", "64K", "stress"],
+    subprocess.run(base + ["pool", "create", "--size", "64K", "stress"],
                    check=True, capture_output=True, timeout=5)
     highest = 0
     for round_no in range(rounds):
@@ -67,10 +67,16 @@ with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
                     # A killed writer can leave an incomplete receipt on stdout.
                     messages = rows(output[:output.rfind(b"\n") + 1])
                     assert len(messages) < 512 if proc is victim else len(messages) == 512
-                    for m in messages:
-                        assert m["seq"] > highest and m["seq"] not in receipts
-                        assert m["data"]["writer"] == writer and m["data"]["iteration"] == round_no
-                        receipts[m["seq"]] = m
+                    for ordinal, receipt in enumerate(messages):
+                        seq = receipt["seq"]
+                        assert seq > highest and seq not in receipts
+                        receipts[seq] = {
+                            "seq": seq, "time": receipt["time"], "meta": {"tags": []},
+                            "data": {
+                                "writer": writer, "iteration": round_no,
+                                "ordinal": ordinal, "text": "λ" * 128,
+                            },
+                        }
             finally:
                 for proc in processes:
                     if proc.poll() is None:

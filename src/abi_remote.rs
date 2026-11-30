@@ -1,9 +1,9 @@
 //! Remote storage and bounded reads behind the native ABI.
-use crate::api::internal::{LocalPoolTransport, RemotePoolTransport};
+use crate::api::internal::LocalPoolTransport;
 use crate::api::{Error, ErrorKind, Feed, FeedReceipt, FrameRef, Pool, RemotePool, TailOutcome};
 use crate::core::pool::Durability;
 use crate::view::MessageView;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -58,9 +58,10 @@ impl PoolHandle {
         };
         match self {
             Self::Local(pool) => pool.append_prepared(bytes, durability),
-            Self::Remote(pool) => {
-                pool.feed_lite3_receipt(bytes, Feed::new().durability(durability))
-            }
+            Self::Remote(pool) => pool.feed_view_receipt(
+                &MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?,
+                durability,
+            ),
         }
     }
 
@@ -71,7 +72,11 @@ impl PoolHandle {
     ) -> Result<crate::api::MessageEnvelope, Error> {
         match self {
             Self::Local(pool) => pool.feed_lite3(bytes, feed),
-            Self::Remote(pool) => pool.feed_lite3(bytes, feed),
+            Self::Remote(pool) => {
+                let view = MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?;
+                let view = pool.publish_view(&view, feed.encoded_durability()?)?;
+                crate::api::MessageEnvelope::from_lite3(view.seq, view.time, view.to_lite3()?)
+            }
         }
     }
 
@@ -82,7 +87,10 @@ impl PoolHandle {
     ) -> Result<FeedReceipt, Error> {
         match self {
             Self::Local(pool) => pool.feed_lite3_receipt(bytes, feed),
-            Self::Remote(pool) => pool.feed_lite3_receipt(bytes, feed),
+            Self::Remote(pool) => {
+                let view = MessageView::from_owned(bytes.to_vec(), 0, 0, 0)?;
+                pool.feed_view_receipt(&view, feed.encoded_durability()?)
+            }
         }
     }
 
@@ -99,7 +107,7 @@ impl PoolHandle {
         match self {
             Self::Local(pool) => pool.feed_prepared_json(data, tags, durability),
             Self::Remote(_) => {
-                self.feed_prepared_view(MessageView::from_json(data, tags)?, durability)
+                self.feed_prepared_view(MessageView::from_text_json(data, tags, None)?, durability)
             }
         }
     }
@@ -115,7 +123,7 @@ impl PoolHandle {
         };
         match self {
             Self::Local(pool) => pool.feed_prepared_view(view, durability),
-            Self::Remote(pool) => pool.feed_committed_view(view.to_lite3()?, durability),
+            Self::Remote(pool) => pool.publish_view(&view, durability),
         }
     }
 
@@ -126,9 +134,7 @@ impl PoolHandle {
     ) -> Result<MessageView, Error> {
         match self {
             Self::Local(pool) => pool.feed_view(view, feed),
-            Self::Remote(pool) => {
-                pool.feed_committed_view(view.to_lite3()?, feed.encoded_durability()?)
-            }
+            Self::Remote(pool) => pool.publish_view(view, feed.encoded_durability()?),
         }
     }
 }
@@ -136,10 +142,10 @@ impl PoolHandle {
 // The HTTP decoder can be partway through a frame when a caller's wait expires.
 // Keep that read in flight, and resume waiting for its result on the next call.
 pub(super) struct RemoteFrames {
-    request: mpsc::Sender<()>,
     replies: mpsc::Receiver<Result<Option<FrameRef>, Error>>,
     cancel: Arc<AtomicBool>,
-    pending: bool,
+    buffered_bytes: Arc<AtomicUsize>,
+    worker: std::thread::Thread,
     staged: Option<FrameRef>,
     complete: bool,
     failure: Option<Error>,
@@ -147,26 +153,31 @@ pub(super) struct RemoteFrames {
 
 impl RemoteFrames {
     pub(super) fn start(
-        mut reader: crate::api::RemoteLite3Read,
+        mut reader: crate::api::RemoteRead,
         cancel: Arc<AtomicBool>,
     ) -> Result<Self, Error> {
-        let (request, requested) = mpsc::channel();
-        let (reply, replies) = mpsc::channel();
-        std::thread::Builder::new()
+        const READ_AHEAD_BYTES: usize = 4 * 1024 * 1024;
+        let (reply, replies) = mpsc::sync_channel(32);
+        let buffered_bytes = Arc::new(AtomicUsize::new(0));
+        let queued = Arc::clone(&buffered_bytes);
+        let cancelled = Arc::clone(&cancel);
+        let worker = std::thread::Builder::new()
             .name("plasmite-native-http-reader".into())
             .spawn(move || {
-                while requested.recv().is_ok() {
-                    let result = reader.next_frame().map(|frame| {
-                        frame.map(|frame| FrameRef {
-                            seq: frame.seq,
-                            time: frame.time,
-                            flags: 0,
-                            payload: frame.payload,
-                        })
-                    });
+                while !cancelled.load(Ordering::Acquire) {
+                    let result = reader.next_text_frame();
                     let finished = !matches!(result, Ok(Some(_)));
+                    if let Ok(Some(frame)) = &result {
+                        queued.fetch_add(frame.payload.len(), Ordering::AcqRel);
+                    }
                     if reply.send(result).is_err() || finished {
                         break;
+                    }
+                    // Count alone would let a stream queue 32 large messages.
+                    while queued.load(Ordering::Acquire) >= READ_AHEAD_BYTES
+                        && !cancelled.load(Ordering::Acquire)
+                    {
+                        std::thread::park();
                     }
                 }
             })
@@ -176,10 +187,10 @@ impl RemoteFrames {
                     .with_source(err)
             })?;
         Ok(Self {
-            request,
             replies,
             cancel,
-            pending: false,
+            buffered_bytes,
+            worker: worker.thread().clone(),
             staged: None,
             complete: false,
             failure: None,
@@ -202,10 +213,6 @@ impl RemoteFrames {
             return Ok(TailOutcome::Finished);
         }
         if self.staged.is_none() {
-            if !self.pending {
-                self.request.send(()).map_err(|_| disconnected())?;
-                self.pending = true;
-            }
             let result = match wait {
                 Some(wait) => self.replies.recv_timeout(wait),
                 None => self
@@ -214,7 +221,12 @@ impl RemoteFrames {
                     .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
             };
             self.staged = match result {
-                Ok(Ok(Some(frame))) => Some(frame),
+                Ok(Ok(Some(frame))) => {
+                    self.buffered_bytes
+                        .fetch_sub(frame.payload.len(), Ordering::AcqRel);
+                    self.worker.unpark();
+                    Some(frame)
+                }
                 Ok(Ok(None)) if self.cancel.load(Ordering::Acquire) => {
                     return Ok(TailOutcome::Cancelled);
                 }
@@ -228,7 +240,6 @@ impl RemoteFrames {
                     return Err(self.remember(disconnected()));
                 }
             };
-            self.pending = false;
         }
 
         let frame = self.staged.as_ref().expect("received frame");
@@ -249,6 +260,39 @@ impl RemoteFrames {
         }
     }
 
+    pub(super) fn next_many(
+        &mut self,
+        wait: Option<Duration>,
+        max_count: usize,
+        mut max_bytes: usize,
+    ) -> Result<TailOutcome<Vec<MessageView>>, Error> {
+        let mut messages = Vec::new();
+        let select = |frame: FrameRef, tags: &[String]| {
+            let size = frame.payload.len();
+            crate::api::select_view(frame, tags).map(|view| view.map(|view| (view, size)))
+        };
+        let mut wait = wait;
+        while messages.len() < max_count && max_bytes != 0 {
+            match self.next(wait, max_bytes, select) {
+                Ok(TailOutcome::Item((message, size))) => {
+                    messages.push(message);
+                    max_bytes -= size;
+                    wait = Some(Duration::ZERO);
+                }
+                result if messages.is_empty() => {
+                    return match result? {
+                        TailOutcome::WaitExpired => Ok(TailOutcome::WaitExpired),
+                        TailOutcome::Finished => Ok(TailOutcome::Finished),
+                        TailOutcome::Cancelled => Ok(TailOutcome::Cancelled),
+                        TailOutcome::Item(_) => unreachable!("handled the first item"),
+                    };
+                }
+                _ => break,
+            }
+        }
+        Ok(TailOutcome::Item(messages))
+    }
+
     fn remember(&mut self, error: Error) -> Error {
         self.failure = Some(error.clone());
         error
@@ -258,6 +302,7 @@ impl RemoteFrames {
 impl Drop for RemoteFrames {
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Release);
+        self.worker.unpark();
     }
 }
 

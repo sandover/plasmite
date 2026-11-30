@@ -65,7 +65,7 @@ pub(super) struct TextSnapshot {
     pub(super) body: Vec<u8>,
     pub(super) json_data: Range<usize>,
     pub(super) native_json: bool,
-    pub(super) v8_json: bool,
+    pub(super) v8_safe: bool,
     pub(super) parsed: ParsedJson,
     pub(super) meta: usize,
     pub(super) types: usize,
@@ -182,7 +182,7 @@ impl TextSnapshot {
             body,
             json_data,
             native_json,
-            v8_json: native_json && v8_safe,
+            v8_safe: native_bytes.is_empty() && v8_safe,
             parsed,
             meta: meta_offset,
             types,
@@ -212,32 +212,8 @@ impl TextSnapshot {
     }
 }
 
-fn write_body_start(
-    body: &mut Vec<u8>,
-    tags: &[&str],
-    sender: Option<&str>,
-    source: Option<&str>,
-) -> Result<(), Error> {
-    if let Some(source) = source {
-        super::validate_source(source)?;
-    }
-    body.extend_from_slice(br#"{"meta":"#);
-    serde_json::to_writer(
-        &mut *body,
-        &Metadata {
-            tags: tags.to_vec(),
-            sender,
-            source,
-            types: BTreeMap::new(),
-        },
-    )
-    .map_err(|_| corrupt())?;
-    body.extend_from_slice(br#","data":"#);
-    Ok(())
-}
-
 fn text_input_error(error: Error) -> Error {
-    Error::new(ErrorKind::Usage).with_message(error.to_string())
+    Error::new(ErrorKind::Usage).with_message(error.message().unwrap_or("invalid message body"))
 }
 
 impl MessageView {
@@ -273,12 +249,14 @@ impl MessageView {
         flags: u32,
         source_bytes: Option<&ByteFields<'_>>,
     ) -> Result<Self, Error> {
+        let text = TextSnapshot::new(body, source_bytes)?;
+        let json_native_safe = text.v8_safe;
         Ok(Self {
             snapshot: Arc::new(super::Snapshot {
-                storage: super::Storage::Text(Box::new(TextSnapshot::new(body, source_bytes)?)),
+                storage: super::Storage::Text(Box::new(text)),
                 decoded_data: OnceLock::new(),
                 duplicates: HashMap::new(),
-                json_native_safe: false,
+                json_native_safe,
             }),
             seq,
             time,
@@ -291,6 +269,77 @@ impl MessageView {
         (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
     }
 
+    #[doc(hidden)]
+    pub fn prepare_text_feed(self) -> Result<Self, Error> {
+        let checked = self.for_feed(None)?;
+        if checked.text_body().is_some() {
+            return Ok(checked);
+        }
+        checked.text_receipt()
+    }
+
+    #[doc(hidden)]
+    pub fn forwarded_json_line(line: &[u8]) -> Result<Option<Self>, Error> {
+        // Fast path for the compact output format. Other input still goes
+        // through the normal envelope rules.
+        if !line.starts_with(br#"{"seq":"#) || memchr::memchr2(b'\r', b'\n', line).is_some() {
+            return Ok(None);
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Envelope<'a> {
+            seq: u64,
+            time: &'a str,
+            meta: StoredMetadata,
+            #[serde(borrow)]
+            data: &'a RawValue,
+        }
+        let Ok(mut message) = serde_json::from_slice::<Envelope<'_>>(line) else {
+            return Ok(None);
+        };
+        let canonical_time = message.time.as_bytes();
+        if message.seq == 0
+            || canonical_time.len() != 30
+            || canonical_time[10] != b'T'
+            || canonical_time[19] != b'.'
+            || canonical_time[29] != b'Z'
+            || time::OffsetDateTime::parse(
+                message.time,
+                &time::format_description::well_known::Rfc3339,
+            )
+            .is_err()
+        {
+            return Ok(None);
+        }
+        let raw_data = message.data.get().as_bytes();
+        crate::api::feed_numbers::check_feed_integers(raw_data)?;
+        message.meta.sender = None;
+        if let Some(source) = &message.meta.source {
+            super::validate_source(source)?;
+        }
+        let mut body = Vec::with_capacity(line.len());
+        body.extend_from_slice(br#"{"meta":"#);
+        serde_json::to_writer(&mut body, &message.meta).map_err(|_| corrupt())?;
+        body.extend_from_slice(br#","data":"#);
+        body.extend_from_slice(raw_data);
+        body.push(b'}');
+        Self::from_text_body(body, 0, 0, CANONICAL_TEXT)
+            .map(Some)
+            .map_err(text_input_error)
+    }
+
+    #[doc(hidden)]
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn text_feed_upper_width(&self) -> usize {
+        // Reserve room for the longest possible identity and alignment padding.
+        crate::core::text_pool::record_len_for_body(
+            self.text_body().expect("prepared plaintext message"),
+            u64::MAX,
+            u64::MAX,
+        )
+        .unwrap_or(usize::MAX)
+    }
+
     pub(crate) fn stored_json_data(&self) -> Option<&[u8]> {
         let text = self.text_snapshot()?;
         (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
@@ -298,7 +347,7 @@ impl MessageView {
 
     pub(crate) fn native_json_data(&self, v8_safe: bool) -> Option<&[u8]> {
         let text = self.text_snapshot()?;
-        if !text.native_json || v8_safe && !text.v8_json {
+        if !text.native_json || v8_safe && !text.v8_safe {
             return None;
         }
         self.stored_json_data()
@@ -309,38 +358,26 @@ impl MessageView {
         tags: &[&str],
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        // Parse once. The parser owns its strings, so the source body can
-        // take its canonical spelling while we retain the same document.
-        let mut body = Vec::with_capacity(data.len() + 64);
-        write_body_start(&mut body, tags, None, source)?;
-        let data_start = body.len();
-        body.extend_from_slice(data);
-        body.push(b'}');
-        let mut view =
-            Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)?;
-        let offset = view.data().offset;
-        let super::Storage::Text(text) = &mut Arc::get_mut(&mut view.snapshot)
-            .expect("unpublished view")
-            .storage
-        else {
-            unreachable!("text-backed view");
-        };
-        text.body.truncate(data_start);
-        let mut duplicates = false;
-        text.parsed
-            .value()
-            .child(text.parsed.root() + offset)
-            .write_json_check_duplicates(&mut text.body, &mut duplicates)
-            .map_err(|_| corrupt())?;
-        text.body.push(b'}');
-        text.json_data = data_start..text.body.len() - 1;
-        // The immutable parser keeps the caller's original key order.
-        text.native_json = false;
-        text.v8_json = false;
-        if duplicates {
-            return Self::from_text_body(std::mem::take(&mut text.body), 0, 0, CANONICAL_TEXT);
-        }
-        Ok(view)
+        let data: &RawValue = serde_json::from_slice(data)
+            .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
+        Self::from_typed_json_bytes(
+            data,
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            source.map(str::to_owned),
+            None,
+            BTreeMap::new(),
+        )
+    }
+
+    #[doc(hidden)]
+    pub fn from_typed_json(
+        data: &serde_json::Value,
+        tags: Vec<String>,
+        source: Option<String>,
+        types: BTreeMap<String, String>,
+    ) -> Result<Self, Error> {
+        let data = serde_json::value::to_raw_value(data).map_err(|_| corrupt())?;
+        Self::from_typed_json_bytes(&data, tags, source, None, types)
     }
 
     #[doc(hidden)]
@@ -381,17 +418,37 @@ impl MessageView {
         Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
     }
 
+    pub(crate) fn json_byte_types(&self) -> Result<BTreeMap<String, String>, Error> {
+        if let Some(text) = self.text_snapshot() {
+            if text.native_bytes.is_empty() {
+                return Ok(BTreeMap::new());
+            }
+            return text_parts(&text.body).map(|(meta, _)| meta.types);
+        }
+        let mut types = BTreeMap::new();
+        if !self.json_native_safe() {
+            collect_types(self.data(), &mut String::from("/data"), &mut types)?;
+        }
+        Ok(types
+            .into_keys()
+            .map(|path| (path, BASE64.into()))
+            .collect())
+    }
+
     pub(crate) fn from_text_value(
         data: &serde_json::Value,
         tags: &[&str],
         sender: Option<&str>,
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        let mut body = Vec::new();
-        write_body_start(&mut body, tags, sender, source)?;
-        serde_json::to_writer(&mut body, data).map_err(|_| corrupt())?;
-        body.push(b'}');
-        Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
+        let data = serde_json::value::to_raw_value(data).map_err(|_| corrupt())?;
+        Self::from_typed_json_bytes(
+            &data,
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            source.map(str::to_owned),
+            sender.map(str::to_owned),
+            BTreeMap::new(),
+        )
     }
 
     pub(super) fn replace_text_metadata(
@@ -508,6 +565,7 @@ fn literal_string(bytes: &[u8]) -> Option<(&str, &[u8])> {
     Some((value, &bytes[end + 1..]))
 }
 
+// The storage read has already checked the sequence and timestamp prefix.
 #[cfg(not(target_arch = "wasm32"))]
 fn stored_line_body(line: &[u8]) -> Option<&[u8]> {
     let time = &line[memchr::memchr(b',', line)? + 1..];
@@ -539,31 +597,14 @@ pub(crate) fn text_frame_matches(
     Ok(required.iter().all(|tag| meta.tags.contains(tag)))
 }
 
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn text_frame_json(
-    frame: &crate::core::cursor::FrameRef,
-    required: &[String],
-    _cli_order: bool,
-) -> Result<Option<Vec<u8>>, Error> {
-    text_frame_matches(frame, required).map(|matches| matches.then(|| frame.payload.clone()))
-}
-
 pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {
     // The writer puts the short metadata first. Stop after that JSON value
     // and hand the data bytes straight to the checked parser. A generic
     // envelope parse would scan the data first just to borrow its span.
-    if let Some(rest) = input.strip_prefix(br#"{"meta":"#) {
-        let mut metadata = serde_json::Deserializer::from_slice(rest).into_iter();
-        let meta = metadata
-            .next()
-            .ok_or_else(corrupt)?
-            .map_err(|_| corrupt())?;
-        if let Some(data) = rest[metadata.byte_offset()..]
-            .strip_prefix(br#","data":"#)
-            .and_then(|data| data.strip_suffix(b"}"))
-        {
-            return Ok((meta, data));
-        }
+    if let Some(body) = input.strip_prefix(b"{")
+        && let Some(parts) = canonical_text_parts(body)?
+    {
+        return Ok(parts);
     }
 
     let StoredBody { data, meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
@@ -735,11 +776,7 @@ mod tests {
                 .unwrap();
         assert!(text_frame_matches(&frame, &["keep".to_owned()]).unwrap());
         assert!(!text_frame_matches(&frame, &["skip".to_owned()]).unwrap());
-        assert_eq!(
-            text_frame_json(&frame, &[], true).unwrap().unwrap(),
-            frame.payload
-        );
-        assert_eq!(view.seq, 7);
+        assert_eq!(frame.payload, view.to_json().unwrap());
         for bad in [
             &br#"{"meta":{"tags":["different"],"source":"camera"},"data":{"bad":}}"#[..],
             &br#"{"meta":{"tags":["different"],"source":"camera"},"data":[]}"#[..],
@@ -805,8 +842,8 @@ mod tests {
                     serde_json::to_string(&tags).unwrap()
                 );
                 for tag in candidates {
-                    for bytes in [&body[..], canonical.as_bytes()] {
-                        if let Some(data) = literal_tag_miss(&bytes[1..], tag) {
+                    for bytes in [&body[1..], &canonical.as_bytes()[1..]] {
+                        if let Some(data) = literal_tag_miss(bytes, tag) {
                             assert!(!tags.contains(&tag));
                             assert_eq!(data, br#"{"known":3}"#);
                         }
@@ -815,16 +852,16 @@ mod tests {
             }
         }
         assert!(literal_tag_miss(
-            &br#"{"meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#[1..],
+            br#""meta":{"tags":["other"],"sender":"server-key","source":"camera"},"data":{"a":3}}"#,
             "keep",
         ).is_some());
         for complex in [
-            &br#"{"meta":{"tags":["other"],"source":"camera \"west\""},"data":{"a":3}}"#[..],
-            &br#"{"meta":{"tags":["other"],"types":{"/data/bytes":"bytes/base64"}},"data":{"a":"?"}}"#[..],
-            &br#"{"meta":{"tags":["\u006beep"]},"data":{"a":3}}"#[..],
-            b"{\"meta\":{\"tags\":[\"bad\xff\"]},\"data\":{}}",
+            &br#""meta":{"tags":["other"],"source":"camera \"west\""},"data":{"a":3}}"#[..],
+            &br#""meta":{"tags":["other"],"types":{"/data/bytes":"bytes/base64"}},"data":{"a":"?"}}"#[..],
+            &br#""meta":{"tags":["\u006beep"]},"data":{"a":3}}"#[..],
+            b"\"meta\":{\"tags\":[\"bad\xff\"]},\"data\":{}}",
         ] {
-            assert!(literal_tag_miss(&complex[1..], "keep").is_none());
+            assert!(literal_tag_miss(complex, "keep").is_none());
         }
     }
 }

@@ -21,18 +21,27 @@ const SKIP: u8 = 5;
 const DATA: u8 = 7;
 
 fn packet(op: u8, id: &[u8], body: &[u8]) -> Vec<u8> {
-    let mut packet = b"\0PUDP\x01".to_vec();
+    let mut packet = b"\0PUDP\x02".to_vec();
     packet.extend_from_slice(&[op, 0]);
     packet.extend_from_slice(id);
     packet.extend_from_slice(body);
     packet
 }
 
+fn data_body(seq: u64, time: u64, payload: &[u8]) -> Vec<u8> {
+    let mut json = plasmite::api::Message::from_lite3(seq, time, payload)
+        .unwrap()
+        .to_json()
+        .unwrap();
+    json.push(b'\n');
+    json
+}
+
 fn accept_subscription(peer: &UdpSocket) -> (Vec<u8>, std::net::SocketAddr, Value) {
     let mut received = [0u8; 4096];
     let (length, client) = peer.recv_from(&mut received).expect("initial subscribe");
     let request = &received[..length];
-    assert_eq!(&request[..6], b"\0PUDP\x01");
+    assert_eq!(&request[..6], b"\0PUDP\x02");
     assert_eq!(&request[6..8], &[SUBSCRIBE, 0]);
     assert!(request.len() >= 256);
     let id = request[8..HEADER].to_vec();
@@ -54,7 +63,7 @@ fn accept_subscription(peer: &UdpSocket) -> (Vec<u8>, std::net::SocketAddr, Valu
 }
 
 #[test]
-fn sends_complete_routed_lite3_datagrams_and_checks_both_sizes() {
+fn sends_routed_json_datagrams_and_checks_feed_size() {
     let peer = UdpSocket::bind("127.0.0.1:0").expect("bind peer");
     peer.set_read_timeout(Some(Duration::from_secs(2)))
         .expect("read timeout");
@@ -63,26 +72,19 @@ fn sends_complete_routed_lite3_datagrams_and_checks_both_sizes() {
     let pool = client.open_pool(&PoolRef::name("sensors")).expect("pool");
     let data = json!({"temperature": 23});
     let tags = vec!["lab".to_string()];
-    let expected = lite3::encode_message(&tags, &data).expect("encode");
 
     pool.feed(&data, Feed::new().tags(tags))
         .expect("send json message");
     let mut received = [0u8; 65_507];
     let (length, _) = peer.recv_from(&mut received).expect("receive json message");
     let mut expected_packet = b"sensors\0".to_vec();
-    expected_packet.extend_from_slice(expected.as_slice());
+    expected_packet.extend_from_slice(br#"{"data":{"temperature":23},"tags":["lab"]}"#);
     assert_eq!(&received[..length], expected_packet);
 
-    pool.feed_lite3(expected.as_slice(), Feed::new())
-        .expect("send Lite3 message");
-    let (length, _) = peer
-        .recv_from(&mut received)
-        .expect("receive Lite3 message");
-    assert_eq!(&received[..length], expected_packet);
-
-    let oversized = vec![0; 65_468];
+    let oversized =
+        json!({"x": "x".repeat(65_508 - b"sensors\0".len() - br#"{"data":{"x":""}}"#.len())});
     let error = pool
-        .feed_lite3(&oversized, Feed::new())
+        .feed(&oversized, Feed::new())
         .expect_err("oversized payload");
     assert_eq!(error.kind(), ErrorKind::Usage);
     assert!(error.message().unwrap_or_default().contains("65508"));
@@ -90,7 +92,11 @@ fn sends_complete_routed_lite3_datagrams_and_checks_both_sizes() {
     let uri_pool = client
         .open_pool(&PoolRef::uri(format!("udp://{endpoint}/sensors")))
         .expect("same endpoint URL");
-    assert!(uri_pool.feed_lite3(&[0], Feed::new()).is_err());
+    assert!(
+        uri_pool
+            .feed(plasmite::api::FeedInput::Json(&[0]), Feed::new())
+            .is_err()
+    );
 }
 
 #[test]
@@ -127,14 +133,11 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_clock_steps() {
     let endpoint = peer.local_addr().unwrap();
     let timestamp = 1_700_000_000_000_000_000u64;
     let payload = lite3::encode_message(&["lab".into()], &json!({"temperature": 23})).unwrap();
-    let original = payload.as_slice().to_vec();
     let server = thread::spawn(move || {
         let (id, address, subscribe) = accept_subscription(&peer);
         assert_eq!(subscribe["selection"]["start"]["kind"], "since");
         let send_data = |seq: u64, time: u64| {
-            let mut body = seq.to_be_bytes().to_vec();
-            body.extend_from_slice(&time.to_be_bytes());
-            body.extend_from_slice(payload.as_slice());
+            let body = data_body(seq, time, payload.as_slice());
             peer.send_to(&packet(DATA, &id, &body), address).unwrap();
         };
         let progress = |next| {
@@ -193,7 +196,6 @@ fn follows_arrival_order_across_progress_skips_duplicates_and_clock_steps() {
                         timestamp
                     }
                 );
-                assert_eq!(frame.to_lite3().unwrap(), original);
                 assert_eq!(frame.tags().unwrap(), ["lab"]);
                 assert_eq!(frame.data().unwrap(), &json!({"temperature": 23}));
             }
@@ -227,9 +229,7 @@ fn finite_terminal_progress_ends_without_waiting_for_late_data() {
         let (id, address, _) = accept_subscription(&peer);
         let payload = lite3::encode_message(&[], &json!({"sample": 1})).unwrap();
         let data = |seq: u64| {
-            let mut body = seq.to_be_bytes().to_vec();
-            body.extend_from_slice(&1u64.to_be_bytes());
-            body.extend_from_slice(payload.as_slice());
+            let body = data_body(seq, 1, payload.as_slice());
             packet(DATA, &id, &body)
         };
         peer.send_to(&data(10), address).unwrap();
@@ -472,14 +472,11 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
     let blob = payload.as_doc().key_offset_at(data, "blob").unwrap();
     let mut payload = payload.as_slice().to_vec();
     payload[blob] = lite3::sys::LITE3_TYPE_BYTES;
-    let original = payload.clone();
     let server = thread::spawn(move || {
         let (id, address, subscribe) = accept_subscription(&peer);
         assert_eq!(subscribe["selection"]["start"]["kind"], "since");
         let send_data = |seq: u64, time: u64| {
-            let mut body = seq.to_be_bytes().to_vec();
-            body.extend_from_slice(&time.to_be_bytes());
-            body.extend_from_slice(&payload);
+            let body = data_body(seq, time, &payload);
             peer.send_to(&packet(DATA, &id, &body), address).unwrap();
         };
         let progress = |next| {
@@ -539,7 +536,6 @@ fn view_follow_preserves_arrival_order_and_retained_snapshots() {
                         timestamp
                     }
                 );
-                assert_eq!(frame.to_lite3().unwrap(), original);
                 assert_eq!(
                     frame.data().get("temperature").unwrap().unwrap().integer(),
                     Some(23)
@@ -624,9 +620,7 @@ fn view_follow_ends_at_terminal_progress_without_waiting_for_late_data() {
         let (id, address, _) = accept_subscription(&peer);
         let payload = lite3::encode_message(&[], &json!({"sample": 1})).unwrap();
         let data = |seq: u64| {
-            let mut body = seq.to_be_bytes().to_vec();
-            body.extend_from_slice(&1u64.to_be_bytes());
-            body.extend_from_slice(payload.as_slice());
+            let body = data_body(seq, 1, payload.as_slice());
             packet(DATA, &id, &body)
         };
         peer.send_to(&data(10), address).unwrap();
@@ -667,11 +661,8 @@ fn view_follow_rejects_malformed_data_before_exposure() {
     let endpoint = peer.local_addr().unwrap();
     let server = thread::spawn(move || {
         let (id, address, _) = accept_subscription(&peer);
-        let invalid = lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[7]},"data":{}}"#).unwrap();
-        let mut body = 1u64.to_be_bytes().to_vec();
-        body.extend_from_slice(&2u64.to_be_bytes());
-        body.extend_from_slice(invalid.as_slice());
-        peer.send_to(&packet(DATA, &id, &body), address).unwrap();
+        let invalid = b"{\"seq\":1,\"time\":\"1970-01-01T00:00:00.000000002Z\",\"meta\":{\"tags\":[7]},\"data\":{}}\n";
+        peer.send_to(&packet(DATA, &id, invalid), address).unwrap();
     });
     let pool = UdpClient::new(format!("udp://{endpoint}"))
         .unwrap()

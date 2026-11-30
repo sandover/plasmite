@@ -3,7 +3,7 @@ Purpose: Stable TypeScript declarations for the public Node bindings API.
 Key Exports: Client, Pool, Message, Reader, and remote client types.
 Role: Preserve complete JS + native type surface independently of generated files.
 Invariants: Public runtime exports from index.js are represented here.
-Invariants: Numeric sequence fields accept number or bigint input.
+Invariants: Public sequence fields are safe integer numbers.
 Notes: Canonical declaration source for package typing (`package.json#types`).
 */
 
@@ -32,18 +32,18 @@ export interface MessageMeta {
   readonly tags: readonly string[]
   readonly sender?: string
   readonly source?: string
+  readonly types?: Readonly<Record<string, string>>
 }
 
 export class Message<T = unknown> {
   private constructor()
-  readonly seq: bigint
+  readonly seq: number
   readonly time: bigint
   readonly data: T
   readonly meta: MessageMeta
   readonly json: string
   toString(): string
-  /** Copy of the message in the Lite3 binary encoding. */
-  toBinary(): Buffer
+  toJSON(): { seq: number; time: string; meta: MessageMeta; data: unknown }
   field<K extends keyof T & string>(name: K): T[K] | undefined
   field(name: string): unknown
 }
@@ -53,10 +53,10 @@ export class PlasmiteError extends Error {
   status?: number
   hint?: string
   path?: string
-  seq?: bigint
+  seq?: number
   offset?: bigint
-  missing?: bigint
-  nextSeq?: bigint
+  missing?: number
+  nextSeq?: number
   cause?: unknown
 }
 
@@ -77,17 +77,20 @@ export interface PoolInfo extends PoolDescription {
   name: string
   path: string
   fileSize: bigint
-  bounds: { oldest?: bigint; newest?: bigint }
+  bounds: { oldest?: number; newest?: number }
+  warning?: string
 }
 export interface ReadOptions {
-  since?: number | bigint | string | Instant
+  since?: number | string | Instant
+  after?: number
   last?: number | bigint
   tags?: readonly string[]
   signal?: AbortSignal
 }
+export interface Receipt { readonly seq: number; readonly time: bigint }
 export interface FeedOptions { tags?: readonly string[]; durability?: Durability | "fast" | "flush" }
 type ForwardOptions<Options> = Omit<Options, "tags">
-type BytesOptions<Options> = (Options & { format: "json" }) | (ForwardOptions<Options> & { format: "binary" })
+type BytesOptions<Options> = Options & { format: "json" }
 declare const instantType: unique symbol
 export interface Instant { readonly [instantType]: true }
 export function at(time: number | bigint): Instant
@@ -103,6 +106,7 @@ export function deletePool(poolRef: string): void
 export interface Reader<T = Message> extends AsyncIterableIterator<T> {
   next(): Promise<IteratorResult<T, undefined>>
   read(options?: { timeoutMs?: number }): Promise<T | null>
+  readMany(options: { max: number; timeoutMs?: number }): Promise<T[]>
   return(): Promise<IteratorResult<T, undefined>>
   [Symbol.asyncDispose](): Promise<void>
   close(): void
@@ -121,9 +125,10 @@ export class Client {
 export class Pool {
   info(): PoolInfo
   setDescription(description: PoolDescription): void
-  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Message<T>>
-  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<Message<T>>
-  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Message<T>>
+  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Receipt>
+  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<Receipt>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Receipt>
+  feedMany(values: readonly Record<string, unknown>[], options?: FeedOptions): Promise<Receipt[]>
   fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   close(): void
@@ -137,18 +142,17 @@ export interface UdpWaitOptions {
 export type UdpEvent<T = unknown> =
   | {
       kind: "frame"
-      seq: bigint
+      seq: number
       time: bigint
-      payload: Buffer
       message: Message<T>
     }
   // "unknown" is reserved.
-  | { kind: "skip"; first: bigint; last: bigint; reason: "unknown" | "oversized" | "retention" | "pressure" }
+  | { kind: "skip"; first: number; last: number; reason: "unknown" | "oversized" | "retention" | "pressure" }
   | {
       kind: "progress"
-      startSeq: bigint
-      nextSeq: bigint
-      endSeq: bigint | null
+      startSeq: number
+      nextSeq: number
+      endSeq: number | null
       terminal: boolean
     }
 
@@ -160,9 +164,9 @@ export class UdpClient {
 }
 
 export class UdpPool {
-  feed(message: Message, options?: ForwardOptions<FeedOptions>): Promise<void>
-  feed(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<void>
-  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<void>
+  feed(message: Message, options?: ForwardOptions<FeedOptions>): Promise<null>
+  feed(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<null>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<null>
   fetch<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
   follow<T = unknown>(options?: ReadOptions): Promise<UdpFollow<T>>
   close(): void
@@ -185,9 +189,10 @@ export class UdpFollow<T = unknown> implements Reader<Message<T>> {
 export interface RemotePool {
   info(): Promise<PoolInfo>
   setDescription(description: PoolDescription): Promise<void>
-  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Message<T>>
-  feed<T = unknown>(bytes: Uint8Array, options: BytesOptions<FeedOptions>): Promise<Message<T>>
-  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Message<T>>
+  feed<T>(message: Message<T>, options?: ForwardOptions<FeedOptions>): Promise<Receipt>
+  feed(bytes: Uint8Array, options: FeedOptions & { format: "json" }): Promise<Receipt>
+  feed<T extends object>(value: T extends Uint8Array | Message ? never : T, options?: FeedOptions): Promise<Receipt>
+  feedMany(values: readonly Record<string, unknown>[], options?: FeedOptions): Promise<Receipt[]>
   [Symbol.asyncDispose](): Promise<void>
   fetch<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>
   follow<T = unknown>(options?: ReadOptions): Promise<Reader<Message<T>>>

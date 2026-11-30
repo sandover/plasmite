@@ -143,32 +143,38 @@ for variant in "${variants[@]}"; do
 import gc
 import os
 from tempfile import TemporaryDirectory
-from plasmite import Client, Message
+from plasmite import Client, Message, Receipt
 from plasmite._views import VIEW_BACKEND
 
 assert VIEW_BACKEND == os.environ["EXPECTED_VIEW_BACKEND"], VIEW_BACKEND
 with TemporaryDirectory() as directory, Client(directory) as client:
-    with client.open_pool("wheel-smoke", create=True) as pool:
+    with client.open("wheel-smoke", create=True) as pool:
         sent = pool.feed({"wheel": True, "values": [1, 2, 3]}, ["package"])
         with pool.fetch(since=sent.seq) as reader:
             received = next(reader)
-        assert type(sent) is type(received) is Message
+        assert type(sent) is Receipt and type(received) is Message
+        assert (sent.seq, sent.time) == (received.seq, received.time)
         assert received.data["wheel"] and received.tags == ["package"]
         assert received.data is received.data
-        child, buffer = received.data["values"], received.to_binary()
-        assert buffer.readonly
-        assert pool.feed(buffer, format="binary").data == received.data
-        produced = pool.feed({"integer": (1 << 63) - 1, "bytes": b"copy"}, ["nul\0tag"])
+        child, envelope = received.data["values"], received.json
+        copied = pool.feed(received)
+        with pool.fetch(since=copied.seq) as reader:
+            assert next(reader).data == received.data
+        native = pool.feed({"integer": (1 << 63) - 1, "bytes": b"copy"}, ["nul\0tag"])
+        with pool.fetch(since=native.seq) as reader:
+            produced = next(reader)
         assert produced.data == {"integer": (1 << 63) - 1, "bytes": b"copy"}
         assert produced.tags == ["nul\0tag"]
         with pool.fetch(since=produced.seq) as stream:
             forwarded = pool.feed(produced)
-            assert forwarded.to_binary() == produced.to_binary() and forwarded.data == produced.data
-            assert forwarded.tags == produced.tags
             assert [item.seq for item in stream] == [produced.seq]
+        with pool.fetch(after=produced.seq) as reader:
+            message = next(reader)
+            assert message.seq == forwarded.seq and message.time == forwarded.time
+            assert message.data == produced.data and message.tags == produced.tags
         del received
     gc.collect()
-    assert list(child) == [1, 2, 3] and len(buffer) > 0
+    assert list(child) == [1, 2, 3] and len(envelope) > 0
 print("python-wheel-native-roundtrip-and-view-ok")
 PY
   plasmite --version >/dev/null

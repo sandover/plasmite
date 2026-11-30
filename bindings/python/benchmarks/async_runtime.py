@@ -63,7 +63,7 @@ async def measure(readers, pools, seconds, samples, contention):
                     delay_ms.append(max(0, (loop.time() - before) * 1000 - 1))
 
             def rival():
-                with sync_client.open_pool("pool-0") as pool:
+                with sync_client.open("pool-0") as pool:
                     while not stop.is_set():
                         pool.feed({"other": 1})
                         stop.wait(0.0002)

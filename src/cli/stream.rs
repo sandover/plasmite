@@ -6,7 +6,6 @@ use super::context::CliContext;
 use super::feed_support::{
     FeedIngestContext, RemoteFeedIngestContext, ingest_from_stdin, ingest_from_stdin_remote,
 };
-use super::output::OutputMode;
 use super::result::CommandResult;
 use super::stream_support::{follow_local, follow_remote, follow_udp};
 use super::support::{add_missing_pool_create_hint, remote_client, resolve_pool_target};
@@ -22,6 +21,7 @@ pub(super) struct FollowArgs {
     pub(super) last: Option<u64>,
     pub(super) one: bool,
     pub(super) since: Option<String>,
+    pub(super) after: Option<u64>,
     pub(super) tags: Vec<String>,
     pub(super) timeout: Option<std::time::Duration>,
 }
@@ -31,15 +31,10 @@ pub(super) struct DuplexArgs {
     pub(super) create: bool,
     pub(super) last: Option<u64>,
     pub(super) since: Option<String>,
+    pub(super) after: Option<u64>,
 }
 
 pub(super) fn follow(args: FollowArgs, context: &CliContext) -> Result<CommandResult, Error> {
-    let output_mode = context.output_mode();
-    if output_mode == OutputMode::Lite3Raw {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("follow does not support --format binary-raw")
-            .with_hint("Use --format binary for a framed stream."));
-    }
     let read = args.read()?;
     match resolve_pool_target(&args.pool, context.optional_pool_dir())? {
         PoolTarget::LocalPath(path) => {
@@ -66,34 +61,39 @@ pub(super) fn follow(args: FollowArgs, context: &CliContext) -> Result<CommandRe
 
 impl FollowArgs {
     fn read(&self) -> Result<Read, Error> {
-        Ok(match (self.since.as_deref(), self.last) {
-            (Some(since), _) => Read::since(since.parse::<Since>()?),
-            (_, Some(last)) => Read::last(last),
-            _ => Read::new(),
-        })
+        read_options(self.since.as_deref(), self.after, self.last)
     }
+}
+
+pub(super) fn read_options(
+    since: Option<&str>,
+    after: Option<u64>,
+    last: Option<u64>,
+) -> Result<Read, Error> {
+    Ok(match (since, after, last) {
+        (Some(since), _, _) => Read::since(since.parse::<Since>()?),
+        (_, Some(after), _) => Read::after(after),
+        (_, _, Some(last)) => Read::last(last),
+        _ => Read::new(),
+    })
 }
 
 pub(super) fn duplex(args: DuplexArgs, context: &CliContext) -> Result<CommandResult, Error> {
     let output_mode = context.output_mode();
-    if output_mode == OutputMode::Lite3Raw {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("duplex does not support --format binary-raw")
-            .with_hint("Use --format binary for a framed stream."));
-    }
     let follow = FollowArgs {
         pool: args.pool,
         create: args.create,
         last: args.last,
         since: args.since,
+        after: args.after,
         tags: Vec::new(),
         one: false,
         timeout: None,
     };
     let read = follow.read()?;
-    let color_mode = context.color_mode();
     let context = context.clone();
     let source = context.source.clone();
+    let color_mode = context.color_mode();
 
     match resolve_pool_target(&follow.pool, context.optional_pool_dir())? {
         PoolTarget::LocalPath(path) => {
@@ -111,8 +111,8 @@ pub(super) fn duplex(args: DuplexArgs, context: &CliContext) -> Result<CommandRe
                             source: source.as_deref(),
                             durability: Durability::Fast,
                             pool_handle: &mut sender,
-                            color_mode,
                             output_mode,
+                            color_mode,
                             input: InputMode::Auto,
                             stop: Some(stop),
                         },
@@ -135,8 +135,8 @@ pub(super) fn duplex(args: DuplexArgs, context: &CliContext) -> Result<CommandRe
                             source: source.as_deref(),
                             durability: Durability::Fast,
                             remote_pool: &sender,
-                            color_mode,
                             output_mode,
+                            color_mode,
                             input: InputMode::Auto,
                             stop: Some(stop),
                         },

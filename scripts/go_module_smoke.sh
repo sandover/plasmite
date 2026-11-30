@@ -52,14 +52,14 @@ func main() {
 
 	client := must(plasmite.NewClient("pools"))
 	defer client.Close()
-	pool := must(client.Open(ctx, "events", plasmite.Create()))
+	pool := must(client.Open(ctx, "events", plasmite.Create))
 	defer pool.Close()
 	sent := must(pool.Feed(ctx, map[string]bool{"ok": true}, plasmite.Tags("smoke")))
 
-	reader := must(pool.Fetch(ctx, plasmite.Since(sent.Seq()), plasmite.Tags("smoke")))
+	reader := must(pool.Fetch(ctx, plasmite.Since(sent.Seq), plasmite.Tags("smoke")))
 	defer reader.Close()
 	got := must(reader.Next(ctx))
-	if got.Seq() != sent.Seq() || string(got.Data()) != `{"ok":true}` {
+	if got.Seq() != sent.Seq || !got.Time().Equal(sent.Time) || string(got.Data()) != `{"ok":true}` {
 		log.Fatalf("unexpected record: %+v", got)
 	}
 	if _, err := reader.Next(ctx); !errors.Is(err, io.EOF) {

@@ -3,10 +3,10 @@
 //! Role: Transport-agnostic client that mirrors local pool operations remotely.
 //! Invariants: Request and response envelopes align with spec/v2/SPEC.md.
 //! Invariants: Pool refs resolve to a base URL + pool identifier (name only).
-//! Invariants: Follow streams are JSONL (messages) or framed Lite3 bytes (fast path).
+//! Follow streams carry JSON lines and explicit progress records.
 #![allow(clippy::result_large_err)]
 
-use super::{Message, MessageEnvelope as DecodedMessage, Meta, PoolRef};
+use super::{FeedReceipt, Message, PoolRef};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::pool::{
     Bounds, Durability, PoolAgeMetrics, PoolDescription, PoolInfo, PoolMetrics, PoolOptions,
@@ -27,7 +27,7 @@ mod cancellable_read;
 mod read_v2;
 pub(crate) use cancellable_read::stream_runtime;
 pub(crate) use read_v2::AsyncRead;
-pub use read_v2::{RemoteLite3Read, RemotePoolTransport, RemoteRead};
+pub use read_v2::RemoteRead;
 
 /// How long a one-shot request may take, start to finish. Streams have no deadline: a
 /// follower on a quiet pool waits as long as the pool stays quiet.
@@ -67,13 +67,6 @@ pub struct RemotePool {
 }
 
 #[derive(Clone, Debug)]
-pub struct RemoteLite3Frame {
-    pub seq: u64,
-    pub time: u64,
-    pub payload: Vec<u8>,
-}
-
-#[derive(Clone, Debug)]
 struct ResolvedPool {
     base_url: Url,
     pool: String,
@@ -87,11 +80,6 @@ struct PoolEnvelope {
 #[derive(Deserialize)]
 struct PoolsEnvelope {
     pools: Vec<PoolInfoWire>,
-}
-
-#[derive(Deserialize)]
-struct MessageEnvelope {
-    message: MessageWire,
 }
 
 #[derive(Serialize)]
@@ -424,66 +412,74 @@ impl RemotePool {
             .map(|_| ())
     }
 
-    pub(crate) fn feed_committed_view(
+    #[doc(hidden)]
+    pub fn feed_view_receipt(
         &self,
-        payload: &[u8],
+        view: &crate::view::MessageView,
+        durability: Durability,
+    ) -> ApiResult<FeedReceipt> {
+        let mut request = FeedRequest::from_view(view)?;
+        request.durability = Some(durability_to_str(durability));
+        let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
+        self.client.request_json("POST", &url, Some(&request))
+    }
+
+    #[doc(hidden)]
+    pub fn feed_many_views(
+        &self,
+        views: &[crate::view::MessageView],
+        durability: Durability,
+    ) -> ApiResult<Vec<FeedReceipt>> {
+        #[derive(Serialize)]
+        struct Batch<'a> {
+            messages: Vec<FeedRequest<'a>>,
+            durability: &'static str,
+        }
+        #[derive(Deserialize)]
+        struct Reply {
+            receipts: Vec<FeedReceipt>,
+        }
+
+        if views.is_empty() {
+            return Ok(Vec::new());
+        }
+        let messages = views
+            .iter()
+            .map(FeedRequest::from_view)
+            .collect::<ApiResult<Vec<_>>>()?;
+        let url = build_url(&self.base_url, &["pools", &self.pool, "feed-many"])?;
+        let reply: Reply = self.client.request_json(
+            "POST",
+            &url,
+            Some(&Batch {
+                messages,
+                durability: durability_to_str(durability),
+            }),
+        )?;
+        if reply.receipts.len() != views.len() {
+            return Err(Error::new(ErrorKind::Io)
+                .with_message("batch response has the wrong number of receipts"));
+        }
+        Ok(reply.receipts)
+    }
+
+    pub(crate) fn publish_view(
+        &self,
+        view: &crate::view::MessageView,
         durability: Durability,
     ) -> ApiResult<crate::view::MessageView> {
-        let response =
-            self.request_lite3_feed(payload, durability, "application/x-plasmite-lite3")?;
-        let identity = |name| {
-            response
-                .header(name)
-                .and_then(|value| value.parse::<u64>().ok())
-                .ok_or_else(|| {
-                    Error::new(ErrorKind::Io)
-                        .with_message(format!("missing feed response header {name}"))
-                })
+        let view = view.for_feed(None)?;
+        let view = if view.is_text_backed() {
+            view
+        } else {
+            view.text_receipt()?
         };
-        let seq = identity("plasmite-seq")?;
-        let time = identity("plasmite-time-ns")?;
-        let mut bytes = Vec::new();
-        response
-            .into_reader()
-            .take(MAX_REMOTE_RESPONSE_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|err| {
-                Error::new(ErrorKind::Io)
-                    .with_message("could not read stored message")
-                    .with_source(err)
-            })?;
-        if bytes.len() > MAX_REMOTE_RESPONSE_BYTES {
-            return Err(
-                Error::new(ErrorKind::Io).with_message("stored message response is too large")
-            );
-        }
-        crate::view::MessageView::from_owned(bytes, seq, time, 0)
-    }
-
-    fn request_lite3_feed(
-        &self,
-        payload: &[u8],
-        durability: Durability,
-        accept: &str,
-    ) -> ApiResult<ureq::Response> {
-        let url = self.feed_url(durability)?;
-        let response = self
-            .client
-            .request("POST", &url)?
-            .set("Accept", accept)
-            .set("Content-Type", "application/x-plasmite-lite3")
-            .send_bytes(payload);
-
-        read_v2::request_result_v2(response)
-    }
-
-    fn feed_url(&self, durability: Durability) -> ApiResult<Url> {
-        let mut url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
-        if durability == Durability::Flush {
-            url.query_pairs_mut()
-                .append_pair("durability", durability_to_str(durability));
-        }
-        Ok(url)
+        let receipt = self.feed_view_receipt(&view, durability)?;
+        Ok(view.with_identity(
+            receipt.seq,
+            receipt.time,
+            crate::core::cursor::CANONICAL_TEXT,
+        ))
     }
 
     pub(crate) async fn feed_view_async(
@@ -491,14 +487,20 @@ impl RemotePool {
         view: crate::view::MessageView,
         durability: Durability,
     ) -> ApiResult<crate::view::MessageView> {
-        let url = self.feed_url(durability)?;
+        let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
         let key = self
             .client
             .key_for_request(&url)?
             .map(std::borrow::Cow::into_owned);
         let mut submitted = false;
         tokio::time::timeout(REQUEST_TIMEOUT, async {
-            let payload = bytes::Bytes::copy_from_slice(view.to_lite3()?);
+            let mut request = FeedRequest::from_view(&view)?;
+            request.durability = Some(durability_to_str(durability));
+            let payload = bytes::Bytes::from(serde_json::to_vec(&request).map_err(|error| {
+                Error::new(ErrorKind::Internal)
+                    .with_message("could not encode feed input")
+                    .with_source(error)
+            })?);
             // Check out one idle sender without serializing concurrent publications.
             let idle = self
                 .client
@@ -507,37 +509,30 @@ impl RemotePool {
                 .lock()
                 .unwrap_or_else(|error| error.into_inner())
                 .take();
-            let (headers, body, connection) = cancellable_read::request(
+            let (_, body, connection) = cancellable_read::request(
                 url,
-                "application/x-plasmite-lite3",
+                "application/json",
                 key,
                 Some(payload),
                 idle,
                 &mut submitted,
             )
             .await?;
-            let identity = |name| {
-                headers
-                    .get(name)
-                    .and_then(|value| value.to_str().ok())
-                    .and_then(|value| value.parse::<u64>().ok())
-                    .ok_or_else(|| {
-                        Error::new(ErrorKind::Io)
-                            .with_message(format!("missing feed response header {name}"))
-                    })
-            };
-            let seq = identity("plasmite-seq").map_err(uncertain_feed)?;
-            let time = identity("plasmite-time-ns").map_err(uncertain_feed)?;
-            let payload = axum::body::to_bytes(body, MAX_REMOTE_RESPONSE_BYTES)
+            let payload = axum::body::to_bytes(body, 4096)
                 .await
-                .map_err(|err| {
+                .map_err(|error| {
                     Error::new(ErrorKind::Io)
-                        .with_message("could not read stored message")
-                        .with_source(err)
+                        .with_message("could not read feed receipt")
+                        .with_source(error)
                 })
                 .map_err(uncertain_feed)?;
-            let message = crate::view::MessageView::from_bytes(&payload, seq, time)
-                .map_err(uncertain_feed)?;
+            let receipt: FeedReceipt = serde_json::from_slice(&payload).map_err(|error| {
+                uncertain_feed(
+                    Error::new(ErrorKind::Io)
+                        .with_message("invalid feed receipt")
+                        .with_source(error),
+                )
+            })?;
             // A partial or cancelled POST leaves its connection out of the cache.
             *self
                 .client
@@ -545,7 +540,7 @@ impl RemotePool {
                 .idle_feed
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = Some(connection);
-            Ok(message)
+            Ok(view.with_identity(receipt.seq, receipt.time, view.flags))
         })
         .await
         .map_err(|err| {
@@ -558,6 +553,50 @@ impl RemotePool {
                 error
             }
         })?
+    }
+}
+
+#[derive(Serialize)]
+struct FeedRequest<'a> {
+    data: std::borrow::Cow<'a, serde_json::value::RawValue>,
+    tags: Vec<&'a str>,
+    source: Option<&'a str>,
+    meta: FeedMetadata,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    durability: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct FeedMetadata {
+    types: std::collections::BTreeMap<String, String>,
+}
+
+impl<'a> FeedRequest<'a> {
+    fn from_view(view: &'a crate::view::MessageView) -> ApiResult<Self> {
+        let data = if let Some(data) = view.stored_json_data() {
+            std::borrow::Cow::Borrowed(serde_json::from_slice(data).map_err(|error| {
+                Error::new(ErrorKind::Internal)
+                    .with_message("could not encode feed input")
+                    .with_source(error)
+            })?)
+        } else {
+            let wire: MessageWire<Box<serde_json::value::RawValue>> =
+                serde_json::from_slice(&view.to_json()?).map_err(|error| {
+                    Error::new(ErrorKind::Internal)
+                        .with_message("could not encode feed input")
+                        .with_source(error)
+                })?;
+            std::borrow::Cow::Owned(wire.data)
+        };
+        Ok(Self {
+            data,
+            tags: view.tags()?,
+            source: view.source(),
+            meta: FeedMetadata {
+                types: view.json_byte_types()?,
+            },
+            durability: None,
+        })
     }
 }
 
@@ -758,31 +797,6 @@ fn error_response_body(status: u16, body: &[u8]) -> Error {
     Error::new(kind).with_message(format!("remote error status {status}"))
 }
 
-fn read_exact_or_eof(reader: &mut dyn Read, buf: &mut [u8]) -> ApiResult<bool> {
-    let mut offset = 0;
-    while offset < buf.len() {
-        match reader.read(&mut buf[offset..]) {
-            Ok(0) => {
-                if offset == 0 {
-                    return Ok(false);
-                }
-                return Err(
-                    Error::new(ErrorKind::Io).with_message("unexpected eof in lite3 stream")
-                );
-            }
-            Ok(read) => {
-                offset += read;
-            }
-            Err(err) => {
-                return Err(Error::new(ErrorKind::Io)
-                    .with_message("failed to read lite3 stream")
-                    .with_source(err));
-            }
-        }
-    }
-    Ok(true)
-}
-
 fn error_from_remote(remote: HttpErrorWire) -> Error {
     let kind = remote.kind().unwrap_or(ErrorKind::Internal);
     remote.into_error(kind)
@@ -811,6 +825,7 @@ fn pool_info_from_remote(pool_ref: &str, pool: PoolInfoWire) -> PoolInfo {
             about: pool.about,
             example: pool.example,
         },
+        warning: pool.warning,
     }
 }
 
@@ -836,19 +851,6 @@ fn pool_metrics_from_remote(metrics: PoolMetricsWire) -> PoolMetrics {
             newest_age_ms: metrics.age.newest_age_ms,
         },
     }
-}
-
-fn message_from_remote(remote: MessageWire) -> ApiResult<DecodedMessage> {
-    Ok(DecodedMessage {
-        seq: remote.seq,
-        time: super::message::parse_timestamp_ns(&remote.time)?,
-        meta: Meta {
-            tags: remote.meta.tags,
-            sender: remote.meta.sender,
-            source: remote.meta.source,
-        },
-        data: remote.data,
-    })
 }
 
 fn durability_to_str(durability: Durability) -> &'static str {

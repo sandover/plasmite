@@ -17,6 +17,7 @@ import (
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
+	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/nativeview"
 )
 
@@ -276,7 +277,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...FeedOption) (*api.Message,
 		return p.Feed(&input, tags, opts...)
 	case *api.Message:
 		view, err = p.feedMessage(input, tags, opts...)
-	case api.Lite3:
+	case message.Lite3:
 		view, err = p.feedLite3View(input, tags, opts...)
 	case api.JSON:
 		view, err = p.feedEncodedView(C.PLS_FEED_JSON, input, tags, opts...)
@@ -346,7 +347,7 @@ func (p *Pool) feedEncodedReceipt(payload []byte, tags []string, durability Dura
 	if lite3 {
 		status = C.pls_pool_feed_lite3_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
 	} else {
-		status = C.pls_pool_feed_json_receipt(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
+		status = C.pls_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &receipt, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)
@@ -385,7 +386,7 @@ func (p *Pool) feedEncoded(payload []byte, tags []string, durability Durability,
 	if lite3 {
 		status = C.pls_pool_feed_lite3(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
 	} else {
-		status = C.pls_pool_feed_json(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
+		status = C.pls_pool_feed_json_message(p.ptr, bytes, C.size_t(len(payload)), &options, &buf, &nativeErr)
 	}
 	if status != 0 {
 		return nil, fromCError(nativeErr)

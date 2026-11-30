@@ -1,7 +1,6 @@
 //! Real-process UDP input checks using loopback sockets and ordinary pool readers.
 
 use plasmite::api::Pool;
-use plasmite::api::internal::RemotePoolTransport;
 use serde_json::{Value, json};
 use std::fs;
 use std::io::{BufRead, BufReader};
@@ -404,53 +403,6 @@ fn message(path: &Path, seq: u64) -> TestResult<plasmite::api::MessageEnvelope> 
     )?)
 }
 
-fn raw_lite3(path: &Path, seq: u64) -> TestResult<Vec<u8>> {
-    Ok(Pool::open(path)?.get(seq)?.payload)
-}
-
-fn cli_lite3_fixture(home: &TestHome, pool_dir: &Path) -> TestResult<Vec<u8>> {
-    create_fixture(home, pool_dir, "lite3-source")?;
-    let feed = home
-        .command()
-        .arg("--dir")
-        .arg(pool_dir)
-        .args([
-            "feed",
-            "lite3-source",
-            r#"{"fixture":"udp","sample":41}"#,
-            "--tag",
-            "fixture",
-            "--tag",
-            "binary",
-            "--format",
-            "json",
-        ])
-        .output()?;
-    if !feed.status.success() {
-        return Err(format!(
-            "feed Lite3 fixture failed: {}",
-            String::from_utf8_lossy(&feed.stderr)
-        )
-        .into());
-    }
-    let fetch = home
-        .command()
-        .arg("--dir")
-        .arg(pool_dir)
-        .args(["fetch", "lite3-source", "1", "--format", "binary-raw"])
-        .output()?;
-    if !fetch.status.success() {
-        return Err(format!(
-            "fetch raw Lite3 fixture failed: {}",
-            String::from_utf8_lossy(&fetch.stderr)
-        )
-        .into());
-    }
-    assert_eq!(fetch.stdout.first(), Some(&0x06));
-    plasmite::api::lite3::validate_bytes(&fetch.stdout)?;
-    Ok(fetch.stdout)
-}
-
 fn json_body_with_length(body_len: usize) -> Vec<u8> {
     const PREFIX: &[u8] = b"{\"data\":{\"padding\":\"";
     const SUFFIX: &[u8] = b"\"},\"tags\":[\"boundary\"]}";
@@ -462,34 +414,6 @@ fn json_body_with_length(body_len: usize) -> Vec<u8> {
     body.extend_from_slice(SUFFIX);
     assert_eq!(body.len(), body_len);
     body
-}
-
-fn lite3_body_with_length(body_len: usize) -> TestResult<Vec<u8>> {
-    let tags = vec!["boundary".to_string()];
-    let encoded_len = |padding_len: usize| -> TestResult<usize> {
-        let data = json!({"padding": "a".repeat(padding_len)});
-        Ok(plasmite::api::lite3::encode_message(&tags, &data)?.len())
-    };
-
-    let (mut low, mut high) = (0usize, body_len);
-    while low < high {
-        let mid = low + (high - low) / 2;
-        if encoded_len(mid)? < body_len {
-            low = mid + 1;
-        } else {
-            high = mid;
-        }
-    }
-    let start = low.saturating_sub(24);
-    let end = (low + 24).min(body_len);
-    for padding_len in start..=end {
-        let data = json!({"padding": "a".repeat(padding_len)});
-        let encoded = plasmite::api::lite3::encode_message(&tags, &data)?;
-        if encoded.len() == body_len {
-            return Ok(encoded.as_slice().to_vec());
-        }
-    }
-    Err(format!("could not encode a Lite3 object of exactly {body_len} bytes").into())
 }
 
 fn local_http_address(pool_dir: &Path) -> TestResult<SocketAddr> {
@@ -507,7 +431,7 @@ fn assert_local_http_health(pool_dir: &Path) -> TestResult<()> {
     Ok(())
 }
 
-fn assert_http_pool_readers(pool_dir: &Path, lite3: &[u8]) -> TestResult<()> {
+fn assert_http_pool_readers(pool_dir: &Path) -> TestResult<()> {
     let address = local_http_address(pool_dir)?;
     use plasmite::api::{PoolRef, Read as ReadOptions, RemoteClient, Since};
     let client = RemoteClient::new(format!("http://{address}"))?;
@@ -521,13 +445,13 @@ fn assert_http_pool_readers(pool_dir: &Path, lite3: &[u8]) -> TestResult<()> {
     assert_eq!(json_message.tags()?, ["sensor", " udp ", "sensor"]);
     assert_eq!(json_message.sender(), None);
 
-    let lite_pool = client.open_pool(&PoolRef::name("lite"), false)?;
-    let frame = lite_pool
-        .fetch_lite3(options)?
-        .next_frame()?
-        .expect("frame");
-    assert_eq!(frame.seq, 1);
-    assert_eq!(frame.payload, lite3);
+    let bytes_pool = client.open_pool(&PoolRef::name("raw"), false)?;
+    let bytes = bytes_pool.fetch(options)?.next_message()?.expect("message");
+    assert_eq!(bytes.seq, 1);
+    assert_eq!(
+        bytes.field("bytes")?.unwrap().span(),
+        Some(&[0, 255, 42][..])
+    );
     Ok(())
 }
 
@@ -569,7 +493,7 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     let home = TestHome::new()?;
     for pool in [
         "json",
-        "lite",
+        "raw",
         "canary",
         "温度",
         "replace",
@@ -588,7 +512,6 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         create_fixture(&home, &home.pool_dir, pool)?;
     }
     home.create_pool_with_size(&home.pool_dir, "small", Some("64K"))?;
-    let fixture = cli_lite3_fixture(&home, &home.pool_dir)?;
     let mut server = UdpServer::start(&home, true, Some("127.0.0.1:0"))?;
     let address = server.udp_addr.expect("UDP address from startup banner");
     assert_eq!(address.ip().to_string(), "127.0.0.1");
@@ -605,15 +528,15 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         1,
         Duration::from_secs(3),
     )?;
-    send(&socket, address, "lite", &fixture)?;
+    send(&socket, address, "raw", &[0, 0, 255, 42])?;
     if let Err(error) = wait_for_sequence(
-        &home.pool_path(&home.pool_dir, "lite"),
+        &home.pool_path(&home.pool_dir, "raw"),
         1,
         Duration::from_secs(3),
     ) {
         let stop_result = server.stop_gracefully(Duration::from_secs(5));
         return Err(format!(
-            "Lite3 UDP append did not arrive: {error}; stop result: {stop_result:?}; logs:\n{}",
+            "Raw UDP append did not arrive: {error}; stop result: {stop_result:?}; logs:\n{}",
             server.combined_log
         )
         .into());
@@ -626,23 +549,10 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     assert_eq!(json_message.data["text"], "before\0after");
     assert_eq!(json_message.meta.tags, ["sensor", " udp ", "sensor"]);
     assert!(json_message.time > 0);
-    let lite_message = message(&home.pool_path(&home.pool_dir, "lite"), 1)?;
-    assert_eq!(lite_message.data["fixture"], "udp");
-    assert_eq!(lite_message.data["sample"], 41);
-    assert_eq!(lite_message.meta.tags, ["fixture", "binary"]);
-    assert_eq!(
-        raw_lite3(&home.pool_path(&home.pool_dir, "lite"), 1)?,
-        fixture
-    );
-    assert_http_pool_readers(&home.pool_dir, &fixture)?;
-
-    #[cfg(unix)]
-    for pool in [r"back\slash", "C:outside"] {
-        send(&socket, address, pool, br#"{"data":{"native_name":true}}"#)?;
-        let path = home.pool_path(&home.pool_dir, pool);
-        wait_for_sequence(&path, 1, Duration::from_secs(3))?;
-        assert_eq!(message(&path, 1)?.data["native_name"], true);
-    }
+    let raw_message = message(&home.pool_path(&home.pool_dir, "raw"), 1)?;
+    assert_eq!(raw_message.data["bytes"], "AP8q");
+    assert!(raw_message.meta.tags.is_empty());
+    assert_http_pool_readers(&home.pool_dir)?;
 
     send(
         &socket,
@@ -657,7 +567,7 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
     let missing = br#"{"data":{"must_not_create":true}}"#;
     send(&socket, address, "missing", missing)?;
     let array_lite3 = plasmite::api::lite3::Lite3Buf::from_json_str("[1,2]")?;
-    let mut invalid = vec![
+    let invalid = vec![
         b"json".to_vec(),
         [b"\0".as_slice(), json_body].concat(),
         [b"\xff\0".as_slice(), json_body].concat(),
@@ -674,16 +584,27 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         b"json\0{\"data\":{},\"data\":{}}".to_vec(),
         b"json\0{\"data\":{},\"tags\":[],\"tags\":[]}".to_vec(),
         b"json\0{\"data\":{},\"other\":true}".to_vec(),
+        b"json\0{\"data\":{},\"meta\":{\"sender\":\"impersonation\"}}".to_vec(),
+        b"json\0{\"data\":{},\"meta\":{\"tags\":[]}}".to_vec(),
+        b"json\0{\"data\":{},\"meta\":{\"unknown\":true}}".to_vec(),
+        [b"back\\slash\0".as_slice(), json_body].concat(),
+        [b"C:outside\0".as_slice(), json_body].concat(),
         b"json\0{\"data\":{}} {\"data\":{}}".to_vec(),
+        [
+            b"json\0".as_slice(),
+            br#"{"data":{"id":-9223372036854775809}}"#,
+        ]
+        .concat(),
+        [
+            b"json\0".as_slice(),
+            br#"{"data":{"id":9223372036854775808}}"#,
+        ]
+        .concat(),
         b"json\0{\"data\":{\"nul\":\"\0\"}}".to_vec(),
         b"json\0\x06not-lite3".to_vec(),
         b"json\0\x06{\"data\":{\"fallback\":true}}".to_vec(),
         [b"json\0".as_slice(), array_lite3.as_slice()].concat(),
     ];
-    if cfg!(windows) {
-        invalid.push([b"folder\\name\0".as_slice(), json_body].concat());
-        invalid.push([b"C:outside\0".as_slice(), json_body].concat());
-    }
     for datagram in &invalid {
         let written = socket.send_to(datagram, address)?;
         assert_eq!(written, datagram.len());
@@ -693,12 +614,16 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         &socket,
         address,
         "json",
-        br#" { "data" : { "canary" : true }, "tags" : ["after-invalid"] } "#,
+        br#"{ "data" : { "canary" : true }, "tags" : ["after-invalid"], "meta": {"source":"canary"} } "#,
     )?;
     let json_path = home.pool_path(&home.pool_dir, "json");
     wait_for_sequence(&json_path, 2, Duration::from_secs(3))?;
     assert_eq!(newest_sequence(&json_path)?, Some(2));
     assert_eq!(message(&json_path, 2)?.data["canary"], true);
+    assert_eq!(
+        message(&json_path, 2)?.meta.source.as_deref(),
+        Some("canary")
+    );
     assert!(!home.pool_path(&home.pool_dir, "missing").exists());
     assert_eq!(
         newest_sequence(&home.pool_path(home.pool_dir.parent().unwrap(), "outside"))?,
@@ -953,7 +878,7 @@ fn ipv4_sender_accepts_the_shared_limit_and_rejects_a_larger_datagram() -> TestR
 fn ipv6_listener_accepts_both_formats_at_the_limit_and_discards_oversized_datagrams()
 -> TestResult<()> {
     let home = TestHome::new()?;
-    for pool in ["json-limit", "lite-limit", "barrier"] {
+    for pool in ["json-limit", "raw-limit", "barrier"] {
         create_fixture(&home, &home.pool_dir, pool)?;
     }
     let mut server = UdpServer::start(&home, true, Some("[::1]:0"))?;
@@ -978,27 +903,25 @@ fn ipv6_listener_accepts_both_formats_at_the_limit_and_discards_oversized_datagr
             > 64_000
     );
 
-    let lite_name = "lite-limit";
-    let lite_prefix_len = lite_name.len() + 1;
-    let max_lite = lite3_body_with_length(65_507 - lite_prefix_len)?;
-    plasmite::api::lite3::validate_bytes(&max_lite)?;
-    let lite_path = home.pool_path(&home.pool_dir, lite_name);
-    send(&socket, address, lite_name, &max_lite)?;
-    if let Err(error) = wait_for_sequence(&lite_path, 1, Duration::from_secs(3)) {
+    let raw_name = "raw-limit";
+    let raw_prefix_len = raw_name.len() + 1;
+    let mut max_raw = vec![42; 65_507 - raw_prefix_len];
+    max_raw[0] = 0;
+    let raw_path = home.pool_path(&home.pool_dir, raw_name);
+    send(&socket, address, raw_name, &max_raw)?;
+    if let Err(error) = wait_for_sequence(&raw_path, 1, Duration::from_secs(3)) {
         let stop_result = server.stop_gracefully(Duration::from_secs(5));
         return Err(format!(
-            "maximum-size Lite3 UDP append did not arrive: {error}; stop result: {stop_result:?}; logs:\n{}",
+            "maximum-size raw UDP append did not arrive: {error}; stop result: {stop_result:?}; logs:\n{}",
             server.combined_log
         )
         .into());
     }
-    assert_eq!(raw_lite3(&lite_path, 1)?, max_lite);
-    assert!(
-        message(&lite_path, 1)?.data["padding"]
-            .as_str()
-            .unwrap()
-            .len()
-            > 64_000
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let raw = message(&raw_path, 1)?;
+    assert_eq!(
+        STANDARD.decode(raw.data["bytes"].as_str().unwrap())?,
+        max_raw[1..]
     );
 
     for extra_bytes in 1..=20 {
@@ -1028,7 +951,6 @@ fn ipv6_listener_accepts_both_formats_at_the_limit_and_discards_oversized_datagr
         )?;
     }
     assert_eq!(newest_sequence(&json_path)?, Some(1));
-    assert_eq!(raw_lite3(&lite_path, 1)?, max_lite);
     assert_local_http_health(&home.pool_dir)?;
 
     let mut reply = [0; 1];

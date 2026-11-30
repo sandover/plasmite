@@ -125,7 +125,7 @@ const dir = mkdtempSync(join(tmpdir(), "plasmite-node-pack-"));
           const fetched = (await fetch.next()).value;
           assert.ok(fetched instanceof Message);
           assert.deepEqual(fetched.data, { event: "smoke" });
-          assert.deepEqual(fetched.toBinary(), stored.toBinary());
+          assert.equal(fetched.json, next.json);
           assert.equal((await fetch.next()).done, true);
         } finally {
           await reader.return();

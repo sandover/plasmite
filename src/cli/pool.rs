@@ -30,8 +30,6 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
         PoolCommand::Create {
             names,
             size,
-            index_capacity,
-            text,
             about,
             example,
             ..
@@ -50,21 +48,7 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                 .map(parse_size)
                 .transpose()?
                 .unwrap_or(DEFAULT_POOL_SIZE);
-            let mut options = PoolOptions::new(size).with_description(description(about, example)?);
-            if text {
-                options = options.with_plaintext();
-            }
-            if let Some(index_capacity) = index_capacity {
-                let index_size_bytes = index_capacity as u64 * 16;
-                if index_size_bytes > size / 2 {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("index capacity is too large for pool size")
-                        .with_hint(
-                            "Reduce --index-capacity or increase --size (index region must be <= 50% of the pool file).",
-                        ));
-                }
-                options = options.with_index_capacity(index_capacity);
-            }
+            let options = PoolOptions::new(size).with_description(description(about, example)?);
             let paths = names
                 .iter()
                 .map(|name| resolve_poolref(name, pool_dir))
@@ -91,34 +75,6 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                 emit_output(json!({ "created": results }), output_mode)?;
             } else {
                 emit_pool_create_table(&results, pool_dir)?;
-            }
-            Ok(CommandResult::ok())
-        }
-        PoolCommand::Migrate {
-            from,
-            destination,
-            size,
-        } => {
-            let resolve_local = |name: &str| match resolve_pool_target(name, pool_dir)? {
-                PoolTarget::LocalPath(path) => Ok(path),
-                _ => Err(Error::new(ErrorKind::Usage)
-                    .with_message("pool migrate accepts local pool names or paths only")),
-            };
-            let size = size.as_deref().map(parse_size).transpose()?;
-            let source = resolve_local(&from)?;
-            let destination = resolve_local(&destination)?;
-            plasmite::api::Pool::open(&source)?.migrate_plaintext(&destination, size)?;
-            if output_mode.is_structured() {
-                emit_output(
-                    json!({ "source": source, "destination": destination }),
-                    output_mode,
-                )?;
-            } else {
-                println!(
-                    "Copied {} to {}. The source remains available.",
-                    source.display(),
-                    destination.display()
-                );
             }
             Ok(CommandResult::ok())
         }
@@ -415,6 +371,13 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                             let path = info.path.to_string_lossy();
                             let file = path.rsplit(['/', '\\']).next().unwrap_or("unknown");
                             let name = file.strip_suffix(".plasmite").unwrap_or(file);
+                            if let Some(warning) = info.warning {
+                                return PoolListRow::Error {
+                                    name: name.to_string(),
+                                    path: path.into_owned(),
+                                    error: Error::new(ErrorKind::Usage).with_message(warning),
+                                };
+                            }
                             PoolListRow::Pool {
                                 name: name.to_string(),
                                 path: info.path.display().to_string(),

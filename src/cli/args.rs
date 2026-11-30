@@ -87,6 +87,7 @@ Other:
 
 Reading:
   --since POSITION   Start at a sequence, oldest, a time, or a duration (5m)
+  --after SEQ        Resume after this sequence
   -n, --last N       Start N messages back
   --tag TAG          Keep only messages with this tag (repeatable)
   --one              With follow, exit after one message
@@ -99,7 +100,7 @@ Output:
 
 Options:
   --dir <DIR>          Pool directory (default ~/.plasmite/pools)
-  -o, --format <FMT>   compact, pretty, json, yaml, binary or binary-raw
+  -o, --format <FMT>   compact, pretty, json or yaml
   --color <WHEN>       auto, always or never; NO_COLOR is honored
   -h, --help           Short help; --help prints this full version
   -V, --version        Print the version
@@ -216,7 +217,7 @@ NOTES
         long_about = r#"Send JSON messages to a pool.
 
 Give one JSON object as an argument, or pipe messages on stdin. Stdin accepts
-JSON, marked YAML, and framed Lite3, detected automatically."#,
+JSON and marked YAML, detected automatically."#,
         after_help = r#"EXAMPLES
   $ plasmite feed sensors '{"temp_c": 21.4}'                  # send one object
   $ plasmite feed builds --tag ci '{"step":"test","status":"ok"}'
@@ -228,10 +229,10 @@ INPUT AND OUTPUT
   - Complete messages preserve data and tags; source seq/time are validated and replaced
   - --tag adds tags to application objects; complete messages supply their own tags
   - Choose one input source: a message argument or stdin
-  - JSON, marked YAML, and framed Lite3 detect automatically and append one message at a time
+  - JSON and marked YAML detect automatically
   - --input-format lines stores each input line as a message with a line field
-  - --input-format binary-raw reads one attachment through EOF
-  - Each append gets a new sequence and time and writes the complete destination message
+  - Each committed message gets a receipt with its new sequence and time
+  - Piped input to a local plaintext pool commits short batches
   - UDP sends produce no storage receipt and may be lost, duplicated, or reordered
   - Invalid input stops immediately; earlier successful appends remain stored
   - stdout holds messages; stderr holds errors and notices"#
@@ -253,7 +254,7 @@ INPUT AND OUTPUT
             default_value = "auto",
             value_enum,
             help = "Input mode for stdin streams",
-            long_help = "Input encoding: auto recognizes JSON objects, marked YAML documents, and framed Lite3. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lines stores each input line as a message with a line field. binary-raw reads one attachment through EOF."
+            long_help = "Input encoding: auto recognizes JSON objects and marked YAML documents. JSON accepts whitespace-separated objects. YAML accepts marked documents or one unmarked document through EOF. lines stores each input line as a message with a line field."
         )]
         input: InputMode,
     },
@@ -325,7 +326,7 @@ to the server's HTTPS /mcp URL and authorize through OAuth.
         display_order = 2,
         about = "Read retained messages and exit",
         long_about = r#"Read a pool's retained history as it stood when the read opened.
-Use --since or --last to choose a starting position, and --tag to select messages.
+Use --since, --after, or --last to choose a starting position, and --tag to select messages.
 --last counts messages before the tag filter: `--last 10 --tag error` starts 10
 messages back, then shows only those tagged error.
 Give a sequence as a positional argument to fetch exactly one message."#,
@@ -335,18 +336,16 @@ Give a sequence as a positional argument to fetch exactly one message."#,
   $ plasmite fetch builds --since 5m
   $ plasmite fetch builds 7 | plasmite feed archive --create
   $ plasmite fetch builds 7 --format yaml
-  $ plasmite fetch builds 7 --format binary-raw > build.lite3
 
 OUTPUT
   Shows one line per message in a terminal or complete JSON messages in a pipe.
   Use --format pretty to see the complete message as indented JSON.
-  binary writes framed Lite3 messages; binary-raw requires an exact sequence.
   Local and remote reads share these formats. Errors go to stderr."#
     )]
     Fetch {
         #[arg(help = "Pool name, path, or https:// or udp:// pool URL")]
         pool: String,
-        #[arg(help = "Fetch this exact sequence", conflicts_with_all = ["since", "last", "tags"])]
+        #[arg(help = "Fetch this exact sequence", conflicts_with_all = ["since", "after", "last", "tags"])]
         seq: Option<u64>,
         #[arg(
             long,
@@ -354,6 +353,13 @@ OUTPUT
             help = "Start at a sequence, oldest, an RFC 3339 time, or a duration"
         )]
         since: Option<String>,
+        #[arg(
+            long,
+            conflicts_with_all = ["since", "last"],
+            value_name = "SEQ",
+            help = "Resume after this sequence"
+        )]
+        after: Option<u64>,
         #[arg(
             long,
             short = 'n',
@@ -375,7 +381,7 @@ OUTPUT
         about = "Wait for new messages and print them as they arrive",
         long_about = r#"Follow a pool and stream messages as they arrive.
 
-By default, follow waits for new messages. Use --since or --last to begin with
+By default, follow waits for new messages. Use --since, --after, or --last to begin with
 retained history. Use --one to wait for one matching message and exit.
 Use --timeout to bound the time spent following."#,
         after_help = r#"EXAMPLES
@@ -403,6 +409,13 @@ LOCAL AND REMOTE
         since: Option<String>,
         #[arg(
             long,
+            conflicts_with_all = ["since", "last"],
+            value_name = "SEQ",
+            help = "Resume after this sequence"
+        )]
+        after: Option<u64>,
+        #[arg(
+            long,
             short = 'n',
             conflicts_with = "since",
             value_name = "N",
@@ -428,7 +441,7 @@ LOCAL AND REMOTE
         about = "Send and follow from one command",
         long_about = r#"Send messages from stdin and receive complete messages on stdout.
 
-Terminal and piped stdin accept the same JSON, marked YAML, and framed Lite3
+Terminal and piped stdin accept the same JSON and marked YAML
 messages as feed. Duplex assigns no meaning to fields inside data.
 
 Input EOF closes sending. Reception continues until you stop the command or
@@ -437,7 +450,7 @@ close its output pipe."#,
   $ plasmite duplex events --create
 
 INPUT AND OUTPUT
-  JSON, marked YAML, and framed Lite3 use the same rules as feed.
+  JSON and marked YAML use the same rules as feed.
   stdout streams received complete messages, including your own appends.
   Input EOF closes sending while reception continues.
   UDP refs do not support --create."#
@@ -461,6 +474,13 @@ INPUT AND OUTPUT
             conflicts_with = "last"
         )]
         since: Option<String>,
+        #[arg(
+            long,
+            conflicts_with_all = ["since", "last"],
+            value_name = "SEQ",
+            help = "Resume after this sequence"
+        )]
+        after: Option<u64>,
     },
     #[command(
         arg_required_else_help = true,
@@ -571,8 +591,6 @@ Pools include an inline sequence index by default for fast `fetch POOL SEQ` look
         after_help = r#"EXAMPLES
   $ plasmite pool create chat
   $ plasmite pool create --size 8M builds sensors events
-  $ plasmite pool create --size 8M --index-capacity 4096 builds
-  $ plasmite pool create --text chat
 
 NOTES
   - Sizes: 64K, 1M, 8M, 1G (K/M/G are 1024-based)"#
@@ -582,33 +600,10 @@ NOTES
         names: Vec<String>,
         #[arg(long, help = "Pool size (bytes or K/M/G)")]
         size: Option<String>,
-        #[arg(
-            long = "index-capacity",
-            help = "Inline index slots (default: auto; 0 disables; may use at most half the pool)"
-        )]
-        index_capacity: Option<u32>,
-        #[arg(
-            long,
-            conflicts_with = "index_capacity",
-            help = "Store an independently readable plaintext pool"
-        )]
-        text: bool,
         #[arg(long, help = "What the pool carries")]
         about: Option<String>,
         #[arg(long, help = "Example message data as a JSON object")]
         example: Option<String>,
-    },
-    #[command(about = "Copy a local binary pool to a new plaintext pool")]
-    Migrate {
-        #[arg(
-            value_name = "SOURCE",
-            help = "Local binary pool name or path to preserve"
-        )]
-        from: String,
-        #[arg(help = "New local plaintext pool name or path")]
-        destination: String,
-        #[arg(long, help = "Destination size, in bytes or K/M/G")]
-        size: Option<String>,
     },
     #[command(about = "Replace a pool's description and example")]
     Describe {

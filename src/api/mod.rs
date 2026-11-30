@@ -7,6 +7,7 @@
 pub mod access;
 pub mod browser_trust;
 mod client;
+mod device;
 pub(crate) mod feed_numbers;
 mod message;
 pub mod notify;
@@ -18,11 +19,12 @@ mod validation;
 /// Transport and benchmark operations used inside this repository.
 #[doc(hidden)]
 pub mod internal {
+    pub use super::device::{decode_feed as decode_device_feed, split_udp_feed};
+    pub use super::feed_numbers::check_feed_integers;
     pub use super::message::LocalPoolTransport;
-    pub use super::remote::RemotePoolTransport;
     #[cfg(unix)]
     pub use super::serial::{SerialDecoder, SerialEvent, encode_command as encode_serial_command};
-    pub use super::udp::UdpPoolTransport;
+    pub use super::udp::{UdpPoolTransport, validate_pool_name as validate_udp_pool_name};
 }
 
 #[cfg(unix)]
@@ -50,7 +52,7 @@ pub(crate) use message::{
     select_lite3_frame, select_view,
 };
 pub(crate) use remote::{AsyncRead as AsyncHttpRead, stream_runtime};
-pub use remote::{RemoteClient, RemoteLite3Frame, RemoteLite3Read, RemotePool, RemoteRead};
+pub use remote::{RemoteClient, RemotePool, RemoteRead};
 pub(crate) use udp::AsyncUdpRead;
 pub use udp::{UdpClient, UdpEvent, UdpFollow, UdpPool, UdpSkipReason, UdpStart, UdpStreamEvent};
 #[doc(hidden)]

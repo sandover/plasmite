@@ -87,16 +87,17 @@ class ThreadSafetyTests(unittest.TestCase):
     def test_client_close_waits_for_open_pool(self):
         original = plasmite._LIB.pls_pool_open
         opened = self._assert_close_waits(
-            self.client, lambda: self.client.open_pool("threads"),
+            self.client, lambda: self.client.open("threads"),
             "plasmite._LIB.pls_pool_open", "pls_client_free", original,
         )
         try:
-            self.assertEqual(opened.feed({"survives": "client close"}).data,
-                             {"survives": "client close"})
+            sent = opened.feed({"survives": "client close"})
+            with opened.fetch(since=sent.seq) as reader:
+                self.assertEqual(next(reader).data, {"survives": "client close"})
         finally:
             opened.close()
         with self.assertRaises(plasmite.PlasmiteError):
-            self.client.open_pool("threads")
+            self.client.open("threads")
 
     def test_pool_close_waits_for_read_open(self):
         message = self.pool.feed({"owned": True})
@@ -143,19 +144,19 @@ class ThreadSafetyTests(unittest.TestCase):
                 native, lambda: next(reader), "plasmite._views.backend.next_message",
                 "pls_reader_free", original,
             )
-        self.assertEqual(received.data, message.data)
-        self.assertEqual(received.to_binary(), message.to_binary())
+        self.assertEqual(received.data, {"copy": "before close"})
+        self.assertEqual((received.seq, received.time), (message.seq, message.time))
 
     def test_tail_yield_does_not_hold_pool_lock(self):
         first = self.pool.feed({"index": 1})
         tail = self.pool.follow(since=first.seq)
         self.addCleanup(tail.close)
-        self.assertEqual(next(tail).data, first.data)
+        self.assertEqual(next(tail).data, {"index": 1})
         with ThreadPoolExecutor(max_workers=1) as threads:
             second = threads.submit(self.pool.feed, {"index": 2}).result(timeout=5)
             threads.submit(self.pool.close).result(timeout=5)
         # The stream remains usable after its originating Pool handle closes.
-        self.assertEqual(next(tail).data, second.data)
+        self.assertEqual(next(tail).data, {"index": 2})
         self.assertIsNone(tail.next(timedelta(0)))
 
     def test_failed_client_constructor_can_close_safely(self):

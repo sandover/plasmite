@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_DATAGRAM: usize = 65_507;
 pub const HEADER: usize = 24;
-pub const DATA_HEADER: usize = 40;
+pub const VERSION: u8 = 2;
 pub const MAX_CONTROL: usize = 4096;
 pub const SUBSCRIBE: u8 = 1;
 pub const CLOSE: u8 = 2;
@@ -106,21 +106,36 @@ pub struct Failure {
 }
 
 pub fn header(op: u8, id: Id) -> Vec<u8> {
+    header_version(VERSION, op, id)
+}
+
+fn header_version(version: u8, op: u8, id: Id) -> Vec<u8> {
     let mut bytes = Vec::with_capacity(HEADER);
-    bytes.extend_from_slice(b"\0PUDP\x01");
-    bytes.extend_from_slice(&[op, 0]);
+    bytes.extend_from_slice(b"\0PUDP");
+    bytes.extend_from_slice(&[version, op, 0]);
     bytes.extend_from_slice(&id);
     bytes
 }
 pub fn parse(packet: &[u8]) -> Option<(u8, Id, &[u8])> {
+    let (version, op, id, body) = parse_header(packet)?;
+    (version == VERSION).then_some((op, id, body))
+}
+
+fn parse_header(packet: &[u8]) -> Option<(u8, u8, Id, &[u8])> {
     if packet.len() < HEADER
         || packet.len() > MAX_DATAGRAM
-        || &packet[..6] != b"\0PUDP\x01"
+        || &packet[..5] != b"\0PUDP"
+        || !(SUBSCRIBE..=DATA).contains(&packet[6])
         || packet[7] != 0
     {
         return None;
     }
-    Some((packet[6], packet[8..24].try_into().ok()?, &packet[24..]))
+    Some((
+        packet[5],
+        packet[6],
+        packet[8..HEADER].try_into().ok()?,
+        &packet[HEADER..],
+    ))
 }
 pub fn control(op: u8, id: Id, body: &impl Serialize) -> Option<Vec<u8>> {
     let mut bytes = header(op, id);
@@ -133,13 +148,29 @@ pub fn decode<T: serde::de::DeserializeOwned>(body: &[u8]) -> Option<T> {
     }
     serde_json::from_slice(body).ok()
 }
-pub fn data(id: Id, seq: u64, timestamp_ns: u64, payload: &[u8]) -> Option<Vec<u8>> {
-    if payload.len() + DATA_HEADER > MAX_DATAGRAM {
+pub fn data(id: Id, message: &[u8]) -> Option<Vec<u8>> {
+    if message.len() >= MAX_DATAGRAM - HEADER {
         return None;
     }
     let mut bytes = header(DATA, id);
-    bytes.extend_from_slice(&seq.to_be_bytes());
-    bytes.extend_from_slice(&timestamp_ns.to_be_bytes());
-    bytes.extend_from_slice(payload);
+    bytes.extend_from_slice(message);
+    bytes.push(b'\n');
     Some(bytes)
+}
+
+pub fn legacy_upgrade(packet: &[u8], valid_pool: impl FnOnce(&str) -> bool) -> Option<Vec<u8>> {
+    let (1, SUBSCRIBE, id, body) = parse_header(packet)? else {
+        return None;
+    };
+    let subscribe: Subscribe = decode(body)?;
+    if let Some(selection) = subscribe.selection {
+        if !valid_pool(&selection.pool) {
+            return None;
+        }
+    } else if subscribe.cookie.is_some() {
+        return None;
+    }
+    let mut response = header_version(1, ERROR, id);
+    response.extend_from_slice(br#"{"kind":"Usage","message":"This server speaks UDP version 2. Upgrade your Plasmite client."}"#);
+    (response.len() <= packet.len()).then_some(response)
 }

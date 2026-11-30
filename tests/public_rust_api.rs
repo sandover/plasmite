@@ -1,4 +1,4 @@
-use plasmite::{Client, ErrorKind, OpenOptions, open_pool};
+use plasmite::{Client, ErrorKind, Pool};
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -13,7 +13,7 @@ struct Greeting<'a> {
 fn one_handle_follows_feeds_and_verifies_native_time() {
     let directory = tempfile::tempdir().unwrap();
     let client = Client::new().with_pool_dir(directory.path());
-    let pool = OpenOptions::new()
+    let pool = Pool::options()
         .create(true)
         .source("hello-agent")
         .open_with(&client, "events")
@@ -42,8 +42,8 @@ fn one_handle_follows_feeds_and_verifies_native_time() {
     let mut finite = pool.reader().since(message.seq()).fetch().unwrap();
     drop(pool);
     assert_eq!(
-        finite.next().unwrap().unwrap().to_binary().unwrap(),
-        message.to_binary().unwrap()
+        finite.next().unwrap().unwrap().json().unwrap(),
+        message.json().unwrap()
     );
     assert!(finite.next().is_none());
 }
@@ -52,12 +52,7 @@ fn one_handle_follows_feeds_and_verifies_native_time() {
 fn idle_reader_yields_to_another_thread_using_the_same_public_handle() {
     let directory = tempfile::tempdir().unwrap();
     let name = directory.path().join("events.plasmite");
-    let shared = Arc::new(
-        OpenOptions::new()
-            .create(true)
-            .open(name.as_path())
-            .unwrap(),
-    );
+    let shared = Arc::new(Pool::options().create(true).open(name.as_path()).unwrap());
     let mut reader = shared.follow().unwrap();
     std::thread::scope(|scope| {
         let writing = Arc::clone(&shared);
@@ -77,16 +72,10 @@ fn idle_reader_yields_to_another_thread_using_the_same_public_handle() {
 fn old_pool_and_reader_do_not_switch_to_a_replacement() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("events.plasmite");
-    let original = OpenOptions::new()
-        .create(true)
-        .open(path.as_path())
-        .unwrap();
+    let original = Pool::options().create(true).open(path.as_path()).unwrap();
     let mut idle = original.follow().unwrap();
     std::fs::rename(&path, directory.path().join("old.plasmite")).unwrap();
-    let replacement = OpenOptions::new()
-        .create(true)
-        .open(path.as_path())
-        .unwrap();
+    let replacement = Pool::options().create(true).open(path.as_path()).unwrap();
     replacement.feed(&json!({"foreign": true})).unwrap();
 
     let failure = match original.follow() {
@@ -103,9 +92,9 @@ fn old_pool_and_reader_do_not_switch_to_a_replacement() {
 #[test]
 fn udp_open_checks_options_without_looking_up_pool() {
     let uri = "udp://127.0.0.1:9701/uncreated";
-    let pool = open_pool(uri).unwrap();
+    let pool = Pool::open(uri).unwrap();
     assert_eq!(pool.info().unwrap_err().kind(), ErrorKind::Usage);
-    let failure = match OpenOptions::new().create(true).open(uri) {
+    let failure = match Pool::options().create(true).open(uri) {
         Ok(_) => panic!("UDP open accepted create"),
         Err(error) => error,
     };

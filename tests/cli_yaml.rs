@@ -90,7 +90,7 @@ fn fetch_yaml_matches_json_for_local_and_remote_edge_values() {
     create_pool(&pool_dir, "edge-values");
 
     let payload = serde_json::json!({
-        "u64_max": u64::MAX,
+        "i64_max": i64::MAX,
         "i64_min": i64::MIN,
         "strings": [
             "true",
@@ -197,7 +197,7 @@ fn fetched_yaml_message_feeds_without_an_input_format_override() {
             "feed", "source", &input, "--tag", "copy", "--format", "json",
         ],
     );
-    let source_message = json_report(&appended);
+    assert_eq!(json_report(&appended)["seq"], 1);
 
     let yaml = cli_at(&pool_dir, &["fetch", "source", "1", "--format", "yaml"]);
     assert_success(&yaml);
@@ -217,7 +217,9 @@ fn fetched_yaml_message_feeds_without_an_input_format_override() {
         .write_all(&yaml.stdout)
         .expect("write fetched YAML message");
     let copied = feed.wait_with_output().expect("wait for YAML feed");
-    let destination_message = json_report(&copied);
+    assert_eq!(json_report(&copied)["seq"], 1);
+    let source_message = json_report(&cli_at(&pool_dir, &["fetch", "source", "1"]));
+    let destination_message = json_report(&cli_at(&pool_dir, &["fetch", "destination", "1"]));
 
     assert_eq!(source_message["data"], payload);
     assert_eq!(source_message["meta"]["tags"], serde_json::json!(["copy"]));
@@ -294,7 +296,7 @@ fn finite_follow_emits_marked_yaml_documents() {
 }
 
 #[test]
-fn feed_accepts_explicit_yaml_data_and_writes_complete_messages() {
+fn feed_accepts_explicit_yaml_data_and_writes_receipts() {
     let temp = tempfile::tempdir().expect("tempdir");
     let pool_dir = temp.path().join("pools");
     create_pool(&pool_dir, "json-input");
@@ -331,7 +333,7 @@ fn feed_accepts_explicit_yaml_data_and_writes_complete_messages() {
         ])
         .output()
         .expect("feed YAML data");
-    assert_eq!(yaml_report(&yaml_input)["data"]["value"], 2);
+    assert_eq!(yaml_report(&yaml_input)["seq"], 2);
 
     let second_message = cli_at(
         &pool_dir,

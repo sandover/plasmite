@@ -1,4 +1,4 @@
-const { timeText } = require("./message");
+const { timeText, normalizeMessageSeq } = require("./message");
 // Immutable language views. Backends own checked Lite3 bytes and return node
 // descriptors for containers/bytes; scalars cross directly and undefined means absent.
 const refs = new WeakMap();
@@ -10,9 +10,9 @@ const validKey = key => typeof key === "string" && !key.includes("\0") && key.is
 
 class Message {
   constructor() { throw new TypeError("Messages come from a Plasmite pool"); }
-  get json() { return toJson(this); }
+  get json() { return JSON.stringify(this.toJSON()); }
+  toJSON() { return messageEnvelope(this); }
   toString() { return this.json; }
-  toBinary() { return toLite3(this); }
   field(key) {
     const value = field(this, key);
     return value === undefined ? undefined : toNative(value);
@@ -84,7 +84,7 @@ function createMessageView(backend, seq, timestampNs) {
   let decoded;
   const message = Object.freeze({
     __proto__: Message.prototype,
-    seq,
+    seq: normalizeMessageSeq(seq),
     time: timestampNs,
     get data() { return decoded ??= backend.materialize(data().node); },
     get meta() { return wrap(metaNode ??= lookupRoot("meta")); },
@@ -118,16 +118,44 @@ function toNative(value) {
   throw new TypeError("expected a Plasmite view or scalar");
 }
 
-function toJson(value) {
-  const message = messages.get(value);
-  if (message) {
-    const tags = refs.get(value.meta.tags);
-    const sender = value.meta.sender;
-    const source = value.meta.source;
-    const fields = (sender === undefined ? "" : `,"sender":${JSON.stringify(sender)}`)
-      + (source === undefined ? "" : `,"source":${JSON.stringify(source)}`);
-    return `{"seq":${value.seq},"time":${JSON.stringify(timeText(value.time))},"meta":{"tags":${tags.backend.json(tags.node)}${fields}},"data":${message.backend.json(message.data().node)}}`;
+function markBytes(backend, value, path, types) {
+  if (value === null || typeof value !== "object") return;
+  if (value.kind === "bytes") {
+    types[path] = "bytes/base64";
+  } else if (value.kind === "array") {
+    let index = 0;
+    for (const item of backend.iterate(value.node)) {
+      markBytes(backend, item, path + "/" + index++, types);
+    }
+  } else {
+    for (const key of backend.keys(value.node)) {
+      const segment = key.replace(/~/g, "~0").replace(/\//g, "~1");
+      markBytes(backend, backend.lookup(value.node, key), path + "/" + segment, types);
+    }
   }
+}
+
+function messageEnvelope(value) {
+  const { backend, data } = messages.get(value);
+  const tags = refs.get(value.meta.tags);
+  const meta = { tags: JSON.parse(backend.json(tags.node)) };
+  if (value.meta.sender !== undefined) meta.sender = value.meta.sender;
+  if (value.meta.source !== undefined) meta.source = value.meta.source;
+  const types = Object.create(null);
+  const node = data().node;
+  markBytes(backend, { kind: "object", node }, "/data", types);
+  if (Object.keys(types).length) meta.types = types;
+  const payload = JSON.parse(backend.json(node), (_, item, context) => {
+    if (typeof item === "number" && JSON.stringify(item) !== context.source) {
+      return JSON.rawJSON(context.source);
+    }
+    return item;
+  });
+  return { seq: value.seq, time: timeText(value.time), meta, data: payload };
+}
+
+function toJson(value) {
+  if (messages.has(value)) return value.json;
   const ref = refs.get(value);
   if (ref) return ref.backend.json(ref.node);
   if (typeof value === "bigint") return value.toString();

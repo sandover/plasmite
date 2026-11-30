@@ -123,7 +123,7 @@ class Views(unittest.TestCase):
             data[0] = 2
 
     def test_conversion_and_buffer_lifetime(self):
-        buffer = plasmite.Message(self.message).to_binary()
+        buffer = plasmite.Message(self.message)._snapshot()
         self.assertTrue(buffer.readonly)
         child = self.message.data["nested"]
         editable = _views.to_native(self.message.data)
@@ -141,7 +141,7 @@ class Views(unittest.TestCase):
             self.data,
         )
         payload = bytes(buffer)
-        rebuilt = _views.from_lite3(
+        rebuilt = _views.from_snapshot(
             bytearray(payload), self.message.seq, self.message.time
         )
         self.assertEqual(rebuilt.data, self.data)
@@ -155,7 +155,7 @@ class Views(unittest.TestCase):
             buffer[0] = 0
 
     def test_derived_buffer_is_the_last_owner(self):
-        base = plasmite.Message(self.message).to_binary()
+        base = plasmite.Message(self.message)._snapshot()
         expected = bytes(base)[1:]
         derived = base[1:]
         del base
@@ -192,22 +192,8 @@ class Views(unittest.TestCase):
         self.assertEqual(self.message.data["nested"]["x"], "hello")
 
     def test_native_byte_leaf_retains_readonly_owner(self):
-        import ctypes
-
-        from plasmite import _views_fallback as ffi
-
-        ffi._configure()
-        message = self.pool.feed({"blob": "abc"})
-        seq = message.seq
-        owner = ffi.from_bytes(bytes(message.to_binary()), seq, message.time)
-        ref = ffi.Ref()
-        ffi._call(
-            ffi.lib.pls_value_get, owner.data._ref, b"blob", 4, ctypes.byref(ref)
-        )
-        encoded = bytearray(plasmite.Message(owner).to_binary())
-        self.assertEqual(encoded[ref.offset], 5)
-        encoded[ref.offset] = 4  # STRING to BYTES: retain terminator as ordinary data.
-        message = _views.from_lite3(encoded, seq, 1)
+        receipt = self.pool.feed({"blob": b"abc\0"})
+        message = self.get_view(receipt.seq)
         blob = message.data["blob"]
         self.assertTrue(blob.readonly)
         self.assertEqual(_views.to_native(blob), b"abc\0")
@@ -221,11 +207,9 @@ class Views(unittest.TestCase):
         self.assertEqual(blob.tobytes(), b"abc\0")
 
     def test_canonical_message_export_preserves_payload_and_known_metadata(self):
-        from pathlib import Path
-
-        payload = (Path(__file__).parent / "fixtures" / "extra-meta.lite3").read_bytes()
-        message = _views.from_lite3(payload, 7, 123400000)
-        self.assertEqual(_views.to_native(message.meta), {"tags": [], "extra": 7})
+        payload = b'{"meta":{"tags":[]},"data":{"value":1}}'
+        message = _views.from_snapshot(payload, 7, 123400000)
+        self.assertEqual(_views.to_native(message.meta), {"tags": []})
         expected = {
             "seq": 7,
             "time": "1970-01-01T00:00:00.123400000Z",
@@ -236,9 +220,9 @@ class Views(unittest.TestCase):
         self.assertEqual(json.loads(_views.to_json(message)), expected)
 
     def test_canonical_timestamp_keeps_exact_nanoseconds(self):
-        payload = bytes(plasmite.Message(self.message).to_binary())
+        payload = bytes(plasmite.Message(self.message)._snapshot())
         for timestamp in [0, 1, 100, 123400000, 123456789]:
-            message = _views.from_lite3(payload, 1, timestamp)
+            message = _views.from_snapshot(payload, 1, timestamp)
             self.assertEqual(message.time, timestamp)
             self.assertEqual(
                 json.loads(_views.to_json(message))["time"], f"1970-01-01T00:00:00.{timestamp:09d}Z"
@@ -256,22 +240,22 @@ class Views(unittest.TestCase):
             def __len__(self):
                 return bytes.__len__(self) + 1000
 
-        original = bytes(plasmite.Message(self.message).to_binary())
+        original = bytes(plasmite.Message(self.message)._snapshot())
         payload = Subclass(original)
         with patch.object(_views.backend, "from_bytes") as construct:
-            _views.from_lite3(payload)
+            _views.from_snapshot(payload)
             handed_off = construct.call_args.args[0]
             self.assertIs(type(handed_off), bytes)
             self.assertEqual(len(handed_off), len(original))
-        self.assertEqual(_views.from_lite3(payload).data, self.data)
+        self.assertEqual(_views.from_snapshot(payload).data, self.data)
 
     def test_validates_and_isolates_bytes(self):
-        payload = bytearray(plasmite.Message(self.message).to_binary())
-        view = _views.from_lite3(payload, 1, 2)
+        payload = bytearray(plasmite.Message(self.message)._snapshot())
+        view = _views.from_snapshot(payload, 1, 2)
         payload[:] = b"\0" * len(payload)
         self.assertEqual(view.data, self.data)
         with self.assertRaises(plasmite.PlasmiteError):
-            _views.from_lite3(b"bad")
+            _views.from_snapshot(b"bad")
         for seq in [-1, 1 << 64, "1"]:
             with self.assertRaises(plasmite.UsageError):
                 self.get_view(seq)

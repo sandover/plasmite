@@ -1,117 +1,61 @@
 //! Open and continue HTTP readers using explicit terminal records.
 use super::*;
 use crate::api::message::{Read as Selection, ReadStart, Since, format_ts};
-use crate::interface_wire::{
-    LITE3_CONTROL_RECORD, LITE3_MESSAGE_ID_LEN, LITE3_MESSAGE_RECORD, LITE3_RECORD_HEADER_LEN,
-};
-use serde_json::Value;
 use std::sync::atomic::Ordering;
 
 pub struct RemoteRead(Stream);
-pub struct RemoteLite3Read(Stream);
-
-pub trait RemotePoolTransport {
-    fn follow_lite3(&self, read: Selection) -> ApiResult<RemoteLite3Read>;
-
-    fn fetch_lite3(&self, read: Selection) -> ApiResult<RemoteLite3Read>;
-
-    fn feed_lite3(&self, bytes: &[u8], options: crate::api::Feed) -> ApiResult<DecodedMessage>;
-
-    fn feed_lite3_receipt(
-        &self,
-        bytes: &[u8],
-        options: crate::api::Feed,
-    ) -> ApiResult<crate::api::FeedReceipt>;
-}
-
-impl RemotePoolTransport for RemotePool {
-    fn follow_lite3(&self, read: Selection) -> ApiResult<RemoteLite3Read> {
-        Stream::open(self, read, true, true).map(RemoteLite3Read)
-    }
-
-    fn fetch_lite3(&self, read: Selection) -> ApiResult<RemoteLite3Read> {
-        Stream::open(self, read, false, true).map(RemoteLite3Read)
-    }
-
-    fn feed_lite3(&self, bytes: &[u8], options: crate::api::Feed) -> ApiResult<DecodedMessage> {
-        let envelope: MessageEnvelope = read_json_response(self.request_lite3_feed(
-            bytes,
-            options.encoded_durability()?,
-            "application/json",
-        )?)?;
-        message_from_remote(envelope.message)
-    }
-
-    fn feed_lite3_receipt(
-        &self,
-        bytes: &[u8],
-        options: crate::api::Feed,
-    ) -> ApiResult<crate::api::FeedReceipt> {
-        let response = self.request_lite3_feed(
-            bytes,
-            options.encoded_durability()?,
-            "application/x-plasmite-identity",
-        )?;
-        if response.status() != 204 {
-            return Err(protocol_error("expected a numeric feed receipt"));
-        }
-        let field = |name| {
-            response
-                .header(name)
-                .and_then(|value| value.parse::<u64>().ok())
-                .ok_or_else(|| protocol_error(&format!("invalid feed receipt header {name}")))
-        };
-        Ok(crate::api::FeedReceipt {
-            seq: field("plasmite-seq")?,
-            time: field("plasmite-time-ns")?,
-        })
-    }
-}
 
 impl RemotePool {
     pub fn follow(&self, read: Selection) -> ApiResult<RemoteRead> {
-        Stream::open(self, read, true, true).map(RemoteRead)
+        Stream::open(self, read, true).map(RemoteRead)
     }
 
     pub fn fetch(&self, read: Selection) -> ApiResult<RemoteRead> {
-        Stream::open(self, read, false, true).map(RemoteRead)
+        Stream::open(self, read, false).map(RemoteRead)
     }
 
     pub fn feed<'a>(
         &self,
         input: impl Into<crate::api::FeedInput<'a>>,
         options: crate::api::Feed,
-    ) -> ApiResult<Message> {
+    ) -> ApiResult<crate::api::FeedReceipt> {
         let (view, durability) = options.prepare(input.into(), self.source.as_deref())?;
-        self.feed_committed_view(view.to_lite3()?, durability)
-            .map(Message::from_view)
+        self.feed_view_receipt(&view, durability)
     }
 }
 
 impl RemoteRead {
+    pub(crate) fn next_text_frame(&mut self) -> ApiResult<Option<crate::api::FrameRef>> {
+        match self.0.next_record()? {
+            Some(Record::Json { seq, time, line }) => {
+                let mut payload = line.into_bytes();
+                payload.pop(); // The decoder already checked the final LF.
+                Ok(Some(crate::api::FrameRef {
+                    seq,
+                    time,
+                    flags: crate::core::cursor::TEXT_FRAME | crate::core::cursor::CANONICAL_TEXT,
+                    payload,
+                }))
+            }
+            Some(_) => unreachable!("JSON reader"),
+            None => Ok(None),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn next_json_line(&mut self) -> ApiResult<Option<String>> {
+        match self.0.next_record()? {
+            Some(Record::Json { line, .. }) => Ok(Some(line)),
+            None => Ok(None),
+            Some(Record::Control(_)) => unreachable!("controls are consumed by the stream"),
+        }
+    }
+
     pub fn next_message(&mut self) -> ApiResult<Option<Message>> {
         match self.0.next_record()? {
-            Some(Record::Lite3(frame)) => {
-                crate::view::MessageView::from_owned(frame.payload, frame.seq, frame.time, 0)
-                    .map(Message::from_view)
-                    .map(Some)
-            }
-            Some(Record::Json(message)) => {
-                let tags = message
-                    .meta
-                    .tags
-                    .iter()
-                    .map(String::as_str)
-                    .collect::<Vec<_>>();
-                let view = crate::view::MessageView::encode_legacy_value(&message.data, &tags)?
-                    .for_feed(message.meta.sender.as_deref())?;
-                let view = match message.meta.source {
-                    Some(source) => view.with_source(&source)?,
-                    None => view,
-                }
-                .with_identity(message.seq, message.time, 0);
-                Ok(Some(Message::from_view(view)))
-            }
+            Some(Record::Json { seq, time, line }) => json_message_view(seq, time, &line)
+                .map(Message::from_view)
+                .map(Some),
             None => Ok(None),
             Some(Record::Control(_)) => unreachable!("controls are consumed by the stream"),
         }
@@ -131,34 +75,10 @@ impl Iterator for RemoteRead {
     }
 }
 
-impl RemoteLite3Read {
-    pub fn next_frame(&mut self) -> ApiResult<Option<RemoteLite3Frame>> {
-        match self.0.next_record()? {
-            Some(Record::Lite3(frame)) => Ok(Some(frame)),
-            None => Ok(None),
-            Some(_) => unreachable!("binary reader only returns Lite3 frames"),
-        }
-    }
-
-    pub fn close(&mut self) {
-        self.0.reader = None;
-        self.0.failure = None;
-    }
-}
-
-impl Iterator for RemoteLite3Read {
-    type Item = ApiResult<RemoteLite3Frame>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        self.next_frame().transpose()
-    }
-}
-
 struct Stream {
     pool: RemotePool,
     selection: Selection,
     live: bool,
-    binary: bool,
     reader: Option<TailReader>,
     incarnation: Option<hyper::header::HeaderValue>,
     resumed: Option<(u64, u64)>,
@@ -167,8 +87,7 @@ struct Stream {
 }
 
 enum Record {
-    Json(DecodedMessage),
-    Lite3(RemoteLite3Frame),
+    Json { seq: u64, time: u64, line: String },
     Control(Ending),
 }
 
@@ -187,18 +106,17 @@ enum Ending {
 }
 
 impl Stream {
-    fn open(pool: &RemotePool, selection: Selection, live: bool, binary: bool) -> ApiResult<Self> {
-        let mut stream = Self::new(pool, selection, live, binary);
+    fn open(pool: &RemotePool, selection: Selection, live: bool) -> ApiResult<Self> {
+        let mut stream = Self::new(pool, selection, live);
         stream.reopen()?;
         Ok(stream)
     }
 
-    fn new(pool: &RemotePool, selection: Selection, live: bool, binary: bool) -> Self {
+    fn new(pool: &RemotePool, selection: Selection, live: bool) -> Self {
         Self {
             pool: pool.clone(),
             selection,
             live,
-            binary,
             reader: None,
             incarnation: None,
             resumed: None,
@@ -226,6 +144,10 @@ impl Stream {
             } else {
                 match &self.selection.start {
                     ReadStart::Default => {}
+                    ReadStart::After(seq) => {
+                        Selection::sequence_after(*seq)?;
+                        pairs.append_pair("after", &seq.to_string());
+                    }
                     ReadStart::Last(last) => {
                         pairs.append_pair("last", &last.to_string());
                     }
@@ -279,12 +201,8 @@ impl Stream {
 
     fn reopen(&mut self) -> ApiResult<()> {
         let (url, key) = self.request()?;
-        let accept = if self.binary {
-            "application/x-plasmite-lite3-stream"
-        } else {
-            "application/jsonl"
-        };
-        if let Some(body) = cancellable_read::open(url, accept, key, self.selection.cancel.clone())?
+        if let Some(body) =
+            cancellable_read::open(url, "application/jsonl", key, self.selection.cancel.clone())?
         {
             self.opened(body.incarnation.clone())?;
             self.reader = Some(BufReader::new(Box::new(body)));
@@ -315,12 +233,8 @@ impl Stream {
                 self.resumed = Some((next_seq, until));
                 Ok(RecordAction::Continue)
             }
-            Record::Json(ref message) => {
-                self.last_message = Some(message.seq);
-                Ok(RecordAction::Message(record))
-            }
-            Record::Lite3(ref frame) => {
-                self.last_message = Some(frame.seq);
+            Record::Json { seq, .. } => {
+                self.last_message = Some(seq);
                 Ok(RecordAction::Message(record))
             }
         }
@@ -349,11 +263,7 @@ impl Stream {
                 self.reader = None;
                 return Ok(None);
             }
-            let record = if self.binary {
-                self.binary_record()
-            } else {
-                self.json_record()
-            };
+            let record = self.json_record();
             if self
                 .selection
                 .cancel
@@ -379,85 +289,73 @@ impl Stream {
     }
 
     fn json_record(&mut self) -> ApiResult<Record> {
-        let line = read_jsonl_line(&mut self.reader, MAX_REMOTE_RESPONSE_BYTES)?
+        let line = read_jsonl_line(&mut self.reader, MAX_REMOTE_RESPONSE_BYTES + 1)?
             .ok_or_else(|| protocol_error("stream ended without a terminal record"))?;
-        let mut value: Value = serde_json::from_str(&line)
-            .map_err(|error| protocol_error("invalid JSON stream record").with_source(error))?;
-        if value.get("type").is_some() {
-            let ending = serde_json::from_value(value)
-                .map_err(|error| protocol_error("invalid stream ending").with_source(error))?;
-            return Ok(Record::Control(ending));
-        }
-        let data = value.get_mut("data").map(Value::take);
-        let mut wire: MessageWire = serde_json::from_value(value)
-            .map_err(|error| protocol_error("invalid message envelope").with_source(error))?;
-        if let Some(data) = data {
-            wire.data = data;
-        }
-        message_from_remote(wire).map(Record::Json)
-    }
-
-    fn binary_record(&mut self) -> ApiResult<Record> {
-        let reader = self.reader.as_mut().expect("stream opened");
-        let mut header = [0; LITE3_RECORD_HEADER_LEN];
-        if !read_exact_or_eof(reader, &mut header)? {
-            return Err(protocol_error("stream ended without a terminal record"));
-        }
-        let (kind, length) = binary_header(header)?;
-        let mut identity = [0; LITE3_MESSAGE_ID_LEN];
-        if kind == LITE3_MESSAGE_RECORD {
-            reader.read_exact(&mut identity).map_err(|error| {
-                protocol_error("incomplete binary message identity").with_source(error)
-            })?;
-        }
-        let mut payload = vec![0; length];
-        reader
-            .read_exact(&mut payload)
-            .map_err(|error| protocol_error("incomplete binary record").with_source(error))?;
-        binary_record(kind, identity, payload)
+        parse_json_record(line)
     }
 }
 
-fn binary_header(header: [u8; LITE3_RECORD_HEADER_LEN]) -> ApiResult<(u8, usize)> {
-    let length = u32::from_be_bytes(header[1..].try_into().expect("record length")) as usize;
-    match header[0] {
-        LITE3_MESSAGE_RECORD => length
-            .checked_sub(LITE3_MESSAGE_ID_LEN)
-            .filter(|length| *length <= MAX_REMOTE_RESPONSE_BYTES)
-            .map(|length| (LITE3_MESSAGE_RECORD, length))
-            .ok_or_else(|| protocol_error("invalid binary message length")),
-        LITE3_CONTROL_RECORD if length <= 64 * 1024 => Ok((LITE3_CONTROL_RECORD, length)),
-        _ => Err(protocol_error("invalid binary record type or length")),
+fn parse_json_record(line: String) -> ApiResult<Record> {
+    if !line.ends_with('\n') {
+        return Err(protocol_error("incomplete JSON stream record"));
+    }
+    match serde_json::from_str::<MessageWire<&serde_json::value::RawValue>>(&line) {
+        Ok(wire) => {
+            if wire.seq == 0 || !wire.data.get().starts_with('{') {
+                return Err(protocol_error("invalid JSON message envelope"));
+            }
+            let time = crate::api::message::parse_timestamp_ns(&wire.time)
+                .map_err(|error| protocol_error("invalid JSON message time").with_source(error))?;
+            Ok(Record::Json {
+                seq: wire.seq,
+                time,
+                line,
+            })
+        }
+        Err(message_error) => match serde_json::from_str::<Ending>(&line) {
+            Ok(ending) => Ok(Record::Control(ending)),
+            Err(error) => {
+                #[derive(Deserialize)]
+                struct ControlMarker {
+                    #[serde(rename = "type")]
+                    _kind: String,
+                }
+                if serde_json::from_str::<ControlMarker>(&line).is_ok() {
+                    return Err(protocol_error("invalid stream ending").with_source(error));
+                }
+                Err(protocol_error("invalid JSON stream record").with_source(message_error))
+            }
+        },
     }
 }
 
-fn binary_record(
-    kind: u8,
-    identity: [u8; LITE3_MESSAGE_ID_LEN],
-    payload: Vec<u8>,
-) -> ApiResult<Record> {
-    if kind == LITE3_MESSAGE_RECORD {
-        let seq = u64::from_be_bytes(identity[..8].try_into().expect("sequence"));
-        let time = u64::from_be_bytes(identity[8..].try_into().expect("timestamp"));
-        return Ok(Record::Lite3(RemoteLite3Frame { seq, time, payload }));
-    }
-    serde_json::from_slice(&payload)
-        .map(Record::Control)
-        .map_err(|error| protocol_error("invalid binary control record").with_source(error))
+fn json_message_view(seq: u64, time: u64, line: &str) -> ApiResult<crate::view::MessageView> {
+    let wire: MessageWire<&serde_json::value::RawValue> = serde_json::from_str(line)
+        .map_err(|error| protocol_error("invalid message data").with_source(error))?;
+    Ok(crate::view::MessageView::from_typed_json_bytes(
+        wire.data,
+        wire.meta.tags,
+        wire.meta.source,
+        wire.meta.sender,
+        wire.meta.types,
+    )?
+    .with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT))
 }
 
 pub(crate) struct AsyncRead {
     stream: Stream,
     body: Option<axum::body::BodyDataStream>,
     chunk: bytes::Bytes,
+    line: Vec<u8>,
 }
 
 impl AsyncRead {
     pub(crate) async fn open(pool: &RemotePool, read: Selection, live: bool) -> ApiResult<Self> {
         let mut reader = Self {
-            stream: Stream::new(pool, read, live, true),
+            stream: Stream::new(pool, read, live),
             body: None,
             chunk: bytes::Bytes::new(),
+            line: Vec::new(),
         };
         reader.reopen().await?;
         Ok(reader)
@@ -467,7 +365,7 @@ impl AsyncRead {
         let (url, key) = self.stream.request()?;
         let (incarnation, body) = tokio::time::timeout(
             REQUEST_TIMEOUT,
-            cancellable_read::connect(url, "application/x-plasmite-lite3-stream", key),
+            cancellable_read::connect(url, "application/jsonl", key),
         )
         .await
         .map_err(|error| protocol_error("stream opening timed out").with_source(error))??;
@@ -477,10 +375,9 @@ impl AsyncRead {
         Ok(())
     }
 
-    async fn read_exact(&mut self, mut output: &mut [u8]) -> ApiResult<()> {
-        use bytes::Buf;
+    async fn read_record(&mut self) -> ApiResult<Record> {
         use tokio_stream::StreamExt;
-        while !output.is_empty() {
+        loop {
             if self.chunk.is_empty() {
                 self.chunk = self
                     .body
@@ -493,12 +390,19 @@ impl AsyncRead {
                         protocol_error("could not read stream record").with_source(error)
                     })?;
             }
-            let count = self.chunk.len().min(output.len());
-            let (head, rest) = output.split_at_mut(count);
-            self.chunk.copy_to_slice(head);
-            output = rest;
+            let newline = memchr::memchr(b'\n', &self.chunk);
+            let count = newline.map_or(self.chunk.len(), |at| at + 1);
+            if self.line.len() + count > MAX_REMOTE_RESPONSE_BYTES + 1 {
+                return Err(protocol_error("JSON stream record exceeds size limit"));
+            }
+            self.line.extend_from_slice(&self.chunk.split_to(count));
+            if newline.is_some() {
+                let line = String::from_utf8(std::mem::take(&mut self.line)).map_err(|error| {
+                    protocol_error("invalid UTF-8 stream record").with_source(error)
+                })?;
+                return parse_json_record(line);
+            }
         }
-        Ok(())
     }
 
     pub(crate) async fn next(&mut self) -> ApiResult<Option<crate::view::MessageView>> {
@@ -513,36 +417,43 @@ impl AsyncRead {
         result
     }
 
+    pub(crate) async fn next_many(
+        &mut self,
+        max: usize,
+    ) -> ApiResult<Vec<crate::view::MessageView>> {
+        let Some(first) = self.next().await? else {
+            return Ok(Vec::new());
+        };
+        let mut messages = vec![first];
+        while messages.len() < max {
+            // Canonical message lines start with seq. Leave a partially
+            // buffered line or a terminal record for the next call.
+            if !self.chunk.starts_with(br#"{"seq":"#)
+                || memchr::memchr(b'\n', &self.chunk).is_none()
+            {
+                break;
+            }
+            match self.next().await {
+                Ok(Some(message)) => messages.push(message),
+                Ok(None) | Err(_) => break,
+            }
+        }
+        Ok(messages)
+    }
+
     async fn advance(&mut self) -> ApiResult<Option<crate::view::MessageView>> {
         while self.body.is_some() {
-            let mut header = [0; LITE3_RECORD_HEADER_LEN];
-            self.read_exact(&mut header).await?;
-            let (kind, length) = binary_header(header)?;
-            let mut identity = [0; LITE3_MESSAGE_ID_LEN];
-            if kind == LITE3_MESSAGE_RECORD {
-                self.read_exact(&mut identity).await?;
-            }
-            let mut payload = vec![0; length];
-            self.read_exact(&mut payload).await?;
-            match self
-                .stream
-                .accept(binary_record(kind, identity, payload)?)?
-            {
+            let record = self.read_record().await?;
+            match self.stream.accept(record)? {
                 RecordAction::Complete => self.body = None,
                 RecordAction::Continue => {
                     self.body = None;
                     self.reopen().await?;
                 }
-                RecordAction::Message(Record::Lite3(frame)) => {
-                    return crate::view::MessageView::from_owned(
-                        frame.payload,
-                        frame.seq,
-                        frame.time,
-                        0,
-                    )
-                    .map(Some);
+                RecordAction::Message(Record::Json { seq, time, line }) => {
+                    return json_message_view(seq, time, &line).map(Some);
                 }
-                RecordAction::Message(_) => unreachable!("binary stream"),
+                RecordAction::Message(_) => unreachable!("JSON stream"),
             }
         }
         Ok(None)
@@ -634,44 +545,50 @@ mod tests {
     }
 
     fn open_json(pool: &RemotePool, selection: Selection, live: bool) -> ApiResult<RemoteRead> {
-        Stream::open(pool, selection, live, false).map(RemoteRead)
+        Stream::open(pool, selection, live).map(RemoteRead)
+    }
+
+    #[test]
+    fn json_fast_path_preserves_exact_line_and_consumes_the_terminal_record() {
+        let line = concat!(
+            r#"{"seq":9007199254740993,"time":"2026-11-17T00:00:00.000000123Z","meta":{"tags":[],"types":{"/data/raw":"bytes/base64"}},"data":{"raw":"AP8=","exact":9223372036854775807,"zero":-0.0}}"#,
+            "\n"
+        );
+        let response = format!("{line}{{\"type\":\"complete\"}}\n");
+        let (pool, server) = responses([("/pools/events/fetch", "original", response)]);
+        let mut reader = pool.fetch(Selection::new()).unwrap();
+        assert_eq!(reader.next_json_line().unwrap().as_deref(), Some(line));
+        assert!(reader.next_json_line().unwrap().is_none());
+        server.join().unwrap();
     }
 
     #[tokio::test]
-    async fn async_binary_fetch_keeps_its_opening_range_after_a_cutoff() {
-        fn record(kind: u8, body: &[u8]) -> Vec<u8> {
-            let mut bytes = vec![kind];
-            bytes.extend_from_slice(&(body.len() as u32).to_be_bytes());
-            bytes.extend_from_slice(body);
-            bytes
-        }
-        let message = crate::view::MessageView::from_json(b"{}", &[]).unwrap();
-        let mut body = 2u64.to_be_bytes().to_vec();
-        body.extend_from_slice(&123u64.to_be_bytes());
-        body.extend_from_slice(message.bytes());
-        let mut ending = record(LITE3_MESSAGE_RECORD, &body);
-        ending.extend_from_slice(&record(LITE3_CONTROL_RECORD, br#"{"type":"complete"}"#));
+    async fn async_fetch_keeps_its_opening_range_after_a_cutoff() {
         let (pool, server) = responses([
             (
                 "/pools/events/fetch",
                 "original",
-                record(
-                    LITE3_CONTROL_RECORD,
-                    br#"{"type":"cutoff","next_seq":2,"until":3}"#,
-                ),
+                "{\"type\":\"cutoff\",\"next_seq\":2,\"until\":3}\n",
             ),
             (
                 "/pools/events/fetch?since=2&until=3&incarnation=original",
                 "original",
-                ending,
+                concat!(
+                    "{\"seq\":2,\"time\":\"1970-01-01T00:00:00.000000123Z\",\"meta\":{\"tags\":[]},\"data\":{\"n\":2}}\n",
+                    "{\"seq\":3,\"time\":\"1970-01-01T00:00:00.000000124Z\",\"meta\":{\"tags\":[]},\"data\":{\"n\":3}}\n",
+                    "{\"type\":\"complete\"}\n"
+                ),
             ),
         ]);
         let mut reader = AsyncRead::open(&pool, Selection::new(), false)
             .await
             .unwrap();
-        let received = reader.next().await.unwrap().unwrap();
-        assert_eq!((received.seq, received.time), (2, 123));
-        assert_eq!(received.bytes(), message.bytes());
+        let mut received = reader.next_many(2).await.unwrap();
+        if received.len() == 1 {
+            received.push(reader.next().await.unwrap().unwrap());
+        }
+        assert_eq!((received[0].seq, received[0].time), (2, 123));
+        assert_eq!((received[1].seq, received[1].time), (3, 124));
         assert!(reader.next().await.unwrap().is_none());
         server.join().unwrap();
     }

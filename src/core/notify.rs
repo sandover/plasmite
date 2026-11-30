@@ -5,8 +5,6 @@ use std::io;
 use std::sync::Arc;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-use std::sync::atomic::AtomicU32;
 #[cfg(target_os = "macos")]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -22,26 +20,6 @@ pub(crate) mod windows;
 pub(crate) const FLAG_CHECK: Duration = Duration::from_millis(50);
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) const RECOVERY_CHECK: Duration = Duration::from_secs(1);
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub(crate) const ARMED: u32 = 1u32.to_le();
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub(crate) fn publish(word: &AtomicU32, sequence: u64) -> bool {
-    // One bit covers every sleeper. A departing reader can leave at most
-    // one extra wake for the next writer.
-    word.swap(((sequence as u32) << 1).to_le(), Ordering::AcqRel) & ARMED != 0
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos", windows))]
-pub(crate) fn arm(word: &AtomicU32) -> Option<u32> {
-    let before = word.load(Ordering::Acquire);
-    let armed = before | ARMED;
-    if before != armed {
-        word.compare_exchange(before, armed, Ordering::AcqRel, Ordering::Acquire)
-            .ok()?;
-    }
-    Some(armed)
-}
 
 /// Bindings own the cancellation operation, so they can wake a parked local
 /// reader. The flag also serves remote readers and older notification backends.
@@ -111,25 +89,6 @@ pub(crate) fn shared_address_available() -> bool {
     {
         false
     }
-}
-
-#[cfg(target_os = "macos")]
-pub(crate) fn wait_for_sequence(
-    interest: &AtomicU32,
-    word: &AtomicU64,
-    expected: u64,
-    timeout: Duration,
-) -> Result<WaitOutcome, NotifyError> {
-    if word.load(Ordering::Acquire) != expected.to_le() {
-        return Ok(WaitOutcome::Signaled);
-    }
-    if timeout.is_zero() {
-        return Ok(WaitOutcome::TimedOut);
-    }
-    if arm(interest).is_none() || word.load(Ordering::Acquire) != expected.to_le() {
-        return Ok(WaitOutcome::Signaled);
-    }
-    wait_address(word, expected.to_le(), timeout)
 }
 
 #[cfg(target_os = "macos")]

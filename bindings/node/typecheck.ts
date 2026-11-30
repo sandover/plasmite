@@ -12,6 +12,7 @@ import {
   ErrorKind,
   Message,
   PlasmiteError,
+  Receipt,
   openPool,
 } from ".";
 import { RemoteClient } from "./advanced";
@@ -38,7 +39,7 @@ async function smokeRemote() {
   const opened = await remote.openPool("docs");
   const msg = await opened.feed({ kind: "note" }, { tags: ["note"], durability: Durability.Fast });
   for await (const next of await opened.follow({ since: msg.seq, tags: ["note"] })) {
-    const seq: bigint = next.seq;
+    const seq: number = next.seq;
     void seq;
     break;
   }
@@ -53,7 +54,9 @@ async function openAndRead() {
 void openAndRead;
 
 async function smokeLocalStreams() {
-  const parsed: Message = await appended;
+  const receipt: Receipt = await appended;
+  await using readback = await pool.fetch({ since: receipt.seq });
+  const parsed: Message = (await readback.read())!;
   // @ts-expect-error Message tags are immutable.
   parsed.meta.tags.push("tag");
   // @ts-expect-error Message metadata is immutable.
@@ -65,17 +68,17 @@ async function smokeLocalStreams() {
     void message;
     break;
   }
-  const history = await pool.fetch({ since: 1n, tags: ["tag"] });
+  const history = await pool.fetch({ after: 0, tags: ["tag"] });
   const item = await history.next();
   if (item.value) {
     const time: bigint = item.value.time;
     void time;
   }
   await history.return();
-  const binary = await pool.fetch({ since: 1n });
+  const binary = await pool.fetch({ after: 0 });
   const frame = await binary.next();
   if (frame.value) {
-    const payload: Buffer = frame.value.toBinary();
+    const payload: string = frame.value.json;
     void payload;
   }
   await binary.return();
@@ -84,7 +87,7 @@ async function smokeLocalStreams() {
 function handleRemoteError(err: unknown) {
   if (err instanceof PlasmiteError) {
     const kind: ErrorKind | undefined = err.kind;
-    const seq: bigint | undefined = err.seq;
+    const seq: number | undefined = err.seq;
     const offset: bigint | undefined = err.offset;
     void kind; void seq; void offset;
   }

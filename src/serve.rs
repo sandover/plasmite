@@ -3,7 +3,7 @@
 //! Role: Axum-based local and TLS remote servers implementing the HTTP section of spec/v2/SPEC.md.
 //! Invariants: JSON envelopes and stream endings match spec/v2/SPEC.md; error kinds remain stable.
 //! Invariants: Local administration stays on loopback; remote access requires TLS and an access key.
-//! Notes: Streaming uses JSONL or framed Lite3; follow and fetch streams resume after a cutoff.
+//! Notes: Streaming uses JSON lines; follow and fetch streams resume after a cutoff.
 
 use axum::body::Body;
 use axum::extract::rejection::JsonRejection;
@@ -56,7 +56,7 @@ use activity::{ActivityRegistry, RequestActivity};
 #[path = "browser_session.rs"]
 mod browser_session;
 use crate::interface_error_kind;
-use crate::interface_wire::{MessageWire, error_policy};
+use crate::interface_wire::error_policy;
 use crate::pool_info_json::pool_info_json;
 use crate::pool_wait::PoolWaiters;
 use browser_session::{BrowserSessions, COOKIE_NAME, LIFETIME};
@@ -351,7 +351,7 @@ pub(crate) async fn serve_secure_pair(
                 .with_message("failed to inspect UDP listener")
                 .with_source(err)
         })?;
-        eprintln!("UDP input: {address} (JSON/Lite3, served pool directory)");
+        eprintln!("UDP input: {address} (JSON or raw bytes, served pool directory)");
         eprintln!("UDP delivery may lose, duplicate, or reorder messages.");
         eprintln!(
             "Maximum UDP message size: 65507 bytes including routing. Larger messages are discarded."
@@ -1365,15 +1365,35 @@ struct CreatePoolRequest {
 
 #[derive(Debug, Deserialize)]
 struct AppendRequest {
-    data: serde_json::Value,
+    data: Box<serde_json::value::RawValue>,
     source: Option<String>,
     tags: Option<Vec<String>>,
     durability: Option<String>,
+    #[serde(default)]
+    meta: AppendMetadata,
 }
 
-#[derive(Debug, Deserialize)]
-struct AppendLite3Query {
-    durability: Option<String>,
+impl AppendRequest {
+    fn prepare(self, sender: Option<String>) -> Result<plasmite::view::MessageView, Error> {
+        if self.source.is_some() && self.meta.source.is_some() {
+            return Err(Error::new(ErrorKind::Usage)
+                .with_message("send source in one place, either source or meta.source"));
+        }
+        plasmite::view::MessageView::from_typed_json_bytes(
+            &self.data,
+            self.tags.unwrap_or_default(),
+            self.source.or(self.meta.source),
+            sender,
+            self.meta.types,
+        )
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AppendMetadata {
+    #[serde(default)]
+    types: std::collections::BTreeMap<String, String>,
     source: Option<String>,
 }
 
@@ -1391,7 +1411,7 @@ async fn mcp_post(
     uri: Uri,
     headers: HeaderMap,
     activity: Option<Extension<RequestActivity>>,
-    payload: Result<Json<Value>, JsonRejection>,
+    payload: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
     let bearer = headers
         .get(header::AUTHORIZATION)
@@ -1427,8 +1447,18 @@ async fn mcp_post(
             StatusCode::FORBIDDEN,
         );
     }
-    let payload = match payload {
-        Ok(Json(payload)) => payload,
+    let (payload, feed_error) = match payload {
+        Ok(Json(payload)) => match plasmite::mcp::parse_jsonrpc_line(payload.get()) {
+            Ok(request) => request,
+            Err(_) => {
+                return mcp_request_error(
+                    &Value::Null,
+                    StatusCode::BAD_REQUEST,
+                    -32700,
+                    "invalid JSON",
+                );
+            }
+        },
         Err(JsonRejection::JsonSyntaxError(_)) => {
             return mcp_request_error(
                 &Value::Null,
@@ -1503,7 +1533,7 @@ async fn mcp_post(
         let _permit = permit;
         let handler = ServeMcpHandler::new(dispatch_state.client.clone()).with_grant(grant);
         let mut dispatcher = McpDispatcher::new(handler);
-        dispatcher.dispatch_value_with_legacy(payload, !modern)
+        dispatcher.dispatch_checked_value(payload, !modern, feed_error)
     })
     .await;
     let outcome = match dispatch {
@@ -2117,10 +2147,10 @@ fn ring_json(pool: &Pool) -> Value {
 
 struct UiCachedPool {
     info: PoolInfo,
-    incarnation: String,
+    incarnation: Option<String>,
     ring: Value,
     // Keep the native file ID alive until the pool leaves the watched catalog.
-    _guard: plasmite::api::PoolPathGuard,
+    _guard: Option<plasmite::api::PoolPathGuard>,
 }
 
 type UiPoolCache = BTreeMap<PathBuf, UiCachedPool>;
@@ -2145,6 +2175,22 @@ fn ui_pool_snapshot(client: &LocalClient, cache: &mut UiPoolCache) -> Result<(Va
     let mut pools = Vec::with_capacity(infos.len());
     let mut changed = infos.len() != cache.len();
     for listed in infos {
+        if listed.warning.is_some() {
+            changed |= cache
+                .get(&listed.path)
+                .is_none_or(|prior| prior.info != listed);
+            pools.push(pool_info_json(&pool_file_name(&listed.path), &listed));
+            next.insert(
+                listed.path.clone(),
+                UiCachedPool {
+                    info: listed,
+                    incarnation: None,
+                    ring: Value::Null,
+                    _guard: None,
+                },
+            );
+            continue;
+        }
         // Read metadata and layout from the same opened file, even if the name
         // changed after list_pools opened it during the directory scan.
         let opened = Pool::open(&listed.path)?;
@@ -2152,7 +2198,8 @@ fn ui_pool_snapshot(client: &LocalClient, cache: &mut UiPoolCache) -> Result<(Va
         let incarnation = opened.incarnation()?;
         let ring = match cache.get(&info.path) {
             Some(prior)
-                if prior.incarnation == incarnation && settled(&prior.info) == settled(&info) =>
+                if prior.incarnation.as_deref() == Some(incarnation.as_str())
+                    && settled(&prior.info) == settled(&info) =>
             {
                 prior.ring.clone()
             }
@@ -2168,9 +2215,9 @@ fn ui_pool_snapshot(client: &LocalClient, cache: &mut UiPoolCache) -> Result<(Va
             info.path.clone(),
             UiCachedPool {
                 info,
-                incarnation,
+                incarnation: Some(incarnation),
                 ring,
-                _guard: opened.into_path_guard(),
+                _guard: Some(opened.into_path_guard()),
             },
         );
         pools.push(pool);
@@ -2352,99 +2399,25 @@ async fn append_message(
 ) -> Result<Response, HttpError> {
     let pool_ref = pool_ref_from_request(&pool)?;
     let durability = durability_from_str(payload.durability.as_deref());
-    let tags = payload.tags.unwrap_or_default();
     let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
     let client = state.client.clone();
     let message = state
         .storage_executor
         .run_authorized(grant, move || {
+            let view = payload.prepare(sender.clone())?;
             let mut pool = client.open_pool(&pool_ref, false)?;
-            pool.feed_received_data(
-                &payload.data,
-                tags,
-                durability,
+            let message = pool.feed_received_view(
+                &view,
+                Feed::new().durability(durability),
                 sender.as_deref(),
-                payload.source.as_deref(),
-            )
+            )?;
+            Ok(plasmite::api::FeedReceipt {
+                seq: message.seq,
+                time: message.time,
+            })
         })
         .await?;
-    Ok(json_response(Value::from_iter([(
-        "message",
-        message_json(message),
-    )])))
-}
-
-async fn append_lite3(
-    state: Arc<AppState>,
-    headers: HeaderMap,
-    grant: Option<AccessGrant>,
-    pool: String,
-    query: AppendLite3Query,
-    payload: Bytes,
-) -> Result<Response, HttpError> {
-    if payload.is_empty() {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("lite3 payload is required")
-            .into());
-    }
-    let pool_ref = pool_ref_from_request(&pool)?;
-    let durability = durability_from_str(query.durability.as_deref());
-    let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
-    let client = state.client.clone();
-    let view = state
-        .storage_executor
-        .run_authorized(grant, move || {
-            let view = plasmite::view::MessageView::from_feed_bytes(&payload)?;
-            let view = match (view.source(), query.source) {
-                (None, Some(source)) => view.with_source(&source)?,
-                _ => view,
-            };
-            let mut pool = client.open_pool(&pool_ref, false)?;
-            pool.feed_received_view(&view, Feed::new().durability(durability), sender.as_deref())
-        })
-        .await?;
-    let accept = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok());
-    if matches!(
-        accept,
-        Some("application/x-plasmite-identity" | "application/x-plasmite-lite3")
-    ) {
-        return Ok(append_view_response(
-            view,
-            accept == Some("application/x-plasmite-lite3"),
-        )?);
-    }
-    let message: Value = serde_json::from_slice(&view.to_json()?)
-        .map_err(|err| Error::new(ErrorKind::Internal).with_source(err))?;
-    Ok(json_response(Value::from_iter([("message", message)])))
-}
-
-fn append_view_response(
-    view: plasmite::view::MessageView,
-    binary: bool,
-) -> Result<Response, Error> {
-    let mut response = if binary {
-        let mut response = Response::new(Body::from(view.to_lite3()?.to_vec()));
-        response.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/x-plasmite-lite3"),
-        );
-        response
-    } else {
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        response
-    };
-    response.headers_mut().insert(
-        "plasmite-seq",
-        HeaderValue::from_str(&view.seq.to_string()).expect("decimal u64 is a valid header"),
-    );
-    response.headers_mut().insert(
-        "plasmite-time-ns",
-        HeaderValue::from_str(&view.time.to_string()).expect("decimal u64 is a valid header"),
-    );
-    Ok(response)
+    Ok(Json(message).into_response())
 }
 
 fn tail_pool_ref_from_request(
@@ -2491,18 +2464,6 @@ fn pool_ref_from_request(pool: &str) -> Result<PoolRef, Error> {
         );
     }
     Ok(PoolRef::name(pool))
-}
-
-fn message_json(message: plasmite::api::MessageEnvelope) -> Value {
-    MessageWire::new(
-        message.seq,
-        message.time_rfc3339(),
-        message.meta.tags,
-        message.data,
-    )
-    .with_sender(message.meta.sender)
-    .with_source(message.meta.source)
-    .into_json()
 }
 
 fn json_response(payload: impl serde::Serialize) -> Response {
@@ -2593,161 +2554,9 @@ mod tests {
     use axum::extract::State;
     use axum::http::{HeaderMap, HeaderValue, Uri, header};
     use axum::response::IntoResponse;
-    use plasmite::api::internal::LocalPoolTransport;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::sync::Semaphore;
-
-    #[tokio::test]
-    async fn binary_append_identity_preserves_payload_and_legacy_receipts() {
-        let temp = tempfile::tempdir().unwrap();
-        let client = LocalClient::new().with_pool_dir(temp.path());
-        let pool_ref = plasmite::api::PoolRef::name("receipts");
-        client
-            .create_pool(&pool_ref, plasmite::api::PoolOptions::new(65536))
-            .unwrap();
-        let state = Arc::new(AppState {
-            client: client.clone(),
-            secure_access: None,
-            oauth: None,
-            browser_sessions: BrowserSessions::new(None).unwrap(),
-            local_admin: true,
-            max_tail_timeout_ms: 30_000,
-            tail_semaphore: Arc::new(Semaphore::new(1)),
-            mcp_semaphore: Arc::new(Semaphore::new(1)),
-            fetch_semaphore: Arc::new(Semaphore::new(1)),
-            storage_executor: StorageExecutor::new(1),
-            pool_waiters: PoolWaiters::default(),
-            ui_pool_watch: Mutex::new(None),
-            activity: Default::default(),
-        });
-        let view =
-            plasmite::view::MessageView::encode(&json!({"exact": i64::MAX}), &["kept"]).unwrap();
-        for (accept, expected_status) in [
-            (
-                "application/x-plasmite-identity",
-                axum::http::StatusCode::NO_CONTENT,
-            ),
-            ("application/json", axum::http::StatusCode::OK),
-        ] {
-            let mut headers = HeaderMap::new();
-            headers.insert("accept", HeaderValue::from_static(accept));
-            let mut transmitted = vec![0];
-            transmitted.extend_from_slice(view.to_lite3().unwrap());
-            let payload = bytes::Bytes::from(transmitted).slice(1..);
-            assert_ne!(
-                payload.as_ptr().align_offset(std::mem::align_of::<u32>()),
-                0
-            );
-            let response = super::append_lite3(
-                state.clone(),
-                headers,
-                None,
-                "receipts".into(),
-                super::AppendLite3Query {
-                    durability: None,
-                    source: None,
-                },
-                payload,
-            )
-            .await
-            .map_err(|err| err.0)
-            .unwrap();
-            assert_eq!(response.status(), expected_status);
-            if expected_status == axum::http::StatusCode::NO_CONTENT {
-                let seq = response.headers()["plasmite-seq"]
-                    .to_str()
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let timestamp: u64 = response.headers()["plasmite-time-ns"]
-                    .to_str()
-                    .unwrap()
-                    .parse()
-                    .unwrap();
-                let frame = client
-                    .open_pool(&pool_ref, false)
-                    .unwrap()
-                    .get(seq)
-                    .unwrap();
-                assert_eq!(frame.payload, view.to_lite3().unwrap());
-                assert_eq!(frame.time, timestamp);
-                assert!(
-                    axum::body::to_bytes(response.into_body(), 65536)
-                        .await
-                        .unwrap()
-                        .is_empty()
-                );
-            } else {
-                let body = axum::body::to_bytes(response.into_body(), 65536)
-                    .await
-                    .unwrap();
-                let receipt: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                assert_eq!(receipt["message"]["data"]["exact"], i64::MAX);
-                assert_eq!(receipt["message"]["meta"]["tags"][0], "kept");
-            }
-        }
-        // These names share their native hash. The last metadata object wins
-        // at the checked view boundary, even when an earlier duplicate is scalar.
-        let encoded = plasmite::api::lite3::Lite3Buf::from_json_str(
-            r#"{"data":{},"meta":7,"mfSa":{"tags":["duplicate"]}}"#,
-        )
-        .unwrap();
-        let mut bytes = encoded.as_slice().to_vec();
-        let key = bytes
-            .windows(5)
-            .position(|value| value == b"mfSa\0")
-            .unwrap();
-        bytes[key..key + 4].copy_from_slice(b"meta");
-        let mut headers = HeaderMap::new();
-        headers.insert(
-            "accept",
-            HeaderValue::from_static("application/x-plasmite-identity"),
-        );
-        let response = super::append_lite3(
-            state,
-            headers,
-            None,
-            "receipts".into(),
-            super::AppendLite3Query {
-                durability: None,
-                source: None,
-            },
-            bytes::Bytes::from(bytes),
-        )
-        .await
-        .map_err(|err| err.0)
-        .unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::NO_CONTENT);
-        let seq = response.headers()["plasmite-seq"]
-            .to_str()
-            .unwrap()
-            .parse()
-            .unwrap();
-        let retained = client
-            .open_pool(&pool_ref, false)
-            .unwrap()
-            .fetch_view(
-                plasmite::api::Read::since(plasmite::api::Since::Seq(seq)).tags(["duplicate"]),
-            )
-            .unwrap()
-            .next_view()
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            retained
-                .root()
-                .get("meta")
-                .unwrap()
-                .unwrap()
-                .get("tags")
-                .unwrap()
-                .unwrap()
-                .len()
-                .unwrap(),
-            1
-        );
-    }
 
     #[tokio::test]
     async fn listener_failure_waits_for_peer_shutdown_before_returning() {
@@ -3255,7 +3064,9 @@ mod tests {
                     "/mcp".parse().unwrap(),
                     headers.clone(),
                     None,
-                    Ok(Json(payload.clone())),
+                    Ok(Json(
+                        serde_json::value::to_raw_value(&payload.clone()).unwrap()
+                    )),
                 )
                 .await
                 .status(),
@@ -3272,7 +3083,7 @@ mod tests {
                 "/mcp".parse().unwrap(),
                 headers,
                 None,
-                Ok(Json(payload))
+                Ok(Json(serde_json::value::to_raw_value(&payload).unwrap()))
             )
             .await
             .status(),
@@ -3397,7 +3208,9 @@ mod tests {
                 "/mcp".parse().unwrap(),
                 headers.clone(),
                 None,
-                Ok(Json(call.clone())),
+                Ok(Json(
+                    serde_json::value::to_raw_value(&call.clone()).unwrap(),
+                )),
             ));
         }
         tokio::time::timeout(Duration::from_secs(1), async {
@@ -3414,7 +3227,7 @@ mod tests {
             "/mcp".parse().unwrap(),
             headers.clone(),
             None,
-            Ok(Json(ordinary)),
+            Ok(Json(serde_json::value::to_raw_value(&ordinary).unwrap())),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -3424,7 +3237,7 @@ mod tests {
             "/mcp".parse().unwrap(),
             headers,
             None,
-            Ok(Json(call)),
+            Ok(Json(serde_json::value::to_raw_value(&call).unwrap())),
         )
         .await;
         let denied = axum::body::to_bytes(denied.into_body(), 65536)

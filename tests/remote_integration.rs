@@ -5,10 +5,9 @@
 //! Invariants: Bounded waits avoid test flakiness.
 //! Invariants: Server processes are cleaned up on drop.
 
-use plasmite::api::internal::RemotePoolTransport;
 use plasmite::api::{
-    AppendOptions, Durability, ErrorKind, Feed, Pool, PoolOptions, PoolRef, Read as ReadOptions,
-    RemoteClient, RemotePool, Since, access,
+    ErrorKind, Feed, Pool, PoolOptions, PoolRef, Read as ReadOptions, RemoteClient, RemotePool,
+    Since, access,
 };
 use serde_json::{Value, json};
 use std::io::{BufRead, BufReader};
@@ -22,21 +21,184 @@ use support::server::TestServer;
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+#[test]
+fn legacy_files_appear_alongside_readable_pools() -> TestResult<()> {
+    let temp = tempfile::tempdir()?;
+    std::fs::write(
+        temp.path().join("archive.plasmite"),
+        include_bytes!("fixtures/pool-v1.3.0.plasmite"),
+    )?;
+    drop(Pool::create(
+        temp.path().join("live.plasmite"),
+        PoolOptions::new(65536),
+    )?);
+
+    let local = plasmite::Client::new().with_pool_dir(temp.path());
+    let infos = local.list_pools()?;
+    assert_eq!(infos.len(), 2);
+    assert!(infos.iter().any(|entry| {
+        entry
+            .warning
+            .as_ref()
+            .is_some_and(|warning| warning.contains("Read it with Plasmite 1.3"))
+    }));
+    assert!(
+        infos
+            .iter()
+            .any(|entry| entry.path.ends_with("live.plasmite") && entry.warning.is_none())
+    );
+
+    let server = TestServer::try_start(temp.path())?;
+    let url = format!("{}/pools", server.local_url);
+    let received: Value = ureq::get(&url).call()?.into_json()?;
+    let events = ureq::get(&url).set("Accept", "text/event-stream").call()?;
+    let snapshot = read_pool_event(&mut BufReader::new(events.into_reader()))?;
+    assert_eq!(snapshot["available"], true);
+    assert!(
+        snapshot["pools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| entry["name"] == "live" && entry["ring"].is_object())
+    );
+    let mcp: Value = mcp_post(
+        &server.local_url,
+        &json!({
+            "jsonrpc":"2.0", "id":1, "method":"tools/call",
+            "params":{"name":"plasmite_pool_list","arguments":{}}
+        }),
+    )?
+    .into_json()?;
+    for list in [
+        &received["pools"],
+        &snapshot["pools"],
+        &mcp["result"]["structuredContent"]["pools"],
+    ] {
+        let list = list.as_array().expect("list entries");
+        assert_eq!(list.len(), 2);
+        let archive = list
+            .iter()
+            .find(|entry| entry["name"] == "archive")
+            .unwrap();
+        assert!(
+            archive["warning"]
+                .as_str()
+                .unwrap()
+                .contains("Read it with Plasmite 1.3")
+        );
+        assert_eq!(archive["bounds"], json!({}));
+        assert!(
+            list.iter()
+                .any(|entry| entry["name"] == "live" && entry.get("warning").is_none())
+        );
+    }
+    let client = server.client()?;
+    assert!(
+        client
+            .list_pools()?
+            .iter()
+            .any(|entry| entry.warning.is_some())
+    );
+    Ok(())
+}
+
+#[test]
+fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<()> {
+    use rustls::pki_types::{CertificateDer, pem::PemObject};
+
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("batched.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(65536))?);
+    let server = TestServer::try_start(directory.path())?;
+    let state = directory.path().join(".plasmite-serve");
+    let identity: Value = serde_json::from_slice(&std::fs::read(state.join("identity.json"))?)?;
+    let file = state.join(identity["cert_file"].as_str().ok_or("certificate file")?);
+    let mut roots = rustls::RootCertStore::empty();
+    roots.add(
+        CertificateDer::pem_file_iter(file)?
+            .next()
+            .ok_or("missing PEM")??,
+    )?;
+    let agent = ureq::AgentBuilder::new()
+        .tls_config(Arc::new(
+            rustls::ClientConfig::builder()
+                .with_root_certificates(roots)
+                .with_no_client_auth(),
+        ))
+        .build();
+    let key = access::AccessKey::parse(server.access_key())?;
+    let batch = || {
+        agent
+            .post(&format!("{}/pools/batched/feed-many", server.remote_url))
+            .set("Authorization", &format!("Bearer {}", key.secret_hex()))
+            .set("Content-Type", "application/json")
+    };
+    let bad = batch().send_string(
+        r#"{"messages":[{"data":{"ok":true}},{"data":{"a/b":[-9223372036854775809]}}]}"#,
+    );
+    let Err(ureq::Error::Status(400, response)) = bad else {
+        panic!("expected an invalid batch")
+    };
+    let error: Value = response.into_json()?;
+    assert_eq!(error["error"]["kind"], "Usage");
+    assert!(
+        error["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("-9223372036854775809 at /data/a~1b/0")
+    );
+    let remote = server
+        .client()?
+        .open_pool(&PoolRef::name("batched"), false)?;
+    assert!(remote.fetch(ReadOptions::new())?.next_message()?.is_none());
+
+    let reply: Value = batch().send_string(
+        r#"{"messages":[{"data":{"native":"AP8="},"tags":["test"],"source":"cam","meta":{"types":{"/data/native":"bytes/base64"}}},{"data":{"n":9223372036854775807}}],"durability":"flush"}"#,
+    )?.into_json()?;
+    let receipts = reply["receipts"].as_array().ok_or("batch needs receipts")?;
+    assert_eq!(receipts.len(), 2);
+    assert_eq!(receipts[0].as_object().unwrap().len(), 2);
+    assert_eq!(receipts[0]["seq"], 1);
+    assert_eq!(receipts[1]["seq"], 2);
+    let mut read = remote.fetch(ReadOptions::new())?;
+    let first: Value = serde_json::from_str(&read.next_json_line()?.ok_or("missing first")?)?;
+    let second: Value = serde_json::from_str(&read.next_json_line()?.ok_or("missing second")?)?;
+    assert!(read.next_json_line()?.is_none());
+    assert_eq!(first["meta"]["sender"], "integration-test");
+    assert_eq!(first["meta"]["source"], "cam");
+    assert_eq!(first["meta"]["types"]["/data/native"], "bytes/base64");
+    assert_eq!(first["time"], receipts[0]["time"]);
+    assert_eq!(second["time"], receipts[1]["time"]);
+    assert_eq!(second["data"]["n"], i64::MAX);
+    Ok(())
+}
+
+#[test]
+fn public_rust_batch_client_reads_until_the_remote_boundary() -> TestResult<()> {
+    let directory = tempfile::tempdir()?;
+    let path = directory.path().join("batched.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(65536))?);
+    let server = TestServer::try_start(directory.path())?;
+    let pool = plasmite::Pool::open(format!("{}/batched", server.local_url))?;
+    let values: Vec<_> = (0..20).map(|number| json!({"number": number})).collect();
+    let receipts = pool.writer().tags(["batch"]).feed_many(&values)?;
+    let mut reader = pool.reader().tags(["batch"]).fetch()?;
+    let mut messages = Vec::new();
+    while reader.recv_many(&mut messages, 7)? > 0 {}
+    assert_eq!(messages.len(), values.len());
+    for ((message, receipt), expected) in messages.iter().zip(receipts).zip(values) {
+        assert_eq!((message.seq(), message.time()), (receipt.seq, receipt.time));
+        assert_eq!(message.data::<Value>()?, expected);
+    }
+    Ok(())
+}
+
 fn fetch_message(
     pool: &RemotePool,
     seq: u64,
 ) -> Result<plasmite::api::Message, Box<plasmite::api::Error>> {
     pool.fetch(ReadOptions::since(Since::Seq(seq)))?
         .next_message()?
-        .ok_or_else(|| Box::new(plasmite::api::Error::new(ErrorKind::NotFound).with_seq(seq)))
-}
-
-fn fetch_frame(
-    pool: &RemotePool,
-    seq: u64,
-) -> Result<plasmite::api::RemoteLite3Frame, Box<plasmite::api::Error>> {
-    pool.fetch_lite3(ReadOptions::since(Since::Seq(seq)))?
-        .next_frame()?
         .ok_or_else(|| Box::new(plasmite::api::Error::new(ErrorKind::NotFound).with_seq(seq)))
 }
 
@@ -59,10 +221,63 @@ fn remote_append_and_get() -> TestResult<()> {
 }
 
 #[test]
+fn http_feed_preserves_native_byte_markers_when_resuming() -> TestResult<()> {
+    let temp = tempfile::tempdir()?;
+    let server = TestServer::try_start(temp.path())?;
+    let client = server.client()?;
+    let pool_ref = PoolRef::name("bytes");
+    plasmite::api::LocalClient::new()
+        .with_pool_dir(temp.path())
+        .create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
+
+    let agent = ureq::AgentBuilder::new().build();
+    let base_url = format!("{}/pools/bytes", server.local_url);
+    let plain = json!({"data": {"bytes": "AAH/"}});
+    let typed = json!({
+        "data": {"bytes": "AAH/"},
+        "meta": {"types": {"/data/bytes": "bytes/base64"}, "source": "sensor-west"}
+    });
+    for input in [plain, typed.clone()] {
+        agent.post(&format!("{base_url}/feed")).send_json(input)?;
+    }
+    for meta in [
+        json!({"sender": "spoof"}),
+        json!({"tags": ["wrong location"]}),
+        json!({"unknown": false}),
+    ] {
+        let reply = agent
+            .post(&format!("{base_url}/feed"))
+            .send_json(json!({"data": {}, "meta": meta}));
+        assert!(matches!(reply, Err(ureq::Error::Status(400, _))));
+    }
+    let response = agent.get(&format!("{base_url}/fetch?after=1")).call()?;
+    let mut line = String::new();
+    BufReader::new(response.into_reader()).read_line(&mut line)?;
+    let file = std::fs::read(temp.path().join("bytes.plasmite"))?;
+    assert!(
+        file.split_inclusive(|&byte| byte == b'\n')
+            .any(|stored| stored == line.as_bytes())
+    );
+    let message: Value = serde_json::from_str(&line)?;
+    assert_eq!(message["seq"], 2);
+    assert_eq!(message["data"], typed["data"]);
+    assert_eq!(message["meta"]["types"], typed["meta"]["types"]);
+    assert_eq!(message["meta"]["source"], "sensor-west");
+
+    let pool = client.open_pool(&pool_ref, false)?;
+    let message = pool.fetch(ReadOptions::after(1))?.next_message()?.unwrap();
+    assert_eq!(
+        message.field("bytes")?.unwrap().span(),
+        Some(&[0, 1, 255][..])
+    );
+    Ok(())
+}
+
+#[test]
 fn public_rust_reader_resumes_after_remote_wait_expires() -> TestResult<()> {
     let directory = tempfile::tempdir()?;
     let server = TestServer::try_start(directory.path())?;
-    let pool = plasmite::OpenOptions::new()
+    let pool = plasmite::Pool::options()
         .create(true)
         .open(format!("{}/public-reader", server.local_url))?;
     let mut reader = pool.follow()?;
@@ -82,24 +297,20 @@ fn public_rust_reader_resumes_after_remote_wait_expires() -> TestResult<()> {
 
 #[test]
 fn keyed_feed_stamps_sender_and_forwarding_uses_the_destination_identity() -> TestResult<()> {
-    use plasmite::api::FeedInput;
-
     let dir = tempfile::tempdir()?;
     let server = TestServer::try_start(dir.path())?;
     let client = server.client()?;
     let remote = client.create_pool(&PoolRef::name("notes"), PoolOptions::new(65536))?;
-    let input = plasmite::api::lite3::Lite3Buf::from_json_str(
-        r#"{"meta":{"tags":["note"],"sender":"pretend","source":"agent:writer","custom":true},"data":{"n":7}}"#,
+    let sent = remote.feed(
+        &json!({"n":7}),
+        Feed::new().source("agent:writer").tags(["note"]),
     )?;
-    let sent = remote.feed(FeedInput::Lite3(input.as_slice()), Feed::new())?;
     let received = fetch_message(&remote, sent.seq)?;
-    assert_eq!(sent.sender(), Some("integration-test"));
-    assert_eq!(sent.source(), Some("agent:writer"));
-    assert_eq!(received, sent);
+    assert_eq!(received.sender(), Some("integration-test"));
+    assert_eq!(received.source(), Some("agent:writer"));
+    assert_eq!((received.seq, received.time), (sent.seq, sent.time));
     assert_eq!(received.tags()?, ["note"]);
     assert_eq!(received.data()?, &json!({"n":7}));
-    let view = plasmite::view::MessageView::from_bytes(sent.to_lite3()?, sent.seq, sent.time)?;
-    assert!(view.root().get("meta")?.unwrap().get("custom")?.is_none());
     let mut local = Pool::create(dir.path().join("copy.plasmite"), PoolOptions::new(65536))?;
     let copy = local.feed(&received, Feed::new())?;
     assert_eq!(copy.sender(), None);
@@ -211,127 +422,64 @@ fn remote_delete_sends_no_body_and_reuses_connection() -> TestResult<()> {
 }
 
 #[test]
-fn remote_append_get_follow_lite3() -> TestResult<()> {
-    let temp_dir = tempfile::tempdir()?;
-    let server = TestServer::try_start(temp_dir.path())?;
-    let client = server.client()?;
-    let pool_ref = PoolRef::name("lite3");
-
-    client.create_pool(&pool_ref, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&pool_ref, false)?;
-    let message = pool.feed(&json!({"x": 1}), Feed::default())?;
-    let payload = match fetch_frame(&pool, message.seq).map(|frame| frame.payload) {
-        Ok(payload) => payload,
-        Err(err) => return Err(format!("get_lite3 failed: {err}").into()),
-    };
-
-    let seq = match pool
-        .feed_lite3_receipt(&payload, Feed::default())
-        .map(|receipt| receipt.seq)
-    {
-        Ok(seq) => seq,
-        Err(err) => return Err(format!("append_lite3_now failed: {err}").into()),
-    };
-
-    let fetched = match fetch_frame(&pool, seq).map(|frame| frame.payload) {
-        Ok(payload) => payload,
-        Err(err) => return Err(format!("get_lite3 failed: {err}").into()),
-    };
-    assert_eq!(fetched, payload);
-    let frame = fetch_frame(&pool, seq)?;
-    assert_eq!(frame.seq, seq);
-    assert_eq!(frame.payload, payload);
-    assert_eq!(frame.time, fetch_message(&pool, seq)?.time);
-
-    let options = ReadOptions::since(Since::Seq(seq));
-    let mut tail = match pool.follow_lite3(options) {
-        Ok(tail) => tail,
-        Err(err) => return Err(format!("follow_lite3 failed: {err}").into()),
-    };
-    let frame = match tail.next_frame() {
-        Ok(Some(frame)) => frame,
-        Ok(None) => return Err("follow_lite3 returned no frame".into()),
-        Err(err) => return Err(format!("follow_lite3 next_frame failed: {err}").into()),
-    };
-    assert_eq!(frame.seq, seq);
-    assert_eq!(frame.payload, payload);
-    Ok(())
-}
-
-#[test]
-fn remote_lite3_receipt_preserves_payload_and_rejects_unreadable_data() -> TestResult<()> {
+fn remote_feed_receipt_and_forwarding_preserve_data_and_tags() -> TestResult<()> {
     let temp = tempfile::tempdir()?;
     let server = TestServer::try_start(temp.path())?;
     let client = server.client()?;
-    let reference = PoolRef::name("binary-receipt");
-    client.create_pool(&reference, PoolOptions::new(1024 * 1024))?;
-    let pool = client.open_pool(&reference, false)?;
-    let tags = vec!["heartbeat".to_string()];
-    let seed = pool.feed(&json!({"x": "y"}), Feed::new().tags(tags.clone()))?;
-    let payload = fetch_frame(&pool, seed.seq).map(|frame| frame.payload)?;
-    let copied = pool.feed_lite3(&payload, Feed::new())?;
-    assert_eq!(copied.seq, seed.seq + 1);
-    assert_eq!(copied.meta.tags, tags);
-    assert_eq!(copied.data, *seed.data()?);
-    assert_eq!(
-        fetch_frame(&pool, copied.seq).map(|frame| frame.payload)?,
-        payload
-    );
-    let receipt = pool.feed_lite3_receipt(&payload, Feed::new())?;
-    assert_eq!(receipt.seq, copied.seq + 1);
-    let frame = pool
-        .fetch_lite3(ReadOptions::since(Since::Seq(receipt.seq)))?
-        .next_frame()?
-        .expect("committed receipt must name a frame");
-    assert_eq!(frame.time, receipt.time);
-    assert_eq!(frame.payload, payload);
+    let pool = client.create_pool(&PoolRef::name("receipt"), PoolOptions::new(1024 * 1024))?;
+    let tags = ["heartbeat"];
+    let data = json!({"x": "y"});
+    let seed = pool.feed(&data, Feed::new().tags(tags))?;
+    let message = fetch_message(&pool, seed.seq)?;
+    let receipt = pool.feed(&message, Feed::new())?;
+    assert_eq!(receipt.seq, seed.seq + 1);
+    let mut reader = pool.follow(ReadOptions::since(Since::Seq(receipt.seq)))?;
+    let copied = reader.next_message()?.expect("forwarded message");
+    assert_eq!((copied.seq, copied.time), (receipt.seq, receipt.time));
+    assert_eq!(copied.data()?, &data);
+    assert_eq!(copied.tags()?, tags);
 
-    let doc = plasmite::api::Lite3DocRef::new(&payload);
-    let data = doc.key_offset("data")?;
-    let value = doc.key_offset_at(data, "x")?;
-    let mut invalid = payload.clone();
-    assert_eq!(invalid[value + 5], b'y');
-    invalid[value + 5] = 0xff;
     let before = pool.info()?.bounds;
-    let err = pool
-        .feed_lite3_receipt(&invalid, Feed::default())
-        .map(|receipt| receipt.seq)
-        .expect_err("nested invalid UTF-8 must not append");
-    assert_eq!(err.kind(), ErrorKind::Corrupt);
+    let invalid = br#"{"x":9223372036854775808}"#;
+    let error = pool
+        .feed(plasmite::api::FeedInput::Json(invalid), Feed::new())
+        .expect_err("integers outside the signed range cannot append");
+    assert_eq!(error.kind(), ErrorKind::Usage);
+    assert!(error.to_string().contains("/data/x"));
     assert_eq!(pool.info()?.bounds, before);
     Ok(())
 }
 
 #[test]
-fn remote_lite3_invalid_payloads_error() -> TestResult<()> {
+fn remote_fetch_and_follow_reject_corrupted_records() -> TestResult<()> {
     let temp_dir = tempfile::tempdir()?;
     let pool_dir = temp_dir.path();
-    let pool_path = pool_dir.join("bad-lite3.plasmite");
+    let pool_path = pool_dir.join("bad-record.plasmite");
     let mut raw_pool = Pool::create(&pool_path, PoolOptions::new(1024 * 1024))?;
-    raw_pool.append_with_options(&[0x01], AppendOptions::new(123, Durability::Fast))?;
+    raw_pool.feed(&json!({"id": "unique record body"}), Feed::default())?;
     drop(raw_pool);
+    let mut bytes = std::fs::read(&pool_path)?;
+    let marker = b"unique record body";
+    let at = bytes
+        .windows(marker.len())
+        .position(|part| part == marker)
+        .unwrap();
+    bytes[at] ^= 1;
+    std::fs::write(&pool_path, bytes)?;
 
     let server = TestServer::try_start(pool_dir)?;
     let client = server.client()?;
-    let pool_ref = PoolRef::name("bad-lite3");
+    let pool_ref = PoolRef::name("bad-record");
     let pool = client.open_pool(&pool_ref, false)?;
 
-    let err = fetch_frame(&pool, 1)
-        .map(|frame| frame.payload)
-        .expect_err("invalid lite3 get");
-    assert_eq!(err.kind(), ErrorKind::Corrupt);
-
-    let err = pool
-        .feed_lite3_receipt(&[0x01], Feed::default())
-        .map(|receipt| receipt.seq)
-        .expect_err("invalid lite3 append");
+    let err = fetch_message(&pool, 1).expect_err("corrupt record");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
 
     let options = ReadOptions::since(Since::Seq(1));
     let err = pool
-        .follow_lite3(options)?
-        .next_frame()
-        .expect_err("invalid lite3 tail");
+        .follow(options)?
+        .next_message()
+        .expect_err("corrupt record");
     assert_eq!(err.kind(), ErrorKind::Corrupt);
     Ok(())
 }
@@ -610,7 +758,10 @@ fn remote_put_creates_pool_once_without_replacing_it() -> TestResult<()> {
         reopened["pool"]["incarnation"]
     );
     assert!(!reopened["pool"]["incarnation"].is_null());
-    assert_eq!(fetch_message(&pool, first.seq)?.data()?, first.data()?);
+    assert_eq!(
+        fetch_message(&pool, first.seq)?.data()?,
+        &json!({"hello": "world"})
+    );
     Ok(())
 }
 
@@ -1083,6 +1234,35 @@ fn mcp_post(base_url: &str, payload: &Value) -> Result<ureq::Response, Box<ureq:
     mcp_request(base_url, payload)
         .send_json(mcp_payload(payload))
         .map_err(Box::new)
+}
+
+#[test]
+fn mcp_fetch_preserves_stored_json() -> TestResult<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("events.plasmite");
+    drop(Pool::create(&path, PoolOptions::new(65536))?);
+    let data = r#"{"z":1e+20, "a":1}"#;
+    plasmite::Pool::open(path.as_path())?.feed_json(data.as_bytes())?;
+    let server = TestServer::try_start(dir.path())?;
+    for include_time in [false, true] {
+        let body = mcp_post(
+            &server.local_url,
+            &json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": {
+                    "name": "plasmite_fetch",
+                    "arguments": {"pool": "events", "include_time": include_time},
+                }
+            }),
+        )?
+        .into_string()?;
+        let result: Value = serde_json::from_str(&body)?;
+        let message = &result["result"]["structuredContent"]["messages"][0];
+        assert_eq!(message["seq"], 1, "{body}");
+        assert_eq!(message.get("time").is_some(), include_time);
+        assert!(body.contains(data), "{body}");
+    }
+    Ok(())
 }
 
 #[test]
@@ -1580,7 +1760,7 @@ fn http_follow_keeps_the_same_response_open_on_a_quiet_pool() -> TestResult<()> 
         let line = lines.next().expect("follow remains open")?;
         let record: Value = serde_json::from_str(&line)?;
         assert_eq!(record["seq"], saved.seq, "{record}");
-        assert_eq!(&record["data"], saved.data()?);
+        assert_eq!(record["data"], json!({"n": n}));
     }
     Ok(())
 }
@@ -1674,14 +1854,15 @@ fn v2_live_reads_open_before_returning_and_fetch_is_finite() -> TestResult<()> {
     let first = pool.feed(&json!({"point":[1,2]}), Feed::new().tags(["gfx"]))?;
     let mut follow = pool.follow(Read::new().tags(["gfx"]))?;
     pool.feed(&json!({"ready":true}), Feed::new())?;
-    let third = pool.feed(&first, Feed::new())?;
-    assert_eq!(
-        follow.next_message()?.expect("next matching message"),
-        third
-    );
+    let original = fetch_message(&pool, first.seq)?;
+    let third = pool.feed(&original, Feed::new())?;
+    let followed = follow.next_message()?.expect("next matching message");
+    assert_eq!((followed.seq, followed.time), (third.seq, third.time));
+    assert_eq!(followed.data()?, original.data()?);
+    assert_eq!(followed.tags()?, original.tags()?);
     follow.close();
 
-    let mut fetch = pool.fetch_lite3(Read::since(Since::Seq(2)))?;
+    let mut fetch = pool.fetch(Read::since(Since::Seq(2)))?;
     pool.feed(&json!({"later":true}), Feed::new())?;
     let frames = fetch.by_ref().collect::<Result<Vec<_>, _>>()?;
     let seqs: Vec<_> = frames.iter().map(|frame| frame.seq).collect();
@@ -1690,13 +1871,13 @@ fn v2_live_reads_open_before_returning_and_fetch_is_finite() -> TestResult<()> {
 }
 
 #[test]
-fn v2_binary_read_ends_with_a_structured_retention_gap() -> TestResult<()> {
+fn v2_filtered_read_ends_with_a_structured_retention_gap() -> TestResult<()> {
     use plasmite::api::{Feed, Read, Since};
     let temp = tempfile::tempdir()?;
     let server = TestServer::try_start(temp.path())?;
     let client = server.client()?;
     let name = PoolRef::name("gaps");
-    client.create_pool(&name, PoolOptions::new(16384))?;
+    client.create_pool(&name, PoolOptions::new(32768))?;
     let pool = client.open_pool(&name, false)?;
     let value = json!({"padding": "x".repeat(1024)});
     for _ in 0..24 {
@@ -1704,13 +1885,15 @@ fn v2_binary_read_ends_with_a_structured_retention_gap() -> TestResult<()> {
     }
     let oldest = pool.info()?.bounds.oldest_seq.expect("retained history");
     assert!(oldest > 1);
-    let mut reader = pool.fetch_lite3(Read::since(Since::Seq(1)).tags(["no match"]))?;
-    let error = reader.next_frame().expect_err("filter cannot conceal loss");
+    let mut reader = pool.fetch(Read::since(Since::Seq(1)).tags(["no match"]))?;
+    let error = reader
+        .next_message()
+        .expect_err("filter cannot conceal loss");
     assert_eq!(error.kind(), ErrorKind::RetentionGap);
     assert_eq!(error.missing(), Some(1));
     assert_eq!(error.next_seq(), Some(oldest));
     let repeated = reader
-        .next_frame()
+        .next_message()
         .expect_err("the failure remains visible");
     assert_eq!(repeated.kind(), ErrorKind::RetentionGap);
     assert_eq!(repeated.missing(), Some(1));
@@ -1761,21 +1944,14 @@ fn v2_cancels_a_blocked_https_reader() -> TestResult<()> {
     let client = server.client()?;
     let name = PoolRef::name("quiet");
     let pool = client.create_pool(&name, PoolOptions::new(65536))?;
-    for binary in [false, true] {
+    for _ in 0..2 {
         let cancel = Arc::new(AtomicBool::new(false));
         let options = ReadOptions::new().cancel(Arc::clone(&cancel));
         let (done, completed) = mpsc::channel();
-        if binary {
-            let mut reader = pool.follow_lite3(options)?;
-            std::thread::spawn(move || {
-                let _ = done.send(reader.next_frame().map(|record| record.is_none()));
-            });
-        } else {
-            let mut reader = pool.follow(options)?;
-            std::thread::spawn(move || {
-                let _ = done.send(reader.next_message().map(|record| record.is_none()));
-            });
-        }
+        let mut reader = pool.follow(options)?;
+        std::thread::spawn(move || {
+            let _ = done.send(reader.next_message().map(|record| record.is_none()));
+        });
         assert!(matches!(
             completed.recv_timeout(Duration::from_millis(100)),
             Err(mpsc::RecvTimeoutError::Timeout)

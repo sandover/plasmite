@@ -66,11 +66,14 @@ impl Fixture {
                     .expect("read the benchmark diff");
                 Self::Json(json!({"id":0,"path":"service/checks.py","diff":diff}))
             }
-            "small-binary" | "image" | "small-native-bytes" | "image-native-bytes" => {
+            "small-binary" | "image" | "small-native-bytes" | "image-native-bytes"
+            | "imu-native-bytes" => {
                 let bytes = fs::read(std::env::var_os("PLASMITE_BENCH_BYTES").unwrap())
                     .expect("read the benchmark bytes");
                 match name.as_str() {
-                    "small-native-bytes" | "image-native-bytes" => Self::NativeBytes(bytes),
+                    "small-native-bytes" | "image-native-bytes" | "imu-native-bytes" => {
+                        Self::NativeBytes(bytes)
+                    }
                     _ => Self::Json(
                         json!({"id":0,"encoding":"base64","bytes":STANDARD.encode(bytes)}),
                     ),
@@ -97,6 +100,10 @@ fn writer(
     } = schedule;
     let clock = Clock::new();
     let count = rate * seconds;
+    let burst = std::env::var("PLASMITE_BENCH_BURST")
+        .map(|value| value.parse::<u64>().expect("burst size"))
+        .unwrap_or(1);
+    assert!(burst > 0);
     let (tx, rx) = sync_channel(1024);
     let expected = (count + writers - writer_id - 1) / writers;
     let mut written = Vec::with_capacity(expected as usize);
@@ -105,8 +112,9 @@ fn writer(
     let start: u64 = stdin().lines().next().unwrap().unwrap().parse().unwrap();
     std::thread::scope(|scope| {
         let schedule_thread = scope.spawn(|| {
-            for id in (writer_id..count).step_by(writers as usize) {
-                let due = start + id * 1_000_000_000 / rate;
+            for (sample, id) in (writer_id..count).step_by(writers as usize).enumerate() {
+                let burst_start_id = id - sample as u64 % burst * writers;
+                let due = start + burst_start_id * 1_000_000_000 / rate;
                 clock.wait_for(due);
                 let queued = clock.now();
                 // Keep accounting for arrivals when the writer falls behind.
@@ -163,7 +171,7 @@ fn check_payload(data: &Value, expected: &Value) -> Option<u64> {
 
 fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize, fixture: &Fixture) {
     let clock = Clock::new();
-    let mut follow = local::follow(&pool);
+    let mut follow = local::follow(&pool, fixture);
     let mut verified = Vec::with_capacity(expected);
     fs::write(ready, "").unwrap();
     let result = loop {

@@ -23,18 +23,12 @@ export interface FeedReceipt {
   seq: bigint
   time: bigint
 }
-export interface Lite3Frame {
-  seq: bigint
-  time: bigint
-  flags: number
-  payload: Buffer
-}
 export interface StreamWait {
   status: number
   message?: Buffer
-  frame?: Lite3Frame
   event?: UdpEvent
   view?: NativeView
+  views?: Array<NativeView>
 }
 export interface UdpEvent {
   kind: string
@@ -63,7 +57,6 @@ export declare class NativeAppendTarget {
   finish(ops: unknown, numbers: unknown, strings: Array<string>, count: number, tags?: Array<string> | undefined | null): Promise<unknown>
   copy(source: NativeView, node: number, tags: Array<string>): Promise<unknown>
   json(value: string | Buffer, tags: Array<string>): Promise<unknown>
-  lite3(bytes: Buffer): Promise<unknown>
   forward(source: NativeView): Promise<unknown>
 }
 export declare class NativeView {
@@ -99,22 +92,15 @@ export declare class Pool {
   setDescription(description: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
   openRead(finite: boolean, kind: number, value: bigint, tags: Array<string>, view?: boolean | undefined | null): Stream
-  openLite3Read(finite: boolean, kind: number, value: bigint, tags: Array<string>): Lite3Stream
-  feedLite3(payload: Buffer, durability: Durability): Promise<unknown>
   feedJsonReceipt(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
-  feedLite3Receipt(payload: Buffer, durability: Durability): Promise<unknown>
+  feedMany(payloads: Array<Buffer>, durability: Durability): Promise<unknown>
   getView(seq: number | bigint): Promise<unknown>
   close(): void
 }
 export declare class Stream {
   nextJson(): Buffer | null
   nextJsonWait(timeoutMs: number | bigint): Promise<StreamWait>
-  cancel(): void
-  close(): void
-}
-export declare class Lite3Stream {
-  next(): Lite3Frame | null
-  nextWait(timeoutMs: number | bigint): Promise<StreamWait>
+  nextManyWait(timeoutMs: number | bigint, count: number): Promise<StreamWait>
   cancel(): void
   close(): void
 }
@@ -124,7 +110,7 @@ export declare class UdpClient {
   close(): void
 }
 export declare class UdpPool {
-  feedLite3(payload: Buffer): void
+  forwardJson(body: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): void
   follow(startKind: number, startValue: number | bigint, live: boolean, owned: boolean, tags: Array<string>): Promise<UdpFollow>
   close(): void

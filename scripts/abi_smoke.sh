@@ -78,25 +78,25 @@ int main(int argc, char **argv) {
 
     const pls_text_t tags[] = {{(const uint8_t *)"smoke", 5}};
     const char *json = "{\"kind\":\"smoke\"}";
-    const pls_message_t *message = NULL;
+    pls_receipt_t receipt = {0};
     const pls_feed_options_t feed = {
         .struct_size = sizeof(feed),
         .tags = tags,
         .tags_len = 1,
     };
-    if (pls_pool_feed(
-            pool, PLS_FEED_JSON,
+    if (pls_pool_feed_json(
+            pool,
             (const uint8_t *)json,
             strlen(json),
             &feed,
-            &message,
+            &receipt,
             &err) != 0) {
         pls_pool_free(pool);
         pls_client_free(client);
-        return fail("pls_pool_feed", err);
+        return fail("pls_pool_feed_json", err);
     }
 
-    if (pls_message_seq(message) != 1 || pls_message_sender(message, &(size_t){0}) != NULL) {
+    if (receipt.seq != 1 || receipt.time == 0) {
         return 1;
     }
     pls_pool_list_t pools = {0};
@@ -121,26 +121,25 @@ int main(int argc, char **argv) {
         memcmp(source, open.source, source_len) != 0) {
         return fail("retained source differs from the open option", NULL);
     }
-    size_t sent_len = 0, fetched_len = 0;
-    const uint8_t *sent = NULL, *stored = NULL;
-    if (pls_message_to_binary(message, &sent, &sent_len, &err) != 0)
-        return fail("export feed Lite3", err);
-    if (pls_message_to_binary(fetched, &stored, &fetched_len, &err) != 0)
-        return fail("export fetched Lite3", err);
-    if (pls_message_seq(fetched) != 1 || sent_len == 0 || sent_len != fetched_len ||
-        memcmp(sent, stored, sent_len) != 0) {
-        return fail("retained message differs from the stored feed", NULL);
+    pls_buf_t stored = {0};
+    if (pls_message_to_json(fetched, &stored, &err) != 0)
+        return fail("export fetched JSON", err);
+    const char tail[] = "\"data\":{\"kind\":\"smoke\"}}";
+    if (pls_message_seq(fetched) != receipt.seq || pls_message_time(fetched) != receipt.time ||
+        pls_message_sender(fetched, &(size_t){0}) != NULL ||
+        stored.len < sizeof(tail) - 1 ||
+        memcmp(stored.data + stored.len - (sizeof(tail) - 1), tail, sizeof(tail) - 1) != 0) {
+        return fail("retained message differs from the receipt or input", NULL);
     }
-    const uint8_t *unchanged = stored;
-    size_t unchanged_len = fetched_len;
-    if (pls_message_to_binary(NULL, &unchanged, &unchanged_len, &err) == 0 ||
-        !err || err->kind != PLS_ERROR_USAGE || unchanged != stored ||
-        unchanged_len != fetched_len) {
-        return fail("invalid Lite3 export changed the outputs", err);
+    pls_buf_t unchanged = stored;
+    if (pls_message_to_json(NULL, &unchanged, &err) == 0 ||
+        !err || err->kind != PLS_ERROR_USAGE || unchanged.data != stored.data ||
+        unchanged.len != stored.len) {
+        return fail("invalid JSON export changed the output", err);
     }
     pls_error_free(err);
+    pls_buf_free(&stored);
     pls_message_release(fetched);
-    pls_message_release(message);
     pls_client_free(client);
     return 0;
 }

@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// Encoding reads checked Lite3 bytes without changing their backing storage.
+// Encoding reads an immutable message without changing its backing storage.
 type Encoding interface {
 	DataJSON() ([]byte, error)
 	MetaJSON() ([]byte, error)
@@ -55,8 +55,10 @@ func messageTime(ns uint64) time.Time {
 	return time.Unix(int64(ns/nsPerSecond), int64(ns%nsPerSecond)).UTC()
 }
 
-// ToBinary returns an independent copy of the Lite3 message bytes.
-func (m *Message) ToBinary() ([]byte, error) {
+// Lite3 is the former encoding used by internal compatibility paths.
+type Lite3 []byte
+
+func Binary(m *Message) ([]byte, error) {
 	if m == nil || m.record == nil {
 		return nil, errors.New("plasmite: empty message")
 	}
@@ -126,6 +128,9 @@ func (m Message) MarshalJSON() ([]byte, error) {
 	r := m.record
 	if r == nil {
 		return nil, errors.New("plasmite: empty message")
+	}
+	if envelope, ok := r.encoding.(interface{ JSON() ([]byte, error) }); ok {
+		return envelope.JSON()
 	}
 	data, err := r.dataJSON()
 	if err != nil {

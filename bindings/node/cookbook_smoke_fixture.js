@@ -21,7 +21,9 @@ async function main() {
   let pool = null;
   try {
     pool = await client.openPool("cookbook-smoke", { create: true });
-    const msg = await pool.feed({ task: "resize", id: 1 }, { tags: ["cookbook"] });
+    const receipt = await pool.feed({ task: "resize", id: 1 }, { tags: ["cookbook"] });
+    await using reader = await pool.fetch({ since: receipt.seq });
+    const msg = await reader.read();
     if (msg.seq < 1) {
       throw new Error("expected positive seq");
     }

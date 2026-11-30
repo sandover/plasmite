@@ -35,6 +35,7 @@ fn udp_cli_feed_and_finite_follow_keep_send_receipt_free() -> Result<(), Box<dyn
     let command = || {
         let mut cmd = Command::new(bin);
         cmd.env("HOME", &home)
+            .env("HOME", &home)
             .env("APPDATA", &home)
             .env_remove("XDG_CONFIG_HOME")
             .arg("--dir")
@@ -259,12 +260,12 @@ fn udp_cli_preserves_arrival_order_and_reports_only_server_skips()
         let server = thread::spawn(move || {
             let mut buffer = [0; 4096];
             let (len, client) = peer.recv_from(&mut buffer).unwrap();
-            assert_eq!(&buffer[..8], b"\0PUDP\x01\x01\0");
+            assert_eq!(&buffer[..8], b"\0PUDP\x02\x01\0");
             let id = buffer[8..24].to_vec();
             let subscribe: Value = serde_json::from_slice(&buffer[24..len]).unwrap();
             assert_eq!(subscribe["selection"]["live"], false);
             let packet = |op, body: &[u8]| {
-                let mut bytes = b"\0PUDP\x01".to_vec();
+                let mut bytes = b"\0PUDP\x02".to_vec();
                 bytes.extend_from_slice(&[op, 0]);
                 bytes.extend_from_slice(&id);
                 bytes.extend_from_slice(body);
@@ -284,19 +285,11 @@ fn udp_cli_preserves_arrival_order_and_reports_only_server_skips()
             let verified: Value = serde_json::from_slice(&buffer[24..len]).unwrap();
             assert_eq!(verified["cookie"], cookie);
             let data = |seq: u64| {
-                let payload = plasmite::api::lite3::encode_message(
-                    &[if seq.is_multiple_of(2) {
-                        "even".into()
-                    } else {
-                        "odd".into()
-                    }],
-                    &serde_json::json!({"sample": seq}),
-                )
-                .unwrap();
-                let mut bytes = seq.to_be_bytes().to_vec();
-                bytes.extend_from_slice(&1_700_000_000_000_000_000u64.to_be_bytes());
-                bytes.extend_from_slice(payload.as_slice());
-                packet(7, &bytes)
+                let tag = if seq.is_multiple_of(2) { "even" } else { "odd" };
+                let json = format!(
+                    r#"{{"seq":{seq},"time":"2023-11-14T22:13:20Z","meta":{{"tags":["{tag}"]}},"data":{{"sample":{seq}}}}}"#
+                );
+                packet(7, format!("{json}\n").as_bytes())
             };
             peer.send_to(&data(10), client).unwrap(); // Open with DATA first.
             let progress = |terminal| {
@@ -429,7 +422,7 @@ fn udp_cli_resumes_a_reported_gap_and_requires_an_exact_fetch_sequence()
                 }
             };
             let send = |client, id: [u8; 16], op, body: &[u8]| {
-                let mut packet = b"\0PUDP\x01".to_vec();
+                let mut packet = b"\0PUDP\x02".to_vec();
                 packet.extend_from_slice(&[op, 0]);
                 packet.extend_from_slice(&id);
                 packet.extend_from_slice(body);
@@ -450,11 +443,8 @@ fn udp_cli_resumes_a_reported_gap_and_requires_an_exact_fetch_sequence()
                 assert_eq!(resumed_start, json!({"kind": "sequence", "value": 8}));
                 (client, id) = (resumed_client, resumed_id);
             }
-            let payload = plasmite::api::lite3::encode_message(&[], &json!({"sample": 8})).unwrap();
-            let mut data = 8u64.to_be_bytes().to_vec();
-            data.extend_from_slice(&1_700_000_000_000_000_000u64.to_be_bytes());
-            data.extend_from_slice(payload.as_slice());
-            send(client, id, 7, &data);
+            let data = b"{\"seq\":8,\"time\":\"2023-11-14T22:13:20Z\",\"meta\":{\"tags\":[]},\"data\":{\"sample\":8}}\n";
+            send(client, id, 7, data);
             if !live {
                 send(
                     client,

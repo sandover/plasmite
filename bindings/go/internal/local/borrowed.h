@@ -5,6 +5,9 @@
  * no pointers. Every pointer-free slot refers to that same allocation. */
 #define PLS_INTERNAL_ABI
 #include "plasmite.h"
+int pls_internal_pool_feed(pls_pool_t *, pls_feed_input_kind_t, const void *, size_t,
+    const pls_feed_options_t *, const pls_message_t **, pls_error_t **);
+bool pls_internal_views_share_storage(const pls_message_t *, const pls_message_t *);
 typedef struct {
     uint32_t kind, reserved;
     int64_t integer;
@@ -94,6 +97,8 @@ static inline pls_go_status_t pls_go_decode_result(const uint8_t *data,size_t le
  * Kinds 11/12/13 carry packed native-endian i64/f64/u8-bool array snapshots
  * in text; these internal spans never become a second persisted encoding. */
 typedef struct { const uint8_t *data; size_t len; } pls_go_input_span_t;
+int pls_internal_pool_feed_many_json_messages(pls_pool_t *, const pls_text_t *, size_t,
+    const pls_feed_options_t *, pls_receipt_t *, pls_error_t **);
 typedef struct {
     size_t parent;
     uint32_t kind, flags;

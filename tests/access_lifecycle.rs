@@ -256,14 +256,11 @@ fn revoke_stops_streams_denies_new_requests_and_survives_restart() -> TestResult
     let first_pool = first_client.open_pool(&pool_ref, false)?;
     let second_pool = second_client.open_pool(&pool_ref, false)?;
     let initial = first_pool.feed(&json!({"n": 1}), Feed::default())?;
-    assert_eq!(initial.sender(), Some("integration-test"));
-
     // One stream has already delivered data; the other waits at the current end.
     let mut active = first_pool.follow(Read::since(Since::Seq(initial.seq)))?;
-    assert_eq!(
-        active.next_message()?.expect("initial stream message").seq,
-        initial.seq
-    );
+    let read_back = active.next_message()?.expect("initial stream message");
+    assert_eq!(read_back.seq, initial.seq);
+    assert_eq!(read_back.sender(), Some("integration-test"));
     // This write is admitted while the invitation remains active.
     let before_cutoff = first_pool.feed(&json!({"write": "before cutoff"}), Feed::default())?;
     assert_eq!(before_cutoff.seq, initial.seq + 1);
@@ -324,7 +321,6 @@ fn revoke_stops_streams_denies_new_requests_and_survives_restart() -> TestResult
     let replacement = RemoteClient::with_access_key(&restarted.remote_url, &replacement)?
         .open_pool(&pool_ref, false)?;
     let written = replacement.feed(&json!({"write": "replacement key"}), Feed::new())?;
-    assert_eq!(written.sender(), Some("replacement writer"));
     let read_back = replacement
         .fetch(Read::since(Since::Seq(written.seq)))?
         .next_message()?
@@ -334,6 +330,11 @@ fn revoke_stops_streams_denies_new_requests_and_survives_restart() -> TestResult
     let local: Value = ureq::post(&format!("{}/pools/lifecycle/feed", restarted.local_url))
         .send_json(json!({"data":{"write":"local listener"}}))?
         .into_json()?;
-    assert!(local["message"]["meta"].get("sender").is_none());
+    let local_seq = local["seq"].as_u64().expect("local receipt sequence");
+    let read_back = replacement
+        .fetch(Read::since(Since::Seq(local_seq)))?
+        .next_message()?
+        .expect("local write");
+    assert_eq!(read_back.sender(), None);
     Ok(())
 }

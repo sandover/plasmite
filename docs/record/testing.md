@@ -53,7 +53,7 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 
 ## Contract checks
 
-`tests/fixtures/conformance/reads.json` defines the 2.0 read cases: starting history, a `since` or `last` selection, optional tags, messages added after the reader opens, and the expected sequences or error kind. `just conformance` runs them through the CLI and the Rust API. The Go, Python and Node suites read the same file. One case opens `tests/fixtures/pool-v1.3.0.plasmite`, a pool written by Plasmite 1.3.0, to prove 2.0 reads the existing format. Copy that fixture to a temporary directory before writing to it.
+`tests/fixtures/conformance/reads.json` defines the 2.0 read cases: starting history, a `since` or `last` selection, optional tags, messages added after the reader opens, and the expected sequences or error kind. `just conformance` runs them through the CLI and the Rust API. The Go, Python and Node suites read the same file. One case checks that 2.0 identifies the Plasmite 1.3.0 fixture and preserves every byte when it refuses to open the file.
 
 `tests/fixtures/owned_views.json` states the intended input rules for message views, and `uv run python tests/owned_view_contract.py` checks that the cases agree with each other. No binding suite reads this file yet; each binding tests views through its own cases. Measurements live in the [language-boundary results](../performance/language-boundary-results/owned-views/README.md).
 

@@ -26,8 +26,10 @@ def main() -> int:
     pool_dir.mkdir(parents=True, exist_ok=True)
 
     with Client(str(pool_dir)) as client:
-        with client.open_pool("cookbook-smoke", create=True) as pool:
-            msg = pool.feed({"task": "resize", "id": 1}, ["cookbook"], Durability.FAST)
+        with client.open("cookbook-smoke", create=True) as pool:
+            receipt = pool.feed({"task": "resize", "id": 1}, ["cookbook"], Durability.FAST)
+            with pool.fetch(since=receipt.seq) as reader:
+                msg = next(reader)
             if msg.seq < 1:
                 raise RuntimeError("expected positive seq")
             if msg.tags != ["cookbook"]:
@@ -36,7 +38,7 @@ def main() -> int:
                 raise RuntimeError(f"unexpected data: {msg.data}")
 
         try:
-            client.open_pool("missing-cookbook-smoke-pool")
+            client.open("missing-cookbook-smoke-pool")
             raise RuntimeError("expected not-found error")
         except NotFoundError:
             pass

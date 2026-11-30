@@ -60,7 +60,6 @@ struct PoolCases {
 #[derive(Deserialize)]
 struct PreviousRelease {
     fixture: String,
-    messages: Vec<Seed>,
 }
 
 fn cases() -> Cases {
@@ -143,7 +142,7 @@ fn cli_fetch_contract() {
 fn cli_empty_oldest_and_single_sequence_errors() {
     let dir = tempfile::tempdir().unwrap();
     let mut pool =
-        Pool::create(dir.path().join("events.plasmite"), PoolOptions::new(16384)).unwrap();
+        Pool::create(dir.path().join("events.plasmite"), PoolOptions::new(32768)).unwrap();
     let run = |args: &[&str]| {
         cmd()
             .arg("--dir")
@@ -464,35 +463,28 @@ fn rust_feed_and_pool_contract() {
 }
 
 #[test]
-fn reads_pool_from_last_1x_release() {
+fn rejects_pool_from_last_1x_release_without_changing_it() {
     let fixture = cases().previous_release;
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture.fixture);
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture.fixture);
     let dir = tempfile::tempdir().expect("conformance directory");
     let copy = dir.path().join("compat.plasmite");
-    std::fs::copy(path, &copy).expect("copy 1.x pool");
-    let mut pool = LocalClient::new()
-        .open_pool(&PoolRef::Path(copy), false)
-        .expect("open 1.x pool");
-    let messages: Vec<_> = pool
-        .fetch(Read::new())
-        .expect("open 1.x read")
-        .collect::<Result<_, _>>()
-        .expect("read 1.x records");
-    assert_eq!(messages.len(), fixture.messages.len());
-    for (i, (message, seed)) in messages.iter().zip(fixture.messages).enumerate() {
-        assert_eq!(message.seq, i as u64 + 1);
-        assert_eq!(message.data().unwrap(), &seed.data);
-        assert_eq!(message.tags().unwrap(), seed.tags);
-        assert!(message.time > 0);
-    }
-    let forwarded = pool.feed(&messages[0], Feed::new()).unwrap();
-    assert_eq!(forwarded.seq, messages.len() as u64 + 1);
-    assert_eq!(forwarded.data().unwrap(), messages[0].data().unwrap());
-    assert_eq!(forwarded.tags().unwrap(), messages[0].tags().unwrap());
-    let error = pool
-        .feed(&messages[0], Feed::new().tags(["override"]))
-        .unwrap_err();
+    let original = std::fs::read(source).expect("read 1.x pool");
+    std::fs::write(&copy, &original).expect("copy 1.x pool");
+    let permissions = std::fs::metadata(&copy).unwrap().permissions();
+    let mut read_only = permissions.clone();
+    read_only.set_readonly(true);
+    std::fs::set_permissions(&copy, read_only).unwrap();
+    let error = match LocalClient::new().open_pool(&PoolRef::Path(copy.clone()), false) {
+        Ok(_) => panic!("Plasmite 2.0 opened the 1.x pool"),
+        Err(error) => error,
+    };
     assert_eq!(error.kind(), plasmite::api::ErrorKind::Usage);
-    let mut history = pool.fetch(Read::last(1)).unwrap();
-    assert_eq!(history.next_message().unwrap().unwrap(), forwarded);
+    assert!(error.message().unwrap().contains("Plasmite 1.x pool"));
+    assert!(error.hint().unwrap().contains("Plasmite 1.3"));
+    let output = cmd().arg("fetch").arg(&copy).output().expect("run CLI");
+    assert!(!output.status.success());
+    let report = parse_json_lines(&output.stderr);
+    assert_eq!(report[0]["error"]["message"], "this is a Plasmite 1.x pool");
+    assert_eq!(std::fs::read(&copy).unwrap(), original);
+    std::fs::set_permissions(&copy, permissions).unwrap();
 }

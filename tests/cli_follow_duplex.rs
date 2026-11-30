@@ -1220,42 +1220,38 @@ fn duplex_https_sends_complete_messages_and_receives_after_eof() {
 }
 
 #[test]
-fn binary_fetch_validates_before_filtering() {
-    use plasmite::api::{AppendOptions, Durability, Pool, PoolOptions, lite3::Lite3Buf};
+fn json_fetch_validates_before_filtering() {
+    use plasmite::api::{Feed, Pool, PoolOptions};
     let temp = tempfile::tempdir().unwrap();
-    let payload =
-        Lite3Buf::from_json_str(r#"{"meta":{"tags":[7]},"data":{"nested":[1,2]}}"#).unwrap();
-    let mut pool =
-        Pool::create(temp.path().join("broken.plasmite"), PoolOptions::new(65536)).unwrap();
-    pool.append_with_options(payload.as_slice(), AppendOptions::new(1, Durability::Fast))
+    let path = temp.path().join("broken.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+    pool.feed(&json!({"sample":"damaged sample"}), Feed::new())
         .unwrap();
     drop(pool);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let marker = b"damaged sample";
+    let at = bytes
+        .windows(marker.len())
+        .position(|part| part == marker)
+        .unwrap();
+    bytes[at] ^= 1;
+    std::fs::write(&path, bytes).unwrap();
     let server = ServeProcess::start_with_args_and_scheme(temp.path(), &[], "http");
     for reference in ["broken".to_owned(), format!("{}/broken", server.local_url)] {
-        let raw = cmd()
-            .arg("--dir")
-            .arg(temp.path())
-            .args(["fetch", &reference, "--format", "binary"])
-            .output()
-            .unwrap();
-        assert!(!raw.status.success());
-        assert!(String::from_utf8_lossy(&raw.stderr).contains("meta.tags must be string array"));
         for extra in [
+            vec![],
             vec!["--tag", "absent"],
             vec!["--tag", "absent", "--since", "oldest"],
         ] {
-            let filtered = cmd()
+            let output = cmd()
                 .arg("--dir")
                 .arg(temp.path())
-                .args(["fetch", &reference, "--format", "binary"])
+                .args(["fetch", &reference, "--format", "json"])
                 .args(extra)
                 .output()
                 .unwrap();
-            assert!(!filtered.status.success());
-            assert!(
-                String::from_utf8_lossy(&filtered.stderr)
-                    .contains("meta.tags must be string array")
-            );
+            assert!(!output.status.success());
+            assert_eq!(parse_error_json(&output.stderr)["error"]["kind"], "Corrupt");
         }
     }
 }

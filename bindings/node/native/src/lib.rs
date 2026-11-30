@@ -9,7 +9,7 @@ Notes: The addon links against libplasmite and does not re-implement internals.
 
 use libc::{c_char, c_int};
 use napi::bindgen_prelude::{AsyncTask, BigInt, Buffer, Either, Status};
-use napi::{Env, Error, JsBuffer, NapiValue, Result, Task};
+use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
 use std::ffi::{CStr, CString};
 use std::ptr;
@@ -36,11 +36,6 @@ struct pls_reader_t {
 }
 
 #[repr(C)]
-struct pls_lite3_stream_t {
-    _private: [u8; 0],
-}
-
-#[repr(C)]
 struct pls_udp_client_t {
     _private: [u8; 0],
 }
@@ -62,7 +57,7 @@ struct pls_buf_t {
 }
 
 #[repr(C)]
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct pls_feed_receipt_t {
     seq: u64,
     time: u64,
@@ -82,14 +77,6 @@ struct pls_udp_event_t {
     has_end: u8,
     terminal: u8,
     reserved: u8,
-    payload: pls_buf_t,
-}
-
-#[repr(C)]
-struct pls_lite3_frame_t {
-    seq: u64,
-    time: u64,
-    flags: u32,
     payload: pls_buf_t,
 }
 
@@ -200,15 +187,6 @@ unsafe extern "C" {
         out_pool: *mut *mut pls_pool_t,
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_pool_feed(
-        pool: *mut pls_pool_t,
-        kind: u32,
-        input: *const std::ffi::c_void,
-        len: usize,
-        options: *const pls_feed_options_t,
-        out: *mut *const views::Owner,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
     fn pls_pool_set_description(
         pool: *mut pls_pool_t,
         description: *const u8,
@@ -258,32 +236,9 @@ unsafe extern "C" {
         out: *mut *mut pls_reader_t,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    #[link_name = "pls_internal_pool_follow_lite3"]
-    fn pls_pool_follow_lite3(
-        pool: *mut pls_pool_t,
-        options: *const pls_read_options_t,
-        out: *mut *mut pls_lite3_stream_t,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
-    #[link_name = "pls_internal_pool_fetch_lite3"]
-    fn pls_pool_fetch_lite3(
-        pool: *mut pls_pool_t,
-        options: *const pls_read_options_t,
-        out: *mut *mut pls_lite3_stream_t,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
     fn pls_pool_free(pool: *mut pls_pool_t);
 
-    #[link_name = "pls_internal_pool_feed_lite3"]
-    fn pls_pool_feed_lite3(
-        pool: *mut pls_pool_t,
-        payload: *const u8,
-        len: usize,
-        options: *const pls_feed_options_t,
-        out: *mut pls_buf_t,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
-    #[link_name = "pls_internal_pool_feed_json_receipt"]
+    #[link_name = "pls_pool_feed_json"]
     fn pls_pool_feed_json_receipt(
         pool: *mut pls_pool_t,
         bytes: *const u8,
@@ -292,11 +247,10 @@ unsafe extern "C" {
         out: *mut pls_feed_receipt_t,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    #[link_name = "pls_internal_pool_feed_lite3_receipt"]
-    fn pls_pool_feed_lite3_receipt(
+    fn pls_internal_pool_feed_many_json_messages(
         pool: *mut pls_pool_t,
-        bytes: *const u8,
-        len: usize,
+        records: *const TextSpan,
+        count: usize,
         options: *const pls_feed_options_t,
         out: *mut pls_feed_receipt_t,
         err: *mut *mut pls_error_t,
@@ -309,19 +263,8 @@ unsafe extern "C" {
         out: *mut pls_buf_t,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    #[link_name = "pls_internal_lite3_stream_next_wait"]
-    fn pls_lite3_stream_next_wait(
-        stream: *mut pls_lite3_stream_t,
-        timeout_ms: u64,
-        out: *mut pls_lite3_frame_t,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
     fn pls_reader_cancel(stream: *mut pls_reader_t);
-    #[link_name = "pls_internal_lite3_stream_cancel"]
-    fn pls_lite3_stream_cancel(stream: *mut pls_lite3_stream_t);
     fn pls_reader_free(stream: *mut pls_reader_t);
-    #[link_name = "pls_internal_lite3_stream_free"]
-    fn pls_lite3_stream_free(stream: *mut pls_lite3_stream_t);
 
     fn pls_buf_free(buf: *mut pls_buf_t);
     fn pls_error_free(err: *mut pls_error_t);
@@ -339,14 +282,6 @@ unsafe extern "C" {
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_udp_pool_free(pool: *mut pls_udp_pool_t);
-    #[link_name = "pls_internal_udp_pool_feed_lite3"]
-    fn pls_udp_pool_feed_lite3(
-        pool: *mut pls_udp_pool_t,
-        payload: *const u8,
-        payload_len: usize,
-        options: *const pls_feed_options_t,
-        out_err: *mut *mut pls_error_t,
-    ) -> c_int;
     #[link_name = "pls_internal_udp_pool_read"]
     fn pls_udp_pool_read(
         pool: *mut pls_udp_pool_t,
@@ -356,13 +291,18 @@ unsafe extern "C" {
         out: *mut *mut pls_udp_follow_t,
         error: *mut *mut pls_error_t,
     ) -> c_int;
-    #[link_name = "pls_internal_udp_pool_feed_json"]
     fn pls_udp_pool_feed_json(
         pool: *mut pls_udp_pool_t,
         bytes: *const u8,
         len: usize,
         options: *const pls_feed_options_t,
         error: *mut *mut pls_error_t,
+    ) -> c_int;
+    fn pls_internal_udp_pool_forward_json(
+        pool: *mut pls_udp_pool_t,
+        bytes: *const u8,
+        len: usize,
+        err: *mut *mut pls_error_t,
     ) -> c_int;
     #[link_name = "pls_internal_udp_follow_next"]
     fn pls_udp_follow_next(
@@ -653,14 +593,6 @@ impl From<pls_feed_receipt_t> for FeedReceipt {
     }
 }
 
-#[napi(object)]
-pub struct Lite3Frame {
-    pub seq: BigInt,
-    pub time: BigInt,
-    pub flags: u32,
-    pub payload: JsBuffer,
-}
-
 #[napi]
 impl Pool {
     #[napi]
@@ -723,7 +655,6 @@ impl Pool {
             payload: payload.to_vec(),
             tags: tags,
             durability,
-            lite3: false,
         })))
     }
 
@@ -769,60 +700,6 @@ impl Pool {
     }
 
     #[napi]
-    pub fn open_lite3_read(
-        &self,
-        env: Env,
-        finite: bool,
-        kind: u32,
-        value: BigInt,
-        tags: Vec<String>,
-    ) -> Result<Lite3Stream> {
-        let _operation = self.operation(env)?;
-        let spans = text_spans(&tags);
-        let options = pls_read_options_t {
-            struct_size: std::mem::size_of::<pls_read_options_t>() as u32,
-            start_kind: kind,
-            start_value: to_u64(Either::B(value), "read start")?,
-            tags: spans.as_ptr(),
-            tags_len: spans.len(),
-        };
-        let mut out = ptr::null_mut();
-        let mut error = ptr::null_mut();
-        let open = if finite {
-            pls_pool_fetch_lite3
-        } else {
-            pls_pool_follow_lite3
-        };
-        let pool = self.handle.as_ref().expect("open pool").ptr;
-        if unsafe { open(pool, &options, &mut out, &mut error) } != 0 {
-            return Err(take_error(env, error)?);
-        }
-        Ok(Lite3Stream {
-            state: stream_state(StreamPointer::Lite3(out)),
-        })
-    }
-
-    #[napi]
-    pub fn feed_lite3(
-        &self,
-        env: Env,
-        payload: Buffer,
-        durability: Durability,
-    ) -> Result<AsyncTask<MessageFeedTask>> {
-        Ok(AsyncTask::new(MessageFeedTask(EncodedFeed {
-            handle: self
-                .handle
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
-            payload: payload.to_vec(),
-            tags: Vec::new(),
-            durability,
-            lite3: true,
-        })))
-    }
-
-    #[napi]
     pub fn feed_json_receipt(
         &self,
         env: Env,
@@ -839,28 +716,26 @@ impl Pool {
             payload: payload.to_vec(),
             tags: tags,
             durability,
-            lite3: false,
         })))
     }
 
     #[napi]
-    pub fn feed_lite3_receipt(
+    pub fn feed_many(
         &self,
         env: Env,
-        payload: Buffer,
+        payloads: Vec<Buffer>,
         durability: Durability,
-    ) -> Result<AsyncTask<ReceiptFeedTask>> {
-        Ok(AsyncTask::new(ReceiptFeedTask(EncodedFeed {
-            handle: self
-                .handle
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
-            payload: payload.to_vec(),
-            tags: Vec::new(),
+    ) -> Result<AsyncTask<BatchFeedTask>> {
+        let handle = self
+            .handle
+            .as_ref()
+            .cloned()
+            .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?;
+        Ok(AsyncTask::new(BatchFeedTask {
+            handle,
+            payloads: payloads.iter().map(|payload| payload.to_vec()).collect(),
             durability,
-            lite3: true,
-        })))
+        }))
     }
 
     #[napi]
@@ -885,7 +760,6 @@ struct EncodedFeed {
     payload: Vec<u8>,
     tags: Vec<String>,
     durability: Durability,
-    lite3: bool,
 }
 
 pub struct FeedFailure(usize);
@@ -913,12 +787,7 @@ type FeedCall<T> = unsafe extern "C" fn(
 ) -> c_int;
 
 impl EncodedFeed {
-    fn run<T>(
-        &self,
-        mut out: T,
-        json: FeedCall<T>,
-        lite3: FeedCall<T>,
-    ) -> Result<std::result::Result<T, FeedFailure>> {
+    fn run<T>(&self, mut out: T, feed: FeedCall<T>) -> Result<std::result::Result<T, FeedFailure>> {
         let _operation = self
             .handle
             .operation
@@ -932,7 +801,6 @@ impl EncodedFeed {
             tags_len: tags.len(),
         };
         let mut error = ptr::null_mut();
-        let feed = if self.lite3 { lite3 } else { json };
         let status = unsafe {
             feed(
                 self.handle.ptr,
@@ -960,10 +828,7 @@ impl Task for MessageFeedTask {
             data: ptr::null_mut(),
             len: 0,
         };
-        Ok(self
-            .0
-            .run(out, pls_pool_feed_json, pls_pool_feed_lite3)?
-            .map(copy_json_buf))
+        Ok(self.0.run(out, pls_pool_feed_json)?.map(copy_json_buf))
     }
     fn resolve(&mut self, env: Env, out: Self::Output) -> Result<Buffer> {
         match out {
@@ -980,14 +845,67 @@ impl Task for ReceiptFeedTask {
     fn compute(&mut self) -> Result<Self::Output> {
         Ok(self
             .0
-            .run(
-                pls_feed_receipt_t::default(),
-                pls_pool_feed_json_receipt,
-                pls_pool_feed_lite3_receipt,
-            )?
+            .run(pls_feed_receipt_t::default(), pls_pool_feed_json_receipt)?
             .map(Into::into))
     }
     fn resolve(&mut self, env: Env, out: Self::Output) -> Result<FeedReceipt> {
+        match out {
+            Ok(out) => Ok(out),
+            Err(error) => Err(error.into_error(env)?),
+        }
+    }
+}
+
+pub struct BatchFeedTask {
+    handle: Arc<PoolHandle>,
+    payloads: Vec<Vec<u8>>,
+    durability: Durability,
+}
+
+impl Task for BatchFeedTask {
+    type Output = std::result::Result<Vec<FeedReceipt>, FeedFailure>;
+    type JsValue = Vec<FeedReceipt>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let _operation = self
+            .handle
+            .operation
+            .lock()
+            .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
+        let records: Vec<_> = self
+            .payloads
+            .iter()
+            .map(|payload| TextSpan {
+                data: payload.as_ptr(),
+                len: payload.len(),
+            })
+            .collect();
+        let options = pls_feed_options_t {
+            struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
+            durability: self.durability as u32,
+            tags: ptr::null(),
+            tags_len: 0,
+        };
+        let mut out = vec![pls_feed_receipt_t::default(); records.len()];
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            pls_internal_pool_feed_many_json_messages(
+                self.handle.ptr,
+                records.as_ptr(),
+                records.len(),
+                &options,
+                out.as_mut_ptr(),
+                &mut error,
+            )
+        };
+        Ok(if status == 0 {
+            Ok(out.into_iter().map(Into::into).collect())
+        } else {
+            Err(FeedFailure(error as usize))
+        })
+    }
+
+    fn resolve(&mut self, env: Env, out: Self::Output) -> Result<Self::JsValue> {
         match out {
             Ok(out) => Ok(out),
             Err(error) => Err(error.into_error(env)?),
@@ -1006,7 +924,6 @@ impl Drop for Pool {
 #[derive(Clone, Copy)]
 enum StreamPointer {
     Json(*mut pls_reader_t),
-    Lite3(*mut pls_lite3_stream_t),
     Udp(*mut pls_udp_follow_t),
     UdpView(*mut pls_udp_follow_t),
     View(*mut pls_reader_t),
@@ -1032,7 +949,6 @@ impl StreamHandle {
         unsafe {
             match self.pointer {
                 StreamPointer::Json(ptr) | StreamPointer::View(ptr) => pls_reader_cancel(ptr),
-                StreamPointer::Lite3(ptr) => pls_lite3_stream_cancel(ptr),
                 StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => pls_udp_follow_cancel(ptr),
             }
         }
@@ -1044,7 +960,6 @@ impl Drop for StreamHandle {
         unsafe {
             match self.pointer {
                 StreamPointer::Json(ptr) | StreamPointer::View(ptr) => pls_reader_free(ptr),
-                StreamPointer::Lite3(ptr) => pls_lite3_stream_free(ptr),
                 StreamPointer::Udp(ptr) | StreamPointer::UdpView(ptr) => pls_udp_follow_free(ptr),
             }
         }
@@ -1168,6 +1083,26 @@ impl Stream {
             env,
             stream_read(&self.state)?,
             to_u64(timeout_ms, "timeout_ms")?,
+            1,
+            &self.state,
+        )
+    }
+
+    #[napi(ts_return_type = "Promise<StreamWait>")]
+    pub fn next_many_wait(
+        &self,
+        env: Env,
+        timeout_ms: Either<u32, BigInt>,
+        count: u32,
+    ) -> Result<napi::JsObject> {
+        if count == 0 {
+            return Err(pool_error(env, "Usage", "batch size must be positive"));
+        }
+        schedule_stream_read(
+            env,
+            stream_read(&self.state)?,
+            to_u64(timeout_ms, "timeout_ms")?,
+            count as usize,
             &self.state,
         )
     }
@@ -1190,95 +1125,31 @@ impl Drop for Stream {
     }
 }
 
-#[napi]
-pub struct Lite3Stream {
-    state: std::sync::Mutex<StreamState>,
-}
-
-#[napi]
-impl Lite3Stream {
-    #[napi]
-    pub fn next(&self, env: Env) -> Result<Option<Lite3Frame>> {
-        let read = stream_read(&self.state)?;
-        let StreamPointer::Lite3(ptr) = read.handle.pointer else {
-            unreachable!()
-        };
-        let mut out = empty_lite3_frame();
-        let mut err = ptr::null_mut();
-        match unsafe { pls_lite3_stream_next_wait(ptr, u64::MAX, &mut out, &mut err) } {
-            1 => take_frame(env, out).map(Some),
-            2 | 3 => Ok(None),
-            _ => Err(take_error(env, err)?),
-        }
-    }
-
-    #[napi(ts_return_type = "Promise<StreamWait>")]
-    pub fn next_wait(&self, env: Env, timeout_ms: Either<u32, BigInt>) -> Result<napi::JsObject> {
-        schedule_stream_read(
-            env,
-            stream_read(&self.state)?,
-            to_u64(timeout_ms, "timeout_ms")?,
-            &self.state,
-        )
-    }
-
-    #[napi]
-    pub fn cancel(&self) {
-        if let Some(handle) = self.state.lock().unwrap().handle.clone() {
-            handle.cancel();
-        }
-    }
-
-    #[napi]
-    pub fn close(&self) {
-        close_stream(&self.state);
-    }
-}
-impl Drop for Lite3Stream {
-    fn drop(&mut self) {
-        self.close();
-    }
-}
-
-fn empty_lite3_frame() -> pls_lite3_frame_t {
-    pls_lite3_frame_t {
-        seq: 0,
-        time: 0,
-        flags: 0,
-        payload: pls_buf_t {
-            data: ptr::null_mut(),
-            len: 0,
-        },
-    }
-}
-
 #[napi(object, object_from_js = false)]
 pub struct StreamWait {
     pub status: u32,
     pub message: Option<Buffer>,
-    pub frame: Option<Lite3Frame>,
     pub event: Option<UdpEvent>,
     pub view: Option<views::NativeView>,
+    pub views: Option<Vec<views::NativeView>>,
 }
 
 pub struct StreamReadTask {
     read: ReadLease,
     timeout_ms: u64,
+    count: usize,
 }
 
 enum StreamPayload {
     Json(Vec<u8>),
-    Lite3(NativeBuf),
     Udp(Box<UdpOutput>),
     View(views::Owned),
+    Views(Vec<views::Owned>),
 }
 
 pub struct StreamReadOutput {
     status: i32,
     bytes: Option<StreamPayload>,
-    seq: u64,
-    timestamp_ns: u64,
-    flags: u32,
     error: usize,
 }
 impl Drop for StreamReadOutput {
@@ -1295,6 +1166,7 @@ fn schedule_stream_read(
     env: Env,
     read: ReadLease,
     timeout_ms: u64,
+    count: usize,
     state: &std::sync::Mutex<StreamState>,
 ) -> Result<napi::JsObject> {
     let deadline =
@@ -1338,7 +1210,14 @@ fn schedule_stream_read(
             read.handle.pointer,
             StreamPointer::Udp(_) | StreamPointer::UdpView(_)
         );
-    let mut state = Some((deferred, StreamReadTask { read, timeout_ms }));
+    let mut state = Some((
+        deferred,
+        StreamReadTask {
+            read,
+            timeout_ms,
+            count,
+        },
+    ));
     waits::submit(
         worker,
         probe,
@@ -1361,9 +1240,6 @@ fn schedule_stream_read(
                 Ok(StreamReadOutput {
                     status: if cancelled { 3 } else { 0 },
                     bytes: None,
-                    seq: 0,
-                    timestamp_ns: 0,
-                    flags: 0,
                     error: 0,
                 })
             } else {
@@ -1408,6 +1284,34 @@ impl Task for StreamReadTask {
             );
         }
         if let StreamPointer::View(ptr) = self.read.handle.pointer {
+            if self.count > 1 {
+                let mut owners = Vec::new();
+                owners
+                    .try_reserve_exact(self.count)
+                    .map_err(|error| Error::from_reason(error.to_string()))?;
+                let mut count = 0;
+                let mut error = ptr::null_mut();
+                let status = unsafe {
+                    pls_view_stream_next(
+                        ptr,
+                        self.timeout_ms,
+                        self.count,
+                        usize::MAX,
+                        owners.as_mut_ptr(),
+                        &mut count,
+                        &mut error,
+                    )
+                };
+                // C initializes exactly the reported number of owners.
+                unsafe { owners.set_len(count) };
+                return Ok(StreamReadOutput {
+                    status,
+                    bytes: (status == 1).then(|| {
+                        StreamPayload::Views(owners.into_iter().map(views::Owned::new).collect())
+                    }),
+                    error: error as usize,
+                });
+            }
             let mut owner = ptr::null();
             let mut count = 0;
             let mut error = ptr::null_mut();
@@ -1425,50 +1329,24 @@ impl Task for StreamReadTask {
             return Ok(StreamReadOutput {
                 status,
                 bytes: (count == 1).then(|| StreamPayload::View(views::Owned::new(owner))),
-                seq: 0,
-                timestamp_ns: 0,
-                flags: 0,
                 error: error as usize,
             });
         }
-        let mut frame = empty_lite3_frame();
+        let StreamPointer::Json(ptr) = self.read.handle.pointer else {
+            unreachable!();
+        };
+        let mut buf = pls_buf_t {
+            data: ptr::null_mut(),
+            len: 0,
+        };
         let mut err = ptr::null_mut();
-        let status = unsafe {
-            match self.read.handle.pointer {
-                StreamPointer::Json(ptr) => {
-                    pls_stream_next_wait(ptr, self.timeout_ms, &mut frame.payload, &mut err)
-                }
-                StreamPointer::Lite3(ptr) => {
-                    pls_lite3_stream_next_wait(ptr, self.timeout_ms, &mut frame, &mut err)
-                }
-                StreamPointer::Udp(_) | StreamPointer::UdpView(_) | StreamPointer::View(_) => {
-                    unreachable!()
-                }
-            }
-        };
-        let bytes = if status == 1 {
-            Some(match self.read.handle.pointer {
-                StreamPointer::Json(_) => {
-                    StreamPayload::Json(NativeBuf(frame.payload).copy_bytes())
-                }
-                StreamPointer::Lite3(_) => StreamPayload::Lite3(NativeBuf(frame.payload)),
-                StreamPointer::Udp(_) | StreamPointer::UdpView(_) | StreamPointer::View(_) => {
-                    unreachable!()
-                }
-            })
-        } else {
-            unsafe { pls_buf_free(&mut frame.payload) };
-            None
-        };
-        let output = StreamReadOutput {
+        let status = unsafe { pls_stream_next_wait(ptr, self.timeout_ms, &mut buf, &mut err) };
+        let buf = NativeBuf(buf);
+        Ok(StreamReadOutput {
             status,
-            bytes,
-            seq: frame.seq,
-            timestamp_ns: frame.time,
-            flags: frame.flags,
+            bytes: (status == 1).then(|| StreamPayload::Json(buf.copy_bytes())),
             error: err as usize,
-        };
-        Ok(output)
+        })
     }
 
     fn resolve(&mut self, env: Env, mut output: Self::Output) -> Result<Self::JsValue> {
@@ -1487,15 +1365,24 @@ impl Task for StreamReadTask {
         let mut result = StreamWait {
             status: output.status as u32,
             message: None,
-            frame: None,
+
             event: None,
             view: None,
+            views: None,
         };
         if output.status == 1 {
             match output.bytes.take().expect("item owns payload") {
                 StreamPayload::Json(bytes) => result.message = Some(Buffer::from(bytes)),
                 StreamPayload::View(owner) => {
                     result.view = Some(views::NativeView::new(env, owner)?)
+                }
+                StreamPayload::Views(owners) => {
+                    result.views = Some(
+                        owners
+                            .into_iter()
+                            .map(|owner| views::NativeView::new(env, owner))
+                            .collect::<Result<Vec<_>>>()?,
+                    );
                 }
                 StreamPayload::Udp(mut value) => {
                     if let Some(payload) = value.payload.take() {
@@ -1505,14 +1392,6 @@ impl Task for StreamReadTask {
                         value.event.message = Some(Buffer::from(message.copy_bytes()));
                     }
                     result.event = Some(value.event);
-                }
-                StreamPayload::Lite3(bytes) => {
-                    result.frame = Some(Lite3Frame {
-                        seq: BigInt::from(output.seq),
-                        time: BigInt::from(output.timestamp_ns),
-                        flags: output.flags,
-                        payload: bytes.into_node(env)?,
-                    });
                 }
             }
         }
@@ -1607,13 +1486,12 @@ impl UdpPool {
 #[napi]
 impl UdpPool {
     #[napi]
-    pub fn feed_lite3(&self, env: Env, payload: Buffer) -> Result<()> {
+    pub fn forward_json(&self, env: Env, body: Buffer) -> Result<()> {
         let pool = self.pool_ptr()?;
         let mut err = ptr::null_mut();
-        let rc = unsafe {
-            pls_udp_pool_feed_lite3(pool, payload.as_ptr(), payload.len(), ptr::null(), &mut err)
-        };
-        if rc != 0 {
+        if unsafe { pls_internal_udp_pool_forward_json(pool, body.as_ptr(), body.len(), &mut err) }
+            != 0
+        {
             return Err(take_error(env, err)?);
         }
         Ok(())
@@ -1806,13 +1684,14 @@ impl UdpFollow {
                 status: 2,
                 event: None,
                 view: None,
+                views: None,
                 message: None,
-                frame: None,
             });
         }
         let mut task = StreamReadTask {
             read: stream_read(&self.state)?,
             timeout_ms: to_u64(timeout_ms, "timeout_ms")?,
+            count: 1,
         };
         let output = task.compute()?;
         task.resolve(env, output)
@@ -1828,6 +1707,7 @@ impl UdpFollow {
             env,
             stream_read(&self.state)?,
             to_u64(timeout_ms, "timeout_ms")?,
+            1,
             &self.state,
         )
     }
@@ -1924,9 +1804,6 @@ fn read_udp(ptr: *mut pls_udp_follow_t, timeout: u64, owned: bool) -> Result<Str
     Ok(StreamReadOutput {
         status,
         bytes,
-        seq: 0,
-        timestamp_ns: 0,
-        flags: 0,
         error: error as usize,
     })
 }
@@ -1992,14 +1869,6 @@ impl Drop for NativeBuf {
     }
 }
 
-unsafe extern "C" fn finalize_native_buf(
-    _env: napi::sys::napi_env,
-    _data: *mut libc::c_void,
-    hint: *mut libc::c_void,
-) {
-    drop(unsafe { Box::from_raw(hint.cast::<NativeBuf>()) });
-}
-
 impl NativeBuf {
     fn copy_bytes(self) -> Vec<u8> {
         if self.0.len == 0 {
@@ -2008,53 +1877,13 @@ impl NativeBuf {
             unsafe { std::slice::from_raw_parts(self.0.data, self.0.len) }.to_vec()
         }
     }
-
-    fn into_node(self, env: Env) -> Result<JsBuffer> {
-        if self.0.len == 0 {
-            return Ok(env.create_buffer(0)?.into_raw());
-        }
-        let owner = Box::into_raw(Box::new(self));
-        let mut value = ptr::null_mut();
-        let status = unsafe {
-            napi::sys::napi_create_external_buffer(
-                env.raw(),
-                (*owner).0.len,
-                (*owner).0.data.cast(),
-                Some(finalize_native_buf),
-                owner.cast(),
-                &mut value,
-            )
-        };
-        if status == napi::sys::Status::napi_ok {
-            // Return the existing JS handle without creating a temporary napi_ref.
-            return Ok(unsafe { JsBuffer::from_raw_unchecked(env.raw(), value) });
-        }
-        let owner = unsafe { Box::from_raw(owner) };
-        if status == napi::sys::Status::napi_no_external_buffers_allowed {
-            let bytes = unsafe { std::slice::from_raw_parts(owner.0.data, owner.0.len) };
-            return Ok(env.create_buffer_copy(bytes)?.into_raw());
-        }
-        Err(Error::new(
-            Status::from(status),
-            "failed to transfer native buffer",
-        ))
-    }
 }
 
 // Compact serialized JSON before JS retains it. Release measurements show no
 // speed gain from transferring these buffers and higher retained memory for
-// small JSON. Raw Lite3 frames already own a compact snapshot.
+// small JSON.
 fn copy_json_buf(buf: pls_buf_t) -> Buffer {
     Buffer::from(NativeBuf(buf).copy_bytes())
-}
-
-fn take_frame(env: Env, frame: pls_lite3_frame_t) -> Result<Lite3Frame> {
-    Ok(Lite3Frame {
-        seq: BigInt::from(frame.seq),
-        time: BigInt::from(frame.time),
-        flags: frame.flags,
-        payload: NativeBuf(frame.payload).into_node(env)?,
-    })
 }
 
 fn take_error(env: Env, err: *mut pls_error_t) -> Result<Error> {

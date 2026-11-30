@@ -683,21 +683,18 @@ func TestHTTPSPoolReference(t *testing.T) {
 	if _, err := live.Next(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("idle wait returned %v", err)
 	}
-	first, err := created.Feed(map[string]any{"from": "go"}, []string{"test"})
+	first, err := created.feedNativeReceipt(map[string]any{"from": "go"}, []string{"test"})
 	if err != nil {
 		t.Fatal(err)
-	}
-	if first.Sender() == "" {
-		t.Fatal("HTTPS feed returned a message without its authenticated sender")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	message, err := live.Next(ctx)
-	if err != nil || message.Seq() != first.Seq() {
+	if err != nil || message.Seq() != first.Seq || message.Time().UnixNano() != int64(first.Time) {
 		t.Fatalf("follow: %#v, %v", message, err)
 	}
-	if first.Sender() != message.Sender() || !bytes.Equal(requireBinary(t, first), requireBinary(t, message)) {
-		t.Fatal("HTTPS feed and follow returned different message encodings")
+	if message.Sender() != "binding-test" {
+		t.Fatalf("follow returned sender %q, want binding-test", message.Sender())
 	}
 	reader, err := pool.Fetch(Last(1))
 	if err != nil {

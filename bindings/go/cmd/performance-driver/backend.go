@@ -24,7 +24,7 @@ func feed(pool poolHandle, data any, flush bool) (uint64, error) {
 	if err != nil {
 		return 0, err
 	}
-	return message.Seq(), nil
+	return message.Seq, nil
 }
 
 func pull(pool poolHandle, fixture fixture) (func() (uint64, *int64, error), func(), error) {

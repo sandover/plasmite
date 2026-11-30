@@ -155,7 +155,13 @@ impl LocalClient {
             let pool = match Pool::open(&path) {
                 Ok(pool) => pool,
                 Err(err) if err.kind() == ErrorKind::NotFound => continue,
-                Err(err) => return Err(err),
+                Err(err) => {
+                    if let Some(entry) = PoolInfo::legacy_entry(path, &err) {
+                        pools.push(entry);
+                        continue;
+                    }
+                    return Err(err);
+                }
             };
             pools.push(pool.info()?);
         }

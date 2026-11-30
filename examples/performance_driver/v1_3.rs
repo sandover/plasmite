@@ -1,6 +1,6 @@
 use super::Fixture;
 pub use plasmite::api::Pool;
-use plasmite::api::{Durability, PoolApiExt, Tail, TailOptions};
+use plasmite::api::{Durability, Lite3DocRef, Lite3Tail, PoolApiExt, Tail, TailOptions};
 use serde_json::Value;
 
 pub fn open(path: &str) -> Result<Pool, String> {
@@ -18,28 +18,97 @@ pub fn feed(pool: &mut Pool, data: &Value, flush: bool) -> Result<u64, String> {
         .map_err(|error| error.to_string())
 }
 
-pub fn follow(pool: &Pool) -> Tail<'_> {
-    pool.tail(TailOptions {
-        since_seq: Some(1),
-        ..Default::default()
-    })
+pub enum Reader<'a> {
+    Json(Tail<'a>),
+    Native(Lite3Tail<'a>),
 }
 
-pub fn feed_native(_pool: &mut Pool, _id: u64, _bytes: &[u8], _flush: bool) -> Result<u64, String> {
-    Err("the 1.3 driver accepts JSON only".into())
+pub fn follow<'a>(pool: &'a Pool, fixture: &Fixture) -> Reader<'a> {
+    let options = TailOptions {
+        since_seq: Some(1),
+        ..Default::default()
+    };
+    match fixture {
+        Fixture::NativeBytes(_) => Reader::Native(pool.tail_lite3(options)),
+        Fixture::Json(_) => Reader::Json(pool.tail(options)),
+    }
+}
+
+unsafe extern "C" {
+    fn benchmark_encode_reading(
+        buffer: *mut u8,
+        capacity: usize,
+        length: *mut usize,
+        id: i64,
+        bytes: *const u8,
+        count: usize,
+    ) -> i32;
+    fn benchmark_check_reading(
+        buffer: *mut u8,
+        length: usize,
+        id: *mut i64,
+        expected: *const u8,
+        count: usize,
+    ) -> i32;
+}
+
+pub fn feed_native(pool: &mut Pool, id: u64, bytes: &[u8], flush: bool) -> Result<u64, String> {
+    let mut words = [0u64; 128];
+    let mut length = 0;
+    let buffer = words.as_mut_ptr().cast();
+    let status = unsafe {
+        benchmark_encode_reading(
+            buffer,
+            std::mem::size_of_val(&words),
+            &mut length,
+            id.try_into().unwrap(),
+            bytes.as_ptr(),
+            bytes.len(),
+        )
+    };
+    if status != 0 {
+        return Err("1.3 could not encode the native reading".into());
+    }
+    let payload = unsafe { std::slice::from_raw_parts(buffer, length) };
+    let durability = if flush { Durability::Flush } else { Durability::Fast };
+    pool.append_lite3_now(payload, durability).map_err(|error| error.to_string())
 }
 
 pub fn next(
-    reader: &mut Tail<'_>,
+    reader: &mut Reader<'_>,
     fixture: &Fixture,
 ) -> Result<Option<(u64, Option<u64>)>, String> {
-    let Fixture::Json(expected) = fixture else {
-        return Err("the 1.3 driver accepts JSON only".into());
-    };
-    reader
-        .next_message()
-        .map(|message| {
-            message.map(|message| (message.seq, crate::check_payload(&message.data, expected)))
-        })
-        .map_err(|error| error.to_string())
+    match (reader, fixture) {
+        (Reader::Json(reader), Fixture::Json(expected)) => reader
+            .next_message()
+            .map(|message| {
+                message.map(|message| (message.seq, crate::check_payload(&message.data, expected)))
+            })
+            .map_err(|error| error.to_string()),
+        (Reader::Native(reader), Fixture::NativeBytes(expected)) => {
+            let Some(mut frame) = reader.next_frame().map_err(|error| error.to_string())? else {
+                return Ok(None);
+            };
+            let doc = Lite3DocRef::new(&frame.payload);
+            let data = doc.key_offset("data").map_err(|error| error.to_string())?;
+            if doc.bool_at_key(data, "end").unwrap_or(false) {
+                return Ok(Some((frame.seq, None)));
+            }
+            let mut id = 0;
+            let status = unsafe {
+                benchmark_check_reading(
+                    frame.payload.as_mut_ptr(),
+                    frame.payload.len(),
+                    &mut id,
+                    expected.as_ptr(),
+                    expected.len(),
+                )
+            };
+            if status != 0 || id < 0 {
+                return Err("1.3 reader found an invalid native reading".into());
+            }
+            Ok(Some((frame.seq, Some(id as u64))))
+        }
+        _ => Err("reader and fixture disagree".into()),
+    }
 }

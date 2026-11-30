@@ -91,21 +91,11 @@ func TestManagedChildrenKeepTheirSnapshotAfterWrapperReassignment(t *testing.T) 
 
 func TestManagedChildKeepsDuplicateProofAfterWrapperReassignment(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "reassigned-duplicate")
-	original, err := pool.feedView(map[string]any{"ab": 1, "bA": 2}, nil)
+	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded := original.Lite3()
-	key := bytes.Index(encoded, []byte("bA\x00"))
-	if key < 0 {
-		t.Fatal("missing collision key")
-	}
-	copy(encoded[key:key+2], "ab")
-	seq, err := feedLite3Sequence(pool, encoded, DurabilityFast)
-	if err != nil {
-		t.Fatal(err)
-	}
-	message, err := pool.getView(seq)
+	message, err := pool.getView(receipt.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,9 +107,12 @@ func TestManagedChildKeepsDuplicateProofAfterWrapperReassignment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer selector.Close()
-	slots, err := selector.read(child.owner, child.node)
-	if err != nil || int64(slots[0].integer) != 2 {
-		t.Fatalf("lost canonical duplicate proof: %v %v", slots, err)
+	selected, err := selector.Read(&messageView{valueSnapshot: child.owner, dataNode: child.node})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if value, ok := selected[0].Int64(); !ok || value != 2 {
+		t.Fatalf("lost canonical duplicate value: %v %v", value, ok)
 	}
 	data, err := child.JSON()
 	if err != nil {

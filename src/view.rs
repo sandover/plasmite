@@ -14,7 +14,6 @@ use crate::core::error::{Error, ErrorKind};
 use crate::core::lite3::{JsonValue, Lite3DocRef, sys};
 pub use owned::OwnedValue;
 pub(crate) use ser::copy_serialized;
-#[cfg(not(target_arch = "wasm32"))]
 pub(crate) use ser::{CodecError, JsonWriter, ValueWriter};
 use std::collections::HashMap;
 
@@ -235,6 +234,14 @@ impl MessageView {
             validate_source(source)?;
         }
         if self.is_text_backed() {
+            let sender_matches = match (sender, meta.get_key(c"sender")) {
+                (None, None) => true,
+                (Some(sender), Some(field)) => field.text() == Some(sender),
+                _ => false,
+            };
+            if sender_matches && self.text_body().is_some() {
+                return Ok(self.clone());
+            }
             return self.replace_text_metadata(sender, source);
         }
         if sender.is_none() && meta.len()? == 1 + usize::from(source.is_some()) {
@@ -279,6 +286,15 @@ impl MessageView {
             Storage::Text(text) => Some(text),
             _ => None,
         }
+    }
+
+    pub(crate) fn snapshot_bytes(&self) -> &[u8] {
+        self.text_snapshot()
+            .map_or_else(|| self.bytes(), |text| text.body.as_slice())
+    }
+
+    pub(crate) fn from_snapshot(bytes: Vec<u8>, seq: u64, time: u64) -> Result<Self, Error> {
+        Self::from_text_body(bytes, seq, time, text::CANONICAL_TEXT)
     }
 
     /// Export a Lite3 payload. The view owns the returned bytes.
@@ -1100,19 +1116,28 @@ mod read_into_tests {
             PoolOptions::new(1024 * 1024),
         )
         .unwrap();
-        let data =
-            crate::core::lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":{"x":7}}"#)
-                .unwrap();
-        let seq = pool.append(data.as_slice()).unwrap();
+        let seq = pool
+            .feed(&serde_json::json!({"x": 7}), crate::api::Feed::new())
+            .unwrap()
+            .seq;
+        let expected = pool
+            .fetch(crate::api::Read::default())
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .to_json()
+            .unwrap();
         let mut small = [0x55; 4];
         let (required, _, _) = pool.get_into(seq, &mut small).unwrap();
-        assert_eq!(required, data.len());
+        assert_eq!(required, expected.len());
         assert_eq!(small, [0x55; 4]);
         let mut output = vec![0; required];
         let (len, time, flags) = pool.get_into(seq, &mut output).unwrap();
         drop(pool);
-        let view = MessageView::from_owned(output, seq, time, flags).unwrap();
-        assert_eq!(len, data.len());
+        assert_eq!(output, expected);
+        let view = MessageView::from_text_line(output, seq, time, flags).unwrap();
+        assert_eq!(len, expected.len());
         assert_eq!(view.data().get("x").unwrap().unwrap().integer(), Some(7));
     }
 }

@@ -995,7 +995,9 @@ Invariants: Message data enters the DOM as text.
             return;
           }
           const prior = currentPool();
-          const pools = (Array.isArray(payload.pools) ? payload.pools : []).slice().sort((a, b) => a.name.localeCompare(b.name));
+          const listed = Array.isArray(payload.pools) ? payload.pools : [];
+          const warnings = listed.filter((pool) => pool.warning).map((pool) => pool.name + " — " + pool.warning);
+          const pools = listed.filter((pool) => !pool.warning).sort((a, b) => a.name.localeCompare(b.name));
           const inner = sharedInner(pools);
           const names = new Set(pools.map((pool) => pool.name));
           for (const name of shapes.keys()) if (!names.has(name)) shapes.delete(name);
@@ -1023,7 +1025,7 @@ Invariants: Message data enters the DOM as text.
             card.classList.add("arrived");
           }
           setStatus(pools.length + (pools.length === 1 ? " pool" : " pools"));
-          $("map-error").textContent = "";
+          $("map-error").textContent = warnings.join("\n");
           if (state.selected && !state.stopReader && cursor(state.nextSeq) != null) startReader(state.selected);
           if (state.requested) {
             const requested = state.requested;

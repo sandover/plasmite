@@ -143,27 +143,13 @@ pub fn run_bench(args: BenchArgs, program_version: &str) -> Result<(), Error> {
                 )?;
                 results.push(follow);
 
-                let get_indexed = bench_get_scan(
+                results.extend(bench_get_scan(
                     &pool_path,
                     *pool_size,
                     *payload_bytes,
                     args.messages,
                     *durability,
-                    None,
-                    "indexed",
-                )?;
-                results.extend(get_indexed);
-
-                let get_scan_only = bench_get_scan(
-                    &pool_path,
-                    *pool_size,
-                    *payload_bytes,
-                    args.messages,
-                    *durability,
-                    Some(0),
-                    "scan_only",
-                )?;
-                results.extend(get_scan_only);
+                )?);
 
                 for writers in &args.writers {
                     if *writers <= 1 {
@@ -757,15 +743,9 @@ fn bench_get_scan(
     payload_bytes: usize,
     messages: u64,
     durability: Durability,
-    index_capacity: Option<u32>,
-    mode_label: &str,
 ) -> Result<Vec<Value>, Error> {
     let _ = std::fs::remove_file(pool_path);
-    let mut options = PoolOptions::new(pool_size);
-    if let Some(index_capacity) = index_capacity {
-        options = options.with_index_capacity(index_capacity);
-    }
-    let mut pool = Pool::create(pool_path, options)?;
+    let mut pool = Pool::create(pool_path, PoolOptions::new(pool_size))?;
 
     let payload_once = payload_for_bytes(payload_bytes, None, false)?;
     for _ in 0..messages {
@@ -800,20 +780,15 @@ fn bench_get_scan(
             1,
             dur,
             durability,
-            Some(&format!("{mode_label}:{label}")),
+            Some(label),
         );
-        let (lane, runtime_path) = if mode_label == "indexed" {
-            ("fetch_get_indexed", "index_lookup")
-        } else {
-            ("fetch_get_scan_only", "scan_lookup")
-        };
         out.push(with_runtime_metadata(
             entry,
-            lane,
+            "fetch_get_indexed",
             "single_process",
             "none",
             "none",
-            runtime_path,
+            "checkpoint_lookup",
         ));
     }
     Ok(out)

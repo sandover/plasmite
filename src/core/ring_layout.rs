@@ -6,7 +6,6 @@
 //!   more frames than asked for, or when stored frame metadata is inconsistent.
 use crate::core::cursor::ReadResult;
 use crate::core::error::Error;
-use crate::core::frame::{self, FRAME_HEADER_LEN};
 use crate::core::pool::{Pool, PoolHeader};
 use crate::core::text_pool;
 
@@ -77,12 +76,9 @@ impl Pool {
                     if frame.seq != oldest + spans.len() as u64 {
                         return Ok(None);
                     }
-                    let len = if header.is_plaintext() {
-                        text_pool::frame_len(frame.payload.len())
-                    } else {
-                        frame::frame_total_len(FRAME_HEADER_LEN, frame.payload.len())
+                    let Some(len) = text_pool::frame_len(frame.payload.len()) else {
+                        return Ok(None);
                     };
-                    let Some(len) = len else { return Ok(None) };
                     spans.push(FrameSpan {
                         seq: frame.seq,
                         offset: offset as u64,
@@ -101,32 +97,33 @@ impl Pool {
 
 #[cfg(test)]
 mod tests {
-    use crate::core::frame::{FRAME_COMMIT_MARKER_LEN, FRAME_HEADER_LEN};
+    use crate::api::Feed;
     use crate::core::pool::{Pool, PoolOptions};
 
-    fn pool_with(ring_bytes: u64, payloads: &[usize]) -> (tempfile::TempDir, Pool) {
+    fn pool_with(payloads: &[usize]) -> (tempfile::TempDir, Pool) {
         let dir = tempfile::tempdir().expect("tempdir");
-        let mut pool = Pool::create(
-            dir.path().join("ring.plasmite"),
-            PoolOptions::new(4096 + ring_bytes).with_index_capacity(0),
-        )
-        .expect("create");
+        let mut pool = Pool::create(dir.path().join("ring.plasmite"), PoolOptions::new(32768))
+            .expect("create");
         for &size in payloads {
-            pool.append(&vec![b'x'; size]).expect("append");
+            pool.feed(
+                &serde_json::json!({"sample": "x".repeat(size)}),
+                Feed::default(),
+            )
+            .expect("feed");
         }
         (dir, pool)
     }
 
     #[test]
     fn empty_pool_has_no_frames() {
-        let (_dir, pool) = pool_with(4096, &[]);
+        let (_dir, pool) = pool_with(&[]);
         let layout = pool.ring_layout(64).expect("layout");
         assert_eq!(layout.frames, Some(Vec::new()));
     }
 
     #[test]
     fn frames_run_from_tail_to_head_in_order() {
-        let (_dir, pool) = pool_with(4096, &[10, 200, 40]);
+        let (_dir, pool) = pool_with(&[10, 200, 40]);
         let layout = pool.ring_layout(64).expect("layout");
         let frames = layout.frames.expect("frames");
         assert_eq!(frames.iter().map(|f| f.seq).collect::<Vec<_>>(), [1, 2, 3]);
@@ -141,8 +138,7 @@ mod tests {
 
     #[test]
     fn frames_follow_the_ring_past_the_end() {
-        let payload = 512 - FRAME_HEADER_LEN - FRAME_COMMIT_MARKER_LEN;
-        let (_dir, pool) = pool_with(4096, &[payload; 11]);
+        let (_dir, pool) = pool_with(&[250; 40]);
         let layout = pool.ring_layout(64).expect("layout");
         let frames = layout.frames.expect("frames");
         assert_eq!(frames[0].offset, layout.tail);
@@ -154,7 +150,7 @@ mod tests {
 
     #[test]
     fn uneven_wrap_keeps_the_oldest_frame_readable() {
-        let (_dir, pool) = pool_with(4096, &[300; 15]);
+        let (_dir, pool) = pool_with(&[300; 35]);
         let layout = pool.ring_layout(64).expect("layout");
         let frames = layout.frames.expect("frames");
         assert!(layout.tail > 0, "the ring should have wrapped");
@@ -167,12 +163,12 @@ mod tests {
             .expect("oldest");
         assert_eq!(frames.first().expect("first").seq, oldest);
         assert_eq!(pool.get(oldest).expect("read oldest").seq, oldest);
-        crate::core::validate::validate_pool_state(pool.header(), pool.mmap()).expect("valid pool");
+        crate::core::text_pool::validate_records(pool.header(), pool.mmap()).expect("valid pool");
     }
 
     #[test]
     fn too_many_frames_are_not_listed() {
-        let (_dir, pool) = pool_with(4096, &[10, 10, 10]);
+        let (_dir, pool) = pool_with(&[10, 10, 10]);
         let layout = pool.ring_layout(2).expect("layout");
         assert_eq!(layout.frames, None);
     }

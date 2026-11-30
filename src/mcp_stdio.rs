@@ -20,7 +20,7 @@ use serde_json::{Map, Value, json};
 type InFlight = Mutex<HashMap<JsonRpcId, Arc<AtomicBool>>>;
 
 struct Job {
-    payload: Result<Value, JsonRpcError>,
+    payload: Result<(Value, Option<Error>), JsonRpcError>,
     id: Option<JsonRpcId>,
     cancel: Option<Arc<AtomicBool>>,
 }
@@ -56,7 +56,7 @@ fn read_requests(sender: mpsc::Sender<Job>, pending: &InFlight) -> Result<(), Er
             continue;
         }
         let payload = parse_jsonrpc_line(message);
-        if let Ok(request) = &payload
+        if let Ok((request, _)) = &payload
             && request.get("jsonrpc").and_then(Value::as_str) == Some("2.0")
             && request.get("id").is_none()
             && request.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
@@ -71,7 +71,7 @@ fn read_requests(sender: mpsc::Sender<Job>, pending: &InFlight) -> Result<(), Er
         let id = payload
             .as_ref()
             .ok()
-            .and_then(|request| request.get("id"))
+            .and_then(|(request, _)| request.get("id"))
             .and_then(request_id);
         let cancel = if let Some(id) = &id {
             let mut pending = pending.lock().unwrap();
@@ -121,7 +121,7 @@ fn dispatch_requests(
         cancel,
     } in receiver
     {
-        let request = match payload {
+        let (request, feed_error) = match payload {
             Ok(value) => value,
             Err(error) => {
                 write_parse_error(&mut writer, error)?;
@@ -146,7 +146,7 @@ fn dispatch_requests(
             DispatchOutcome::NoResponse
         } else {
             let mut dispatcher = McpDispatcher::new(handler.clone().with_cancel(cancel.clone()));
-            dispatcher.dispatch_value_with_legacy(request, legacy_initialized || initialize)
+            dispatcher.dispatch_checked_value(request, legacy_initialized || initialize, feed_error)
         };
         let suppress = if let Some(id) = id {
             // Once removed, a later cancel is for a response already committed to the wire.

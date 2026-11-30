@@ -34,7 +34,7 @@
     "expect":[1,2,3]
   },
   "retention": {
-    "size":16384,
+    "size":32768,
     "inserts":64,
     "padding_bytes":1024,
     "since":1,

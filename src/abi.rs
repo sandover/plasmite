@@ -11,7 +11,7 @@
 #![allow(clippy::result_large_err)]
 
 use crate::abi_remote::{PoolHandle, RemoteFrames};
-use crate::api::internal::{RemotePoolTransport, UdpPoolTransport};
+use crate::api::internal::UdpPoolTransport;
 use crate::api::{Feed, LocalClient, PoolOptions, PoolRef, Read, Since, TailOutcome, TailState};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::notify::CancelSignal;
@@ -296,9 +296,15 @@ fn open_pool_handle(
     out_pool: *mut *mut pls_pool,
     out_err: *mut *mut pls_error,
 ) -> i32 {
-    let client = match borrow_client(client, out_err) {
-        Ok(client) => client,
-        Err(code) => return code,
+    let default_client;
+    let client = if client.is_null() {
+        default_client = LocalClient::new();
+        &default_client
+    } else {
+        match borrow_client(client, out_err) {
+            Ok(client) => &client.client,
+            Err(code) => return code,
+        }
     };
     let pool_ref = match parse_pool_ref(pool_ref, out_err) {
         Ok(pool_ref) => pool_ref,
@@ -318,10 +324,8 @@ fn open_pool_handle(
             })
             .map(PoolHandle::Remote),
         _ => match source {
-            Some(source) => client
-                .client
-                .open_pool_with_source(&pool_ref, create, source),
-            None => client.client.open_pool(&pool_ref, create),
+            Some(source) => client.open_pool_with_source(&pool_ref, create, source),
+            None => client.open_pool(&pool_ref, create),
         }
         .map(PoolHandle::from),
     };
@@ -524,35 +528,6 @@ pub extern "C" fn pls_udp_client_open_pool(
 pub extern "C" fn pls_udp_pool_free(pool: *mut pls_udp_pool) {
     if !pool.is_null() {
         unsafe { drop(Box::from_raw(pool)) };
-    }
-}
-
-#[unsafe(export_name = "pls_internal_udp_pool_feed_lite3")]
-pub extern "C" fn pls_udp_pool_feed_lite3(
-    pool: *mut pls_udp_pool,
-    payload: *const u8,
-    payload_len: usize,
-    options: *const pls_feed_options,
-    out_err: *mut *mut pls_error,
-) -> i32 {
-    if pool.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("pool is null"),
-        );
-    }
-    if payload.is_null() {
-        return fail(
-            out_err,
-            Error::new(ErrorKind::Usage).with_message("lite3_bytes is null"),
-        );
-    }
-    let payload = unsafe { std::slice::from_raw_parts(payload, payload_len) };
-    let result =
-        parse_feed(options).and_then(|feed| unsafe { &*pool }.pool.feed_lite3(payload, feed));
-    match result {
-        Ok(()) => 0,
-        Err(err) => fail(out_err, err),
     }
 }
 
@@ -954,7 +929,7 @@ fn parse_pool_ref(input: *const c_char, out_err: *mut *mut pls_error) -> Result<
 }
 
 // Callers retain these C input bytes through the ABI operation.
-unsafe fn feed_input_bytes<'a>(
+pub(crate) unsafe fn feed_input_bytes<'a>(
     bytes: *const u8,
     len: usize,
     name: &str,
@@ -1232,6 +1207,7 @@ pub struct pls_pool_info {
     newest_seq: u64,
     about: pls_buf,
     example_json: pls_buf,
+    warning: pls_buf,
 }
 
 impl pls_pool_info {
@@ -1256,6 +1232,9 @@ impl pls_pool_info {
                 .about
                 .map_or_else(pls_buf::default, |text| owned_bytes(text.into_bytes())),
             example_json: example_json.map_or_else(pls_buf::default, owned_bytes),
+            warning: info
+                .warning
+                .map_or_else(pls_buf::default, |text| owned_bytes(text.into_bytes())),
         })
     }
 }
@@ -1265,6 +1244,7 @@ impl Drop for pls_pool_info {
         pls_buf_free(&mut self.path);
         pls_buf_free(&mut self.about);
         pls_buf_free(&mut self.example_json);
+        pls_buf_free(&mut self.warning);
     }
 }
 
@@ -1441,7 +1421,7 @@ fn write_wire(out: *mut pls_buf, value: &impl serde::Serialize) -> Result<(), Er
 }
 
 #[unsafe(export_name = "pls_internal_pool_feed_json")]
-pub extern "C" fn pls_pool_feed_json(
+pub extern "C" fn pls_pool_feed_json_message(
     pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
@@ -1460,31 +1440,12 @@ pub extern "C" fn pls_pool_feed_json(
         Err(code) => return code,
     };
     let result = (|| {
-        let parsed = crate::core::lite3::ParsedJson::parse(unsafe {
-            feed_input_bytes(bytes, len, "json_bytes")
-        }?)?;
+        let bytes = unsafe { feed_input_bytes(bytes, len, "json_bytes") }?;
         let (durability, tags) = feed_arguments(options)?;
-        let tags = tags.unwrap_or_default();
-        let payload = parsed.encode_message(&tags)?;
-        let doc = payload.as_doc();
-        let data =
-            crate::core::lite3::JsonValue::new(doc, doc.message_data_offset(ErrorKind::Corrupt)?)?;
-        let crate::api::FeedReceipt { seq, time } =
-            pool.pool.append_prepared(payload.as_slice(), durability)?;
-        let wire =
-            crate::interface_wire::MessageWire::new(seq, crate::api::format_ts(time)?, &tags, data)
-                .with_source(pool.pool.source().map(str::to_owned));
-        if len < 4096 {
-            return write_wire(out, &wire);
-        }
-        // Use input size as a hint without reserving space for arbitrarily
-        // large amounts of whitespace that never reach the receipt.
-        let bytes = wire.to_json_bytes(len.min(64 * 1024)).map_err(|err| {
-            Error::new(ErrorKind::Internal)
-                .with_message("failed to serialize response")
-                .with_source(err)
-        })?;
-        write_json_buf(out, bytes)
+        let message = pool
+            .pool
+            .feed_prepared_json(bytes, &tags.unwrap_or_default(), durability)?;
+        write_json_buf(out, message.to_json()?)
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
@@ -1518,8 +1479,8 @@ pub extern "C" fn pls_pool_feed_lite3(
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
 
-#[unsafe(export_name = "pls_internal_pool_feed_json_receipt")]
-pub extern "C" fn pls_pool_feed_json_receipt(
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_pool_feed_json(
     pool: *mut pls_pool,
     bytes: *const u8,
     len: usize,
@@ -1527,25 +1488,31 @@ pub extern "C" fn pls_pool_feed_json_receipt(
     out: *mut pls_feed_receipt,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if out.is_null() {
-        return fail(
-            error,
-            Error::new(ErrorKind::Usage).with_message("out_receipt is null"),
-        );
-    }
     let pool = match borrow_pool(pool, error) {
         Ok(pool) => pool,
         Err(code) => return code,
     };
     let result = (|| {
-        let parsed = crate::core::lite3::ParsedJson::parse(unsafe {
-            feed_input_bytes(bytes, len, "json_bytes")
-        }?)?;
+        let json = unsafe { feed_input_bytes(bytes, len, "json_bytes") }?;
         let (durability, tags) = feed_arguments(options)?;
-        let payload = parsed.encode_message(&tags.unwrap_or_default())?;
-        let crate::api::FeedReceipt { seq, time } =
-            pool.pool.append_prepared(payload.as_slice(), durability)?;
-        unsafe { out.write(pls_feed_receipt { seq, time }) };
+        let view = crate::view::MessageView::from_text_json(
+            json,
+            &tags.unwrap_or_default(),
+            pool.pool.source(),
+        )?;
+        let crate::api::FeedReceipt { seq, time } = match &mut pool.pool {
+            PoolHandle::Local(pool) => {
+                let receipt = pool.feed_prepared_view(view, durability)?;
+                crate::api::FeedReceipt {
+                    seq: receipt.seq,
+                    time: receipt.time,
+                }
+            }
+            PoolHandle::Remote(pool) => pool.feed_view_receipt(&view, durability)?,
+        };
+        if !out.is_null() {
+            unsafe { out.write(pls_feed_receipt { seq, time }) };
+        }
         Ok(())
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
@@ -1639,6 +1606,7 @@ fn parse_read(options: *const pls_read_options) -> Result<Read, Error> {
         3 => Read::since(Since::At(options.start_value)),
         4 => Read::since(Since::Ago(Duration::from_nanos(options.start_value))),
         5 => Read::last(options.start_value),
+        6 => Read::after(options.start_value),
         _ => return Err(Error::new(ErrorKind::Usage).with_message("invalid read start kind")),
     };
     Ok(read.tags(unsafe { batches::tag_spans(options.tags, options.tags_len) }?))
@@ -1666,9 +1634,9 @@ fn read_state(
         PoolHandle::Remote(pool) => {
             let options = options.cancel(cancel.flag());
             let reader = if live {
-                pool.follow_lite3(options)?
+                pool.follow(options)?
             } else {
-                pool.fetch_lite3(options)?
+                pool.fetch(options)?
             };
             RemoteFrames::start(reader, cancel.flag()).map(StreamState::Remote)
         }
@@ -1834,7 +1802,7 @@ pub extern "C" fn pls_pool_fetch_lite3(
 }
 
 // A successful UDP feed only confirms local socket admission.
-#[unsafe(export_name = "pls_internal_udp_pool_feed_json")]
+#[unsafe(no_mangle)]
 pub extern "C" fn pls_udp_pool_feed_json(
     pool: *mut pls_udp_pool,
     bytes: *const u8,
@@ -1845,14 +1813,47 @@ pub extern "C" fn pls_udp_pool_feed_json(
     let result = (|| {
         let pool = unsafe { pool.as_ref() }
             .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
-        let data: serde_json::Value =
-            serde_json::from_slice(unsafe { feed_input_bytes(bytes, len, "json_bytes") }?)
-                .map_err(|err| {
-                    Error::new(ErrorKind::Usage)
-                        .with_message("invalid JSON object")
-                        .with_source(err)
-                })?;
-        pool.pool.feed(&data, parse_feed(options)?)
+        let bytes = unsafe { feed_input_bytes(bytes, len, "json_bytes") }?;
+        let (durability, tags) = feed_arguments(options)?;
+        let view =
+            crate::view::MessageView::from_text_json(bytes, &tags.unwrap_or_default(), None)?;
+        pool.pool.feed_prepared(&view, durability)
+    })();
+    result.map_or_else(|err| fail(error, err), |()| 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_udp_pool_feed_device(
+    pool: *mut pls_udp_pool,
+    bytes: *const u8,
+    len: usize,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let result = (|| {
+        let pool = unsafe { pool.as_ref() }
+            .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
+        let body = unsafe { feed_input_bytes(bytes, len, "device body") }?;
+        if body.first() != Some(&0) {
+            crate::api::internal::decode_device_feed(body, None, &[])?;
+        }
+        pool.pool.send_payload(body)
+    })();
+    result.map_or_else(|err| fail(error, err), |()| 0)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_udp_pool_forward_json(
+    pool: *mut pls_udp_pool,
+    bytes: *const u8,
+    len: usize,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let result = (|| {
+        let pool = unsafe { pool.as_ref() }
+            .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
+        let bytes = unsafe { feed_input_bytes(bytes, len, "JSON message") }?;
+        let view = crate::abi::batches::prepare_json_message(bytes, None)?;
+        pool.pool.feed_prepared(&view, Durability::Fast)
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
@@ -1915,6 +1916,51 @@ pub extern "C" fn pls_udp_pool_read(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn c_pool_list_includes_legacy_warning_and_readable_pool() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive = directory.path().join("archive.plasmite");
+        std::fs::write(
+            &archive,
+            include_bytes!("../tests/fixtures/pool-v1.3.0.plasmite"),
+        )
+        .unwrap();
+        drop(
+            crate::api::Pool::create(
+                directory.path().join("live.plasmite"),
+                crate::api::PoolOptions::new(32768),
+            )
+            .unwrap(),
+        );
+
+        let path = std::ffi::CString::new(directory.path().to_str().unwrap()).unwrap();
+        let mut client = std::ptr::null_mut();
+        let mut error = std::ptr::null_mut();
+        assert_eq!(
+            super::pls_client_new(path.as_ptr(), &mut client, &mut error),
+            0
+        );
+        let mut list = super::pls_pool_list {
+            entries: std::ptr::null(),
+            len: 0,
+        };
+        assert_eq!(super::pls_pool_list(client, &mut list, &mut error), 0);
+        assert_eq!(list.len, 2);
+        let entries = unsafe { std::slice::from_raw_parts(list.entries, list.len) };
+        let legacy = entries.iter().find(|entry| entry.warning.len != 0).unwrap();
+        let warning =
+            unsafe { std::slice::from_raw_parts(legacy.warning.data, legacy.warning.len) };
+        assert!(
+            std::str::from_utf8(warning)
+                .unwrap()
+                .contains("Read it with Plasmite 1.3")
+        );
+        assert_eq!((legacy.oldest_seq, legacy.newest_seq), (0, 0));
+        assert!(entries.iter().any(|entry| entry.warning.len == 0));
+        super::pls_pool_list_free(&mut list);
+        super::pls_client_free(client);
+    }
+
     use super::*;
     use std::ffi::{CStr, CString};
 
@@ -1931,7 +1977,7 @@ mod tests {
 
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("sensor.plasmite");
-        let mut writer = Pool::create(&path, PoolOptions::new(65536).with_plaintext()).unwrap();
+        let mut writer = Pool::create(&path, PoolOptions::new(65536)).unwrap();
         let pool = Box::into_raw(Box::new(pls_pool {
             pool: Pool::open(&path).unwrap().into(),
         }));
@@ -2032,10 +2078,6 @@ mod tests {
         let endpoint = CString::new(format!("udp://{}", peer.local_addr().unwrap())).unwrap();
         let base = 1u64 << 53;
         let timestamp = 1_700_000_000_000_000_001u64;
-        let payload =
-            crate::api::lite3::encode_message(&["tag".into()], &serde_json::json!({"value":17}))
-                .unwrap();
-        let expected = payload.as_slice().to_vec();
         let worker = std::thread::spawn(move || {
             let mut buffer = [0; 4096];
             let (len, address) = peer.recv_from(&mut buffer).unwrap();
@@ -2057,7 +2099,13 @@ mod tests {
             let send = |packet: Vec<u8>| {
                 peer.send_to(&packet, address).unwrap();
             };
-            send(wire::data(id, base + 10, timestamp, payload.as_slice()).unwrap());
+            let data = |seq| {
+                let json = format!(
+                    r#"{{"seq":{seq},"time":"2023-11-14T22:13:20.000000001Z","meta":{{"tags":["tag"]}},"data":{{"value":17}}}}"#
+                );
+                wire::data(id, json.as_bytes()).unwrap()
+            };
+            send(data(base + 10));
             let progress = |terminal| {
                 wire::control(
                     wire::PROGRESS,
@@ -2086,7 +2134,7 @@ mod tests {
                 .unwrap(),
             );
             for seq in [base + 12, base + 11, base + 12] {
-                send(wire::data(id, seq, timestamp, payload.as_slice()).unwrap());
+                send(data(seq));
             }
             send(progress(true));
         });
@@ -2144,15 +2192,12 @@ mod tests {
                         pls_udp_event_free(&mut event);
                         continue;
                     }
-                    assert_eq!(
-                        unsafe {
-                            std::slice::from_raw_parts(event.payload.data, event.payload.len)
-                        },
-                        expected
-                    );
                     let mut message = pls_buf::default();
                     assert_eq!(pls_udp_event_message(&event, &mut message, &mut error), 0);
-                    assert_eq!(parse_buf(&message)["seq"], event.seq);
+                    let parsed = parse_buf(&message);
+                    assert_eq!(parsed["seq"], event.seq);
+                    assert_eq!(parsed["data"]["value"], 17);
+                    assert_eq!(parsed["meta"]["tags"], serde_json::json!(["tag"]));
                     pls_buf_free(&mut message);
                 }
                 2 => {
@@ -2177,7 +2222,10 @@ mod tests {
         for owner in retained {
             let mut len = 0;
             let bytes = unsafe { crate::abi_views::pls_message_raw(owner, &mut len) };
-            assert_eq!(unsafe { std::slice::from_raw_parts(bytes, len) }, expected);
+            let payload = unsafe { std::slice::from_raw_parts(bytes, len) };
+            let seq = unsafe { crate::abi_views::pls_message_seq(owner) };
+            let decoded = crate::api::Message::from_lite3(seq, timestamp, payload).unwrap();
+            assert_eq!(decoded.data().unwrap()["value"], 17);
             assert_eq!(
                 unsafe { crate::abi_views::pls_message_time(owner) },
                 timestamp
@@ -2274,22 +2322,9 @@ mod tests {
             tags: ptr::null(),
             tags_len: 0,
         };
-        assert_eq!(
-            pls_pool_feed_json_receipt(
-                pool,
-                json.as_ptr(),
-                json.len(),
-                &options(0),
-                ptr::null_mut(),
-                &mut error
-            ),
-            -1
-        );
-        pls_error_free(error);
-        error = ptr::null_mut();
         for (input, durability) in [(b"bad".as_slice(), 0), (json.as_slice(), 42)] {
             assert_ne!(
-                pls_pool_feed_json_receipt(
+                pls_pool_feed_json(
                     pool,
                     input.as_ptr(),
                     input.len(),
@@ -2318,7 +2353,7 @@ mod tests {
         pls_error_free(error);
         error = ptr::null_mut();
         assert_eq!(
-            pls_pool_feed_json_receipt(
+            pls_pool_feed_json(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2351,6 +2386,17 @@ mod tests {
             unreachable!()
         };
         assert_eq!(identity.time, storage.get(2).unwrap().time);
+        assert_eq!(
+            pls_pool_feed_json(
+                pool,
+                json.as_ptr(),
+                json.len(),
+                &options(0),
+                ptr::null_mut(),
+                &mut error
+            ),
+            0
+        );
     }
 
     #[test]
@@ -2367,9 +2413,9 @@ mod tests {
             data: ptr::null_mut(),
             len: 0,
         };
-        let json = br#"{"n":18446744073709551615}"#;
+        let json = br#"{"n":9223372036854775807}"#;
         assert_eq!(
-            pls_pool_feed_json(
+            pls_pool_feed_json_message(
                 pool,
                 json.as_ptr(),
                 json.len(),
@@ -2453,7 +2499,7 @@ mod tests {
             data: std::ptr::null_mut(),
             len: 0,
         };
-        let rc = pls_pool_feed_json(
+        let rc = pls_pool_feed_json_message(
             pool,
             payload.as_bytes().as_ptr(),
             payload.as_bytes().len(),
@@ -2539,7 +2585,10 @@ mod tests {
         let rc = pls_lite3_stream_next_wait(stream, 0, &mut frame, &mut err);
         assert_eq!(rc, 1, "lite3 stream next failed");
         assert_eq!(frame.seq, 1);
-        assert_eq!(take_lite3_payload(&frame), payload.as_slice());
+        let bytes = take_lite3_payload(&frame);
+        let view = crate::view::MessageView::from_owned(bytes, frame.seq, frame.time, 0).unwrap();
+        assert_eq!(view.data().get("x").unwrap().unwrap().integer(), Some(1));
+        assert_eq!(frame.time, receipt.time);
         pls_lite3_frame_free(&mut frame);
         pls_lite3_stream_free(stream);
 
@@ -2682,7 +2731,7 @@ mod tests {
             data: std::ptr::null_mut(),
             len: 0,
         };
-        let rc = pls_pool_feed_json(
+        let rc = pls_pool_feed_json_message(
             pool,
             std::ptr::null(),
             0,
@@ -2695,6 +2744,39 @@ mod tests {
         assert_eq!(kind, error_kind_code(ErrorKind::Usage));
         assert_eq!(message, "json_bytes is null");
 
+        let invalid = br#"{"reading":{"id":-9223372036854775809}}"#;
+        err = ptr::null_mut();
+        let mut receipt = pls_feed_receipt { seq: 0, time: 0 };
+        assert_eq!(
+            pls_pool_feed_json(
+                pool,
+                invalid.as_ptr(),
+                invalid.len(),
+                ptr::null(),
+                &mut receipt,
+                &mut err,
+            ),
+            -1
+        );
+        let (kind, message, _, _, _) = take_error(err);
+        assert_eq!(kind, error_kind_code(ErrorKind::Usage));
+        assert!(message.contains("integer -9223372036854775809 at /data/reading/id"));
+        assert_eq!(receipt.seq, 0);
+
+        err = ptr::null_mut();
+        let valid = br#"{"reading":{"min":-9223372036854775808,"max":9223372036854775807}}"#;
+        assert_eq!(
+            pls_pool_feed_json(
+                pool,
+                valid.as_ptr(),
+                valid.len(),
+                ptr::null(),
+                &mut receipt,
+                &mut err,
+            ),
+            0
+        );
+        assert_eq!(receipt.seq, 1);
         pls_pool_free(pool);
         pls_client_free(client);
     }

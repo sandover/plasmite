@@ -3,7 +3,6 @@ package udp
 import (
 	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -84,23 +83,27 @@ func BenchmarkOwnedUDP(b *testing.B) {
 							if n < 24 {
 								return fmt.Errorf("short subscription")
 							}
-							header := append([]byte{0, 'P', 'U', 'D', 'P', 1, 4, 0}, request[8:24]...)
+							header := append([]byte{0, 'P', 'U', 'D', 'P', 2, 4, 0}, request[8:24]...)
 							progress := append(header, []byte(`{"start_seq":1,"next_seq":1,"lease_ms":30000,"terminal":false}`)...)
 							if _, e = peer.WriteToUDP(progress, address); e != nil {
 								return e
 							}
-							packet := make([]byte, 40+len(encoded))
-							copy(packet, header)
-							packet[6] = 7
-							copy(packet[40:], encoded)
-							binary.BigEndian.PutUint64(packet[32:40], 123)
+							var envelope struct {
+								Meta json.RawMessage `json:"meta"`
+								Data json.RawMessage `json:"data"`
+							}
+							if err := json.Unmarshal([]byte(source.String()), &envelope); err != nil {
+								return err
+							}
+							header[6] = 7
 							select {
 							case <-ack:
 							case <-stop:
 								return nil
 							}
 							for i := 1; i <= b.N; i++ {
-								binary.BigEndian.PutUint64(packet[24:32], uint64(i))
+								body := fmt.Sprintf(`{"seq":%d,"time":"1970-01-01T00:00:00.000000123Z","meta":%s,"data":%s}`, i, envelope.Meta, envelope.Data)
+								packet := append(header, []byte(body+"\n")...)
 								if _, e = peer.WriteToUDP(packet, address); e != nil {
 									return e
 								}

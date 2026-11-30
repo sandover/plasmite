@@ -10,7 +10,6 @@ use std::fmt::Write as _;
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
-pub(crate) const FLAG: u64 = 1 << 62;
 pub(crate) const MAX_PAYLOAD_ABS: usize = 256 * 1024 * 1024;
 pub(crate) const MAGIC: &str = "plasmite-text-2";
 const GUIDE: usize = 8192;
@@ -358,7 +357,6 @@ impl Layout {
         Ok(PoolHeader {
             head_off: head,
             tail_off: tail,
-            tail_next_off: tail,
             oldest_seq: control.oldest.0,
             newest_seq: control.newest.0,
             ..self.header
@@ -394,8 +392,39 @@ impl Layout {
             .checked_add(1)
             .ok_or_else(sequence_exhausted)?;
         let record = PreparedRecord::new(seq, time, payload)?;
-        let plan = super::plan::plan_append(header, raw, record.len())?;
+        let plan = super::plan::plan_append_span(header, raw, record.width)?;
         publish_records(raw, opening, plan, &[record])
+    }
+
+    pub(crate) fn append_many(
+        &self,
+        raw: &mut [u8],
+        messages: &[(&[u8], u64)],
+    ) -> Result<PoolHeader, Error> {
+        let opening = self.validated_controls(raw)?;
+        let header = opening.2;
+        if messages.is_empty() {
+            return Ok(header);
+        }
+        let first = header
+            .newest_seq
+            .checked_add(1)
+            .ok_or_else(sequence_exhausted)?;
+        let last = header
+            .newest_seq
+            .checked_add(messages.len() as u64)
+            .ok_or_else(sequence_exhausted)?;
+        let records = (first..=last)
+            .zip(messages)
+            .map(|(seq, &(body, time))| PreparedRecord::new(seq, time, body))
+            .collect::<Result<Vec<_>, _>>()?;
+        let total = records.iter().try_fold(0usize, |size, record| {
+            size.checked_add(record.width)
+                .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("batch size overflow"))
+        })?;
+        let mut plan = super::plan::plan_append_span(header, raw, total)?;
+        plan.next_header.newest_seq = last;
+        publish_records(raw, opening, plan, &records)
     }
 }
 
@@ -472,7 +501,6 @@ fn publish_records(
                 0
             },
             tail_off: tail,
-            tail_next_off: tail,
             ..header
         };
         let first = next_generation(generation)?;
@@ -567,8 +595,6 @@ pub(crate) fn geometry(file_size: u64) -> Option<PoolHeader> {
         ring_size,
         head_off: 0,
         tail_off: 0,
-        tail_next_off: 0,
-        flags: FLAG,
         oldest_seq: 0,
         newest_seq: 0,
     })
@@ -1111,24 +1137,54 @@ mod tests {
     #[test]
     fn process_interruption_exposes_only_published_plaintext_records() {
         const CHILD_PATH: &str = "PLASMITE_TEXT_INTERRUPT_TEST_POOL";
+        const CHILD_BATCH: &str = "PLASMITE_TEXT_INTERRUPT_TEST_BATCH";
         let large = json!({"data":"z".repeat(14000)});
+        let batch = [
+            json!({"part":1,"data":"z".repeat(7000)}),
+            json!({"part":2,"data":"z".repeat(7000)}),
+        ];
         if let Some(path) = std::env::var_os(CHILD_PATH) {
             let mut pool = Pool::open(path).unwrap();
-            pool.feed(&large, Feed::default()).unwrap();
+            if std::env::var_os(CHILD_BATCH).is_some() {
+                let bodies = batch
+                    .iter()
+                    .map(|data| {
+                        crate::view::MessageView::from_text_value(data, &[], None, None)
+                            .unwrap()
+                            .text_body()
+                            .unwrap()
+                            .to_vec()
+                    })
+                    .collect::<Vec<_>>();
+                pool.append_prepared_text_batch(&bodies, crate::api::Durability::Fast)
+                    .unwrap();
+            } else {
+                pool.feed(&large, Feed::default()).unwrap();
+            }
             panic!("append should have exited at the selected stage");
         }
 
         let directory = tempfile::tempdir().unwrap();
-        for (stage, expect_large) in [("retired", false), ("written", false), ("published", true)] {
-            let path = directory.path().join(stage);
-            let mut writer = Pool::create(&path, PoolOptions::new(32768).with_plaintext()).unwrap();
+        for (stage, batched, committed) in [
+            ("retired", false, 0),
+            ("written", false, 0),
+            ("published", false, 1),
+            ("record", true, 0),
+            ("written", true, 0),
+            ("published", true, 2),
+        ] {
+            let path = directory.path().join(format!("{stage}-{batched}"));
+            let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
             for n in 1..=180 {
                 writer.feed(&json!({"n":n}), Feed::default()).unwrap();
             }
             let last = writer.bounds().unwrap().newest_seq.unwrap();
             drop(writer);
-            let child = std::process::Command::new(std::env::current_exe().unwrap())
-                .args([
+            let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+            if batched {
+                child.env(CHILD_BATCH, "1");
+            }
+            let child = child.args([
                     "--exact",
                     "core::text_pool::tests::process_interruption_exposes_only_published_plaintext_records",
                 ])
@@ -1139,7 +1195,7 @@ mod tests {
             assert_eq!(child.status.code(), Some(93), "{stage}: {child:?}");
 
             let mut writer = Pool::open(path).unwrap();
-            let expected_last = last + u64::from(expect_large);
+            let expected_last = last + committed;
             let bounds = writer.bounds().unwrap();
             if let Some(first) = bounds.oldest_seq {
                 assert_eq!(bounds.newest_seq, Some(expected_last), "{stage}");
@@ -1147,7 +1203,9 @@ mod tests {
                 for expected in first..=expected_last {
                     let message = reader.next_message().unwrap().unwrap();
                     assert_eq!(message.seq, expected, "{stage}");
-                    let data = if expected > last {
+                    let data = if expected > last && batched {
+                        batch[(expected - last - 1) as usize].clone()
+                    } else if expected > last {
                         large.clone()
                     } else {
                         json!({"n":expected})
@@ -1157,8 +1215,8 @@ mod tests {
                 assert!(reader.next_message().unwrap().is_none(), "{stage}");
             } else {
                 assert!(
-                    !expect_large,
-                    "{stage}: the committed record must be readable"
+                    committed == 0,
+                    "{stage}: committed records must be readable"
                 );
             }
             let next = writer
@@ -1172,11 +1230,7 @@ mod tests {
     fn info_checks_boundary_data_without_exporting_lite3() {
         use crate::core::pool::{AppendOptions, Durability};
         let dir = tempfile::tempdir().unwrap();
-        let mut pool = Pool::create(
-            dir.path().join("events"),
-            PoolOptions::new(32768).with_plaintext(),
-        )
-        .unwrap();
+        let mut pool = Pool::create(dir.path().join("events"), PoolOptions::new(32768)).unwrap();
         pool.feed(&json!({"n":1}), Feed::default()).unwrap();
         let first = pool.info().unwrap().metrics.unwrap().age;
         assert!(first.oldest_time.is_some());

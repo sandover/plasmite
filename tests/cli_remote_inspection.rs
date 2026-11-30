@@ -59,6 +59,58 @@ fn connect(home: &Path, server: &ServeProcess) {
 }
 
 #[test]
+fn https_pipe_returns_receipts_for_the_valid_prefix() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    let directory = temp.path().join("pools");
+    let home = temp.path().join("access");
+    create_pool(&directory, "pipe");
+    let server = ServeProcess::start(&directory);
+    connect(&home, &server);
+    let url = format!("{}/pipe", server.remote_url);
+    let mut feed = cmd()
+        .env("HOME", &home)
+        .env("APPDATA", &home)
+        .env_remove("XDG_CONFIG_HOME")
+        .args(["feed", &url, "--format", "json", "--source", "test-pipe"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start piped HTTPS feed");
+    feed.stdin.take().unwrap().write_all(
+        b"{\"n\":9223372036854775807}\n{\"n\":-9223372036854775808}\n{\"n\":-9223372036854775809}\n{\"n\":4}\n",
+    ).unwrap();
+    let output = feed.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("-9223372036854775809 at /data/n"));
+
+    let decode = |bytes: &[u8]| -> Vec<Value> {
+        serde_json::Deserializer::from_slice(bytes)
+            .into_iter()
+            .collect::<Result<Vec<_>, _>>()
+            .unwrap()
+    };
+    let receipts = decode(&output.stdout);
+    assert_eq!(receipts.len(), 2);
+    let fetched = inspect(&home, &["fetch", &url, "--after", "1", "--format", "json"]);
+    assert!(
+        fetched.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fetched.stderr)
+    );
+    let messages = decode(&fetched.stdout);
+    assert_eq!(messages.len(), 2);
+    for (index, (message, receipt)) in messages.iter().zip(&receipts).enumerate() {
+        assert_eq!(receipt["seq"], index + 2);
+        assert_eq!(message["seq"], receipt["seq"]);
+        assert_eq!(message["time"], receipt["time"]);
+        assert_eq!(message["meta"]["source"], "test-pipe");
+    }
+    assert_eq!(messages[0]["data"]["n"], i64::MAX);
+    assert_eq!(messages[1]["data"]["n"], i64::MIN);
+}
+
+#[test]
 fn loopback_inspection_matches_local_reports() {
     let temp = tempfile::tempdir().expect("tempdir");
     let directory = temp.path().join("pools");

@@ -53,7 +53,7 @@ fn view_read_reports_gaps_cancels_and_handles_empty_fetch() {
     let directory = tempfile::tempdir().unwrap();
     let mut pool = Pool::create(
         directory.path().join("policy.plasmite"),
-        PoolOptions::new(16384),
+        PoolOptions::new(32768),
     )
     .unwrap();
     for _ in 0..100 {

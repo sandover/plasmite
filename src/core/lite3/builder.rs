@@ -13,11 +13,13 @@ pub(crate) struct Builder {
     growth_retries: u32,
 }
 impl Builder {
+    #[cfg(test)]
     pub fn new(tags: &[&str]) -> Result<Self, Error> {
         let mut b = Self::new_without_data(tags)?;
         b.data = b.container(0, Some("data"), false)?;
         Ok(b)
     }
+    #[cfg(test)]
     pub(crate) fn new_without_data(tags: &[&str]) -> Result<Self, Error> {
         Self::new_with_metadata(tags, None, None)
     }
@@ -217,11 +219,6 @@ impl Builder {
         }
         Ok(())
     }
-    pub(crate) fn data_is_empty(&self) -> Result<bool, Error> {
-        self.check_failed()?;
-        let bytes = unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) };
-        Ok(Lite3DocRef::new(bytes).count_at(self.data)? == 0)
-    }
     pub fn finish(self) -> Result<MessageView, Error> {
         self.check_failed()?;
         let bytes = unsafe { std::slice::from_raw_parts(self.words.as_ptr().cast(), self.len) };
@@ -249,6 +246,7 @@ impl Builder {
     ///
     /// # Safety
     /// The caller must satisfy the construction proof for finish_proven.
+    #[cfg(test)]
     pub(crate) unsafe fn finish_legacy(mut self) -> Result<MessageView, Error> {
         self.check_failed()?;
         self.words[0] = self.words[0].wrapping_sub(self.growth_retries << 8);

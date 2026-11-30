@@ -135,9 +135,6 @@ type Message = message.Message
 // JSON passes an explicitly encoded data object to Feed.
 type JSON = json.RawMessage
 
-// Lite3 passes the stored encoding of a message to Feed.
-type Lite3 []byte
-
 type Pool interface {
 	Close()
 	Info() (PoolInfo, error)

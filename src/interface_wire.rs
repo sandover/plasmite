@@ -1,27 +1,12 @@
 //! Purpose: Define the canonical serialized data shared by interface adapters.
-//! Exports: Internal message, Lite3 header, pool-info, bounds, metrics, and error wire types.
+//! Exports: Internal message, pool-info, bounds, metrics, and error wire types.
 //! Role: Single source of truth for stable interface field names and omission rules.
 //! Invariants: This module contains representation only, not transport policy.
 
 use crate::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-pub(crate) const LITE3_RECORD_HEADER_LEN: usize = 5;
-pub(crate) const LITE3_MESSAGE_ID_LEN: usize = 16;
-pub(crate) const LITE3_MESSAGE_RECORD: u8 = b'M';
-pub(crate) const LITE3_CONTROL_RECORD: u8 = b'C';
-
-#[allow(
-    dead_code,
-    reason = "The CLI and HTTP server write record headers in the binary crate."
-)]
-pub(crate) fn encode_lite3_record_header(kind: u8, length: u32) -> [u8; LITE3_RECORD_HEADER_LEN] {
-    let mut header = [0; LITE3_RECORD_HEADER_LEN];
-    header[0] = kind;
-    header[1..].copy_from_slice(&length.to_be_bytes());
-    header
-}
+use std::collections::BTreeMap;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub(crate) struct MessageWire<D = Value, T = Vec<String>> {
@@ -38,8 +23,14 @@ pub(crate) struct MessageMetaWire<T = Vec<String>> {
     pub(crate) sender: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) source: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub(crate) types: BTreeMap<String, String>,
 }
 
+#[allow(
+    dead_code,
+    reason = "The library constructs message envelopes for both pool formats."
+)]
 impl<D, T> MessageWire<D, T> {
     pub(crate) fn new(seq: u64, time: String, tags: T, data: D) -> Self {
         Self {
@@ -49,6 +40,7 @@ impl<D, T> MessageWire<D, T> {
                 tags,
                 sender: None,
                 source: None,
+                types: BTreeMap::new(),
             },
             data,
         }
@@ -65,12 +57,9 @@ impl<D, T> MessageWire<D, T> {
     }
 }
 
+#[cfg(test)]
 impl MessageWire {
     /// Move the existing data tree into the JSON envelope.
-    #[allow(
-        dead_code,
-        reason = "The CLI and HTTP server use this in the binary crate"
-    )]
     pub(crate) fn into_json(self) -> Value {
         let mut meta = Value::from_iter([("tags", Value::from(self.meta.tags))]);
         if let Some(sender) = self.meta.sender {
@@ -78,6 +67,9 @@ impl MessageWire {
         }
         if let Some(source) = self.meta.source {
             meta["source"] = source.into();
+        }
+        if !self.meta.types.is_empty() {
+            meta["types"] = serde_json::to_value(self.meta.types).expect("string map");
         }
         Value::from_iter([
             ("seq", self.seq.into()),
@@ -118,6 +110,8 @@ pub(crate) struct PoolInfoWire {
     pub(crate) about: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) example: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) warning: Option<String>,
 }
 
 macro_rules! pool_info_wire {
@@ -139,6 +133,7 @@ macro_rules! pool_info_wire {
             },
             about: info.description.about.clone(),
             example: info.description.example.clone(),
+            warning: info.warning.clone(),
             metrics: info
                 .metrics
                 .as_ref()
@@ -354,6 +349,7 @@ mod tests {
                 tags: vec!["build".to_string(), "green".to_string()],
                 sender: None,
                 source: None,
+                types: Default::default(),
             },
             data: json!({"ok": true}),
         };
@@ -402,6 +398,7 @@ mod tests {
             metrics: None,
             about: None,
             example: None,
+            warning: None,
         };
 
         let value = serde_json::to_value(wire).expect("serialize pool info");

@@ -158,7 +158,7 @@ func TestPlaintextViewTypedDecodeMatchesStandardJSON(t *testing.T) {
 		t.Skip("set PLASMITE_BIN to the local Plasmite executable")
 	}
 	dir := t.TempDir()
-	if out, err := exec.Command(bin, "--dir", dir, "pool", "create", "--text", "typed").CombinedOutput(); err != nil {
+	if out, err := exec.Command(bin, "--dir", dir, "pool", "create", "typed").CombinedOutput(); err != nil {
 		t.Fatalf("create plaintext pool: %v\n%s", err, out)
 	}
 	client, err := NewClient(dir)
@@ -216,31 +216,11 @@ func checkTypedDecode(t *testing.T, pool *Pool) {
 
 func TestManagedViewDuplicateProofCrossesBoundaryWithoutPointers(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "duplicate-views")
-	receipt, err := pool.feedNativeReceipt(map[string]any{"ab": 1, "bA": 2}, nil)
+	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	original, err := pool.getView(receipt.Seq)
-	if err != nil {
-		t.Fatal(err)
-	}
-	both, err := prepareSelector("/ab", "/bA")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer both.Close()
-	values, err := both.Read(original)
-	if err != nil {
-		t.Fatal(err)
-	}
-	bytes := original.Lite3()
-	second := int(values[1].node)
-	copy(bytes[second-3:second-1], "ab") // Valid collision probe: ab and bA share their native hash.
-	seq, err := feedLite3Sequence(pool, bytes, DurabilityFast)
-	if err != nil {
-		t.Fatal(err)
-	}
-	view, err := pool.getView(seq)
+	view, err := pool.getView(receipt.Seq)
 	if err != nil {
 		t.Fatal(err)
 	}

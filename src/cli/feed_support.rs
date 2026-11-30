@@ -2,16 +2,16 @@
 
 use super::message_stream::{InputFormat, InputRecord, read_records};
 use super::output::OutputMode;
-use super::output_support::{emit_lite3, emit_message};
-use super::support::message_from_lite3;
-use crate::ColorMode;
-use plasmite::api::{
-    Durability, Error, ErrorKind, Feed, FeedInput, Message, Pool, RemotePool, lite3,
-};
+use plasmite::api::internal::LocalPoolTransport;
+use plasmite::api::{Durability, Error, ErrorKind, Feed, FeedReceipt, Pool, RemotePool};
+use plasmite::view::MessageView;
 use serde::Deserialize;
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::time::{Duration, Instant};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -26,11 +26,13 @@ struct MessageInput {
 struct MessageMeta {
     tags: Vec<String>,
     source: Option<String>,
+    #[serde(default)]
+    types: BTreeMap<String, String>,
 }
 
 // Reserve only the canonical output envelope. Partial envelopes and objects
 // with application fields remain ordinary data, even when they contain `data`.
-fn is_message_shape(value: &Value) -> bool {
+pub(super) fn is_message_shape(value: &Value) -> bool {
     value.as_object().is_some_and(|object| {
         object.len() == 4
             && ["seq", "time", "meta", "data"]
@@ -46,6 +48,16 @@ struct RecordData {
     data: Value,
     tags: Vec<String>,
     source: Option<String>,
+    types: BTreeMap<String, String>,
+}
+
+fn forwarded_tags(tags: &[String]) -> Result<(), Error> {
+    if tags.is_empty() {
+        return Ok(());
+    }
+    Err(Error::new(ErrorKind::Usage)
+        .with_message("complete messages supply their own tags")
+        .with_hint("Remove --tag to preserve the message's original tags."))
 }
 
 fn record_data(value: Value, tags: &[String], source: Option<&str>) -> Result<RecordData, Error> {
@@ -54,13 +66,10 @@ fn record_data(value: Value, tags: &[String], source: Option<&str>) -> Result<Re
             data: value,
             tags: tags.to_vec(),
             source: source.map(str::to_owned),
+            types: BTreeMap::new(),
         });
     }
-    if !tags.is_empty() {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("complete messages supply their own tags")
-            .with_hint("Remove --tag to preserve the message's original tags."));
-    }
+    forwarded_tags(tags)?;
     let message: MessageInput = serde_json::from_value(value).map_err(|err| {
         Error::new(ErrorKind::Usage)
             .with_message("invalid complete message")
@@ -92,41 +101,33 @@ fn record_data(value: Value, tags: &[String], source: Option<&str>) -> Result<Re
         data: message.data,
         tags: message.meta.tags,
         source: message.meta.source,
+        types: message.meta.types,
     })
 }
 
-fn record_payload(
+fn prepare_record(
     record: InputRecord,
     tags: &[String],
     source: Option<&str>,
-) -> Result<Vec<u8>, Error> {
+) -> Result<MessageView, Error> {
     match record {
-        InputRecord::Lite3 {
-            seq,
-            timestamp_ns,
-            payload,
-        } => {
-            let _ = (seq, timestamp_ns);
-            if !tags.is_empty() {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("Lite3 already contains a complete message")
-                    .with_hint("Remove --tag for Lite3 input."));
-            }
-            Ok(payload)
+        InputRecord::Forwarded(view) => {
+            forwarded_tags(tags)?;
+            Ok(view)
         }
         InputRecord::Json(value) => {
-            let RecordData { data, tags, source } = record_data(value, tags, source)?;
-            let payload = lite3::encode_message(&tags, &data)
-                .map_err(|err| err.with_hint("Put message contents in an object."))?;
-            match source {
-                Some(source) => Ok(plasmite::view::MessageView::from_feed_bytes(
-                    payload.as_slice(),
-                )?
-                .with_source(&source)?
-                .to_lite3()?
-                .to_vec()),
-                None => Ok(payload.as_slice().to_vec()),
+            let RecordData {
+                data,
+                tags,
+                source,
+                types,
+            } = record_data(value, tags, source)?;
+            if !data.is_object() {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("data must be object")
+                    .with_hint("Put message contents in an object."));
             }
+            MessageView::from_typed_json(&data, tags, source, types)
         }
     }
 }
@@ -142,8 +143,8 @@ pub(crate) struct FeedIngestContext<'a> {
     pub(crate) source: Option<&'a str>,
     pub(crate) durability: Durability,
     pub(crate) pool_handle: &'a mut Pool,
-    pub(crate) color_mode: ColorMode,
     pub(crate) output_mode: OutputMode,
+    pub(crate) color_mode: crate::ColorMode,
     pub(crate) input: InputFormat,
     pub(crate) stop: Option<&'a AtomicBool>,
 }
@@ -153,8 +154,8 @@ pub(crate) struct RemoteFeedIngestContext<'a> {
     pub(crate) source: Option<&'a str>,
     pub(crate) durability: Durability,
     pub(crate) remote_pool: &'a RemotePool,
-    pub(crate) color_mode: ColorMode,
     pub(crate) output_mode: OutputMode,
+    pub(crate) color_mode: crate::ColorMode,
     pub(crate) input: InputFormat,
     pub(crate) stop: Option<&'a AtomicBool>,
 }
@@ -165,7 +166,7 @@ struct IngestOptions<'a> {
     source: Option<&'a str>,
     input: InputFormat,
     output: OutputMode,
-    color: ColorMode,
+    color: crate::ColorMode,
     emit: bool,
     stop: Option<&'a AtomicBool>,
 }
@@ -173,52 +174,45 @@ struct IngestOptions<'a> {
 fn ingest_with_append(
     reader: impl Read,
     options: IngestOptions<'_>,
-    mut append: impl FnMut(&[u8]) -> Result<Message, Error>,
+    mut append: impl FnMut(&MessageView) -> Result<FeedReceipt, Error>,
 ) -> Result<u64, Error> {
     let count = read_records(reader, options.input, |record| {
-        let payload = record_payload(record, options.tags, options.source)?;
+        let view = prepare_record(record, options.tags, options.source)?;
         if options
             .stop
             .is_some_and(|stop| stop.load(Ordering::Acquire))
         {
             return Ok(());
         }
-        let receipt = append(&payload)?;
-        // A stdout error stops ingestion after the append has succeeded.
+        let receipt = append(&view)?;
         if options.emit {
-            if options.output.is_binary() {
-                emit_lite3(
-                    receipt.seq,
-                    receipt.time,
-                    receipt.to_lite3()?,
-                    options.output,
-                )?;
-            } else {
-                emit_message(
-                    message_from_lite3(receipt.seq, receipt.time, receipt.to_lite3()?)?,
-                    options.output,
-                    options.color,
-                )?;
-            }
+            emit_receipt_fields(
+                receipt.seq,
+                &receipt.time_rfc3339(),
+                options.output,
+                options.color,
+            )?;
         }
         Ok(())
     })?;
     Ok(count)
 }
 
-fn emit_receipt(receipt: Message, output: OutputMode, color: ColorMode) -> Result<(), Error> {
-    // A stdout error stops ingestion after the append has succeeded.
-    match output {
-        OutputMode::Json => {
-            let mut json = receipt.to_cli_json()?;
-            json.push(b'\n');
-            super::output::write_stdout(&json)
-        }
-        mode if mode.is_binary() => {
-            emit_lite3(receipt.seq, receipt.time, receipt.to_lite3()?, mode)
-        }
-        mode => super::output::emit_json_line(receipt.to_cli_json()?, mode, color),
+fn emit_receipt_fields(
+    seq: u64,
+    time: &str,
+    output: OutputMode,
+    color: crate::ColorMode,
+) -> Result<(), Error> {
+    if output == OutputMode::Json {
+        let line = format!("{{\"seq\":{seq},\"time\":\"{time}\"}}\n");
+        return super::output::write_stdout(line.as_bytes());
     }
+    super::output_support::emit_message(
+        serde_json::json!({"seq": seq, "time": time}),
+        output,
+        color,
+    )
 }
 
 pub(crate) fn ingest_from_stdin(
@@ -226,39 +220,137 @@ pub(crate) fn ingest_from_stdin(
     ctx: FeedIngestContext<'_>,
     emit: bool,
 ) -> Result<u64, Error> {
-    read_records(reader, ctx.input, |record| {
-        let feed = Feed::new().durability(ctx.durability);
-        let receipt = match record {
-            InputRecord::Json(value) => {
-                let RecordData { data, tags, source } = record_data(value, ctx.tags, ctx.source)?;
-                if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
-                    return Ok(());
-                }
-                if !data.is_object() {
-                    return Err(Error::new(ErrorKind::Usage)
-                        .with_message("data must be object")
-                        .with_hint("Put message contents in an object."));
-                }
-                let feed = feed.tags(tags);
-                let feed = match source {
-                    Some(source) => feed.source(source),
-                    None => feed,
-                };
-                ctx.pool_handle.feed(&data, feed)?
+    ingest_with_append(
+        reader,
+        IngestOptions {
+            tags: ctx.tags,
+            source: ctx.source,
+            input: ctx.input,
+            output: ctx.output_mode,
+            color: ctx.color_mode,
+            emit,
+            stop: ctx.stop,
+        },
+        |view| {
+            let stored = ctx.pool_handle.feed_received_view(
+                view,
+                Feed::new().durability(ctx.durability),
+                None,
+            )?;
+            Ok(FeedReceipt {
+                seq: stored.seq,
+                time: stored.time,
+            })
+        },
+    )
+}
+
+pub(crate) fn ingest_text_batches(
+    ring_bytes: u64,
+    tags: Vec<String>,
+    source: Option<String>,
+    input: InputFormat,
+    output: OutputMode,
+    color: crate::ColorMode,
+    mut append: impl FnMut(&[MessageView]) -> Result<Vec<FeedReceipt>, Error>,
+) -> Result<(), Error> {
+    const MAX_RECORDS: usize = 32;
+    const MAX_WAIT: Duration = Duration::from_millis(2);
+    let max_bytes = ring_bytes.min(64 * 1024) as usize;
+    let (send, receive) = mpsc::sync_channel(8);
+
+    // Stdin can remain open after a failure. The command can finish without
+    // waiting for the producer, and dropping the receiver releases a blocked send.
+    std::thread::Builder::new()
+        .name("plasmite-feed-input".into())
+        .spawn(move || {
+            let result = read_records(std::io::stdin(), input, |record| {
+                let view = prepare_record(record, &tags, source.as_deref())?;
+                send.send(Ok(view))
+                    .map_err(|_| Error::new(ErrorKind::Io).with_message("feed ended"))
+            });
+            if let Err(error) = result {
+                let _ = send.send(Err(error));
             }
-            record => {
-                let payload = record_payload(record, ctx.tags, ctx.source)?;
-                if ctx.stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
-                    return Ok(());
-                }
-                ctx.pool_handle.feed(FeedInput::Lite3(&payload), feed)?
+        })
+        .map_err(|error| {
+            Error::new(ErrorKind::Io)
+                .with_message("could not start feed input reader")
+                .with_source(error)
+        })?;
+
+    let mut batch = Vec::new();
+    let mut bytes = 0usize;
+    let mut began = Instant::now();
+    loop {
+        let next = if batch.is_empty() {
+            receive.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        } else {
+            receive.recv_timeout(MAX_WAIT.saturating_sub(began.elapsed()))
+        };
+        let view = match next {
+            Ok(Ok(view)) => view,
+            Ok(Err(error)) => {
+                emit_text_batch(&mut append, &mut batch, output, color)?;
+                return Err(error);
+            }
+            Err(RecvTimeoutError::Timeout) => {
+                emit_text_batch(&mut append, &mut batch, output, color)?;
+                bytes = 0;
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => {
+                return emit_text_batch(&mut append, &mut batch, output, color);
             }
         };
-        if emit {
-            emit_receipt(receipt, ctx.output_mode, ctx.color_mode)?;
+        let width = view.text_feed_upper_width();
+        if !batch.is_empty()
+            && (began.elapsed() >= MAX_WAIT || bytes.saturating_add(width) > max_bytes)
+        {
+            emit_text_batch(&mut append, &mut batch, output, color)?;
+            bytes = 0;
         }
-        Ok(())
-    })
+        if batch.is_empty() {
+            began = Instant::now();
+        }
+        batch.push(view);
+        bytes = bytes.saturating_add(width);
+        if batch.len() == MAX_RECORDS || bytes >= max_bytes {
+            emit_text_batch(&mut append, &mut batch, output, color)?;
+            bytes = 0;
+        }
+    }
+}
+
+fn emit_text_batch(
+    append: &mut impl FnMut(&[MessageView]) -> Result<Vec<FeedReceipt>, Error>,
+    batch: &mut Vec<MessageView>,
+    output: OutputMode,
+    color: crate::ColorMode,
+) -> Result<(), Error> {
+    if batch.is_empty() {
+        return Ok(());
+    }
+    let receipts = append(batch)?;
+    batch.clear();
+    if output != OutputMode::Json {
+        for receipt in receipts {
+            emit_receipt_fields(receipt.seq, &receipt.time_rfc3339(), output, color)?;
+        }
+        return Ok(());
+    }
+    let mut out = String::new();
+    use std::fmt::Write as _;
+    for receipt in receipts {
+        writeln!(
+            out,
+            r#"{{"seq":{},"time":"{}"}}"#,
+            receipt.seq,
+            receipt.time_rfc3339()
+        )
+        .expect("writing to a String");
+    }
+    super::output::write_stdout(out.as_bytes())
 }
 
 pub(crate) fn ingest_from_stdin_remote(
@@ -275,10 +367,8 @@ pub(crate) fn ingest_from_stdin_remote(
         emit: emit_receipt,
         stop: ctx.stop,
     };
-    let feed = Feed::new().durability(ctx.durability);
-    ingest_with_append(reader, options, |payload| {
-        ctx.remote_pool
-            .feed(FeedInput::Lite3(payload), feed.clone())
+    ingest_with_append(reader, options, |view| {
+        ctx.remote_pool.feed_view_receipt(view, ctx.durability)
     })
 }
 
@@ -291,11 +381,11 @@ pub(crate) fn ingest_from_stdin_udp(
     stop: Option<&AtomicBool>,
 ) -> Result<u64, Error> {
     read_records(reader, input, |record| {
-        let payload = record_payload(record, tags, source)?;
+        let view = prepare_record(record, tags, source)?;
         if stop.is_some_and(|stop| stop.load(Ordering::Acquire)) {
             return Ok(());
         }
-        pool.feed(FeedInput::Lite3(&payload), Feed::new())
+        pool.feed_prepared(&view, Durability::Fast)
     })
 }
 
@@ -303,45 +393,6 @@ pub(crate) fn ingest_from_stdin_udp(
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn local_typed_feed_matches_legacy_bytes_and_cli_receipts() {
-        let mut data = json!({
-            "z": [1, -0.0, i64::MIN, i64::MAX, "é\n\u{0000}"],
-            "a": {"nested": "x".repeat(16 * 1024), "empty": {}}
-        });
-        // Object keys cannot contain NUL, but JSON strings can.
-        for options in [
-            plasmite::api::PoolOptions::new(1024 * 1024),
-            plasmite::api::PoolOptions::new(1024 * 1024).with_plaintext(),
-        ] {
-            let path = tempfile::tempdir().unwrap();
-            let mut pool = Pool::create(path.path().join("events"), options).unwrap();
-            for tags in [vec![], vec!["plain tag".into(), "🐍".into()]] {
-                let expected =
-                    record_payload(InputRecord::Json(data.clone()), &tags, None).unwrap();
-                let receipt = pool.feed(&data, Feed::new().tags(tags)).unwrap();
-                if pool.stores_plaintext() {
-                    // Text pools export Lite3 from the stored canonical JSON.
-                    let stored = pool
-                        .fetch(plasmite::api::Read::last(1))
-                        .unwrap()
-                        .next_message()
-                        .unwrap()
-                        .unwrap();
-                    assert_eq!(receipt.to_lite3().unwrap(), stored.to_lite3().unwrap());
-                } else {
-                    assert_eq!(receipt.to_lite3().unwrap(), expected);
-                }
-                let original = message_from_lite3(receipt.seq, receipt.time, &expected).unwrap();
-                assert_eq!(
-                    receipt.to_cli_json().unwrap(),
-                    serde_json::to_vec(&original).unwrap()
-                );
-                data["z"][0] = json!(3);
-            }
-        }
-    }
 
     #[test]
     fn only_full_output_shape_is_reserved_and_validated() {
@@ -356,12 +407,12 @@ mod tests {
             let mut value = message.clone();
             value["time"] = json!(time);
             assert!(
-                record_payload(InputRecord::Json(value), &[], None).is_ok(),
+                prepare_record(InputRecord::Json(value), &[], None).is_ok(),
                 "{time}"
             );
         }
         assert!(
-            record_payload(InputRecord::Json(message.clone()), &["outer".into()], None).is_err()
+            prepare_record(InputRecord::Json(message.clone()), &["outer".into()], None).is_err()
         );
         for (field, invalid) in [
             ("seq", Value::Null),
@@ -380,7 +431,7 @@ mod tests {
             let mut value = message.clone();
             value[field] = invalid;
             assert!(
-                record_payload(InputRecord::Json(value), &[], None).is_err(),
+                prepare_record(InputRecord::Json(value), &[], None).is_err(),
                 "{field}"
             );
         }
@@ -391,7 +442,7 @@ mod tests {
             json!({"seq": 7, "time": "bad", "meta": {}, "data": {}}),
         ] {
             assert!(!is_message_shape(&value));
-            assert!(record_payload(InputRecord::Json(value), &[], None).is_ok());
+            assert!(prepare_record(InputRecord::Json(value), &[], None).is_ok());
         }
     }
 
@@ -399,10 +450,13 @@ mod tests {
     fn forwarding_ignores_other_metadata() {
         let input = json!({"seq":7,"time":"2026-10-14T00:00:00Z",
             "meta":{"tags":["keep"],"sender":"old","custom":true},"data":{"value":1}});
-        let bytes = record_payload(InputRecord::Json(input), &[], None).unwrap();
-        let message = Message::from_lite3(1, 1, &bytes).unwrap();
-        assert_eq!(message.tags().unwrap(), ["keep"]);
-        assert_eq!(message.data().unwrap(), &json!({"value":1}));
+        let message = prepare_record(InputRecord::Json(input), &[], None).unwrap();
+        let wire: Value = serde_json::from_slice(&message.to_json().unwrap()).unwrap();
+        assert_eq!(wire["meta"]["tags"], json!(["keep"]));
+        assert_eq!(
+            message.data().decode::<Value>().unwrap(),
+            json!({"value":1})
+        );
         assert_eq!(message.sender(), None);
     }
 
@@ -414,7 +468,7 @@ mod tests {
             source: None,
             input: InputFormat::Auto,
             output: OutputMode::Json,
-            color: ColorMode::Never,
+            color: crate::ColorMode::Never,
             emit: false,
             stop: Some(&stop),
         };

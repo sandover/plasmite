@@ -52,7 +52,7 @@ def _configure_unlocked():
     err = c.POINTER(c.POINTER(pls_error_t))
     owner = c.POINTER(c.c_void_p)
     signatures = {
-        "pls_view_from_lite3": (
+        "pls_internal_view_from_snapshot": (
             [c.c_char_p, c.c_size_t, c.c_uint64, c.c_uint64, owner, err],
             c.c_int,
         ),
@@ -85,8 +85,9 @@ def _configure_unlocked():
         "pls_internal_message_native_json": (
             [c.c_void_p, c.c_bool, c.POINTER(c.c_size_t)], c.c_void_p,
         ),
-        "pls_message_to_binary": (
-            [c.c_void_p, c.POINTER(c.c_void_p), c.POINTER(c.c_size_t), err], c.c_int
+        "pls_internal_view_snapshot": (
+            [c.c_void_p, c.POINTER(c.c_size_t)],
+            c.c_void_p,
         ),
         "pls_value_read": ([Ref, c.POINTER(Info), err], c.c_int),
         "pls_value_get": ([Ref, c.c_char_p, c.c_size_t, c.POINTER(Ref), err], c.c_int),
@@ -210,14 +211,13 @@ class MessageView:
     def __init__(self, ptr):
         self._ptr = ptr
 
-    def _lite3(self):
-        address = c.c_void_p()
+    def _snapshot(self):
         size = c.c_size_t()
-        _call(lib.pls_message_to_binary, self._ptr, c.byref(address), c.byref(size))
+        address = lib.pls_internal_view_snapshot(self._ptr, c.byref(size))
         return memoryview(c.string_at(address, size.value))
 
     def __bytes__(self):
-        return self._lite3().tobytes()
+        return self._snapshot().tobytes()
 
     def __del__(self):
         ptr = getattr(self, "_ptr", None)
@@ -374,7 +374,7 @@ def from_bytes(payload, seq, timestamp_ns):
     _configure()
     out = c.c_void_p()
     _call(
-        lib.pls_view_from_lite3, payload, len(payload), seq, timestamp_ns, c.byref(out)
+        lib.pls_internal_view_from_snapshot, payload, len(payload), seq, timestamp_ns, c.byref(out)
     )
     return MessageView(out)
 

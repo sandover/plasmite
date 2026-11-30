@@ -76,17 +76,21 @@ fn feed_preserves_the_source_through_a_json_pipe() {
     };
     let from_env = write(None);
     assert!(from_env.status.success(), "{from_env:?}");
-    assert!(parse_json_lines(&from_env.stdout)[0]["meta"].get("source").is_none());
+    assert!(
+        parse_json_lines(&follow_tail(temp.path(), "original", "1").stdout)[0]["meta"]
+            .get("source")
+            .is_none()
+    );
     let explicit = write(Some("cli-agent"));
     assert!(explicit.status.success(), "{explicit:?}");
     assert_eq!(
-        parse_json_lines(&explicit.stdout)[0]["meta"]["source"],
+        parse_json_lines(&follow_tail(temp.path(), "original", "1").stdout)[0]["meta"]["source"],
         "cli-agent"
     );
     let fetched = follow_tail(temp.path(), "original", "1");
     let copied = feed_stdin(temp.path(), "copy", &fetched.stdout);
     assert!(copied.status.success(), "{copied:?}");
-    let messages = parse_json_lines(&copied.stdout);
+    let messages = parse_json_lines(&follow_tail(temp.path(), "copy", "1").stdout);
     assert_eq!(messages[0]["meta"]["source"], "cli-agent");
     assert_eq!(messages[0]["seq"], 1);
     assert!(messages[0]["meta"].get("sender").is_none());
@@ -117,7 +121,7 @@ fn feed_lines_keeps_line_contents_and_rejects_invalid_utf8() {
     };
     let output = input(b"  compiler output  \r\n\nlast line");
     assert!(output.status.success(), "{output:?}");
-    let messages = parse_json_lines(&output.stdout);
+    let messages = parse_json_lines(&follow_tail(temp.path(), "logs", "3").stdout);
     assert_eq!(messages.len(), 3);
     for (message, line) in messages
         .iter()
@@ -204,7 +208,7 @@ fn default_messages_copy_edit_save_reload_and_chain() {
         "{}",
         String::from_utf8_lossy(&reload.stderr)
     );
-    let reloaded = parse_json_lines(&reload.stdout);
+    let reloaded = parse_json_lines(&follow_tail(&directory, "reloaded", "2").stdout);
     assert_eq!(reloaded.len(), 2);
     assert_eq!(reloaded[0]["seq"], 2);
     assert_eq!(reloaded[0]["data"]["temperature"], 20);
@@ -219,7 +223,7 @@ fn default_messages_copy_edit_save_reload_and_chain() {
         "{}",
         String::from_utf8_lossy(&chained.stderr)
     );
-    let chained_messages = parse_json_lines(&chained.stdout);
+    let chained_messages = parse_json_lines(&follow_tail(&directory, "chained", "2").stdout);
     assert_eq!(chained_messages.len(), 2);
     assert_eq!(chained_messages[0]["seq"], 1);
     assert_eq!(chained_messages[0]["data"]["temperature"], 20);
@@ -246,7 +250,7 @@ fn default_messages_copy_edit_save_reload_and_chain() {
             "{}",
             String::from_utf8_lossy(&fed.stderr)
         );
-        let messages = parse_json_lines(&fed.stdout);
+        let messages = parse_json_lines(&follow_tail(&directory, "edited", "2").stdout);
         assert_eq!(messages.len(), 2);
         assert_eq!(messages[0]["data"]["temperature"], 21);
         assert_eq!(messages[1]["data"]["temperature"], 22);
@@ -294,8 +298,9 @@ fn first_sparse_object_reaches_pool_before_stdin_closes() {
     let line = read_line_with_timeout(stdout, Duration::from_secs(2));
     let first = parse_json(line.trim());
     assert_eq!(first["seq"], 1);
-    assert_eq!(first["data"]["beat"], 1);
-    assert_eq!(first["meta"]["tags"], json!(["health"]));
+    let messages = parse_json_lines(&follow_tail(&directory, "heartbeat", "1").stdout);
+    assert_eq!(messages[0]["data"]["beat"], 1);
+    assert_eq!(messages[0]["meta"]["tags"], json!(["health"]));
     assert!(
         child.0.try_wait().unwrap().is_none(),
         "feed should still await stdin"
@@ -336,7 +341,7 @@ fn message_named_application_fields_are_preserved_and_old_flags_fail() {
         .expect("feed without data mode");
     assert!(ambiguous.status.success());
     assert_eq!(
-        parse_json(std::str::from_utf8(&ambiguous.stdout).unwrap())["data"],
+        parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0]["data"],
         application
     );
 
@@ -357,7 +362,7 @@ fn message_named_application_fields_are_preserved_and_old_flags_fail() {
         "{}",
         String::from_utf8_lossy(&written.stderr)
     );
-    let message = parse_json(std::str::from_utf8(&written.stdout).expect("utf8"));
+    let message = &parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0];
     assert_eq!(message["seq"], 2);
     assert_eq!(message["meta"]["tags"], json!(["outer"]));
     assert_eq!(message["data"], application);
@@ -376,7 +381,7 @@ fn message_named_application_fields_are_preserved_and_old_flags_fail() {
         .expect("tag without data mode");
     assert!(tag_without_data.status.success());
     assert_eq!(
-        parse_json(std::str::from_utf8(&tag_without_data.stdout).unwrap())["meta"]["tags"],
+        parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0]["meta"]["tags"],
         json!(["orphan"])
     );
 
@@ -469,13 +474,12 @@ fn follow_exits_after_the_pipe_closes_on_a_quiet_pool() {
 
 #[cfg(unix)]
 #[test]
-fn broken_pipe_stops_after_the_message_being_written() {
+fn broken_pipe_stops_after_the_batch_being_written() {
     let temp = tempfile::tempdir().expect("tempdir");
     let directory = temp.path().join("pools");
-    create_pool(&directory, "events");
-    let large_data = "x".repeat(256 * 1024);
-    let input = format!("{{\"n\":1}}\n{{\"large\":\"{large_data}\"}}\n{{\"n\":3}}\n");
-
+    std::fs::create_dir(&directory).unwrap();
+    let path = directory.join("events.plasmite");
+    drop(plasmite::api::Pool::create(&path, plasmite::PoolOptions::new(1 << 20)).unwrap());
     let mut child = KillOnDrop(
         cmd()
             .args(["--dir", directory.to_str().unwrap(), "feed", "events"])
@@ -484,18 +488,20 @@ fn broken_pipe_stops_after_the_message_being_written() {
             .spawn()
             .expect("start feed"),
     );
-    let stdin = child.0.stdin.take().expect("feed stdin");
-    let writer = thread::spawn(move || {
-        let mut stdin = stdin;
-        let result = stdin.write_all(input.as_bytes());
-        drop(stdin);
-        result
-    });
-
+    let mut stdin = child.0.stdin.take().expect("feed stdin");
+    stdin.write_all(b"{\"n\":1}\n").unwrap();
     let stdout = child.0.stdout.take().expect("feed stdout");
     let first_line = read_line_with_timeout(stdout, Duration::from_secs(5));
-    assert_eq!(parse_json(first_line.trim())["data"]["n"], 1);
-    let _ = writer.join().expect("stdin writer");
+    assert_eq!(parse_json(first_line.trim())["seq"], 1);
+    // The 256 KiB entry forms its own batch. Closing stdout must leave
+    // that committed entry readable and leave the next entry unpublished.
+    let write = thread::spawn(move || {
+        let input = format!(
+            "{{\"large\":\"{}\"}}\n{{\"n\":3}}\n",
+            "x".repeat(256 * 1024)
+        );
+        stdin.write_all(input.as_bytes())
+    });
     let status = wait_within(
         &mut child.0,
         Duration::from_secs(10),
@@ -505,6 +511,7 @@ fn broken_pipe_stops_after_the_message_being_written() {
         status.success(),
         "broken pipe should end successfully: {status:?}"
     );
+    let _ = write.join().unwrap();
 
     let second = cmd()
         .args([
@@ -522,12 +529,19 @@ fn broken_pipe_stops_after_the_message_being_written() {
         second.status.success(),
         "the failed output write follows its append"
     );
-    let third = cmd()
+    assert_eq!(
+        parse_json(std::str::from_utf8(&second.stdout).unwrap())["data"]["large"]
+            .as_str()
+            .unwrap()
+            .len(),
+        256 * 1024
+    );
+    let later_batch = cmd()
         .args(["--dir", directory.to_str().unwrap(), "fetch", "events", "3"])
         .output()
-        .expect("fetch third message");
+        .expect("fetch a message beyond the first possible batch");
     assert!(
-        !third.status.success(),
+        !later_batch.status.success(),
         "feed must stop after the broken pipe"
     );
 }
@@ -545,7 +559,7 @@ fn ordinary_partial_and_reserved_objects_use_the_same_rule_for_all_sources() {
         let text = application.to_string();
         let output = feed_stdin(&directory, "events", text.as_bytes());
         assert!(output.status.success());
-        let message = parse_json(std::str::from_utf8(&output.stdout).unwrap());
+        let message = &parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0];
         assert_eq!(message["data"], application);
         assert_eq!(message["meta"]["tags"], json!([]));
     }
@@ -559,7 +573,7 @@ fn ordinary_partial_and_reserved_objects_use_the_same_rule_for_all_sources() {
         .output()
         .unwrap();
     assert!(copied.status.success());
-    let message = parse_json(std::str::from_utf8(&copied.stdout).unwrap());
+    let message = &parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0];
     assert_eq!(message["seq"], 4);
     assert_ne!(message["time"], reserved["time"]);
     assert_eq!(message["data"], reserved["data"]);
@@ -576,17 +590,42 @@ fn ordinary_partial_and_reserved_objects_use_the_same_rule_for_all_sources() {
         .unwrap();
     assert!(inline.status.success());
     assert_eq!(
-        parse_json(std::str::from_utf8(&inline.stdout).unwrap())["data"],
+        parse_json_lines(&follow_tail(&directory, "events", "1").stdout)[0]["data"],
         reserved["data"]
     );
 
     let yaml = b"---\nx: 5\n...\n---\nseq: 900\ntime: '2000-01-01T00:00:00.000000000Z'\nmeta: {tags: [yaml]}\ndata: {x: 6}\n...\n";
     let output = feed_stdin(&directory, "events", yaml);
     assert!(output.status.success());
-    let messages = parse_json_lines(&output.stdout);
+    let messages = parse_json_lines(&follow_tail(&directory, "events", "2").stdout);
     assert_eq!(messages[0]["data"], json!({"x": 5}));
     assert_eq!(messages[1]["data"], json!({"x": 6}));
     assert_eq!(messages[1]["meta"]["tags"], json!(["yaml"]));
+}
+
+#[test]
+fn compact_forwarding_copies_data_bytes_and_keeps_only_the_declared_source() {
+    let temp = tempfile::tempdir().unwrap();
+    create_pool(temp.path(), "events");
+    let input = br#"{"seq":9,"time":"2000-01-01T00:00:00.000000000Z","meta":{"tags":["wire"],"sender":"old-key","source":"device-1"},"data":{"value":1e+20,"other": 0}}
+"#;
+    let sent = feed_stdin(temp.path(), "events", input);
+    assert!(sent.status.success(), "{sent:?}");
+    let receipt = parse_json_lines(&sent.stdout);
+    assert_eq!(receipt[0]["seq"], 1);
+    let output = follow_tail(temp.path(), "events", "1");
+    assert!(output.status.success(), "{output:?}");
+    let line = std::str::from_utf8(&output.stdout).unwrap();
+    assert!(
+        line.ends_with(",\"data\":{\"value\":1e+20,\"other\": 0}}\n"),
+        "{line}"
+    );
+    let messages = parse_json_lines(&output.stdout);
+    assert_eq!(
+        messages[0]["meta"],
+        json!({"tags":["wire"], "source":"device-1"})
+    );
+    assert_ne!(messages[0]["time"], "2000-01-01T00:00:00.000000000Z");
 }
 
 #[test]
@@ -604,14 +643,20 @@ fn invalid_reserved_message_stops_after_prior_success() {
 }
 
 #[test]
-fn actual_feed_follow_fetch_pipes_preserve_data_and_tags() {
+fn actual_follow_and_fetch_pipes_preserve_data_and_tags() {
     let temp = tempfile::tempdir().unwrap();
     let directory = temp.path().join("pools");
     for name in ["source", "destination"] {
         create_pool(&directory, name);
     }
+    let seeded = cmd()
+        .arg("--dir")
+        .arg(&directory)
+        .args(["feed", "source", "--tag", "pipe", "{\"x\":1}"])
+        .output()
+        .unwrap();
+    assert!(seeded.status.success());
     for args in [
-        vec!["feed", "source", "--tag", "pipe", "{\"x\":1}"],
         vec!["follow", "source", "--last", "1", "--one"],
         vec!["fetch", "source", "1"],
     ] {
@@ -635,12 +680,52 @@ fn actual_feed_follow_fetch_pipes_preserve_data_and_tags() {
             "{}",
             String::from_utf8_lossy(&copied.stderr)
         );
-        let message = parse_json(std::str::from_utf8(&copied.stdout).unwrap());
+        let message = &parse_json_lines(&follow_tail(&directory, "destination", "1").stdout)[0];
         assert_eq!(message["data"], json!({"x": 1}));
         assert_eq!(message["meta"]["tags"], json!(["pipe"]));
     }
     assert_eq!(
         parse_json_lines(&follow_tail(&directory, "destination", "3").stdout).len(),
-        3
+        2
     );
+}
+
+#[test]
+fn fetch_resumes_after_the_last_handled_sequence() {
+    let temp = tempfile::tempdir().expect("tempdir");
+    create_pool(temp.path(), "events");
+    let written = feed_stdin(temp.path(), "events", b"{\"id\":1}\n{\"id\":2}\n");
+    assert!(written.status.success(), "{written:?}");
+
+    let fetch = |args: &[&str]| {
+        cmd()
+            .arg("--dir")
+            .arg(temp.path())
+            .args(["fetch", "events"])
+            .args(args)
+            .output()
+            .expect("fetch")
+    };
+    let resumed = fetch(&["--after", "1"]);
+    assert!(resumed.status.success(), "{resumed:?}");
+    let messages = parse_json_lines(&resumed.stdout);
+    assert_eq!(messages.len(), 1);
+    assert_eq!(messages[0]["seq"], 2);
+
+    let all = fetch(&["--after", "0"]);
+    assert!(all.status.success(), "{all:?}");
+    assert_eq!(parse_json_lines(&all.stdout).len(), 2);
+
+    let empty = fetch(&["--after", "2"]);
+    assert!(empty.status.success(), "{empty:?}");
+    assert!(empty.stdout.is_empty());
+
+    for args in [
+        &["--after", "18446744073709551615"][..],
+        &["--after", "1", "--since", "2"],
+        &["--after", "1", "--last", "1"],
+        &["2", "--after", "1"],
+    ] {
+        assert!(!fetch(args).status.success(), "{args:?}");
+    }
 }

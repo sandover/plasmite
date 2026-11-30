@@ -12,10 +12,13 @@ import (
 	"unsafe"
 )
 
-// AdoptMessage transfers a checked snapshot from a sibling Go transport. The
-// parameter type is internal to the Go binding.
-func AdoptMessage(snapshot nativeview.Snapshot) *api.Message {
-	return adoptSnapshot(snapshot).message()
+// AdoptMessage copies a checked native message and releases its owner.
+func AdoptMessage(owner unsafe.Pointer) (*api.Message, error) {
+	view, err := adoptOwner((*C.pls_message_t)(owner))
+	if err != nil {
+		return nil, err
+	}
+	return view.message(), nil
 }
 
 // AdoptSnapshot is transport glue. Its internal parameter type prevents external

@@ -30,7 +30,7 @@ handle after releasing it.
   pls_udp_client_t    pls_udp_client_new               pls_udp_client_free
   pls_udp_pool_t      pls_udp_client_open_pool         pls_udp_pool_free
   pls_udp_follow_t    pls_udp_pool_follow/fetch        pls_udp_follow_free
-  pls_message_t       pls_pool_feed and reader items   pls_message_release
+  pls_message_t       reader items                     pls_message_release
   pls_view_cursor_t   pls_value_iter                   pls_cursor_free
   pls_selector_t      pls_selector_new                 pls_selector_free
   pls_builder_t       pls_builder_new                  pls_builder_free
@@ -128,8 +128,7 @@ extern "C" {
 #define pls_lite3_stream_free pls_internal_lite3_stream_free
 #define pls_lite3_stream_next_wait pls_internal_lite3_stream_next_wait
 #define pls_pool_feed_builder_view pls_internal_pool_feed_builder_view
-#define pls_pool_feed_json pls_internal_pool_feed_json
-#define pls_pool_feed_json_receipt pls_internal_pool_feed_json_receipt
+#define pls_pool_feed_json_message pls_internal_pool_feed_json
 #define pls_pool_feed_json_view pls_internal_pool_feed_json_view
 #define pls_pool_feed_lite3 pls_internal_pool_feed_lite3
 #define pls_pool_feed_lite3_receipt pls_internal_pool_feed_lite3_receipt
@@ -139,8 +138,6 @@ extern "C" {
 #define pls_stream_next_wait pls_internal_stream_next_wait
 #define pls_udp_event_message pls_internal_udp_event_message
 #define pls_udp_follow_next pls_internal_udp_follow_next
-#define pls_udp_pool_feed_json pls_internal_udp_pool_feed_json
-#define pls_udp_pool_feed_lite3 pls_internal_udp_pool_feed_lite3
 #define pls_udp_pool_read pls_internal_udp_pool_read
 #define pls_view_stream_next pls_internal_view_stream_next
 #endif
@@ -204,13 +201,15 @@ typedef struct pls_udp_event {
     pls_buf_t payload;
 } pls_udp_event_t;
 
-#ifdef PLS_INTERNAL_ABI
 /* A caller-owned receipt from a successful feed. Time counts Unix nanoseconds.
  * A failed call leaves the output untouched. */
 typedef struct pls_feed_receipt {
     uint64_t seq;
     uint64_t time;
-} pls_feed_receipt_t;
+} pls_receipt_t;
+
+#ifdef PLS_INTERNAL_ABI
+typedef pls_receipt_t pls_feed_receipt_t;
 
 typedef struct pls_lite3_frame {
     uint64_t seq;
@@ -246,7 +245,8 @@ typedef enum pls_read_start_kind {
     PLS_READ_SEQUENCE = 2,
     PLS_READ_TIME = 3,
     PLS_READ_AGO = 4,
-    PLS_READ_LAST = 5
+    PLS_READ_LAST = 5,
+    PLS_READ_AFTER = 6
 } pls_read_start_kind_t;
 
 typedef struct pls_read_options {
@@ -275,6 +275,7 @@ typedef struct pls_pool_info {
     uint64_t newest_seq;
     pls_buf_t about;
     pls_buf_t example_json;
+    pls_buf_t warning; /* A legacy file appears in lists with a warning and no bounds. */
 } pls_pool_info_t;
 
 typedef struct pls_pool_list {
@@ -303,12 +304,10 @@ int pls_pool_set_description(pls_pool_t *, const uint8_t *, size_t, pls_error_t 
 int pls_pool_delete(pls_client_t *, const char *, pls_error_t **);
 
 #ifdef PLS_INTERNAL_ABI
-int pls_pool_feed_json(pls_pool_t *, const uint8_t *, size_t,
+int pls_pool_feed_json_message(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_buf_t *, pls_error_t **);
 int pls_pool_feed_lite3(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_buf_t *, pls_error_t **);
-int pls_pool_feed_json_receipt(pls_pool_t *, const uint8_t *, size_t,
-    const pls_feed_options_t *, pls_feed_receipt_t *, pls_error_t **);
 int pls_pool_feed_lite3_receipt(pls_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_feed_receipt_t *, pls_error_t **);
 #endif
@@ -324,8 +323,17 @@ typedef struct pls_open_options {
     uint32_t create;
     const char *source;
 } pls_open_options_t;
+/* A NULL client uses the default pool directory. */
 int pls_pool_open(pls_client_t *, const char *, const pls_open_options_t *,
     pls_pool_t **, pls_error_t **);
+/* A NULL receipt skips the output. */
+int pls_pool_feed_json(pls_pool_t *, const uint8_t *, size_t,
+    const pls_feed_options_t *, pls_receipt_t *, pls_error_t **);
+/* Feed count JSON objects as one batch. Pass NULL to skip all receipts.
+ * Otherwise receipts points to count slots, filled only after a successful feed.
+ * An invalid input object leaves the pool unchanged. */
+int pls_pool_feed_many_json(pls_pool_t *, const pls_text_t *messages, size_t count,
+    const pls_feed_options_t *, pls_receipt_t *receipts, pls_error_t **);
 int pls_pool_follow(pls_pool_t *, const pls_read_options_t *, pls_reader_t **, pls_error_t **);
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_follow_lite3(pls_pool_t *, const pls_read_options_t *, pls_lite3_stream_t **, pls_error_t **);
@@ -373,20 +381,14 @@ int pls_udp_client_open_pool(
     pls_udp_pool_t **out_pool,
     pls_error_t **out_err);
 void pls_udp_pool_free(pls_udp_pool_t *pool);
-#ifdef PLS_INTERNAL_ABI
 /* UDP feed confirms local socket admission. It has no storage receipt. */
 int pls_udp_pool_feed_json(pls_udp_pool_t *, const uint8_t *, size_t,
     const pls_feed_options_t *, pls_error_t **);
+#ifdef PLS_INTERNAL_ABI
 /* Pass live=1 for follow or zero for fetch. Pass views=1 to receive owned
  * views through pls_udp_follow_next_view. The same cancel/close rules apply. */
 int pls_udp_pool_read(pls_udp_pool_t *, const pls_read_options_t *, uint32_t live,
     uint32_t views, pls_udp_follow_t **, pls_error_t **);
-int pls_udp_pool_feed_lite3(
-    pls_udp_pool_t *pool,
-    const uint8_t *payload,
-    size_t payload_len,
-    const pls_feed_options_t *options,
-    pls_error_t **out_err);
 /*
  * pls_udp_follow_next returns 1 for an event, 0 when `timeout_ms` expires,
  * 2 when a finite follow ends, 3 after a concurrent cancel, and -1 on error.
@@ -456,35 +458,29 @@ typedef struct pls_field_value {
     size_t offset;
     size_t len;
 } pls_field_value_t;
+#ifdef PLS_INTERNAL_ABI
 int pls_lite3_select(const uint8_t *payload, size_t len,
     const char *const *paths, size_t count, pls_field_value_t *out_values,
     pls_buf_t *out_bytes, pls_error_t **out_err);
+#endif
 /* Additive immutable snapshot API. Owners retain four-byte-aligned private
  * bytes independently of pool/stream lifetime. Retain/release and immutable
  * reads may run concurrently on independently held references. Keep an owner
  * alive through every borrowed access; never alter or forge a value_ref.
- * from_lite3 copies caller bytes. View readers return owned snapshots.
+ * Readers return owned snapshots.
  * Value references and borrowed key/string/byte spans need no individual free.
  * Mutation requires copying. A zero owner represents an absent value.
  */
 typedef struct pls_message_view pls_message_view_t;
 typedef pls_message_view_t pls_message_t;
+#ifdef PLS_INTERNAL_ABI
 typedef enum pls_feed_input_kind {
     PLS_FEED_JSON = 1,
     PLS_FEED_LITE3 = 2,
     PLS_FEED_MESSAGE = 3,
     PLS_FEED_BUILDER = 4
 } pls_feed_input_kind_t;
-/* JSON input is an object. Lite3 input is a stored envelope. Message input is
- * a direct pls_message_t pointer with length zero. A builder input is a direct
- * pls_builder_t pointer with length zero. Leave tags unset when
- * forwarding. The returned message owns its bytes and survives closing the pool.
- * Release it with pls_message_release. */
-int pls_pool_feed(pls_pool_t *, pls_feed_input_kind_t kind, const void *input, size_t len,
-    const pls_feed_options_t *, const pls_message_t **, pls_error_t **);
-/* UDP feed reports socket admission and returns no committed message. */
-int pls_udp_pool_feed(pls_udp_pool_t *, pls_feed_input_kind_t kind, const void *input, size_t len,
-    const pls_feed_options_t *, pls_error_t **);
+#endif
 int pls_udp_pool_follow(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
 int pls_udp_pool_fetch(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
 
@@ -500,6 +496,10 @@ typedef enum pls_read_status {
 /* Wait for one owned message. A timeout leaves the reader open. */
 pls_read_status_t pls_reader_next(pls_reader_t *, uint64_t timeout_ms,
     const pls_message_t **, pls_error_t **);
+/* Wait for one message, then read up to max available messages. The caller
+ * provides max output slots and releases each of the count returned messages. */
+pls_read_status_t pls_reader_next_many(pls_reader_t *, uint64_t timeout_ms, size_t max,
+    const pls_message_t **messages, size_t *count, pls_error_t **);
 /* Borrow the sender's UTF-8 bytes while the owner lives. NULL means absent. */
 const uint8_t *pls_message_sender(const pls_message_t *, size_t *len);
 /* Borrow the declared source's UTF-8 bytes while the owner lives. NULL means absent. */
@@ -522,9 +522,9 @@ typedef struct pls_view_entry {
     size_t key_len;
     pls_value_ref_t value;
 } pls_view_entry_t;
+#ifdef PLS_INTERNAL_ABI
 int pls_view_from_lite3(const uint8_t *bytes, size_t len, uint64_t seq,
     uint64_t timestamp_ns, const pls_message_view_t **out, pls_error_t **err);
-#ifdef PLS_INTERNAL_ABI
 /* New view API: exact integer tokens must fit i64; rejects before publication. */
 int pls_pool_feed_json_view(pls_pool_t *pool, const uint8_t *json, size_t len,
     const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);
@@ -537,13 +537,11 @@ pls_value_ref_t pls_view_root(const pls_message_view_t *view);
 pls_value_ref_t pls_message_data(const pls_message_view_t *view);
 #ifdef PLS_INTERNAL_ABI
 const uint8_t *pls_message_raw(const pls_message_view_t *view, size_t *len);
-#endif
 /* Borrow the Lite3 encoding until the message is released. A plaintext
  * message converts on first use and returns an error if it can't.
  * On error, out and len stay unchanged. */
 int pls_message_to_binary(const pls_message_t *, const uint8_t **out, size_t *len,
     pls_error_t **);
-#ifdef PLS_INTERNAL_ABI
 bool pls_internal_view_is_text(const pls_message_view_t *view);
 bool pls_internal_pool_is_text(pls_pool_t *pool);
 #endif
@@ -595,7 +593,7 @@ int pls_message_to_json(const pls_message_view_t *view, pls_buf_t *out, pls_erro
  * non-NULL empty span names the empty object key. Kinds match pls_view_value_t.
  * Nodes are opaque handles, not byte offsets; pass them back unchanged and
  * use only nodes returned by this builder. Container puts return a child node.
- * pls_pool_feed with PLS_FEED_BUILDER consumes the contents after validating the
+ * Feeding with PLS_FEED_BUILDER consumes the contents after validating the
  * arguments. Free the handle once afterward. A build error stops publication.
  * A flush error can follow publication, as for other appends. */
 typedef struct pls_builder pls_builder_t;

@@ -41,11 +41,11 @@ impl Drop for OwnedCursor {
 }
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
-    fn pls_view_from_lite3(
+    fn pls_internal_view_from_snapshot(
         bytes: *const u8,
         len: usize,
         seq: u64,
-        timestamp_ns: u64,
+        time: u64,
         out: *mut *const Owner,
         err: *mut *mut pls_error_t,
     ) -> i32;
@@ -76,12 +76,7 @@ unsafe extern "C" {
         out: *mut pls_buf_t,
         error: *mut *mut pls_error_t,
     ) -> i32;
-    fn pls_message_to_binary(
-        owner: *const Owner,
-        out: *mut *const u8,
-        len: *mut usize,
-        err: *mut *mut pls_error_t,
-    ) -> i32;
+    fn pls_internal_view_snapshot(owner: *const Owner, len: *mut usize) -> *const u8;
     fn pls_internal_views_share_storage(source: *const Owner, destination: *const Owner) -> bool;
     fn pls_value_get(
         value: ValueRef,
@@ -283,16 +278,10 @@ impl NativeView {
 #[napi]
 impl NativeView {
     #[napi]
-    pub fn encoded_bytes(&self, env: Env) -> Result<Buffer> {
+    pub fn encoded_bytes(&self) -> Buffer {
         let mut len = 0;
-        let mut bytes = ptr::null();
-        let mut err = ptr::null_mut();
-        if unsafe { pls_message_to_binary(self.owner.0, &mut bytes, &mut len, &mut err) } != 0 {
-            return Err(take_error(env, err)?);
-        }
-        Ok(Buffer::from(
-            unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec(),
-        ))
+        let bytes = unsafe { pls_internal_view_snapshot(self.owner.0, &mut len) };
+        Buffer::from(unsafe { std::slice::from_raw_parts(bytes, len) }.to_vec())
     }
     #[napi]
     pub fn data_node(&self) -> u32 {
@@ -429,14 +418,10 @@ impl NativeView {
         unsafe { env.create_string_from_c_char(buffer.0.data.cast(), buffer.0.len) }
     }
     #[napi]
-    pub fn byte_length(&self, env: Env) -> Result<u32> {
+    pub fn byte_length(&self) -> u32 {
         let mut len = 0;
-        let mut bytes = ptr::null();
-        let mut err = ptr::null_mut();
-        if unsafe { pls_message_to_binary(self.owner.0, &mut bytes, &mut len, &mut err) } != 0 {
-            return Err(take_error(env, err)?);
-        }
-        Ok(len as u32)
+        unsafe { pls_internal_view_snapshot(self.owner.0, &mut len) };
+        len as u32
     }
     #[napi]
     pub fn retained_bytes(&self) -> u32 {
@@ -448,8 +433,9 @@ impl NativeView {
 pub fn native_view_from_bytes(env: Env, bytes: Buffer) -> Result<NativeView> {
     let mut owner = ptr::null();
     let mut err = ptr::null_mut();
-    let status =
-        unsafe { pls_view_from_lite3(bytes.as_ptr(), bytes.len(), 0, 0, &mut owner, &mut err) };
+    let status = unsafe {
+        pls_internal_view_from_snapshot(bytes.as_ptr(), bytes.len(), 0, 0, &mut owner, &mut err)
+    };
     if status != 0 {
         return Err(take_error(env, err)?);
     }

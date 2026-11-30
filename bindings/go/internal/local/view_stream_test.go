@@ -51,22 +51,13 @@ func TestViewStreamsFilterMatchingLimitsAndKeepOwners(t *testing.T) {
 	}
 }
 
-func TestViewStreamsTransferDuplicateProofAndDetachedBytes(t *testing.T) {
+func TestViewStreamsKeepLastDuplicateAndDetachJSON(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "duplicate-stream")
-	original, err := pool.feedView(map[string]any{"ab": 1, "bA": 2}, nil)
+	original, err := pool.feedJSONView([]byte(`{"ab":1,"ab":2}`), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	encoded := original.Lite3()
-	key := bytes.Index(encoded, []byte("bA\x00"))
-	if key < 0 {
-		t.Fatal("missing fixture key")
-	}
-	copy(encoded[key:key+2], "ab")
-	seq, err := feedLite3Sequence(pool, encoded, DurabilityFast)
-	if err != nil {
-		t.Fatal(err)
-	}
+	seq := original.Seq()
 	stream, err := pool.fetchView(Since(seq))
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +77,10 @@ func TestViewStreamsTransferDuplicateProofAndDetachedBytes(t *testing.T) {
 	if out.AB != 2 {
 		t.Fatalf("lost canonical duplicate proof: %d", out.AB)
 	}
-	detached := view.Lite3()
+	detached, err := view.DataJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
 	clear(detached)
 	data, err := view.DataJSON()
 	if err != nil || string(data) != `{"ab":2}` {
@@ -145,12 +139,19 @@ func TestWholeViewForwardingSharesProofAndRetagsExplicitly(t *testing.T) {
 	if _, err = destination.feedView(map[string]any{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	expected := source.Lite3()
+	expected, err := source.DataJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
 	forwarded, err := destination.feedView(source, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if forwarded.Seq() != 2 || !bytes.Equal(forwarded.Lite3(), expected) || &forwarded.encoded[0] != &source.encoded[0] {
+	got, err := forwarded.DataJSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwarded.Seq() != 2 || !bytes.Equal(got, expected) || &forwarded.text[0] != &source.text[0] {
 		t.Fatal("whole forwarding copied/changed the sealed payload or identity")
 	}
 	cleared, err := destination.feedView(source.Data(), []string{})
@@ -169,7 +170,8 @@ func TestWholeViewForwardingSharesProofAndRetagsExplicitly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(moved.Lite3(), expected) {
+	movedJSON, err := moved.DataJSON()
+	if err != nil || !bytes.Equal(movedJSON, expected) {
 		t.Fatal("option reassignment changed the earlier source")
 	}
 	closing := newTestPool(t, client, "forward-close")

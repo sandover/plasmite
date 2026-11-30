@@ -1,5 +1,4 @@
 //! Full UDP transport over actual server processes and deterministic packet loss.
-use plasmite::api::internal::UdpPoolTransport;
 use plasmite::api::{
     AppendOptions, Durability, ErrorKind, LocalClient, PoolOptions, PoolRef, Read, Since,
     UdpClient, UdpEvent, UdpFollow,
@@ -57,8 +56,6 @@ impl Server {
             .env("HOME", &home)
             .env("APPDATA", &home)
             .env_remove("XDG_CONFIG_HOME")
-            .arg("--ready-file")
-            .arg(&ready)
             .arg("--dir")
             .arg(&pools)
             .args([
@@ -68,6 +65,8 @@ impl Server {
                 "--remote-bind",
                 "127.0.0.1:0",
             ])
+            .arg("--ready-file")
+            .arg(&ready)
             .arg(format!("--udp={udp_bind}"))
             .env("PLASMITE_TEST_UDP_SUBSCRIPTION_LIMIT", capacity.to_string())
             .stdout(Stdio::null())
@@ -141,12 +140,14 @@ fn send_live_follow_retains_original_attachment_and_real_identity() -> TestResul
     let server = Server::start(true, 64)?;
     let udp = server.udp()?;
     let mut stream = udp.follow(Read::new())?;
-    let payload = plasmite::api::lite3::encode_message(&["test".into()], &json!({"sample":42}))?;
-    udp.feed_lite3(payload.as_slice(), plasmite::api::Feed::new())?;
+    udp.feed(
+        &json!({"sample":42}),
+        plasmite::api::Feed::new().tags(["test"]),
+    )?;
     let received = frame(&mut stream)?;
     assert_eq!(received.seq, 1);
     assert!(received.time > 0);
-    assert_eq!(received.to_lite3().unwrap(), payload.as_slice());
+    assert_eq!(received.tags()?, ["test"]);
     assert_eq!(*received.data()?, json!({"sample":42}));
     let stored = server
         .local()
@@ -190,48 +191,100 @@ fn localhost_uses_ipv4_and_explicit_ipv6_supports_udp_feed_and_follow() -> TestR
     Ok(())
 }
 #[test]
-fn maximum_sized_lite3_message_is_stored_and_followed_byte_for_byte() -> TestResult {
-    let server = Server::start(true, 64)?;
-    let udp = server.udp()?;
-    let max_payload = wire::MAX_DATAGRAM - wire::DATA_HEADER;
-    let base = plasmite::api::lite3::encode_message(&[], &json!({"blob":""}))?;
-    let guess = max_payload - base.len();
-    let mut at_limit = None;
-    let mut one_over = None;
-    for length in guess.saturating_sub(8)..=guess + 8 {
-        let payload =
-            plasmite::api::lite3::encode_message(&[], &json!({"blob":"x".repeat(length)}))?;
-        match payload.len() {
-            size if size == max_payload => at_limit = Some(payload),
-            size if size == max_payload + 1 => one_over = Some(payload),
-            _ => {}
-        }
-    }
-    let payload = at_limit.expect("Lite3 string length should reach the exact UDP payload limit");
-    let oversized =
-        one_over.expect("Lite3 string length should reach one byte over the UDP payload limit");
-    assert_eq!(wire::DATA_HEADER + payload.len(), wire::MAX_DATAGRAM);
+fn plaintext_data_uses_the_exact_stored_line_and_reports_oversize() -> TestResult {
+    let exact = vec![b'x'; wire::MAX_DATAGRAM - wire::HEADER - 1];
     assert_eq!(
-        udp.feed_lite3(oversized.as_slice(), plasmite::api::Feed::new())
-            .unwrap_err()
-            .kind(),
-        ErrorKind::Usage
-    );
-
-    let mut stream = udp.follow(Read::new())?;
-    udp.feed_lite3(payload.as_slice(), plasmite::api::Feed::new())?;
-    let received = frame(&mut stream)?;
-    assert_eq!(received.seq, 1);
-    assert_eq!(
-        wire::DATA_HEADER + received.to_lite3().unwrap().len(),
+        wire::data([0; 16], &exact).unwrap().len(),
         wire::MAX_DATAGRAM
     );
-    assert_eq!(received.to_lite3().unwrap(), payload.as_slice());
-    let stored = server
-        .local()
-        .open_pool(&PoolRef::name("events"), false)?
-        .get(1)?;
-    assert_eq!(stored.payload, payload.as_slice());
+    assert!(wire::data([0; 16], &[exact, vec![b'x']].concat()).is_none());
+
+    let server = Server::start(true, 64)?;
+    let name = PoolRef::name("text-events");
+    let local = server.local();
+    let mut pool = local.create_pool(&name, PoolOptions::new(4 * 1024 * 1024))?;
+    let udp = UdpClient::new(format!("udp://{}", server.address))?.open_pool(&name)?;
+    let mut stream = udp.follow(Read::new())?;
+    let value = json!({"blob": "x".repeat(65_507 - b"text-events\0".len() - br#"{"data":{"blob":""}}"#.len())});
+    udp.feed(&value, plasmite::api::Feed::new())?;
+    loop {
+        match stream
+            .next_event_timeout(Duration::from_secs(2))?
+            .expect("server skip")
+        {
+            UdpEvent::Skip {
+                first: 1,
+                last: 1,
+                reason: plasmite::api::UdpSkipReason::Oversized,
+            } => break,
+            UdpEvent::Progress { .. } => {}
+            other => panic!("unexpected event: {other:?}"),
+        }
+    }
+    pool.feed(
+        &json!({"exact":22,"value":-0.0}),
+        plasmite::api::Feed::new(),
+    )?;
+    let received = frame(&mut stream)?;
+    let mut cursor = plasmite::api::Cursor::new();
+    cursor.next_stored(&pool)?;
+    let plasmite::api::CursorResult::Message(stored) = cursor.next_stored(&pool)? else {
+        panic!("missing stored line")
+    };
+    assert_eq!(received.to_json()?, stored.payload);
+    Ok(())
+}
+
+#[test]
+fn legacy_subscribe_gets_a_size_bounded_upgrade_error() -> TestResult {
+    let server = Server::start(true, 64)?;
+    let peer = UdpSocket::bind("127.0.0.1:0")?;
+    peer.set_read_timeout(Some(Duration::from_millis(250)))?;
+    let id = [42; 16];
+    let mut request = wire::control(
+        wire::SUBSCRIBE,
+        id,
+        &wire::Subscribe {
+            selection: Some(wire::Selection {
+                pool: "events".into(),
+                start: wire::Start::New,
+                live: true,
+            }),
+            cookie: None,
+        },
+    )
+    .unwrap();
+    request[5] = 1;
+    let mut packet = [0; 512];
+    peer.send_to(&request, server.address)?;
+    assert!(
+        peer.recv(&mut packet).is_err(),
+        "legacy reply exceeded short request"
+    );
+
+    request.resize(256, b' ');
+    peer.send_to(&request, server.address)?;
+    let length = peer.recv(&mut packet)?;
+    assert_eq!(length, 116);
+    assert_eq!(&packet[..8], b"\0PUDP\x01\x06\0");
+    assert_eq!(&packet[8..wire::HEADER], &id);
+    assert_eq!(&packet[wire::HEADER..length],
+        br#"{"kind":"Usage","message":"This server speaks UDP version 2. Upgrade your Plasmite client."}"#);
+
+    request[5] = 3;
+    peer.send_to(&request, server.address)?;
+    assert!(
+        peer.recv(&mut packet).is_err(),
+        "future version received a reply"
+    );
+    assert!(
+        server
+            .local()
+            .pool_info(&PoolRef::name("events"))?
+            .bounds
+            .newest_seq
+            .is_none()
+    );
     Ok(())
 }
 #[test]
@@ -256,7 +309,7 @@ fn retention_overrun_fails_finite_follow_and_reports_live_gap() -> TestResult {
     let server = Server::start(true, 64)?;
     let local = server.local();
     let pool_ref = PoolRef::name("retained");
-    local.create_pool(&pool_ref, PoolOptions::new(16 * 1024))?;
+    local.create_pool(&pool_ref, PoolOptions::new(32 * 1024))?;
     let mut native = local.open_pool(&pool_ref, false)?;
     let mut oldest = 1;
     let mut newest = 0;
@@ -794,7 +847,8 @@ impl Proxy {
                         continue;
                     }
                     if op == wire::DATA {
-                        let seq = u64::from_be_bytes(body[..8].try_into().unwrap());
+                        let message: serde_json::Value = serde_json::from_slice(body).unwrap();
+                        let seq = message["seq"].as_u64().unwrap();
                         match seq {
                             1 => {
                                 let _ = socket.send_to(bytes, client);

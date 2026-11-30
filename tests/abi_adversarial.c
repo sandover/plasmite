@@ -74,8 +74,9 @@ int main(int argc, char **argv) {
     CHECK(pool != NULL, "pool output initialized");
 
     pls_buf_t message = {0};
+    pls_feed_receipt_t receipt = {0};
     require_usage_error(
-        pls_pool_feed_json(pool, NULL, 1, NULL, &message, &err),
+        pls_pool_feed_json(pool, NULL, 1, NULL, &receipt, &err),
         &err,
         "null JSON bytes");
 
@@ -85,31 +86,22 @@ int main(int argc, char **argv) {
                               invalid_json,
                               sizeof(invalid_json) - 1,
                               NULL,
-                              &message,
+                              &receipt,
                               &err),
         &err,
         "invalid JSON bytes");
 
     const uint8_t json[] = "{\"kind\":\"abi-adversarial\"}";
-    require_usage_error(
-        pls_pool_feed_json(pool, json, sizeof(json) - 1, NULL, NULL, &err),
-        &err, "null append output");
     const pls_feed_options_t flush = { .struct_size = sizeof(flush), .durability = 1 };
     CHECK(pls_pool_feed_json(pool,
                                 json,
                                 sizeof(json) - 1,
                                 &flush,
-                                &message,
+                                &receipt,
                                 &err) == 0,
           "append flushed JSON");
-    CHECK(message.data != NULL && message.len != 0, "message output populated");
-    CHECK(message.len >= 9 && memcmp(message.data, "{\"seq\":1,", 9) == 0,
-          "invalid append consumes no sequence");
-    pls_buf_free(&message);
-    CHECK(message.data == NULL && message.len == 0, "message cleanup resets output");
-    pls_buf_free(&message);
+    CHECK(receipt.seq == 1 && receipt.time != 0, "invalid append consumes no sequence");
 
-    pls_feed_receipt_t receipt = {0};
     const pls_feed_options_t invalid_feed = {
         .struct_size = sizeof(invalid_feed),
         .durability = 99,
@@ -129,6 +121,8 @@ int main(int argc, char **argv) {
     require_usage_error(pls_stream_next_wait(stream, 0, NULL, &err), &err, "null stream output");
     CHECK(pls_stream_next_wait(stream, 0, &message, &err) == 1,
           "invalid stream read leaves first message available");
+    pls_buf_free(&message);
+    CHECK(message.data == NULL && message.len == 0, "message cleanup resets output");
     pls_buf_free(&message);
     pls_reader_free(stream);
 
@@ -167,11 +161,11 @@ int main(int argc, char **argv) {
     feed.tags_len = 2;
     const uint8_t scalar[] = "true";
     require_usage_error(
-        pls_pool_feed_json(pool, scalar, sizeof(scalar) - 1, &feed, &message, &err),
+        pls_pool_feed_json(pool, scalar, sizeof(scalar) - 1, &feed, &receipt, &err),
         &err, "feed rejects non-object");
-    CHECK(pls_pool_feed_json(pool, json, sizeof(json) - 1, &feed, &message, &err) == 0,
+    CHECK(pls_pool_feed_json(pool, json, sizeof(json) - 1, &feed, &receipt, &err) == 0,
           "feed tagged message");
-    pls_buf_free(&message);
+    CHECK(receipt.seq == 2, "rejected scalar consumes no sequence");
     CHECK(pls_stream_next_wait(stream, UINT64_MAX, &message, &err) == 1,
           "follow receives message fed after open");
     CHECK(message.len >= 9 && memcmp(message.data, "{\"seq\":2,", 9) == 0,
@@ -220,8 +214,10 @@ int main(int argc, char **argv) {
     read.tags_len = 2;
 
     pls_pool_t *small = NULL;
-    CHECK(pls_pool_create(client, "short-history", 16384, &small, &err) == 0,
+    CHECK(pls_pool_create(client, "short-history", 32768, &small, &err) == 0,
           "create short-history pool");
+    stream = NULL;
+    lite3_stream = NULL;
     CHECK(pls_pool_follow(small, NULL, &stream, &err) == 0, "open live JSON reader");
     CHECK(pls_pool_follow_lite3(small, NULL, &lite3_stream, &err) == 0,
           "open live Lite3 reader");
@@ -233,9 +229,8 @@ int main(int argc, char **argv) {
     large[sizeof(large) - 1] = '}';
     for (int i = 0; i < 32; i++) {
         CHECK(pls_pool_feed_json(small, (const uint8_t *)large, sizeof(large),
-                                  NULL, &message, &err) == 0,
+                                  NULL, NULL, &err) == 0,
               "feed until the first record is overwritten");
-        pls_buf_free(&message);
     }
     size_t rejected_count = 99;
     CHECK(pls_view_stream_next(views, 0, 1, SIZE_MAX, NULL, &rejected_count, &err) == -1 &&

@@ -47,14 +47,16 @@ def run(lane, fixture, count):
                 subscription = request[8:24]
 
                 def send(op, body):
-                    peer.sendto(b"\0PUDP\x01" + bytes([op, 0]) + subscription + body, address)
+                    peer.sendto(b"\0PUDP\x02" + bytes([op, 0]) + subscription + body, address)
 
                 send(3, b'{"cookie":{"expires_ms":10000,"mac":"bench"}}')
                 peer.recvfrom(4096)
                 for seq in range(1, count + 2):
                     if seq > 1:
                         permit.get(timeout=10)
-                    send(7, seq.to_bytes(8, "big") + (123456789).to_bytes(8, "big") + payload)
+                    envelope = {"seq": seq, "time": "1970-01-01T00:00:00.123456789Z",
+                                "meta": {"tags": ["source"]}, "data": data}
+                    send(7, json.dumps(envelope, separators=(",", ":")).encode() + b"\n")
             except BaseException as error:
                 errors.append(error)
 
@@ -62,7 +64,7 @@ def run(lane, fixture, count):
         worker.start()
         try:
             with plasmite.UdpClient(f"udp://127.0.0.1:{peer.getsockname()[1]}") as client:
-                with client.open_pool("source") as pool:
+                with client.open("source") as pool:
                     open_follow = pool.follow_view if lane.startswith("view") else pool.follow
                     with open_follow(since=1) as stream:
                         warm = stream.next_event(wait=1)

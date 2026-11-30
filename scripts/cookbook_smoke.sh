@@ -96,7 +96,7 @@ pool_dir = home / ".plasmite" / "pools"
 pool_path = pool_dir / "cookbook-home.plasmite"
 
 with Client() as client:
-    with client.open_pool("cookbook-home", create=True) as pool:
+    with client.open("cookbook-home", create=True) as pool:
         sent = pool.feed({"task": "resize", "id": 1}, ["cookbook"], Durability.FAST)
         with pool.fetch(since=sent.seq) as reader:
             msg = next(reader)

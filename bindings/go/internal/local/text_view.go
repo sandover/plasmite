@@ -133,10 +133,17 @@ func (p *Pool) forwardText(source *messageView, durability Durability) (*message
 	}
 	var owner *C.pls_message_t
 	var nativeErr *C.pls_error_t
-	status := C.pls_pool_feed(p.ptr, C.PLS_FEED_MESSAGE, unsafe.Pointer(input), 0, &options, &owner, &nativeErr)
+	status := C.pls_internal_pool_feed(p.ptr, C.PLS_FEED_MESSAGE, unsafe.Pointer(input), 0, &options, &owner, &nativeErr)
 	p.mu.Unlock()
 	if status != 0 {
 		return nil, fromCError(nativeErr)
+	}
+	if bool(C.pls_internal_views_share_storage(input, owner)) {
+		defer C.pls_message_release(owner)
+		forwarded := *source
+		forwarded.seq = uint64(C.pls_message_seq(owner))
+		forwarded.timeNS = uint64(C.pls_message_time(owner))
+		return &forwarded, nil
 	}
 	return adoptOwner(owner)
 }

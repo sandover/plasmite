@@ -3,12 +3,12 @@
 use crate::pool_wait::{PoolChange, PoolWaiters};
 use crate::udp_wire as wire;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
-use plasmite::api::internal::LocalPoolTransport;
+use plasmite::api::internal::{
+    LocalPoolTransport, decode_device_feed, split_udp_feed, validate_udp_pool_name,
+};
 use plasmite::api::{Cursor, CursorResult, FrameRef, Pool, PoolPathGuard};
 use plasmite::api::{Error, ErrorKind, Feed, LocalClient, PoolRef};
 use ring::hmac;
-use serde::Deserialize;
-use serde_json::Value;
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::{
@@ -40,14 +40,6 @@ pub(crate) async fn bind(address: SocketAddr) -> Result<UdpSocket, Error> {
     Ok(socket)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct JsonInput {
-    data: Value,
-    #[serde(default)]
-    tags: Vec<String>,
-}
-
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct Counters {
     received: u64,
@@ -68,34 +60,11 @@ impl Counters {
     }
 }
 
-fn append(client: &LocalClient, mut packet: Vec<u8>) -> Result<(), Error> {
-    let invalid = || Error::new(ErrorKind::Usage).with_message("invalid UDP message");
-    let separator = packet
-        .iter()
-        .position(|byte| *byte == 0)
-        .ok_or_else(invalid)?;
-    let name = std::str::from_utf8(&packet[..separator])
-        .map_err(|_| invalid())?
-        .to_owned();
-    let body = &packet[separator + 1..];
-    let first = *body.first().ok_or_else(invalid)?;
-    // Lite3 object documents begin with their object-root type byte.
-    if first == 0x06 {
-        // Lite3 readers require aligned storage. A variable-length routing prefix
-        // can misalign the body, so move its unchanged bytes to the allocation start.
-        let body_len = body.len();
-        packet.copy_within(separator + 1.., 0);
-        packet.truncate(body_len);
-        let mut pool = client.open_pool(&PoolRef::name(name), false)?;
-        pool.feed_lite3_receipt(&packet, Feed::default())?;
-    } else {
-        let input: JsonInput = serde_json::from_slice(body).map_err(|_| invalid())?;
-        if !input.data.is_object() {
-            return Err(invalid());
-        }
-        let mut pool = client.open_pool(&PoolRef::name(name), false)?;
-        pool.feed(&input.data, Feed::default().tags(input.tags))?;
-    }
+fn append(client: &LocalClient, packet: &[u8]) -> Result<(), Error> {
+    let (name, body) = split_udp_feed(packet)?;
+    let reading = decode_device_feed(body, None, &[])?;
+    let mut pool = client.open_pool(&PoolRef::name(name), false)?;
+    pool.feed_view(&reading, Feed::default())?;
     Ok(())
 }
 
@@ -176,7 +145,7 @@ struct Control {
     secret: hmac::Key,
     boot: Instant,
     window: Instant,
-    challenges: usize,
+    unverified_replies: usize,
 }
 impl Control {
     fn new() -> Result<Self, Error> {
@@ -189,7 +158,7 @@ impl Control {
             secret: hmac::Key::new(hmac::HMAC_SHA256, &secret),
             boot: Instant::now(),
             window: Instant::now(),
-            challenges: 0,
+            unverified_replies: 0,
         })
     }
     fn signed_bytes(key: Key, selection: &wire::Selection, expires: u64) -> Vec<u8> {
@@ -201,15 +170,21 @@ impl Control {
         data.extend_from_slice(&serde_json::to_vec(selection).expect("typed UDP selection"));
         data
     }
-    fn cookie(&mut self, key: Key, selection: &wire::Selection) -> Option<wire::Cookie> {
+    fn allow_unverified_reply(&mut self) -> bool {
         if self.window.elapsed() >= Duration::from_secs(1) {
             self.window = Instant::now();
-            self.challenges = 0;
+            self.unverified_replies = 0;
         }
-        if self.challenges >= 128 {
+        if self.unverified_replies >= 128 {
+            return false;
+        }
+        self.unverified_replies += 1;
+        true
+    }
+    fn cookie(&mut self, key: Key, selection: &wire::Selection) -> Option<wire::Cookie> {
+        if !self.allow_unverified_reply() {
             return None;
         }
-        self.challenges += 1;
         let expires_ms = self.boot.elapsed().as_millis() as u64 + 10_000;
         let mac = hmac::sign(
             &self.secret,
@@ -302,7 +277,7 @@ fn select_start(
                     );
                 }
                 pool.check_current_path()?;
-                match cursor.next(pool)? {
+                match cursor.next_stored(pool)? {
                     CursorResult::Message(frame) if frame.seq <= upper => {
                         if frame.time >= timestamp {
                             return Ok((frame.seq, upper, cursor, Some(frame)));
@@ -446,7 +421,7 @@ impl Follow {
             }
             let next = match self.pending.take() {
                 Some(frame) => CursorResult::Message(frame),
-                None => self.cursor.next(&self.pool)?,
+                None => self.cursor.next_stored(&self.pool)?,
             };
             let next_retained = match next {
                 CursorResult::Message(frame) if frame.seq < self.progress.next_seq => continue,
@@ -488,7 +463,8 @@ impl Follow {
 }
 
 fn send_frame(socket: &std::net::UdpSocket, key: Key, frame: &FrameRef) -> Result<(), Error> {
-    let reason = match wire::data(key.1, frame.seq, frame.time, &frame.payload) {
+    let json = plasmite::api::message_json_from_frame(frame)?;
+    let reason = match wire::data(key.1, &json) {
         Some(packet) => match socket.send_to(&packet, key.0) {
             Ok(_) => return Ok(()),
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => wire::Reason::Pressure,
@@ -600,7 +576,7 @@ pub(crate) async fn run(
             let packet = tokio::select! { biased; _ = &mut stop => break,
             packet = append_rx.recv() => match packet { Some(packet) => packet, None => break } };
             let client = append_client.clone();
-            let outcome = tokio::task::spawn_blocking(move || append(&client, packet)).await;
+            let outcome = tokio::task::spawn_blocking(move || append(&client, &packet)).await;
             let mut counts = append_counts.lock().expect("UDP counters");
             match outcome {
                 Ok(Ok(())) => counts.appended += 1,
@@ -661,6 +637,12 @@ pub(crate) async fn run(
             continue;
         }
         let Some((op, id, body)) = wire::parse(packet) else {
+            if let Some(response) =
+                wire::legacy_upgrade(packet, |name| validate_udp_pool_name(name).is_ok())
+                && control.allow_unverified_reply()
+            {
+                let _ = outgoing.send_to(&response, source);
+            }
             counts.lock().expect("UDP counters").errors += 1;
             continue;
         };
@@ -793,7 +775,7 @@ mod tests {
         let client = LocalClient::new().with_pool_dir(directory.path());
         let name = PoolRef::name("events");
         let mut pool = client
-            .create_pool(&name, plasmite::api::PoolOptions::new(16 * 1024))
+            .create_pool(&name, plasmite::api::PoolOptions::new(32 * 1024))
             .unwrap();
         pool.feed(&serde_json::json!({"seed": true}), Feed::new())
             .unwrap();

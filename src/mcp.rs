@@ -337,6 +337,7 @@ fn pool_info_output_schema() -> Value {
             "file_size": {"type": "integer", "minimum": 0},
             "about": {"type": "string"},
             "example": {"type": "object"},
+            "warning": {"type": "string"},
             "bounds": {
                 "description": "Current retained sequence range; empty pools have no bounds.",
                 "type": "object",
@@ -566,13 +567,27 @@ impl<H: McpHandler> McpDispatcher<H> {
         value: Value,
         allow_legacy: bool,
     ) -> DispatchOutcome {
+        self.dispatch_checked_value(value, allow_legacy, None)
+    }
+
+    pub fn dispatch_checked_value(
+        &mut self,
+        value: Value,
+        allow_legacy: bool,
+        feed_error: Option<Error>,
+    ) -> DispatchOutcome {
         match parse_jsonrpc_request(value) {
-            Ok(request) => self.dispatch(request, allow_legacy),
+            Ok(request) => self.dispatch(request, allow_legacy, feed_error),
             Err(response) => DispatchOutcome::Response(*response),
         }
     }
 
-    fn dispatch(&mut self, request: JsonRpcRequest, allow_legacy: bool) -> DispatchOutcome {
+    fn dispatch(
+        &mut self,
+        request: JsonRpcRequest,
+        allow_legacy: bool,
+        feed_error: Option<Error>,
+    ) -> DispatchOutcome {
         let Some(id) = request.id.clone() else {
             // Notifications never invoke request methods (which may write a pool).
             return DispatchOutcome::NoResponse;
@@ -582,9 +597,9 @@ impl<H: McpHandler> McpDispatcher<H> {
                 "MCP requests need a non-null id",
             ))
         } else if allow_legacy && !uses_modern_mcp(&request.method, request.params.as_ref()) {
-            self.route_legacy(request)
+            self.route_legacy(request, feed_error)
         } else {
-            self.route_modern(request)
+            self.route_modern(request, feed_error)
         };
         DispatchOutcome::Response(match result {
             Ok(result) => JsonRpcResponse::success(id, result),
@@ -592,7 +607,11 @@ impl<H: McpHandler> McpDispatcher<H> {
         })
     }
 
-    fn route_legacy(&mut self, request: JsonRpcRequest) -> Result<Box<RawValue>, JsonRpcError> {
+    fn route_legacy(
+        &mut self,
+        request: JsonRpcRequest,
+        feed_error: Option<Error>,
+    ) -> Result<Box<RawValue>, JsonRpcError> {
         let empty = Map::new();
         let params = match request.params.as_ref() {
             Some(Value::Object(params)) => params,
@@ -604,7 +623,7 @@ impl<H: McpHandler> McpDispatcher<H> {
             }
         };
         if request.method == "tools/call" {
-            let result = self.call_tool(params)?;
+            let result = self.call_tool(params, feed_error)?;
             return encode_tool_result(result, None);
         }
         let result = match request.method.as_str() {
@@ -635,10 +654,14 @@ impl<H: McpHandler> McpDispatcher<H> {
         encode_result(&result)
     }
 
-    fn route_modern(&mut self, request: JsonRpcRequest) -> Result<Box<RawValue>, JsonRpcError> {
+    fn route_modern(
+        &mut self,
+        request: JsonRpcRequest,
+        feed_error: Option<Error>,
+    ) -> Result<Box<RawValue>, JsonRpcError> {
         let params = modern_params(request.params.as_ref())?;
         if request.method == "tools/call" {
-            let result = self.call_tool(params)?;
+            let result = self.call_tool(params, feed_error)?;
             return encode_tool_result(result, Some(&self.metadata));
         }
         let cacheable = matches!(
@@ -692,9 +715,16 @@ impl<H: McpHandler> McpDispatcher<H> {
         encode_result(&result)
     }
 
-    fn call_tool(&mut self, params: &Map<String, Value>) -> Result<ToolCallResult, JsonRpcError> {
+    fn call_tool(
+        &mut self,
+        params: &Map<String, Value>,
+        feed_error: Option<Error>,
+    ) -> Result<ToolCallResult, JsonRpcError> {
         let request = parse_tool_call_params(params)?;
-        self.handler.call_tool(request)
+        match feed_error {
+            Some(error) => Ok(api_error_tool_result("plasmite_feed", error)),
+            None => self.handler.call_tool(request),
+        }
     }
 
     fn route_method(
@@ -995,7 +1025,7 @@ impl PlasmiteMcpHandler {
         if let Some(result) = reject_unknown_args(
             "plasmite_feed",
             args,
-            &["pool", "data", "tags", "create", "sender"],
+            &["pool", "data", "tags", "create", "sender", "meta"],
         ) {
             return result;
         }
@@ -1018,6 +1048,23 @@ impl PlasmiteMcpHandler {
             Err(result) => return invalid_argument_result("plasmite_feed", "create", result),
         };
 
+        #[derive(Default, serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct FeedMetadata {
+            #[serde(default)]
+            types: std::collections::BTreeMap<String, String>,
+        }
+        let types = match args
+            .get("meta")
+            .map(|meta| serde_json::from_value::<FeedMetadata>(meta.clone()))
+            .transpose()
+        {
+            Ok(meta) => meta.unwrap_or_default().types,
+            Err(error) => {
+                return invalid_argument_result("plasmite_feed", "meta", error.to_string());
+            }
+        };
+
         let pool_ref = PoolRef::name(pool.clone());
         let mut opened = match self.client.open_pool(&pool_ref, create) {
             Ok(pool) => pool,
@@ -1029,22 +1076,36 @@ impl PlasmiteMcpHandler {
             }
         };
 
-        let message = match opened.feed_received_data(
-            &data,
-            tags,
-            crate::api::Durability::Fast,
-            self.sender.as_deref(),
-            self.source.as_deref(),
-        ) {
-            Ok(message) => message,
-            Err(err) => return api_error_tool_result("plasmite_feed", err),
+        let result = if types.is_empty() {
+            opened
+                .feed_received_data(
+                    &data,
+                    tags,
+                    crate::api::Durability::Fast,
+                    self.sender.as_deref(),
+                    self.source.as_deref(),
+                )
+                .map(|message| (message.seq, message.time))
+        } else {
+            crate::view::MessageView::from_typed_json(&data, tags, self.source.clone(), types)
+                .and_then(|view| {
+                    opened.feed_received_view(
+                        &view,
+                        crate::api::Feed::new(),
+                        self.sender.as_deref(),
+                    )
+                })
+                .map(|message| (message.seq, message.time))
         };
+        let (seq, time) =
+            match result.and_then(|(seq, time)| Ok((seq, crate::api::format_ts(time)?))) {
+                Ok(receipt) => receipt,
+                Err(err) => return api_error_tool_result("plasmite_feed", err),
+            };
 
-        // The caller already holds the data and tags; echoing them back would
-        // only spend its tokens.
         ToolCallResult::success_with_structured(
-            format!("Appended message {} to `{pool}`.", message.seq),
-            json!({"seq": message.seq, "time": message.time_rfc3339()}),
+            format!("Appended message {seq} to `{pool}`."),
+            json!({"seq": seq, "time": time}),
         )
     }
 
@@ -1397,6 +1458,11 @@ impl PlasmiteMcpHandler {
                         "pool": {"type":"string","description":"Destination pool name"},
                         "data": {"type":"object","description":"Application data"},
                         "tags": {"type":"array","items":{"type":"string"},"description":"Optional labels readers can match exactly"},
+                        "meta": {
+                            "type": "object",
+                            "properties": {"types": {"type":"object", "additionalProperties":{"const":"bytes/base64"}, "description":"JSON Pointer labels for native byte fields"}},
+                            "additionalProperties": false
+                        },
                         "create": {"type":"boolean","description":"Create a missing pool with the default fixed capacity (default: false)"},
                         "sender": {"description":"Ignored. For signed-in writes, the server records the access key name."}
                     },
@@ -1457,7 +1523,7 @@ impl McpHandler for PlasmiteMcpHandler {
                 McpResource {
                     uri: format!("plasmite:///pools/{name}"),
                     name: name.clone(),
-                    description: Some(info.description.about.unwrap_or_else(|| format!(
+                    description: Some(info.warning.or(info.description.about).unwrap_or_else(|| format!(
                         "Latest messages from pool {name}; reading returns up to {DEFAULT_READ_COUNT} messages ({} bytes fixed capacity; oldest messages are overwritten when full)",
                         info.file_size
                     ))),
@@ -1608,8 +1674,45 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
     }))
 }
 
-pub fn parse_jsonrpc_line(line: &str) -> Result<Value, JsonRpcError> {
-    serde_json::from_str::<Value>(line).map_err(|_| JsonRpcError::parse_error("invalid JSON"))
+pub fn parse_jsonrpc_line(line: &str) -> Result<(Value, Option<Error>), JsonRpcError> {
+    use serde_json::value::RawValue;
+
+    #[derive(Deserialize)]
+    struct Request<'a> {
+        method: String,
+        #[serde(borrow)]
+        params: Params<'a>,
+    }
+    #[derive(Deserialize)]
+    struct Params<'a> {
+        name: String,
+        #[serde(borrow)]
+        arguments: Arguments<'a>,
+    }
+    #[derive(Deserialize)]
+    struct Arguments<'a> {
+        #[serde(borrow)]
+        data: &'a RawValue,
+    }
+    if let Ok(request) = serde_json::from_str::<Request<'_>>(line)
+        && request.method == "tools/call"
+        && request.params.name == "plasmite_feed"
+    {
+        let data = request.params.arguments.data.get();
+        if let Err(error) = crate::api::feed_numbers::check_feed_integers(data.as_bytes()) {
+            // The route rejects this request. Preserve its shape and ID even
+            // when the invalid number is too large for the general decoder.
+            let at = data.as_ptr() as usize - line.as_ptr() as usize;
+            let mut checked = line.to_owned();
+            checked.replace_range(at..at + data.len(), "{}");
+            return serde_json::from_str(&checked)
+                .map(|value| (value, Some(error)))
+                .map_err(|_| JsonRpcError::parse_error("invalid JSON"));
+        }
+    }
+    serde_json::from_str(line)
+        .map(|value| (value, None))
+        .map_err(|_| JsonRpcError::parse_error("invalid JSON"))
 }
 
 fn parse_jsonrpc_request(value: Value) -> Result<JsonRpcRequest, Box<JsonRpcResponse>> {
@@ -2710,6 +2813,23 @@ mod tests {
     }
 
     #[test]
+    fn plasmite_feed_and_fetch_preserve_byte_markers() {
+        let tmp = tempfile::tempdir().unwrap();
+        let handler = PlasmiteMcpHandler::new(tmp.path());
+        let types = json!({"/data/bytes": "bytes/base64"});
+        let fed = handler.tool_feed(&map_args(json!({
+            "pool": "events", "data": {"bytes": "AAH/"}, "create": true,
+            "meta": {"types": types}
+        })));
+        assert!(!fed.is_error);
+        let fetched = handler.tool_read(&map_args(json!({"pool": "events"})), false);
+        assert!(!fetched.is_error);
+        let result = fetched.structured().unwrap();
+        assert_eq!(result["messages"][0]["meta"]["types"], types);
+        assert_eq!(result["messages"][0]["data"]["bytes"], "AAH/");
+    }
+
+    #[test]
     fn plasmite_feed_and_fetch_preserve_tag_whitespace() {
         let tmp = tempfile::tempdir().expect("tmp");
         let handler = PlasmiteMcpHandler::new(tmp.path());
@@ -3065,10 +3185,8 @@ mod tests {
         let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
         pool.append_json_now(&json!({"first": true}), &[], Durability::Fast)
             .unwrap();
-        let invalid =
-            crate::core::lite3::Lite3Buf::from_json_str(r#"{"meta":{"tags":[]},"data":[]}"#)
-                .unwrap();
-        pool.append_with_options(invalid.as_slice(), AppendOptions::new(10, Durability::Fast))
+        let invalid = br#"{"meta":{"tags":[]},"data":[]}"#;
+        pool.append_stored(invalid, AppendOptions::new(10, Durability::Fast))
             .unwrap();
         let batch =
             super::read_batch(&pool, Read::new(), false, 20, std::time::Duration::ZERO).unwrap();

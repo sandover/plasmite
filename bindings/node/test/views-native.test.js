@@ -3,8 +3,31 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
+const { execFileSync } = require('node:child_process');
 const { Client, ErrorKind } = require('..');
 const { field, toNative, toJson } = require('../advanced');
+
+test('plaintext batch feeds publish together and retain byte fields', async t => {
+  const binary = process.env.PLASMITE_BIN || path.resolve(__dirname, '../../../target/debug/plasmite');
+  if (!fs.existsSync(binary)) return t.skip('build the Plasmite CLI to create a plaintext pool');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-batch-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  execFileSync(binary, ['--dir', dir, 'pool', 'create', 'samples']);
+  const client = new Client(dir);
+  const pool = await client.openPool('samples');
+  t.after(() => { pool.close(); client.close(); });
+  const values = [{ reading: Buffer.from([0, 255]) }, { reading: Buffer.from([2]) }];
+  await assert.rejects(pool.feedMany([values[0], 3]), error => error.kind === ErrorKind.Usage);
+  const receipts = await pool.feedMany(values, { tags: ['sensor'] });
+  const reader = await pool.fetch({ tags: ['sensor'] });
+  t.after(() => reader.close());
+  const messages = await reader.readMany({ max: 5 });
+  assert.deepEqual(receipts.map(receipt => receipt.seq), [1, 2]);
+  assert.deepEqual(messages.map(message => [message.seq, message.time]),
+    receipts.map(receipt => [receipt.seq, receipt.time]));
+  assert.deepEqual(messages.map(message => toNative(message.data).reading), values.map(value => value.reading));
+  assert.deepEqual(await reader.readMany({ max: 5 }), []);
+});
 
 test('native views retain exact values and independent snapshot lifetime', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-view-'));
@@ -13,7 +36,7 @@ test('native views retain exact values and independent snapshot lifetime', async
   t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   await pool._feedJson(Buffer.from('{"metrics":{"power":42},"samples":[{"value":1},{"value":2}],"large":9223372036854775807,"negativeZero":-0.0,"__proto__":{"x":1},"then":null,"mixed":[null,false,0,""],"�":5}'));
   const [first, second] = await Promise.all([pool._getView(1n), pool._getView(1n)]);
-  assert.equal(first.seq, 1n);
+  assert.equal(first.seq, 1);
   assert.equal('large' in first.data, true);
   assert.equal('absent' in first.data, false);
   assert.equal(first.data['\ud800'], undefined);
@@ -81,28 +104,16 @@ test('native byte views preserve bytes and export independent mutable buffers', 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-bytes-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);
   t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const token = Buffer.from('native-byte-fixture-with-zero');
-  await pool.feed({ blob: token.toString() });
-  const payload = pool._getLite3(1n).payload;
-  // The vendored format shares length-prefixed string/byte storage, as the
-  // core native-byte fixture does. Include the string terminator as a byte.
-  const length = Buffer.alloc(4);
-  length.writeUInt32LE(token.length + 1);
-  const needle = Buffer.concat([Buffer.from([5]), length, token, Buffer.from([0])]);
-  const position = payload.indexOf(needle);
-  assert.ok(position >= 0);
-  assert.equal(payload.indexOf(needle, position + 1), -1);
-  payload[position] = 4; // LITE3_TYPE_BYTES, formerly LITE3_TYPE_STRING.
-  const seq = (await pool._feedLite3Receipt(payload)).seq;
-  const view = await pool._getView(seq);
-  const expected = Buffer.concat([token, Buffer.from([0])]);
+  const expected = Buffer.from('native-byte-fixture-with-zero\0');
+  const receipt = await pool.feed({ blob: expected });
+  const view = await pool._getView(receipt.seq);
   assert.equal(Array.isArray(view.data.blob), false);
   assert.deepEqual([...view.data.blob], [...expected]);
   const native = toNative(view.data);
   assert.ok(Buffer.isBuffer(native.blob));
   assert.deepEqual(native.blob, expected);
   native.blob[0] = 0;
-  assert.equal(view.data.blob[0], token[0]);
+  assert.equal(view.data.blob[0], expected[0]);
   assert.throws(() => { field(view, 'blob')[0] = 0; }, TypeError);
   assert.equal(toJson(view.data.blob), JSON.stringify(expected.toString('base64')));
 });
@@ -140,13 +151,14 @@ test('native copies select the parser only for JSON-safe owners', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-json-safe-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);
   t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  await pool.feed({ z: 1, a: 2 });
+  const dense = { z: Array.from({ length: 40 }, (_, index) => index), a: 2 };
+  await pool.feed(dense);
   await pool._feedJson(Buffer.from('{"z":9223372036854775807}'));
   let parses = 0;
   const parse = text => { parses++; return JSON.parse(text); };
   const safe = await pool._inner.getView(1n);
   const safeData = safe.lookup(safe.root().node, 'data');
-  assert.deepEqual(safe.materialize(safeData.node, parse), { z: 1, a: 2 });
+  assert.deepEqual(safe.materialize(safeData.node, parse), dense);
   assert.equal(parses, 1);
   const unsafe = await pool._inner.getView(2n);
   const unsafeData = unsafe.lookup(unsafe.root().node, 'data');

@@ -1,9 +1,6 @@
 //! HTTP pool routes and stream endings.
 
 use super::*;
-use crate::interface_wire::{
-    LITE3_CONTROL_RECORD, LITE3_MESSAGE_ID_LEN, LITE3_MESSAGE_RECORD, encode_lite3_record_header,
-};
 use plasmite::api::internal::LocalPoolTransport;
 use plasmite::api::{HostedRead, Read, ReadStatus, Since};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -20,6 +17,7 @@ pub(super) fn routes(shutdown: watch::Receiver<bool>) -> Router<Arc<AppState>> {
             axum::routing::put(set_pool_description),
         )
         .route("/pools/:pool/feed", post(feed))
+        .route("/pools/:pool/feed-many", post(feed_many))
         .route("/pools/:pool/fetch", get(read::<false>))
         .route("/pools/:pool/follow", get(read::<true>))
         .layer(Extension(shutdown))
@@ -29,81 +27,14 @@ pub(super) async fn feed(
     state: State<Arc<AppState>>,
     headers: HeaderMap,
     path: AxumPath<String>,
-    query: Query<AppendLite3Query>,
     body: Bytes,
 ) -> Result<Response, HttpError> {
     let grant = authorize_write(&headers, &state)?;
-    if headers
-        .get(header::CONTENT_TYPE)
-        .and_then(|value| value.to_str().ok())
-        == Some("application/x-plasmite-lite3")
-    {
-        if !matches!(query.durability.as_deref(), None | Some("fast" | "flush")) {
-            return Err(Error::new(ErrorKind::Usage)
-                .with_message("durability must be fast or flush")
-                .into());
-        }
-        return append_lite3(state.0, headers, grant, path.0, query.0, body).await;
-    }
-    if headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        == Some("application/x-plasmite-lite3")
-    {
-        #[derive(Deserialize)]
-        struct BinaryReplyInput<'a> {
-            #[serde(borrow)]
-            data: &'a serde_json::value::RawValue,
-            source: Option<String>,
-            tags: Option<Vec<String>>,
-            durability: Option<String>,
-        }
-        let request: BinaryReplyInput<'_> = serde_json::from_slice(&body).map_err(|err| {
-            Error::new(ErrorKind::Usage)
-                .with_message("invalid feed input")
-                .with_source(err)
-        })?;
-        if !matches!(request.durability.as_deref(), None | Some("fast" | "flush")) {
-            return Err(Error::new(ErrorKind::Usage)
-                .with_message("durability must be fast or flush")
-                .into());
-        }
-        let pool_ref = pool_ref_from_request(&path)?;
-        let data = request.data.get().as_bytes().to_vec();
-        let source = request.source;
-        let tags = request.tags.unwrap_or_default();
-        let durability = durability_from_str(request.durability.as_deref());
-        let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
-        let client = state.client.clone();
-        let view = state
-            .storage_executor
-            .run_authorized(grant, move || {
-                let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
-                let view = plasmite::view::MessageView::from_json(&data, &tags)?;
-                let view = match source {
-                    Some(source) => view.with_source(&source)?,
-                    None => view,
-                };
-                let mut pool = client.open_pool(&pool_ref, false)?;
-                pool.feed_received_view(
-                    &view,
-                    Feed::new().durability(durability),
-                    sender.as_deref(),
-                )
-            })
-            .await?;
-        return Ok(append_view_response(view, true)?);
-    }
     let request: AppendRequest = serde_json::from_slice(&body).map_err(|err| {
         Error::new(ErrorKind::Usage)
             .with_message("invalid feed input")
             .with_source(err)
     })?;
-    if !request.data.is_object() {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("message data must be an object")
-            .into());
-    }
     if !matches!(request.durability.as_deref(), None | Some("fast" | "flush")) {
         return Err(Error::new(ErrorKind::Usage)
             .with_message("durability must be fast or flush")
@@ -112,9 +43,59 @@ pub(super) async fn feed(
     append_message(state.0, grant, path.0, request).await
 }
 
+async fn feed_many(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    AxumPath(name): AxumPath<String>,
+    body: Bytes,
+) -> Result<Response, HttpError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Request {
+        messages: Vec<AppendRequest>,
+        durability: Option<String>,
+    }
+
+    let grant = authorize_write(&headers, &state)?;
+    let pool_ref = pool_ref_from_request(&name)?;
+    let request: Request = serde_json::from_slice(&body).map_err(|error| {
+        Error::new(ErrorKind::Usage)
+            .with_message("invalid batch feed input")
+            .with_source(error)
+    })?;
+    if !matches!(request.durability.as_deref(), None | Some("fast" | "flush")) {
+        return Err(Error::new(ErrorKind::Usage)
+            .with_message("durability must be fast or flush")
+            .into());
+    }
+    let durability = durability_from_str(request.durability.as_deref());
+    let sender = grant.as_ref().map(|grant| grant.sender().to_owned());
+    let client = state.client.clone();
+    let receipts = state
+        .storage_executor
+        .run_authorized(grant, move || {
+            let mut pool = client.open_pool(&pool_ref, false)?;
+            let messages = request
+                .messages
+                .into_iter()
+                .map(|message| {
+                    if message.durability.is_some() {
+                        return Err(Error::new(ErrorKind::Usage)
+                            .with_message("batch entries share one durability setting"));
+                    }
+                    message.prepare(sender.clone())
+                })
+                .collect::<Result<Vec<_>, Error>>()?;
+            pool.feed_text_batch(&messages, durability)
+        })
+        .await?;
+    Ok(Json(json!({"receipts": receipts})).into_response())
+}
+
 #[derive(Deserialize)]
 struct ReadQuery {
     since: Option<String>,
+    after: Option<u64>,
     last: Option<u64>,
     until: Option<u64>,
     incarnation: Option<String>,
@@ -129,15 +110,16 @@ async fn read<const LIVE: bool>(
     RawQuery(raw_query): RawQuery,
 ) -> Result<Response, HttpError> {
     let (pool_ref, grant) = tail_pool_ref_from_request(&state, &headers, &name)?;
-    let mut options = match (query.since.as_deref(), query.last) {
-        (Some(_), Some(_)) => {
+    let mut options = match (query.since.as_deref(), query.after, query.last) {
+        (Some(since), None, None) => Read::since(since.parse::<Since>()?),
+        (None, Some(after), None) => Read::after(after),
+        (None, None, Some(last)) => Read::last(last),
+        (None, None, None) => Read::new(),
+        _ => {
             return Err(Error::new(ErrorKind::Usage)
-                .with_message("use either since or last")
+                .with_message("use only one of since, after, or last")
                 .into());
         }
-        (Some(since), None) => Read::since(since.parse::<Since>()?),
-        (None, Some(last)) => Read::last(last),
-        (None, None) => Read::new(),
     };
     if query.until.is_some()
         && (LIVE
@@ -158,10 +140,6 @@ async fn read<const LIVE: bool>(
     let tags = url::form_urlencoded::parse(raw_query.as_deref().unwrap_or_default().as_bytes())
         .filter_map(|(key, value)| (key == "tag").then(|| value.into_owned()));
     options = options.tags(tags);
-    let binary = headers
-        .get(header::ACCEPT)
-        .and_then(|value| value.to_str().ok())
-        == Some("application/x-plasmite-lite3-stream");
     let permit = if LIVE {
         acquire_tail_permit(&state)?
     } else {
@@ -177,8 +155,8 @@ async fn read<const LIVE: bool>(
     };
     let client = state.client.clone();
     let timeout = Duration::from_millis(state.max_tail_timeout_ms);
-    // Live reads keep one message ready for the connection and one slot for
-    // the terminal record. A large message cannot multiply across a queue.
+    // Live reads reserve one slot for bounded ready output and one for the
+    // terminal record. A large message cannot multiply across a queue.
     let (send, receive) = mpsc::channel(if LIVE { 2 } else { 16 });
     let (opened, opening) = tokio::sync::oneshot::channel();
     let worker = ReadWorker {
@@ -186,7 +164,6 @@ async fn read<const LIVE: bool>(
         timeout,
         shutdown,
         revoked: grant.as_ref().map(AccessGrant::cancellation_flag),
-        binary,
     };
     if LIVE {
         let waiters = state.pool_waiters.clone();
@@ -224,7 +201,6 @@ async fn read<const LIVE: bool>(
                 finished = true;
                 let error = Error::new(ErrorKind::Permission).with_message("access key revoked");
                 return Some(encode_control(
-                    binary,
                     json!({"type":"error","error":error_body(&error)}),
                 ));
             }
@@ -236,14 +212,10 @@ async fn read<const LIVE: bool>(
         "plasmite-incarnation",
         HeaderValue::from_str(&incarnation).expect("native identity is ASCII"),
     );
-    let media_type = if binary {
-        "application/x-plasmite-lite3-stream"
-    } else {
-        "application/jsonl"
-    };
-    response
-        .headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(media_type));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("application/jsonl"),
+    );
     Ok(response)
 }
 
@@ -252,7 +224,6 @@ struct ReadWorker {
     timeout: Duration,
     shutdown: watch::Receiver<bool>,
     revoked: Option<Arc<AtomicBool>>,
-    binary: bool,
 }
 
 impl ReadWorker {
@@ -317,7 +288,6 @@ impl ReadWorker {
             return Ok(());
         }
         let (mut reader, mut changes) = initial?;
-        let binary = self.binary;
         loop {
             // Wait for the next message slot without holding a storage worker.
             // Reserve two slots so an error still fits after the message.
@@ -331,36 +301,42 @@ impl ReadWorker {
                 }
             }
             changes.acknowledge();
-            let (returned, record, remaining) = waiters
+            let (returned, batch, ending, remaining) = waiters
                 .read(move || {
                     let mut remaining = 32;
-                    let record = if binary {
-                        match reader.turn(&mut remaining)? {
-                            ReadStatus::Message(frame) => {
-                                ReadStatus::Message(encode_binary_frame(frame))
+                    let mut batch = Vec::new();
+                    // Gather only records already available. This avoids a
+                    // blocking-task handoff for every message in catch-up.
+                    let ending = loop {
+                        match reader.turn_json(&mut remaining) {
+                            Ok(ReadStatus::Message(bytes)) => {
+                                append_record(&mut batch, bytes);
+                                if remaining == 0 || batch.len() >= 128 * 1024 {
+                                    break Ok(ReadStatus::Message(()));
+                                }
                             }
-                            ReadStatus::Waiting => ReadStatus::Waiting,
-                            ReadStatus::Complete => ReadStatus::Complete,
-                            ReadStatus::Cancelled => ReadStatus::Cancelled,
+                            Ok(ReadStatus::Waiting) => break Ok(ReadStatus::Waiting),
+                            Ok(ReadStatus::Complete) => break Ok(ReadStatus::Complete),
+                            Ok(ReadStatus::Cancelled) => break Ok(ReadStatus::Cancelled),
+                            Err(error) => break Err(error),
                         }
-                    } else {
-                        reader.turn_json(&mut remaining)?
                     };
-                    Ok((reader, record, remaining))
+                    Ok((reader, batch, ending, remaining))
                 })
                 .await?;
             reader = returned;
-            match record {
-                ReadStatus::Message(bytes) => {
-                    if self.revoked() {
-                        return Err(
-                            Error::new(ErrorKind::Permission).with_message("access key revoked")
-                        );
-                    }
-                    if self.send.try_send(self.record(bytes)).is_err() {
-                        return Ok(());
-                    }
+            if !batch.is_empty() {
+                if self.revoked() {
+                    return Err(
+                        Error::new(ErrorKind::Permission).with_message("access key revoked")
+                    );
                 }
+                if self.send.try_send(Bytes::from(batch)).is_err() {
+                    return Ok(());
+                }
+            }
+            match ending? {
+                ReadStatus::Message(()) => {}
                 ReadStatus::Waiting if remaining == 0 => tokio::task::yield_now().await,
                 ReadStatus::Waiting => changes.changed().await,
                 ReadStatus::Complete => {
@@ -461,18 +437,40 @@ impl ReadWorker {
                 }
                 continue;
             }
-            let record = if self.binary {
-                reader.poll(wait).map(|poll| poll.map(encode_binary_frame))
-            } else {
-                reader.poll_json(wait)
-            };
-            match record {
-                Ok(ReadStatus::Message(bytes)) => {
-                    if !self.revoked() && self.send.try_send(self.record(bytes)).is_err() {
-                        return;
-                    }
+            let mut batch = Vec::new();
+            let mut remaining = 32;
+            let ending = loop {
+                let wait = wait.min(self.timeout.saturating_sub(started.elapsed()));
+                if wait.is_zero() {
+                    break Ok(ReadStatus::Message(()));
                 }
-                Ok(ReadStatus::Waiting) => {}
+                match reader.poll_json(wait) {
+                    Ok(ReadStatus::Message(bytes)) => {
+                        append_record(&mut batch, bytes);
+                        remaining -= 1;
+                        if remaining == 0 || batch.len() >= 128 * 1024 {
+                            break Ok(ReadStatus::Message(()));
+                        }
+                    }
+                    Ok(ReadStatus::Waiting) => break Ok(ReadStatus::Waiting),
+                    Ok(ReadStatus::Complete) => break Ok(ReadStatus::Complete),
+                    Ok(ReadStatus::Cancelled) => break Ok(ReadStatus::Cancelled),
+                    Err(error) => break Err(error),
+                }
+            };
+            if !batch.is_empty() {
+                if self.revoked() {
+                    self.error(
+                        &Error::new(ErrorKind::Permission).with_message("access key revoked"),
+                    );
+                    return;
+                }
+                if self.send.try_send(Bytes::from(batch)).is_err() {
+                    return;
+                }
+            }
+            match ending {
+                Ok(ReadStatus::Message(()) | ReadStatus::Waiting) => {}
                 Ok(ReadStatus::Complete) => {
                     self.control(json!({"type":"complete"}));
                     return;
@@ -484,13 +482,6 @@ impl ReadWorker {
                 }
             }
         }
-    }
-
-    fn record(&self, mut bytes: Vec<u8>) -> Bytes {
-        if !self.binary {
-            bytes.push(b'\n');
-        }
-        bytes.into()
     }
 
     fn revoked(&self) -> bool {
@@ -513,32 +504,22 @@ impl ReadWorker {
     }
 
     fn control(&self, record: Value) {
-        let _ = self.send.try_send(encode_control(self.binary, record));
+        let _ = self.send.try_send(encode_control(record));
     }
 }
 
-fn encode_binary_frame(frame: plasmite::api::FrameRef) -> Vec<u8> {
-    let length = u32::try_from(frame.payload.len() + LITE3_MESSAGE_ID_LEN)
-        .expect("a stored frame fits a record length");
-    let mut bytes = Vec::with_capacity(length as usize + 5);
-    bytes.extend_from_slice(&encode_lite3_record_header(LITE3_MESSAGE_RECORD, length));
-    bytes.extend_from_slice(&frame.seq.to_be_bytes());
-    bytes.extend_from_slice(&frame.time.to_be_bytes());
-    bytes.extend_from_slice(&frame.payload);
-    bytes
+fn append_record(batch: &mut Vec<u8>, mut record: Vec<u8>) {
+    record.push(b'\n');
+    if batch.is_empty() {
+        *batch = record;
+    } else {
+        batch.extend_from_slice(&record);
+    }
 }
 
-fn encode_control(binary: bool, record: Value) -> Bytes {
-    let payload = serde_json::to_vec(&record).expect("JSON control object");
-    let mut bytes = Vec::with_capacity(payload.len() + 5);
-    if binary {
-        let len = u32::try_from(payload.len()).expect("control record length");
-        bytes.extend_from_slice(&encode_lite3_record_header(LITE3_CONTROL_RECORD, len));
-    }
-    bytes.extend_from_slice(&payload);
-    if !binary {
-        bytes.push(b'\n');
-    }
+fn encode_control(record: Value) -> Bytes {
+    let mut bytes = serde_json::to_vec(&record).expect("JSON control object");
+    bytes.push(b'\n');
     bytes.into()
 }
 
@@ -566,7 +547,6 @@ mod tests {
                 timeout,
                 shutdown,
                 revoked: grant.as_ref().map(AccessGrant::cancellation_flag),
-                binary: false,
             }
             .run_follow(
                 client,
@@ -687,10 +667,14 @@ mod tests {
         let client = LocalClient::new().with_pool_dir(dir.path());
         let pool_ref = PoolRef::name("stalled");
         let mut pool = client
-            .create_pool(&pool_ref, PoolOptions::new(65536))
+            .create_pool(&pool_ref, PoolOptions::new(1024 * 1024))
             .unwrap();
         for n in 1..=3 {
-            pool.feed(&json!({"n": n}), Default::default()).unwrap();
+            pool.feed(
+                &json!({"n": n, "text": "x".repeat(128 * 1024)}),
+                Default::default(),
+            )
+            .unwrap();
         }
         let permits = Arc::new(Semaphore::new(1));
         let (_stop, shutdown) = watch::channel(false);
@@ -808,7 +792,7 @@ mod tests {
         let mut pool = client
             .create_pool(&pool_ref, plasmite::api::PoolOptions::new(65536))
             .unwrap();
-        for n in 1..=3 {
+        for n in 1..=40 {
             pool.feed(&json!({"n": n}), Default::default()).unwrap();
         }
 
@@ -820,17 +804,28 @@ mod tests {
                 timeout: Duration::from_millis(250),
                 shutdown: watch::channel(false).1,
                 revoked: None,
-                binary: false,
             };
             worker.run_fetch(client, pool_ref, Read::new(), None, None, opened);
         });
         opening.await.unwrap().unwrap();
         done.await.unwrap();
 
-        let message: Value = serde_json::from_slice(&receive.try_recv().unwrap()).unwrap();
-        assert_eq!(message["seq"], 1);
+        let batch = receive.try_recv().unwrap();
+        let seqs: Vec<_> = batch
+            .split(|byte| *byte == b'\n')
+            .filter(|line| !line.is_empty())
+            .map(|line| {
+                serde_json::from_slice::<Value>(line).unwrap()["seq"]
+                    .as_u64()
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(seqs, (1..=32).collect::<Vec<_>>());
         let cutoff: Value = serde_json::from_slice(&receive.try_recv().unwrap()).unwrap();
-        assert_eq!(cutoff, json!({"type": "cutoff", "next_seq": 2, "until": 3}));
+        assert_eq!(
+            cutoff,
+            json!({"type": "cutoff", "next_seq": 33, "until": 40})
+        );
         assert!(receive.try_recv().is_err());
     }
 }

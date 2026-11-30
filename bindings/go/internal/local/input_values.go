@@ -23,6 +23,7 @@ import (
 
 const inputJSON = 9
 const inputSource = 10
+const inputTextSource = 14
 
 var marshalType = reflect.TypeOf((*json.Marshaler)(nil)).Elem()
 var textMarshalType = reflect.TypeOf((*encoding.TextMarshaler)(nil)).Elem()
@@ -32,6 +33,31 @@ var stringAnyMapType = reflect.TypeOf(map[string]any(nil))
 type inputPointer struct {
 	typ     reflect.Type
 	address uintptr
+}
+
+type inputIntegerError struct {
+	value uint64
+	path  []string
+}
+
+func (err *inputIntegerError) Error() string {
+	path := "/data"
+	for index := len(err.path) - 1; index >= 0; index-- {
+		segment := strings.ReplaceAll(strings.ReplaceAll(err.path[index], "~", "~0"), "/", "~1")
+		path += "/" + segment
+	}
+	return fmt.Sprintf("integer %d at %s is outside the signed 64-bit range; send it as a string", err.value, path)
+}
+
+func (err *inputIntegerError) Unwrap() error {
+	return invalidArgumentError(err.Error())
+}
+
+func inputPosition(err error, key string) error {
+	if number, ok := err.(*inputIntegerError); ok {
+		number.path = append(number.path, key)
+	}
+	return err
 }
 
 // All referenced Go allocations remain pinned only through the native call.
@@ -133,11 +159,20 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 	}
 	if value.Type() == sourceValueType {
 		source := value.Interface().(viewValue)
-		if len(source.owner.encoded) == 0 || source.kind == kindMissing {
+		if source.kind == kindMissing {
 			return invalidArgumentError("cannot append a missing value")
 		}
-		index := in.add(parent, key, hasKey, depth, inputSource)
-		in.nodes[index].text = in.bytes(source.owner.encoded)
+		kind := uint32(inputSource)
+		payload := source.owner.encoded
+		if source.owner.text != nil {
+			kind = inputTextSource
+			payload = source.owner.text
+		}
+		if len(payload) == 0 {
+			return invalidArgumentError("cannot append a missing value")
+		}
+		index := in.add(parent, key, hasKey, depth, kind)
+		in.nodes[index].text = in.bytes(payload)
 		in.nodes[index].integer = C.int64_t(source.node)
 		return nil
 	}
@@ -171,7 +206,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 	case reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr:
 		number := value.Uint()
 		if number > math.MaxInt64 {
-			return &Error{Kind: ErrorUsage, Message: "integer exceeds i64"}
+			return &inputIntegerError{value: number}
 		}
 		index := in.add(parent, key, hasKey, depth, 3)
 		in.nodes[index].integer = C.int64_t(number)
@@ -209,7 +244,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		length := value.Len()
 		for i := 0; i < length; i++ {
 			if err := in.collect(value.Index(i), uintptr(index), "", false, depth+1); err != nil {
-				return err
+				return inputPosition(err, strconv.Itoa(i))
 			}
 		}
 	case reflect.Map:
@@ -242,7 +277,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 			sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
 			for _, entry := range entries {
 				if err := in.collect(reflect.ValueOf(entry.value), uintptr(index), entry.key, true, depth+1); err != nil {
-					return err
+					return inputPosition(err, entry.key)
 				}
 			}
 			return nil
@@ -265,7 +300,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 		sort.Slice(entries, func(i, j int) bool { return entries[i].key < entries[j].key })
 		for _, entry := range entries {
 			if err := in.collect(entry.value, uintptr(index), entry.key, true, depth+1); err != nil {
-				return err
+				return inputPosition(err, entry.key)
 			}
 		}
 	case reflect.Struct:
@@ -302,7 +337,7 @@ func (in *nativeInput) collect(value reflect.Value, parent uintptr, key string, 
 				continue
 			}
 			if err := in.collect(next, uintptr(index), field.name, true, depth+1); err != nil {
-				return err
+				return inputPosition(err, field.name)
 			}
 		}
 	default:

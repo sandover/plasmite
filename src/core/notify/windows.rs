@@ -3,7 +3,7 @@
 use super::{CancelSignal, NotifyError, WaitOutcome};
 use std::io;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 use windows_sys::Win32::Foundation::{WAIT_FAILED, WAIT_TIMEOUT};
 use windows_sys::Win32::System::Threading::{
@@ -46,22 +46,6 @@ pub(crate) fn wake(identity: &str, previous: u64) {
     }
 }
 
-pub(crate) fn wait(
-    identity: &str,
-    interest: &AtomicU32,
-    sequence: &AtomicU64,
-    expected: u64,
-    timeout: Duration,
-    cancel: Option<&CancelSignal>,
-) -> Result<WaitOutcome, NotifyError> {
-    if sequence.load(Ordering::Acquire) != expected.to_le() {
-        return Ok(WaitOutcome::Signaled);
-    }
-    wait_for_event(identity, expected, timeout, cancel, || {
-        super::arm(interest).is_some() && sequence.load(Ordering::Acquire) == expected.to_le()
-    })
-}
-
 pub(crate) fn wait_for_event(
     identity: &str,
     expected: u64,
@@ -75,7 +59,7 @@ pub(crate) fn wait_for_event(
     let name = event_name(identity, expected);
     let event =
         event(name.as_ptr(), SYNCHRONIZATION_SYNCHRONIZE).ok_or(NotifyError::Unavailable)?;
-    // Open the event before arming. A writer can now signal it even if this
+    // Open the event before rechecking publication. A writer can now signal it even if this
     // reader has yet to enter the wait. Each generation gets a fresh event.
     if !still_waiting() {
         return Ok(WaitOutcome::Signaled);

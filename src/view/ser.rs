@@ -1,4 +1,4 @@
-//! Serialize once into the growing Lite3 writer, including custom Serde hooks.
+//! Write native values to JSON, including custom Serde hooks and byte fields.
 use super::{MessageView, ValueRef};
 use crate::core::{
     error::{Error, ErrorKind},
@@ -65,14 +65,11 @@ fn invalid(message: impl std::fmt::Display) -> CodecError {
 impl MessageView {
     /// Parse explicit JSON input once using the new exact integer contract.
     pub fn from_json(data: &[u8], tags: &[&str]) -> Result<Self, Error> {
-        crate::api::feed_numbers::check_feed_integers(data)?;
-        crate::core::lite3::ParsedJson::parse_view(data)?.encode_message_view(tags)
+        Self::from_text_json(data, tags, None)
     }
     /// Encode native data once. Storage assigns sequence/time when appending.
     pub fn encode<T: Serialize + ?Sized>(data: &T, tags: &[&str]) -> Result<Self, Error> {
-        // The writer checks shape, depth, and numbers. Text is UTF-8 and the
-        // native setters preserve unique keys.
-        unsafe { Self::build(data, tags)?.finish_proven() }
+        Self::encode_text_value(data, tags, None)
     }
 
     pub(crate) fn encode_text_value<T: Serialize + ?Sized>(
@@ -91,6 +88,7 @@ impl MessageView {
         builder.finish(tags, source)
     }
 
+    #[cfg(test)]
     pub(crate) fn encode_legacy_value(
         data: &serde_json::Value,
         tags: &[&str],
@@ -99,6 +97,7 @@ impl MessageView {
         unsafe { Self::build(data, tags)?.finish_legacy() }
     }
 
+    #[cfg(test)]
     fn build<T: Serialize + ?Sized>(data: &T, tags: &[&str]) -> Result<Builder, Error> {
         let mut builder = Builder::new_without_data(tags)?;
         data.serialize(Writer {
@@ -852,16 +851,12 @@ mod tests {
                 mode,
                 keys: BTreeMap::from([(7, "seven".into())]),
             };
-            for view in [
-                MessageView::encode(&record, &["sensor\0tag"]).unwrap(),
-                MessageView::encode_text_value(&record, &["sensor\0tag"], None).unwrap(),
-            ] {
-                assert_eq!(view.data().decode::<Record>().unwrap(), record);
-                assert_eq!(
-                    view.data().decode::<serde_json::Value>().unwrap(),
-                    serde_json::to_value(&record).unwrap()
-                );
-            }
+            let view = MessageView::encode(&record, &["sensor\0tag"]).unwrap();
+            assert_eq!(view.data().decode::<Record>().unwrap(), record);
+            assert_eq!(
+                view.data().decode::<serde_json::Value>().unwrap(),
+                serde_json::to_value(&record).unwrap()
+            );
         }
     }
     #[test]
@@ -926,10 +921,13 @@ mod tests {
             let json = format!("{{\"n\":{number}}}");
             let view = MessageView::from_json(json.as_bytes(), &[]).unwrap();
             assert_eq!(view.json_native_safe(), safe, "{number}");
-            assert!(view.retained_bytes() >= view.bytes().len());
+            assert!(view.retained_bytes() >= view.snapshot_bytes().len());
             let forwarded = view.with_identity(2, 3, 0);
             assert_eq!(forwarded.retained_bytes(), view.retained_bytes());
-            assert_eq!(forwarded.bytes().as_ptr(), view.bytes().as_ptr());
+            assert_eq!(
+                forwarded.snapshot_bytes().as_ptr(),
+                view.snapshot_bytes().as_ptr()
+            );
         }
         assert_eq!(
             unsafe { crate::abi_views::pls_view_retained_bytes(std::ptr::null()) },
@@ -1032,18 +1030,10 @@ mod tests {
             Some("replacement")
         );
         assert_eq!(view.source(), Some("source"));
-        let byte_field = view
-            .data()
-            .get("a-")
-            .unwrap()
-            .unwrap()
-            .index(0)
-            .unwrap()
-            .unwrap()
-            .get("/~")
-            .unwrap()
-            .unwrap();
-        assert_eq!(byte_field.span().unwrap(), b"kept");
+        assert_eq!(
+            view.json_byte_types().unwrap().keys().collect::<Vec<_>>(),
+            ["/data/a-/0/~1~0"]
+        );
     }
 }
 
@@ -1075,7 +1065,10 @@ mod pool_tests {
             .unwrap();
         assert_eq!(second.seq, 2);
         assert_eq!(second.time, 23);
-        assert_eq!(first.bytes().as_ptr(), second.bytes().as_ptr());
+        assert_eq!(
+            first.snapshot_bytes().as_ptr(),
+            second.snapshot_bytes().as_ptr()
+        );
         let read = pool.get_view(2).unwrap();
         assert_eq!(
             read.data()

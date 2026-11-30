@@ -12,7 +12,7 @@ Notes: Requires libplasmite to be discoverable at runtime.
 
 const { RemoteClient } = require("./remote");
 const { PlasmiteError } = require("./errors");
-const { parsePoolInfo } = require("./message");
+const { parsePoolInfo, normalizeMessageSeq } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind, mapDurability } = require("./mappings");
 
 const { Message, createNativeMessage: ownedMessage, messageReference, valueReference } = require("./views");
@@ -103,10 +103,10 @@ function parseNativeError(err) {
   return new PlasmiteError(err.message, {
     kind: mapErrorKind(err.kind, ErrorKind.Io),
     path: err.path,
-    seq: err.seq,
+    seq: err.seq === undefined ? undefined : normalizeMessageSeq(err.seq),
     offset: err.offset,
-    missing: err.missing,
-    nextSeq: err.nextSeq,
+    missing: err.missing === undefined ? undefined : normalizeMessageSeq(err.missing),
+    nextSeq: err.nextSeq === undefined ? undefined : normalizeMessageSeq(err.nextSeq),
   }, err);
 }
 
@@ -217,15 +217,6 @@ class Pool {
     }
   }
 
-  async _feedLite3Receipt(payload, { tags, durability = Durability.Fast } = {}) {
-    if (tags !== undefined) throw usageError("cannot supply tags when forwarding a message");
-    try {
-      return await this._inner.feedLite3Receipt(payload, durability);
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
   /**
    * Get raw message bytes by sequence.
    * @param {number|bigint} seq
@@ -240,10 +231,36 @@ class Pool {
     }
   }
 
-  async feed(data, { tags, durability = Durability.Fast, format } = {}) {
+  async feed(data, options) {
+    const receipt = await this._appendOwner(data, options);
+    return { seq: normalizeMessageSeq(receipt.seq), time: receipt.time };
+  }
+
+  async feedMany(values, { tags, durability = Durability.Fast } = {}) {
+    if (!Array.isArray(values)) throw usageError("batch values must be an array");
+    const labels = snapshotTags(tags);
+    const { prepareAppend } = require("./portable");
+    let bodies;
+    try {
+      bodies = Array.from(values, value => {
+        if (messageReference(value)) throw usageError("batch values must be data objects");
+        const prepared = prepareAppend(value, labels);
+        try { return Buffer.from(prepared.message.json); }
+        finally { prepared.discard(); }
+      });
+    } catch (error) {
+      throw error instanceof InputShapeError ? usageError(error.message) : error;
+    }
+    try {
+      const receipts = await this._inner.feedMany(bodies, nativeDurability(durability));
+      return receipts.map(({ seq, time }) => ({ seq: normalizeMessageSeq(seq), time }));
+    } catch (error) { throw wrapNativeError(error); }
+  }
+
+  async _appendOwner(data, { tags, durability = Durability.Fast, format } = {}) {
     const bytes = checkedFeedBytes(data, format);
     const message = messageReference(data);
-    if ((message || format === "binary") && tags !== undefined) {
+    if (message && tags !== undefined) {
       throw usageError("cannot supply tags when forwarding a message");
     }
     let target;
@@ -253,7 +270,6 @@ class Pool {
     let pending;
     try {
       if (message) pending = target.forward(nativeOwner(message.backend));
-      else if (format === "binary") pending = target.lite3(bytes);
       else if (format === "json") pending = target.json(bytes, snapshotTags(tags));
       else {
         const labels = snapshotTags(tags);
@@ -265,7 +281,7 @@ class Pool {
       target.discard();
       throw error instanceof InputShapeError ? usageError(error.message) : error;
     }
-    try { return ownedMessage(await pending); }
+    try { return await pending; }
     catch (error) { throw wrapNativeError(error); }
   }
 
@@ -277,20 +293,6 @@ class Pool {
     } catch (err) { throw wrapNativeError(err); }
   }
 
-  /**
-   * Get Lite3 frame by sequence.
-   * @param {number|bigint} seq
-   * @returns {import("./types").Lite3Frame}
-   */
-  _getLite3(seq) {
-    try {
-      const stream = this._inner.openLite3Read(true, 2, normalizeUint64(seq, "seq"), []);
-      try { return stream.next() ?? missingMessage(seq); } finally { stream.close(); }
-    } catch (err) {
-      throw wrapNativeError(err);
-    }
-  }
-
   follow(options = {}) {
     return this._read(false, options);
   }
@@ -300,10 +302,10 @@ class Pool {
   }
 
   async _read(finite, options = {}) {
-    const { since, last, tags, signal, ...extra } = options;
-    if (Object.keys(extra).length) throw usageError("read options are since, last, tags and signal");
+    const { since, last, after, tags, signal, ...extra } = options;
+    if (Object.keys(extra).length) throw usageError("read options are since, after, last, tags and signal");
     let start;
-    try { start = readStart(since, last); } catch (err) { throw usageError(err.message); }
+    try { start = readStart(since, last, after); } catch (err) { throw usageError(err.message); }
     const [kind, value] = start;
     if (signal?.aborted) throw abortError(signal);
     try {
@@ -387,7 +389,14 @@ class Reader {
     return (await this._next(timeoutMs)).value ?? null;
   }
 
-  async _next(timeoutMs) {
+  async readMany({ max, timeoutMs } = {}) {
+    if (!Number.isInteger(max) || max < 1 || max > 0xffffffff) {
+      throw usageError("batch size must be a positive 32-bit integer");
+    }
+    return (await this._next(timeoutMs, max)).value ?? [];
+  }
+
+  async _next(timeoutMs, count) {
     const stream = this._stream;
     if (!stream) return { done: true, value: undefined };
     let waitMs;
@@ -399,18 +408,19 @@ class Reader {
     }
     this._reading = true;
     try {
-      if (timeoutMs !== undefined) {
-        const result = await stream.nextJsonWait(BigInt(waitMs));
-        if (result.status === 0 && this._stream) return { done: false, value: undefined };
-        if (result.status === 1 && this._stream) {
-          return { done: false, value: ownedMessage(result.view) };
+      const wait = timeoutMs === undefined ? UINT64_MAX : BigInt(waitMs);
+      while (this._stream) {
+        const result = count === undefined
+          ? await stream.nextJsonWait(wait)
+          : await stream.nextManyWait(wait, count);
+        if (!this._stream || result.status === 2 || result.status === 3) break;
+        if (result.status === 1) {
+          const value = count === undefined
+            ? ownedMessage(result.view)
+            : (result.views ?? [result.view]).map(ownedMessage);
+          return { done: false, value };
         }
-      } else {
-        while (this._stream) {
-          const result = await stream.nextJsonWait(UINT64_MAX);
-          if (!this._stream || result.status === 2 || result.status === 3) break;
-          if (result.status === 1) return { done: false, value: ownedMessage(result.view) };
-        }
+        if (timeoutMs !== undefined) return { done: false, value: undefined };
       }
     } catch (err) {
       this.close();
@@ -489,18 +499,22 @@ class UdpPool {
   async feed(value, { tags, durability = Durability.Fast, format } = {}) {
     const bytes = checkedFeedBytes(value, format);
     const forwarded = messageReference(value);
-    if ((forwarded || format === "binary") && tags !== undefined) {
+    if (forwarded && tags !== undefined) {
       throw usageError("cannot supply tags when forwarding a message");
     }
     if (nativeDurability(durability) !== Durability.Fast) throw usageError("UDP feed only supports fast durability");
     try {
       if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), Durability.Fast);
-      else if (format === "binary") this._inner.feedLite3(bytes);
-      else if (forwarded) this._inner.feedLite3(value.toBinary());
-      else this._inner.feedLite3(require("./portable").encodeMessage(value, tags));
+      else {
+        const prepared = forwarded ? undefined : require("./portable").prepareAppend(value, tags);
+        try {
+          this._inner.forwardJson(Buffer.from((prepared?.message ?? value).json));
+        } finally { prepared?.discard(); }
+      }
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
     }
+    return null;
   }
 
   follow(options = {}) { return this._read(options, true); }
@@ -508,10 +522,10 @@ class UdpPool {
   fetch(options = {}) { return this._read(options, false); }
 
   async _read(options, live) {
-    const { since, last, tags, signal, ...extra } = options;
-    if (Object.keys(extra).length) throw usageError("read options are since, last, tags and signal");
+    const { since, last, after, tags, signal, ...extra } = options;
+    if (Object.keys(extra).length) throw usageError("read options are since, after, last, tags and signal");
     let start;
-    try { start = readStart(since, last); } catch (err) { throw usageError(err.message); }
+    try { start = readStart(since, last, after); } catch (err) { throw usageError(err.message); }
     const [kind, value] = start;
     if (signal?.aborted) throw abortError(signal);
     try {
@@ -565,8 +579,7 @@ class UdpFollow {
       if (result.status !== 1) return null;
       if (result.view) {
         const message = ownedMessage(result.view);
-        return Object.freeze({ kind: "frame", seq: message.seq, time: message.time,
-          message, get payload() { return message.toBinary(); } });
+        return Object.freeze({ kind: "frame", seq: message.seq, time: message.time, message });
       }
       return decorateUdpEvent(result.event);
     } catch (err) {
@@ -601,7 +614,7 @@ class UdpFollow {
       if (event?.kind === "frame") return { done: false, value: event.message };
       if (event?.kind === "skip" && event.reason === "retention") {
         throw new PlasmiteError("requested messages are no longer retained",
-          { kind: ErrorKind.RetentionGap, missing: event.first, nextSeq: event.last + 1n });
+          { kind: ErrorKind.RetentionGap, missing: event.first, nextSeq: normalizeMessageSeq(BigInt(event.last) + 1n) });
       }
       if (this.finished || event === null) return { done: this.finished, value: undefined };
     }
@@ -679,16 +692,16 @@ function decorateUdpEvent(event) {
   if (event.kind === "skip") {
     return Object.freeze({
       kind: "skip",
-      first: event.first,
-      last: event.last,
+      first: normalizeMessageSeq(event.first),
+      last: normalizeMessageSeq(event.last),
       reason: event.reason,
     });
   }
   return Object.freeze({
     kind: "progress",
-    startSeq: event.startSeq,
-    nextSeq: event.nextSeq,
-    endSeq: event.endSeq ?? null,
+    startSeq: normalizeMessageSeq(event.startSeq),
+    nextSeq: normalizeMessageSeq(event.nextSeq),
+    endSeq: event.endSeq == null ? null : normalizeMessageSeq(event.endSeq),
     terminal: Boolean(event.terminal),
   });
 }
