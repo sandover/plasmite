@@ -406,6 +406,20 @@ reader's lifetime itself.
 
 The durability values are `fast` and `flush`, with enum spelling in typed interfaces. A Rust `writer()` keeps its options for repeated feeds, which suits a sensor loop. Rust `feed` takes `&self` and accepts any value that implements `Serialize`; `message.data::<T>()` decodes into a struct. Go accepts any value `encoding/json` can marshal. Go option names carry no `With` prefix, and options without arguments are plain values: `plasmite.Tags` works for both reads and feeds, and `plasmite.Create` and `plasmite.Flush` read as plain words.
 
+## Batches
+
+Devices and forwarders often write and read bursts of small messages. The batch forms use the word "many" in every interface:
+
+| Interface | Feed a batch | Read a batch |
+| --- | --- | --- |
+| Rust | `pool.feed_many(&values)?` returns `Vec<Receipt>` | `reader.recv_many(&mut buffer, max)?`, like Tokio's channel |
+| Python | `pool.feed_many(values, tags=["imu"])` returns a list of receipts | `reader.get_many(max=100, timeout=None)` returns a list |
+| JavaScript | `await pool.feedMany(values, { tags: ["imu"] })` | `await reader.readMany({ max: 100, timeoutMs })` |
+| Go | `pool.FeedMany(ctx, values, plasmite.Tags("imu"))` | `reader.NextMany(ctx, 100)` |
+| C | `pls_pool_feed_many_json(…)` | `pls_reader_next_many(…)` |
+
+A batch feed takes the same options as `feed`, commits all of its messages or none of them, and gives each message its own sequence and time. A batch read waits like the single read until at least one message is available, then returns everything already available up to `max`. The CLI batches piped input to `feed` automatically and needs no option.
+
 ## Messages
 
 Every message has `seq`, `time`, `meta` and `data`. `meta` holds `tags`, `sender` when a server verified the writer's access key, `source` when the writer declared one, and `types` when `data` holds bytes.
