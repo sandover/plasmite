@@ -1574,11 +1574,7 @@ fn admin(request: &Request) -> Result<(), Error> {
         request.no_udp_follow,
     )?;
     require_fixed_listener_ports(&run)?;
-    if previous.is_none()
-        && serve_registry::running()?
-            .iter()
-            .any(|s| s.pool_dir == pool)
-    {
+    if previous.is_none() && !serve_registry::running_for_pool(&pool)?.is_empty() {
         return Err(
             usage("a foreground server already owns this pool directory")
                 .with_hint("Stop that server with Ctrl+C, then retry `serve install`."),
