@@ -378,9 +378,9 @@ impl ReadWorker {
             return;
         }
         let stream = if let Some(until) = until {
-            pool.continue_fetch_lite3(options, until)
+            pool.continue_fetch_view(options, until)
         } else {
-            pool.fetch_lite3(options)
+            pool.fetch_view(options)
         };
         let mut reader = match stream {
             Ok(reader) => reader,

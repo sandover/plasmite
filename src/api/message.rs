@@ -437,11 +437,11 @@ pub trait LocalPoolTransport {
 
     fn fetch_view(&self, read: Read) -> Result<ViewFollow<'_>, Error>;
 
+    fn continue_fetch_view(&self, read: Read, until: u64) -> Result<ViewFollow<'_>, Error>;
+
     fn follow_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error>;
 
     fn fetch_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error>;
-
-    fn continue_fetch_lite3(&self, read: Read, until: u64) -> Result<Lite3Follow<'_>, Error>;
 }
 
 impl LocalPoolTransport for Pool {
@@ -574,19 +574,19 @@ impl LocalPoolTransport for Pool {
         self.open_read(read, false).map(ViewFollow)
     }
 
+    fn continue_fetch_view(&self, read: Read, until: u64) -> Result<ViewFollow<'_>, Error> {
+        Ok(ViewFollow(TailReader {
+            pool: self,
+            state: self.read_state_until(read, false, Some(until), false)?,
+        }))
+    }
+
     fn follow_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error> {
         self.open_read(read, true).map(Lite3Follow)
     }
 
     fn fetch_lite3(&self, read: Read) -> Result<Lite3Follow<'_>, Error> {
         self.open_read(read, false).map(Lite3Follow)
-    }
-
-    fn continue_fetch_lite3(&self, read: Read, until: u64) -> Result<Lite3Follow<'_>, Error> {
-        Ok(Lite3Follow(TailReader {
-            pool: self,
-            state: self.read_state_until(read, false, Some(until), false)?,
-        }))
     }
 }
 
@@ -1319,6 +1319,25 @@ impl ViewFollow<'_> {
     pub fn next_view(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
         self.0.next(select_view)
     }
+
+    #[doc(hidden)]
+    pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
+        self.poll_selected(wait, select_frame_json)
+    }
+
+    pub(crate) fn poll_selected<T>(
+        &mut self,
+        wait: Duration,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<ReadStatus<T>, Error> {
+        self.0.poll_selected(wait, select)
+    }
+
+    /// Return the next unexamined sequence and the original end of a finite read.
+    #[doc(hidden)]
+    pub fn position(&self) -> (Option<u64>, Option<u64>) {
+        (self.0.state.expected_seq, self.0.state.upper)
+    }
 }
 
 impl Iterator for ViewFollow<'_> {
@@ -1345,23 +1364,12 @@ impl Lite3Follow<'_> {
         })
     }
 
-    #[doc(hidden)]
-    pub fn poll_json(&mut self, wait: Duration) -> Result<ReadStatus<Vec<u8>>, Error> {
-        self.poll_selected(wait, select_frame_json)
-    }
-
     pub(crate) fn poll_selected<T>(
         &mut self,
         wait: Duration,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<ReadStatus<T>, Error> {
         self.0.poll_selected(wait, select)
-    }
-
-    /// Return the next unexamined sequence and the opening end of a finite read.
-    #[doc(hidden)]
-    pub fn position(&self) -> (Option<u64>, Option<u64>) {
-        (self.0.state.expected_seq, self.0.state.upper)
     }
 }
 
@@ -2536,7 +2544,7 @@ mod tests {
         let encoded = encode_message(&["keep".to_owned()], &json!({"x":"tag-data-probe"})).unwrap();
         let seq = pool.append_with_timestamp(encoded.as_slice(), 123).unwrap();
         let expected = message_json_from_frame(&pool.get(seq).unwrap()).unwrap();
-        let mut json = pool.fetch_lite3(Read::new().tags(["keep"])).unwrap();
+        let mut json = pool.fetch_view(Read::new().tags(["keep"])).unwrap();
         assert!(matches!(
             json.poll_json(Duration::ZERO).unwrap(),
             ReadStatus::Message(bytes) if bytes == expected
@@ -2550,7 +2558,7 @@ mod tests {
         corrupt[offset] = 0xff;
         pool.append_stored(&corrupt, AppendOptions::new(124, Durability::Fast))
             .unwrap();
-        let mut filtered = pool.fetch_lite3(Read::new().tags(["absent"])).unwrap();
+        let mut filtered = pool.fetch_view(Read::new().tags(["absent"])).unwrap();
         assert!(matches!(
             filtered.poll_json(Duration::ZERO),
             Err(error) if error.kind() == ErrorKind::Corrupt
@@ -2566,7 +2574,7 @@ mod tests {
             encode_message(&["keep".into()], &json!({"nested": [{"text": "original"}]})).unwrap();
         pool.append_with_timestamp(payload.as_slice(), 123).unwrap();
         super::DATA_TREE_DECODES.with(|count| count.set(0));
-        let mut reader = pool.fetch_lite3(Read::new().tags(["keep"])).unwrap();
+        let mut reader = pool.fetch_view(Read::new().tags(["keep"])).unwrap();
         let ReadStatus::Message(line) = reader.poll_json(Duration::ZERO).unwrap() else {
             panic!("expected message")
         };
@@ -2582,7 +2590,7 @@ mod tests {
             .unwrap();
         let options = Read::since(Since::Seq(seq)).tags(["never"]);
         assert_eq!(
-            pool.fetch_lite3(options.clone())
+            pool.fetch_view(options.clone())
                 .unwrap()
                 .poll_json(Duration::ZERO)
                 .err()

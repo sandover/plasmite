@@ -2004,9 +2004,9 @@ fn read_batch(
     wait: Duration,
 ) -> Result<ReadBatch, Error> {
     let mut reader = if live {
-        pool.follow_lite3(options)?
+        pool.follow_view(options)?
     } else {
-        pool.fetch_lite3(options)?
+        pool.fetch_view(options)?
     };
     let (_, upper) = reader.position();
     collect_batch(count, wait, upper, |remaining| {
@@ -3151,7 +3151,7 @@ mod tests {
             .append_json_now(&json!({"first": true}), &[], Durability::Fast)
             .unwrap();
         let pool = Pool::open(&path).unwrap();
-        let mut reader = pool.follow_lite3(Read::since(Since::Oldest)).unwrap();
+        let mut reader = pool.follow_view(Read::since(Since::Oldest)).unwrap();
         let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |wait| {
             let result = reader.poll_selected(wait, |frame, _| {
                 Ok(Some(Some(
@@ -3173,7 +3173,7 @@ mod tests {
         assert_eq!(batch.messages[0].get(), "1");
         assert_eq!(batch.next_seq, Some(2));
         assert_eq!(batch.ended, "limit");
-        let gap = pool.follow_lite3(Read::since(Since::Seq(2))).err().unwrap();
+        let gap = pool.follow_view(Read::since(Since::Seq(2))).err().unwrap();
         assert_eq!(gap.missing(), Some(2));
         assert_eq!(gap.next_seq(), writer.info().unwrap().bounds.oldest_seq);
     }
