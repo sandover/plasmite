@@ -331,8 +331,26 @@ fn emit_text_batch(
     if batch.is_empty() {
         return Ok(());
     }
-    let receipts = append(batch)?;
+    let result = write_text_batch(append, batch, output, color);
     batch.clear();
+    result
+}
+
+fn write_text_batch(
+    append: &mut impl FnMut(&[MessageView]) -> Result<Vec<FeedReceipt>, Error>,
+    batch: &[MessageView],
+    output: OutputMode,
+    color: crate::ColorMode,
+) -> Result<(), Error> {
+    let receipts = match append(batch) {
+        Ok(receipts) => receipts,
+        Err(error) if error.is_request_body_too_large() && batch.len() > 1 => {
+            let (first, rest) = batch.split_at(batch.len() / 2);
+            write_text_batch(append, first, output, color)?;
+            return write_text_batch(append, rest, output, color);
+        }
+        Err(error) => return Err(error),
+    };
     if output != OutputMode::Json {
         for receipt in receipts {
             emit_receipt_fields(receipt.seq, &receipt.time_rfc3339(), output, color)?;

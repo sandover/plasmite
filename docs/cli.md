@@ -77,6 +77,8 @@ jq -c '.[]' readings.json | plasmite feed sensors
 
 Piped input into a local or HTTPS pool commits up to 32 messages together. A batch closes after 2 milliseconds, at the size limit, or at the end of input. Each message gets its own receipt after the batch commits. If parsing fails, the command commits the valid messages before the error, gives their receipts, and stops. If the receipt pipe closes, the last committed batch stays in the pool.
 
+If the HTTPS server rejects a batch because it exceeds the request size limit, `plasmite feed` retries in smaller batches. A message that exceeds the limit on its own stops the feed. Direct batch calls from a library commit the batch together or return an error.
+
 By default `feed` returns once the message is in the pool. `--durability flush` also waits for the disk. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
 
 **Command output.** `--input-format lines` stores each line of text as `{"line": "..."}`:

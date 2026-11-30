@@ -38,6 +38,7 @@ enum ErrorDetail {
     Offset(u64),
     NextSeq(u64),
     LegacyPool,
+    RequestBodyTooLarge,
 }
 
 impl Error {
@@ -140,6 +141,16 @@ impl Error {
 
     pub(crate) fn is_legacy_pool(&self) -> bool {
         matches!(self.detail, ErrorDetail::LegacyPool)
+    }
+
+    pub(crate) fn with_large_request_body(mut self) -> Self {
+        self.detail = ErrorDetail::RequestBodyTooLarge;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn is_request_body_too_large(&self) -> bool {
+        matches!(self.detail, ErrorDetail::RequestBodyTooLarge)
     }
 
     pub fn with_source(mut self, source: impl StdError + Send + Sync + 'static) -> Self {

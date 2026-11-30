@@ -559,9 +559,12 @@ impl RemotePool {
 #[derive(Serialize)]
 struct FeedRequest<'a> {
     data: std::borrow::Cow<'a, serde_json::value::RawValue>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     tags: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     source: Option<&'a str>,
-    meta: FeedMetadata,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    meta: Option<FeedMetadata>,
     #[serde(skip_serializing_if = "Option::is_none")]
     durability: Option<&'static str>,
 }
@@ -588,13 +591,12 @@ impl<'a> FeedRequest<'a> {
                 })?;
             std::borrow::Cow::Owned(wire.data)
         };
+        let types = view.json_byte_types()?;
         Ok(Self {
             data,
             tags: view.tags()?,
             source: view.source(),
-            meta: FeedMetadata {
-                types: view.json_byte_types()?,
-            },
+            meta: (!types.is_empty()).then_some(FeedMetadata { types }),
             durability: None,
         })
     }
@@ -785,8 +787,14 @@ fn request_result(response: Result<ureq::Response, ureq::Error>) -> ApiResult<ur
 }
 
 fn parse_error_response(status: u16, response: ureq::Response) -> Error {
+    let rejected_size = status == 413 && response.header("plasmite-version") == Some("2");
     let body = response.into_string().unwrap_or_default();
-    error_response_body(status, body.as_bytes())
+    let error = error_response_body(status, body.as_bytes());
+    if rejected_size {
+        error.with_large_request_body()
+    } else {
+        error
+    }
 }
 
 fn error_response_body(status: u16, body: &[u8]) -> Error {

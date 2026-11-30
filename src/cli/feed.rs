@@ -91,7 +91,12 @@ pub(super) fn run(args: FeedArgs, context: &CliContext) -> Result<CommandResult,
                     args.input,
                     context.output_mode(),
                     context.color_mode(),
-                    |batch| pool.feed_many_views(batch, durability),
+                    |batch| match batch {
+                        [view] => pool
+                            .feed_view_receipt(view, durability)
+                            .map(|receipt| vec![receipt]),
+                        _ => pool.feed_many_views(batch, durability),
+                    },
                 )?;
                 return Ok(CommandResult::ok());
             }
