@@ -13,6 +13,7 @@ Short recipes for everyday tasks, from the shell and from Python, JavaScript and
 - [Chat between two terminals](#chat-between-two-terminals)
 - [Share a pool with a teammate](#share-a-pool-with-a-teammate)
 - [Collect sensor readings over UDP](#collect-sensor-readings-over-udp)
+- [Connect a sensor over serial](#connect-a-sensor-over-serial)
 - [Run a collector at boot](#run-a-collector-at-boot)
 - [Record TouchOSC messages](#record-touchosc-messages)
 - [Hand off work between agents](#hand-off-work-between-agents)
@@ -137,7 +138,32 @@ plasmite follow udp://127.0.0.1:9701/sensors --since oldest                   # 
 plasmite feed udp://127.0.0.1:9701/sensors --tag sensor '{"temp_c": 21.4}'      # sensor, in a third terminal
 ```
 
-The default listener accepts only local traffic at `127.0.0.1:9701`. A successful send confirms the operating system accepted the datagram. Readings can disappear, duplicate or arrive out of order. Anyone who can reach a listener with `--udp-follow` can read and write. Use UDP on a trusted network for frequent readings, where the next reading makes up for a lost one. [UDP messages](record/serving.md#send-and-read-over-udp) covers addresses, size limits and senders without Plasmite installed.
+The default listener accepts only local traffic at `127.0.0.1:9701`. A successful send confirms the operating system accepted the datagram. Readings can disappear, duplicate or arrive out of order. Anyone who can reach a listener with `--udp-follow` can read and write. Use UDP on a trusted network for frequent readings, where the next reading makes up for a lost one. See the [UDP serving guide](record/serving.md#send-and-read-over-udp) for addresses and size limits.
+
+### Send raw bytes without Plasmite on the device
+
+The datagram contains the pool name, a zero separator, a zero byte that marks the body as raw bytes, and the payload. This sends the two bytes `0x15 0x04` to `sensors`. A reader receives them in `data.bytes`.
+
+```bash
+python3 - <<'PY'
+import socket
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    sender.sendto(b"sensors\x00\x00\x15\x04", ("127.0.0.1", 9701))
+PY
+```
+
+## Connect a sensor over serial
+
+On macOS or Linux, give `bridge` a USB serial or UART device and two local pools.
+
+```console
+plasmite pool create readings commands
+plasmite --source imu-port bridge serial:///dev/ttyACM0 --into readings --commands commands --tag imu
+plasmite follow readings
+```
+
+Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Change the rate with `--baud` and change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. See the [serial frame contract](../spec/udp/v2/SPEC.md#serial-frames).
 
 ## Run a collector at boot
 
