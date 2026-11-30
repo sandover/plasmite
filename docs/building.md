@@ -124,7 +124,24 @@ the support policy, and the workflow scripts that use it.
 
 ## Windows builds
 
-Build in an x64 Visual Studio developer terminal with `clang-cl` on `PATH`, the Visual Studio C++ linker and the Windows SDK. Use the x64 Rust and LLVM toolchains, including on ARM64 Windows, where the build runs under emulation. `cl.exe` cannot build the vendored C code, which uses compiler extensions it lacks.
+Build in a Visual Studio developer terminal with the Windows SDK, the C++
+linker and `clang-cl` on `PATH`. For an x64 build, use the x64 developer
+terminal and Rust target.
+
+For a native Windows ARM64 build, install the ARM64 MSVC component and
+Windows SDK. In a Developer Command Prompt, run these commands with the
+path to your Build Tools installation.
+
+```cmd
+call "C:\path\to\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=arm64
+set CC_aarch64_pc_windows_msvc=clang-cl
+cargo build --locked --target aarch64-pc-windows-msvc
+```
+
+On November 30, the Windows 11 ARM64 VM built and ran a native ARM64
+2.0 development executable. It used Visual Studio Build Tools 17.14.35,
+MSVC 14.44.35207, Windows SDK 10.0.26100.0 and Rust 1.99.1.
+LLVM 23.1.2 ran under x64 emulation and compiled for ARM64.
 
 Keep server state and saved connections on a filesystem that enforces Windows access control lists, such as NTFS. [Testing](record/testing.md#windows) lists the Windows-only test commands.
 
