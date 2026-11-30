@@ -1198,12 +1198,17 @@ fn dropping_a_pending_mcp_follow_frees_its_slot() -> TestResult<()> {
         })
     };
     let request = mcp_payload(&follow(60_000)).to_string();
-    let mut socket = std::net::TcpStream::connect(address)?;
-    write!(
-        socket,
-        "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: plasmite_follow\r\nContent-Length: {}\r\n\r\n{request}",
-        request.len()
-    )?;
+    let start_request = || -> TestResult<std::net::TcpStream> {
+        let mut socket = std::net::TcpStream::connect(address)?;
+        write!(
+            socket,
+            "POST /mcp HTTP/1.1\r\nHost: {address}\r\nContent-Type: application/json\r\nMCP-Protocol-Version: 2026-07-28\r\nMcp-Method: tools/call\r\nMcp-Name: plasmite_follow\r\nContent-Length: {}\r\n\r\n{request}",
+            request.len()
+        )?;
+        socket.set_nonblocking(true)?;
+        Ok(socket)
+    };
+    let mut socket = start_request()?;
     let deadline = Instant::now() + Duration::from_secs(3);
     let probe = || -> TestResult<Value> {
         Ok(mcp_request(&server.local_url, &follow(0))
@@ -1220,6 +1225,13 @@ fn dropping_a_pending_mcp_follow_frees_its_slot() -> TestResult<()> {
             Instant::now() < deadline,
             "long MCP call never took the live slot"
         );
+        // A probe can take the sole slot first. If the pending request
+        // already received a response, open another one and try again.
+        match socket.peek(&mut [0]) {
+            Ok(_) => socket = start_request()?,
+            Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error.into()),
+        }
         sleep(Duration::from_millis(10));
     }
     drop(socket);
