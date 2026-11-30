@@ -9,6 +9,23 @@ on:
     - cron: "0 8 * * *"
 
 jobs:
+  plaintext-fuzz:
+    if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Generate valid seed pools and check the Python reader
+        run: python3 -B scripts/check_plaintext_mutations.py --corpus "$RUNNER_TEMP/plaintext-corpus"
+      - name: Fuzz the Rust reader from the generated pools
+        run: cargo +nightly fuzz run plaintext_pool "$RUNNER_TEMP/plaintext-corpus" -- -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=30
+
   lite3-upstream:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest

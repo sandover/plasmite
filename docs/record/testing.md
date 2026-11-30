@@ -67,12 +67,13 @@ file. To run the Python extractor against 256 reproducible mutations, use
 `python3 -B scripts/check_plaintext_mutations.py`. Each read has a time
 limit. On Linux the runner also caps the extractor's address space.
 
-With Rust nightly and cargo-fuzz installed, generate the same seed files
-and fuzz the Rust reader with a time and memory limit.
+The CI `plaintext-fuzz` job generates seed pools from the same fixtures,
+checks the Python reader, and runs the Rust fuzzer with time and memory
+limits. To repeat it locally with Rust nightly and cargo-fuzz installed:
 
 ```sh
-python3 -B scripts/check_plaintext_mutations.py --corpus fuzz/corpus/plaintext_pool
-cargo +nightly fuzz run plaintext_pool -- -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=60
+python3 -B scripts/check_plaintext_mutations.py --corpus tmp/plaintext-corpus
+cargo +nightly fuzz run plaintext_pool tmp/plaintext-corpus -- -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=60
 ```
 
 ## Bindings and the C ABI
