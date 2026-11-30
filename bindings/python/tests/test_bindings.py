@@ -132,6 +132,8 @@ class BindingTests(unittest.TestCase):
                        check=True, stdout=subprocess.DEVNULL)
         with self._new_client() as client, client.open("batches") as pool:
             values = [{"sample": bytes([0, 255])}, {"sample": bytes([1, 128])}]
+            with pool.follow() as reader:
+                self.assertIsNone(reader.get_many(max=3, timeout=0.01))
             with self.assertRaises(plasmite.UsageError):
                 pool.feed_many([values[0], 7])
             receipts = pool.feed_many(values, tags=["imu"])

@@ -17,6 +17,9 @@ test('plaintext batch feeds publish together and retain byte fields', async t =>
   const pool = await client.openPool('samples');
   t.after(() => { pool.close(); client.close(); });
   const values = [{ reading: Buffer.from([0, 255]) }, { reading: Buffer.from([2]) }];
+  const live = await pool.follow();
+  try { assert.equal(await live.readMany({ max: 2, timeoutMs: 10 }), null); }
+  finally { live.close(); }
   await assert.rejects(pool.feedMany([values[0], 3]), error => error.kind === ErrorKind.Usage);
   const receipts = await pool.feedMany(values, { tags: ['sensor'] });
   const reader = await pool.fetch({ tags: ['sensor'] });

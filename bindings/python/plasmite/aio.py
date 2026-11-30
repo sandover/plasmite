@@ -606,14 +606,14 @@ class Reader:
         messages = await self._read(1, wait)
         return messages[0] if messages else None
 
-    async def get_many(self, *, max: int, timeout: float | timedelta | None = None) -> list[Message]:
-        """Wait for a message and return up to max available messages."""
+    async def get_many(self, *, max: int, timeout: float | timedelta | None = None) -> list[Message] | None:
+        """Return up to max messages, None on timeout, or [] at the end."""
         if not isinstance(max, int):
             raise TypeError("batch bounds must be integers")
         if not 0 < max <= sys.maxsize:
             raise ValueError("batch bounds must be positive and fit address space")
         try:
-            return await self._read(max, timeout)
+            return await self._read(max, timeout) or None
         except StopAsyncIteration:
             return []
 

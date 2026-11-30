@@ -106,7 +106,7 @@ export function deletePool(poolRef: string): void
 export interface Reader<T = Message> extends AsyncIterableIterator<T> {
   next(): Promise<IteratorResult<T, undefined>>
   read(options?: { timeoutMs?: number }): Promise<T | null>
-  readMany(options: { max: number; timeoutMs?: number }): Promise<T[]>
+  readMany(options: { max: number; timeoutMs?: number }): Promise<T[] | null>
   return(): Promise<IteratorResult<T, undefined>>
   [Symbol.asyncDispose](): Promise<void>
   close(): void

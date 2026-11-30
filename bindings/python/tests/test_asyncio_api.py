@@ -90,6 +90,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_follow_tags_and_fetch_freeze_their_positions_on_open(self):
         follow = await self.pool.follow(tags=["keep"])
+        self.assertIsNone(await follow.get_many(max=2, timeout=0.01))
         await self.pool.feed({"index": 0}, tags=["keep"])
         async with follow:
             fetch = await self.pool.fetch(last=2)

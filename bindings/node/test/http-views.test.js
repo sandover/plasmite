@@ -122,6 +122,9 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   await assert.rejects(labeled.feed(Buffer.from(first.json), { format: 'binary' }), { kind: ErrorKind.Usage });
   await assert.rejects(labeled.feedMany([{ n: 0 }, { n: -9223372036854775809n }]),
     err => err.kind === ErrorKind.Usage && err.message.includes('-9223372036854775809 at /data/n'));
+  const quiet = await labeled.follow();
+  try { assert.equal(await quiet.readMany({ max: 2, timeoutMs: 10 }), null); }
+  finally { quiet.close(); }
   const batchStart = (await labeled.info()).bounds.newest;
   const receipts = await labeled.feedMany([
     { n: 9223372036854775807n, bytes: Buffer.from([0, 255]) },
@@ -136,6 +139,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
     assert.ok(part.length > 0);
     messages.push(...part);
   }
+  assert.deepEqual(await batchReader.readMany({ max: 2 }), []);
   assert.deepEqual(messages.map(({ seq, time }) => ({ seq, time })), receipts);
   assert.deepEqual(messages.map(message => [message.data.n, [...message.data.bytes]]),
     [[9223372036854775807n, [0, 255]], [-9223372036854775808n, [255, 0]]]);

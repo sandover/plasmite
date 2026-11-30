@@ -1100,10 +1100,10 @@ class Reader:
             self._read_lock.release()
         return None if view is None else Message(view)
 
-    def get_many(self, *, max: int, timeout: timedelta | float | None = None) -> list[Message]:
-        """Wait for a message and return up to max available messages."""
+    def get_many(self, *, max: int, timeout: timedelta | float | None = None) -> list[Message] | None:
+        """Return up to max messages, None on timeout, or [] at the end."""
         try:
-            return self._get_many(max, timeout)
+            return self._get_many(max, timeout) or None
         except StopIteration:
             return []
 

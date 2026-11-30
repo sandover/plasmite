@@ -82,6 +82,8 @@ Python and JavaScript provide default-directory module functions and explicit cl
 
 Python applications can also use `plasmite.aio` for local, HTTPS, and UDP pools. Await `pool.follow()` or `pool.fetch()` to open the reader and fix its position. Use `anext(reader)` or `reader.get(timeout=seconds)` to wait for a message. A timeout or task cancellation leaves the reader open. A second concurrent read raises `BusyError` and leaves the first pending. Exit the reader's context or call `aclose()` to close it.
 
+When a batch read times out before its first message, Python `get_many` returns `None` and JavaScript `readMany` returns `null`. A completed reader returns an empty list or array.
+
 Every successful local or HTTPS feed returns a receipt with the committed sequence and time. The CLI prints those fields in the selected output format, and defaults to one JSON line per receipt when piped. A read returns a message. The message owns an immutable snapshot of the stored message and survives both reader and pool closure. Access to sequence, time, tags, sender, and source uses that snapshot without decoding `data`. The first full `data` access decodes and caches the application object. C borrows data as a value reference and can write JSON on demand. Local reads copy a retained record into an owned snapshot. UDP sends return once the socket accepts the datagram because they have no stored result. The synchronous UDP reader also exposes transport events.
 
 | Interface | Explicit encoded input | Export |

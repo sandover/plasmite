@@ -438,8 +438,8 @@ async function openV2Reader(pool, live, options = {}) {
         const messages = [];
         while (messages.length < max) {
           try {
-            const { value } = await pull(messages.length === 0 ? timeoutMs : 0);
-            if (value === undefined) break;
+            const { done, value } = await pull(messages.length === 0 ? timeoutMs : 0);
+            if (value === undefined) return messages.length || done ? messages : null;
             messages.push(value);
           } catch (error) {
             if (messages.length === 0) throw error;
