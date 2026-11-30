@@ -378,7 +378,7 @@ impl Pool {
             })?;
         }
 
-        let file = OpenOptions::new()
+        let mut file = OpenOptions::new()
             .create_new(true)
             .read(true)
             .write(true)
@@ -402,13 +402,22 @@ impl Pool {
                 }
             })?;
 
-        file.set_len(options.file_size).map_err(|err| {
-            let kind = map_io_error_kind(&err);
-            Error::new(kind)
-                .with_message("failed to size pool file")
+        // Write the initial padding through the file handle. A write to an
+        // unallocated mapped page can instead terminate the process when the
+        // file system runs out of space.
+        let mut padding = io::repeat(b' ').take(options.file_size);
+        let allocated = file
+            .set_len(options.file_size)
+            .and_then(|()| io::copy(&mut padding, &mut file));
+        if let Err(error) = allocated {
+            if require_current_path(&file, &path).is_ok() {
+                let _ = std::fs::remove_file(&path);
+            }
+            return Err(Error::new(map_io_error_kind(&error))
+                .with_message("failed to allocate pool file")
                 .with_path(&path)
-                .with_source(err)
-        })?;
+                .with_source(error));
+        }
 
         let mut mmap = unsafe {
             MmapMut::map_mut(&file).map_err(|err| {

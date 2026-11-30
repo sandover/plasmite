@@ -7,6 +7,41 @@ use serde_json::Value;
 use std::path::Path;
 use support::cli::{cmd, parse_json_lines};
 
+#[cfg(unix)]
+#[test]
+fn failed_pool_allocation_reports_io_and_removes_the_partial_file() {
+    use std::io;
+    use std::os::unix::process::CommandExt;
+
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    let mut command = cmd();
+    command.args(["--format", "json", "pool", "create", "--size", "32K"]);
+    command.arg(&path);
+    unsafe {
+        command.pre_exec(|| {
+            // Let writes return EFBIG and confine the limit to this child.
+            if libc::signal(libc::SIGXFSZ, libc::SIG_IGN) == libc::SIG_ERR {
+                return Err(io::Error::last_os_error());
+            }
+            let limit = libc::rlimit {
+                rlim_cur: 4096,
+                rlim_max: 4096,
+            };
+            if libc::setrlimit(libc::RLIMIT_FSIZE, &limit) != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    let output = command.output().unwrap();
+    assert_eq!(output.status.code(), Some(8), "{output:?}");
+    let error: Value = serde_json::from_slice(&output.stderr).unwrap();
+    assert_eq!(error["error"]["kind"], "Io");
+    assert_eq!(error["error"]["message"], "failed to allocate pool file");
+    assert!(!path.exists());
+}
+
 #[derive(Deserialize)]
 struct Cases {
     seed: Vec<Seed>,

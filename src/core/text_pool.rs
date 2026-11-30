@@ -271,7 +271,6 @@ impl Layout {
         .encode();
         let wake = fixed::<64>(&serde_json::json!({"kind":"wake","value":"AAAAAAAA"}))?;
         let checkpoint = encode_checkpoint(0, 0)?;
-        raw.fill(b' ');
         raw[..GUIDE].copy_from_slice(&guide);
         raw[GUIDE..CONTROLS].copy_from_slice(&description);
         write_control(raw, 0, &control);
