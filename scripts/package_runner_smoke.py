@@ -77,11 +77,13 @@ def run_runner(kind, package, version):
                 headers={"Content-Type": "application/json", "Origin": address},
             )
             with urllib.request.urlopen(request, timeout=2) as response:
-                answer = json.load(response)["message"]
+                receipt = json.load(response)
+            assert set(receipt) == {"seq", "time"}, receipt
 
             read[-1] = "2s"
             received = json.loads(check(read))
-            assert received["seq"] == answer["seq"]
+            assert received["seq"] == receipt["seq"]
+            assert received["time"] == receipt["time"]
             assert received["data"] == {"answer": "West"}
 
             done = {"step": "choose", "status": "done", "note": "Chose West"}
@@ -101,7 +103,7 @@ def run_runner(kind, package, version):
             )
             messages = follow["structuredContent"]["messages"]
             assert len(messages) == 1
-            assert messages[0]["seq"] == answer["seq"]
+            assert messages[0]["seq"] == receipt["seq"]
             assert messages[0]["data"] == {"answer": "West"}
             last = json.loads(check(cli + ["fetch", "progress", "--last", "1"]))
             assert last["seq"] == update["structuredContent"]["seq"]
