@@ -20,7 +20,10 @@ import sys
 import tempfile
 import time
 
-from performance.load_schedule import BYTE_SIZES, DIFF, NATIVE_FIXTURES, PORTABLE_FIXTURES
+from performance.load_schedule import (
+    BINDING_NATIVE_FIXTURES, BYTE_SIZES, DIFF, NATIVE_FIXTURES, PORTABLE_FIXTURES,
+    RUST_NATIVE_FIXTURES,
+)
 
 DRIVER_DIRECTORY = Path(__file__).resolve().parent / "performance"
 
@@ -41,10 +44,7 @@ def udp_supports_fixture(name):
 
 
 def binding_fixtures(build):
-    # Only the Rust driver implements the IMU workload.
-    return PORTABLE_FIXTURES if build.legacy else (*PORTABLE_FIXTURES, *(
-        name for name in NATIVE_FIXTURES if name != "imu-native-bytes"
-    ))
+    return PORTABLE_FIXTURES if build.legacy else (*PORTABLE_FIXTURES, *BINDING_NATIVE_FIXTURES)
 
 
 def digest(path):
@@ -104,7 +104,7 @@ class Build:
         release = "legacy" if legacy else "current"
         drivers = {}
         if rust.is_file():
-            fixtures = (*PORTABLE_FIXTURES, "imu-native-bytes") if legacy else (
+            fixtures = (*PORTABLE_FIXTURES, *RUST_NATIVE_FIXTURES) if legacy else (
                 *PORTABLE_FIXTURES, *NATIVE_FIXTURES
             )
             drivers["rust"] = Driver((rust,), (rust,), {}, "rust", fixtures=fixtures)

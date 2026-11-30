@@ -67,13 +67,12 @@ impl Fixture {
                 Self::Json(json!({"id":0,"path":"service/checks.py","diff":diff}))
             }
             "small-binary" | "image" | "small-native-bytes" | "image-native-bytes"
-            | "imu-native-bytes" => {
+            | "imu-native-bytes" | "image-192k" | "image-769k" => {
                 let bytes = fs::read(std::env::var_os("PLASMITE_BENCH_BYTES").unwrap())
                     .expect("read the benchmark bytes");
                 match name.as_str() {
-                    "small-native-bytes" | "image-native-bytes" | "imu-native-bytes" => {
-                        Self::NativeBytes(bytes)
-                    }
+                    "small-native-bytes" | "image-native-bytes" | "imu-native-bytes"
+                    | "image-192k" | "image-769k" => Self::NativeBytes(bytes),
                     _ => Self::Json(
                         json!({"id":0,"encoding":"base64","bytes":STANDARD.encode(bytes)}),
                     ),

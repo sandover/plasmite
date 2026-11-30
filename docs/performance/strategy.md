@@ -141,8 +141,10 @@ to fill a batch separately from the hub's delivery latency.
 The [live matrix](README.md#run-the-live-workload-matrix) has runnable
 [fan-in](../../scripts/performance/fan-in.json),
 [agent-team](../../scripts/performance/agent-team.json) and
-[image-handoff](../../scripts/performance/image-handoff.json) profiles.
-The current image profile uses a 256 KiB sample. Extend it to the two
-release fixture sizes before measuring the image target. The
+[256 KiB image sweep](../../scripts/performance/image-handoff.json) profiles.
+For the image handoff scenario, run the
+[192 KiB workload](../../scripts/performance/image-handoff-small.json) and
+the [769 KiB workload](../../scripts/performance/image-handoff-large.json).
+The
 [CI log catch-up profile](../../scripts/performance/ci-log-catch-up.json) runs in the
 [retained-history harness](retained-reads.md).

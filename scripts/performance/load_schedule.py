@@ -43,9 +43,11 @@ DIFF = (
 
 BYTE_SIZES = {"small-binary": 256, "image": 256 * 1024,
               "small-native-bytes": 256, "image-native-bytes": 256 * 1024,
-              "imu-native-bytes": 16}
+              "imu-native-bytes": 16, "image-192k": 192 * 1024, "image-769k": 769 * 1024}
 PORTABLE_FIXTURES = ("small-json", "agent-diff", "small-binary", "image")
-NATIVE_FIXTURES = ("small-native-bytes", "image-native-bytes", "imu-native-bytes")
+BINDING_NATIVE_FIXTURES = ("small-native-bytes", "image-native-bytes")
+RUST_NATIVE_FIXTURES = ("imu-native-bytes", "image-192k", "image-769k")
+NATIVE_FIXTURES = (*BINDING_NATIVE_FIXTURES, *RUST_NATIVE_FIXTURES)
 
 
 def fixture_payload(name):
