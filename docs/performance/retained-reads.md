@@ -33,6 +33,32 @@ records the three executable hashes and the exact payload size. Run
 `bench_retained_reads.py` with `--surface cli --lane fetch-time`, 4,096 seed
 records and depth, and five repeats for each transport and payload size.
 
+## Gzip probe for finite HTTPS catch-up
+
+A disposable build enabled gzip on successful finite fetches. The Debian
+ARM64 guest ran the server and an encrypted TCP proxy in a scope limited
+to 25% of one CPU and 512 MiB of memory. Four alternating rounds compared
+identity and gzip on loopback, then through a proxy set to 2 MB/s and
+15 ms of one-way delay. Each read checked the sequence and content of all
+512 records, and every run produced the same decoded SHA-256. The
+repeated 16 KiB log lines compress well.
+
+| Link | Encoding | First record, median | Drain time, median | Bytes from server, median |
+| --- | --- | ---: | ---: | ---: |
+| Loopback | Identity | 2.2 ms | 152 ms | 8,823,881 |
+| Loopback | Gzip | 50.0 ms | 146 ms | 40,515 |
+| Shaped | Identity | 92.6 ms | 4,480 ms | 8,823,728 |
+| Shaped | Gzip | 93.0 ms | 118 ms | 40,504 |
+
+Gzip cut drain time on the shaped link. The loopback drain ranges
+overlapped, and gzip delayed the first record in each loopback trial.
+Coarse process CPU samples overlapped from 10 to 20 ms. Plasmite 2.0
+keeps identity encoding. Making compression a default would also require
+the native clients to decode it through finite continuations.
+
+Restore the route overlay, runner and samples with
+`python3 scripts/benchmark_catalog.py restore retained-reads https-gzip-probe-debian PATH`.
+
 Plaintext 2.0 reached the first record of a timestamp-based CLI read in
 5.0 ms on the Mac and 1.6 ms in the Debian VM. Binary 1.3.0 took 36.9 ms
 and 27.3 ms in the same tests. Rust and Python also drained a saved
