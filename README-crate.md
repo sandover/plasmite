@@ -15,11 +15,11 @@ This crate is the Rust library and the `plasmite` CLI. Python, Node, Go and C li
 See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ```rust
-use plasmite::OpenOptions;
+use plasmite::Pool;
 use serde_json::json;
 
 fn main() -> Result<(), plasmite::Error> {
-    let pool = OpenOptions::new().create(true).open("events")?;
+    let pool = Pool::options().create(true).open("events")?;
     let mut reader = pool.follow()?;
     pool.feed(&json!({"hello": "world"}))?;
     println!("{}", reader.recv()?);
@@ -31,10 +31,10 @@ Opening the reader fixes its position before your first pull. Feed and
 follow can share one pool handle. Each reader keeps the same pool and
 can outlive the handle that opened it.
 
-`plasmite::open_pool("events")` opens an existing pool in the default
+`plasmite::Pool::open("events")` opens an existing pool in the default
 directory. Use `Client::new().with_pool_dir(path)` for another directory,
 or pass a path such as `./events.plasmite` to choose a specific file.
-`OpenOptions::new().create(true)` creates a missing pool with the default
+`Pool::options().create(true)` creates a missing pool with the default
 size. `client.create_pool(name, PoolOptions::new(size_bytes))` sets a
 different size. `pool.info()` shows the bounds and optional description.
 
@@ -45,10 +45,10 @@ and finishes at the boundary it saw when it opened. To select a position
 or tags, use the pool's reader options.
 
 ```rust
-use plasmite::{Error, OpenOptions};
+use plasmite::{Error, Pool};
 
 fn recent() -> Result<(), Error> {
-    let pool = OpenOptions::new().create(true).open("events")?;
+    let pool = Pool::options().create(true).open("events")?;
     for message in pool.reader().last(10).tags(["deploy"]).fetch()? {
         println!("{}", message?);
     }
@@ -69,26 +69,24 @@ The common case takes any value that implements `serde::Serialize`.
 Use a writer to keep options across repeated writes.
 
 ```rust
-use plasmite::{Durability, Error, OpenOptions};
+use plasmite::{Durability, Error, Pool};
 use serde_json::json;
 
 fn publish() -> Result<(), Error> {
-    let pool = OpenOptions::new().create(true).open("events")?;
+    let pool = Pool::options().create(true).open("events")?;
     let writer = pool.writer().tags(["deploy"]).durability(Durability::Flush);
     writer.feed(&json!({"step": "test", "status": "ok"}))?;
     Ok(())
 }
 ```
 
-Use `feed_json` for a JSON object you already encoded. `feed_binary` takes
-one Lite3 payload. `forward(&message)` keeps the data, tags and declared
+Use `feed_json` for a JSON object you already encoded. `forward(&message)` keeps the data, tags and declared
 source. The destination assigns a new sequence and time. A keyed server
 write records the destination access key as the sender.
 
 `message.seq()` returns the sequence and `message.time()` returns a
 nanosecond-precision `SystemTime`. `message.data::<T>()` decodes into a
-Rust type. Use `message.json()` for the JSON envelope or
-`message.to_binary()` for the Lite3 payload. A message keeps its own storage
+Rust type. Use `message.json()` for the JSON envelope. A message keeps its own storage
 after the pool closes or overwrites it.
 
 ## HTTPS and UDP
@@ -101,7 +99,7 @@ For an existing UDP pool, open a reference such as
 `udp://127.0.0.1:9701/events`. UDP offers no creation or pool inspection.
 A successful send returns `None` because it cannot confirm a commit.
 Use `recv_event()` to see skip and progress notices alongside messages.
-See the [UDP contract](https://github.com/sandover/plasmite/blob/main/spec/udp/v1/SPEC.md)
+See the [UDP contract](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
 for delivery behavior and limits.
 
 ## CLI

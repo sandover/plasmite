@@ -28,7 +28,7 @@ plasmite fetch events --since 2026-11-19T09:00:00Z
 plasmite follow events --last 20         # the 20 newest, then keep waiting
 ```
 
-`--since` takes a sequence, `oldest`, a duration such as `5m` or `2h`, or an RFC 3339 time. `--last N` (or `-n N`) starts N messages back. A read takes one position, so `--since` with `--last` fails.
+`--since` takes a sequence, `oldest`, a duration such as `5m` or `2h`, or an RFC 3339 time. `--last N` (or `-n N`) starts N messages back. `--after SEQ` resumes after the last sequence you handled. A read takes at most one of `--since`, `--after`, and `--last`.
 
 `--tag` filters after the position is set. `--last 100 --tag error` looks at the 100 newest messages and keeps those tagged `error`, so it can print fewer than 100. Repeat `--tag` to require several tags. To filter on fields inside `data`, pipe to `jq`:
 
@@ -61,11 +61,11 @@ A reader can ask for messages the pool has already overwritten: a `--since` sequ
 
 `fetch` prints the error on stderr and exits 9. `follow` prints it on stderr and carries on from `next_seq`. A filter can't hide a gap, because Plasmite checks for loss before it applies `--tag`. A time or duration start never reports a gap: the pool can't know whether the messages it dropped fell inside your window, so the read starts at the oldest message it holds.
 
-To resume after a restart, save the `seq` of the last message you handled and start the next run at `--since` that number plus one. The [cookbook](cookbook.md#resume-after-a-restart) shows the pattern.
+To resume after a restart, save the `seq` of the last message you handled and pass it to `--after` on the next run. The [cookbook](cookbook.md#resume-after-a-restart) shows the pattern.
 
 ## Writing
 
-`feed` stores a JSON object, given as an argument or piped on stdin, and prints the stored message:
+`feed` stores a JSON object, given as an argument or piped on stdin, and prints a receipt with the committed sequence and time:
 
 ```bash
 plasmite feed events '{"step": "test", "status": "ok"}'
@@ -73,7 +73,9 @@ plasmite feed events --tag deploy --tag api '{"sha": "f4e5d6c"}'
 jq -c '.[]' readings.json | plasmite feed sensors
 ```
 
-`data` must be an object. `--create` makes a missing pool at the default 1 MiB; `plasmite pool create sensors --size 64M` chooses a size. If one input in a stream is invalid, `feed` stops with an error, and the messages before it stay stored.
+`data` must be an object. `--create` makes a missing pool at the default 1 MiB. Use `plasmite pool create sensors --size 64M` to choose a size.
+
+Piped input into a local or HTTPS pool commits up to 32 messages together. A batch closes after 2 milliseconds, at the size limit, or at the end of input. Each message gets its own receipt after the batch commits. If parsing fails, the command commits the valid messages before the error, gives their receipts, and stops. If the receipt pipe closes, the last committed batch stays in the pool.
 
 By default `feed` returns once the message is in the pool. `--durability flush` also waits for the disk. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
 
@@ -91,7 +93,7 @@ plasmite follow events | plasmite feed archive
 
 A forwarded message brings its own tags, so adding `--tag` fails.
 
-**Other inputs.** `feed` also detects YAML documents and framed Lite3 binary on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml`, `binary`, `binary-raw` or `lines`.
+**Other inputs.** `feed` also detects marked YAML documents on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml` or `lines`.
 
 **Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`. UDP allows up to 65,507 bytes including Plasmite's framing, and the sending operating system can set a lower limit. Use HTTPS when a message exceeds the sender's UDP limit. See the [shared limits](../spec/v2/SPEC.md#limits) for server capacity.
 
@@ -107,12 +109,10 @@ In a terminal, `follow`, `fetch`, and `duplex` show one line per message with it
 | `pretty` | readable, indented JSON |
 | `json` | one compact message per line |
 | `yaml` | one YAML document per message |
-| `binary` | a framed Lite3 stream for fast copies between pools |
-| `binary-raw` | one message's unframed Lite3 payload, with `fetch POOL SEQ` |
 
 `--color auto` uses color in a terminal unless you set `NO_COLOR` to a nonempty value. Use `--color always` or `--color never` to choose explicitly.
 
-`feed` reads JSON, YAML and `binary` output back directly. Bash and Zsh pass binary through pipes unchanged, and so does [PowerShell 7.4 and later](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.core/about/about_redirection#example-7-redirecting-binary-data-from-a-native-command); with older PowerShell, run binary pipelines in `cmd.exe`. Keep stderr out of a binary pipe. The [binary stream contract](../spec/v2/SPEC.md#binary-stream) gives the byte layout.
+`feed` reads JSON and YAML output directly. JSON preserves native byte fields through the Base64 strings in `data` and their markers in `meta.types`.
 
 ## Describe a pool
 
@@ -124,15 +124,10 @@ plasmite pool info builds
 plasmite pool describe builds --about "Build and deploy results" --example '{"status":"deployed"}'
 ```
 
-Use `pool create --text NAME` to keep local messages in a self-describing
-UTF-8 file. Feed and read it with the usual commands. A standard-library
-[extractor](../scripts/read_plaintext_pool.py) can read a stopped copy in
+New pools store messages in a self-describing UTF-8 file. A standard-library
+[extractor](../scripts/read_plaintext_pool.py) reads a stopped copy in
 sequence order. See the [plaintext pool format](../spec/plaintext/v1/SPEC.md)
-and [matched pool measurements](performance/2.0-decision.md).
-
-Use `pool migrate SOURCE DESTINATION` to copy a local binary pool into a
-new plaintext pool. See [the upgrade guide](record/upgrading-2.0.md#copy-a-binary-pool-to-plaintext)
-when resuming from a saved sequence.
+and the [upgrade guide](record/upgrading-2.0.md#open-a-new-pool-for-20).
 
 `pool describe` replaces both fields. Leave out a field to clear it. Each field allows up to 1,024 bytes. `pool info` and structured `pool list` output show both fields. The terminal list shows the description.
 
@@ -169,6 +164,17 @@ plasmite duplex chat --create --last 20
 ```
 
 You see your own messages along with everyone else's. When your input ends, duplex stops sending and keeps listening until you press Ctrl+C or the downstream command closes.
+
+## Serial bridge
+
+On macOS and Linux, `bridge` reads a serial device into one local pool and sends new messages from a separate command pool back to the device.
+
+```console
+plasmite pool create readings commands
+plasmite --source imu-port bridge serial:///dev/ttyACM0 --into readings --commands commands
+```
+
+Use the device path on your machine. The default speed is 460,800 baud. Use `--baud` to match the device, `--tag` to label its readings, and `--max-frame` to match its receive buffer. The default outbound limit is 512 bytes. The bridge prints its counts when it stops. See the [serial cookbook example](cookbook.md#connect-a-sensor-over-serial) and the [device wire protocol](../spec/udp/v2/SPEC.md#serial-frames).
 
 ## Errors and exit codes
 

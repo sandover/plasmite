@@ -231,9 +231,9 @@ Each language offers the same operations under its own naming. The first program
 Install with `uv add plasmite`. See the [Python README](../bindings/python/README.md) for more.
 
 ```python
-from plasmite import open_pool
+from plasmite import open
 
-with open_pool("builds", create=True) as pool:
+with open("builds", create=True) as pool:
     pool.feed({"step": "test", "status": "ok"}, tags=["ci"])
     with pool.fetch(last=10, tags=["ci"]) as reader:
         for msg in reader:
@@ -242,12 +242,12 @@ with open_pool("builds", create=True) as pool:
 
 ```python
 from pathlib import Path
-from plasmite import RetentionGapError, open_pool
+from plasmite import RetentionGapError, open
 
 checkpoint = Path("sensors.next")  # the next sequence to handle
 since = int(checkpoint.read_text()) if checkpoint.exists() else 1
 
-with open_pool("sensors", create=True) as pool:
+with open("sensors", create=True) as pool:
     while True:
         try:
             with pool.follow(since=since) as reader:
@@ -280,19 +280,19 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ErrorKind, openPool, toJson } from "plasmite";
 
 const checkpoint = "sensors.next"; // the next sequence to handle
-let since = existsSync(checkpoint) ? BigInt(readFileSync(checkpoint, "utf8")) : 1n;
+let since = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : 1;
 
 const pool = await openPool("sensors", { create: true });
 for (;;) {
   try {
     for await (const msg of await pool.follow({ since })) {
       console.log(toJson(msg));
-      since = msg.seq + 1n;
+      since = msg.seq + 1;
       writeFileSync(checkpoint, String(since));
     }
   } catch (err) {
     if (err.kind !== ErrorKind.RetentionGap) throw err;
-    console.log(`missed ${err.missing}-${err.nextSeq - 1n}; resuming at ${err.nextSeq}`);
+    console.log(`missed ${err.missing}-${err.nextSeq - 1}; resuming at ${err.nextSeq}`);
     since = err.nextSeq;
   }
 }
@@ -319,7 +319,7 @@ import (
 
 func main() {
 	ctx := context.Background()
-	pool := must(plasmite.Open(ctx, "builds", plasmite.Create()))
+	pool := must(plasmite.Open(ctx, "builds", plasmite.Create))
 	defer pool.Close()
 
 	must(pool.Feed(ctx, map[string]any{"step": "test", "status": "ok"}, plasmite.Tags("ci")))
@@ -349,7 +349,7 @@ The second program has the same imports, minus `io` and plus `os` and `strconv`,
 const checkpoint = "sensors.next" // the next sequence to handle
 
 func main() {
-	pool := must(plasmite.Open(context.Background(), "sensors", plasmite.Create()))
+	pool := must(plasmite.Open(context.Background(), "sensors", plasmite.Create))
 	defer pool.Close()
 
 	since := uint64(1)

@@ -45,22 +45,21 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 | --- | --- |
 | `src/core/pool.rs` | Pool files: create, open, map, lock, append, delete. The only code that writes storage. |
 | `src/core/plan.rs` | Pure placement planning for an append: where the frame goes and which old frames it drops. |
-| `src/core/frame.rs` | The fixed 64-byte frame header, frame states and size rules. |
-| `src/core/cursor.rs` | Walks committed frames in the ring; never yields a frame in `Writing` state. |
-| `src/core/validate.rs` | Slow-path ring and frame checks for `doctor` and debug assertions. |
+| `src/core/text_pool.rs` | Plaintext record layout, paired control records, checksums, checkpoints and full validation for `doctor`. |
+| `src/core/cursor.rs` | Walks retained records in the ring and reports when a writer overwrites a reader's position. |
 | `src/core/notify.rs`, `src/core/notify/` | Best-effort wake-ups using Linux shared-file waits, a Windows event per sequence, and macOS address waits or named semaphores. |
-| `src/core/lite3/` | Safe wrappers over the vendored Lite3 C library (`sys.rs` is the raw FFI); JSON ↔ Lite3 conversion and message validation. |
+| `src/core/lite3/` | Private compatibility code for the old snapshot encoding and Rust calls into the C JSON parser. |
 | `src/core/error.rs` | `ErrorKind`, `Error` and the exit-code mapping. |
-| `src/core/format.rs`, `ring_layout.rs` | Pool format versions; the ring map the web UI draws. |
+| `src/core/ring_layout.rs` | The ring map the web UI draws. |
 | `src/api/` | The public Rust API. `client.rs` resolves `PoolRef`s and opens local pools; `message.rs` holds `feed`, `fetch`, `follow` and the shared reader state; `remote.rs` and `remote/` are the HTTP client; `udp.rs` is the UDP client; `access*.rs` and `browser_trust.rs` manage saved connections. |
-| `src/view.rs`, `src/view/` | `MessageView`: an immutable Lite3 snapshot with borrowed node references, Serde support and JSON formatting. |
+| `src/view.rs`, `src/view/` | `MessageView`: an immutable JSON snapshot with borrowed node references, Serde support and JSON formatting. |
 | `src/interface_wire.rs` | The serialized shapes every adapter shares: message envelope, pool info, bounds, metrics, error names. |
 | `src/abi.rs`, `src/abi_*.rs`, `src/abi_borrowed/` | The C ABI in `include/plasmite.h`. `abi_views.rs` exposes snapshots, `abi_builder.rs` encodes runtime values, `abi_borrowed/` serves Go's private snapshots, `abi_remote.rs` adds HTTP pools, `abi_batches.rs` bounded batches. |
 | `src/main.rs` | Process entry: parses arguments, builds `CliContext`, prints the final error and exits. |
 | `src/cli/args.rs` | The complete clap syntax and help text. |
 | `src/cli/mod.rs` | `dispatch`: routes each parsed command to its command-family module. |
 | `src/cli/pool.rs`, `doctor.rs`, `feed.rs`, `stream.rs`, `server.rs`, `access.rs`, `utility.rs` | Command families: pool lifecycle; diagnostics; `feed` and `fetch`; `follow` and `duplex`; `serve`; `access`; `version`, `completion` and `mcp`. |
-| `src/cli/message_stream.rs` | Splits stdin into complete messages (JSON, YAML, lines, Lite3) and writes framed Lite3 output. |
+| `src/cli/message_stream.rs` | Splits JSON, YAML, or plain text from stdin into messages. |
 | `src/cli/*_support.rs`, `support.rs`, `output.rs`, `context.rs`, `result.rs` | Helpers for the command families, pool-reference parsing, JSON and human output, process-wide context and exit codes. |
 | `src/serve.rs` | The axum server: local administration and web UI, HTTPS authorization, MCP over HTTP, the storage-operation budget. |
 | `src/http_v2.rs` | The `/pools` routes and the response streams for `fetch` and `follow`. |
@@ -73,7 +72,7 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 | `src/access_store.rs`, `browser_session.rs`, `server_private.rs`, `windows_private.rs` | Server identity, access keys and browser sessions, stored in protected files. |
 | `src/serve_service.rs`, `src/serve_service/` | Installed servers: shared settings, then systemd and launchd (`unix.rs`) or the Windows Service Control Manager (`windows.rs`). |
 | `src/serve_registry.rs`, `activity.rs`, `share_addresses.rs` | `serve status` discovery, current activity, and suggested addresses for the Access page. |
-| `c/`, `vendor/lite3/` | The Lite3 shim, the Darwin wake-up bridge and the pinned Lite3 sources; see [building](../building.md). |
+| `c/`, `vendor/lite3/` | The JSON parser, compatibility shim, Darwin wake-up bridge and pinned sources. See [building](../building.md). |
 | `ui/` | Browser pages that `serve.rs` embeds. |
 | `bindings/` | Python, Go and Node libraries over the C ABI; Node also ships a WebAssembly core for HTTP use. |
 
@@ -81,27 +80,27 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 
 `plasmite follow https://pools.example.net:9743/chat --tag error` shows every layer.
 
-1. **CLI.** `main.rs` parses the arguments with `cli/args.rs` and calls `cli::dispatch`. `cli/stream.rs::follow` turns `--since` or `--last` into a `Read`, and `cli/support.rs::resolve_pool_target` classifies the reference as a local path, an HTTPS pool or a UDP pool.
-2. **HTTP client.** `RemoteClient::open_pool` (`api/remote.rs`) checks that the pool exists. `stream_support::follow_remote` calls `RemotePool::follow_lite3` (`api/remote/read_v2.rs`), which sends `GET /pools/chat/follow?tag=error` with the saved access key from `api/access.rs`. It asks for the binary Lite3 stream. The CLI can pass those bytes through for binary output or decode them for text output. On Unix, a watcher can cancel the request when the downstream reader closes stdout.
+1. **CLI.** `main.rs` parses the arguments with `cli/args.rs` and calls `cli::dispatch`. `cli/stream.rs::follow` turns the start options into a `Read`, and `cli/support.rs::resolve_pool_target` classifies the reference as a local path, an HTTPS pool or a UDP pool.
+2. **HTTP client.** `RemoteClient::open_pool` checks that the pool exists. `RemotePool::follow` sends `GET /pools/chat/follow?tag=error` with the saved access key. The server streams JSON lines. On Unix, the CLI cancels when the downstream reader closes stdout.
 3. **Server.** `serve.rs` authorizes the key against `access_store.rs`. `http_v2.rs` takes a live-read slot, returns the pool's identity in the `plasmite-incarnation` header, and streams the read in short turns.
 4. **Core.** `api/message.rs` resolves the start under the pool's read lock and keeps each reader's own position. At the end of the pool, the server stops reading until the shared pool waiter reports a change. A skipped sequence raises `RetentionGap`.
-5. **Back in the CLI.** Each frame reaches `emit_frame`, which writes JSON or Lite3 to stdout. If the reader falls behind retention, `report_read_gap` prints a notice and reopens at the reported `next_seq`.
+5. **Back in the CLI.** Each frame reaches `emit_frame`, which writes each message to stdout in the selected format. If the reader falls behind retention, `report_read_gap` prints a notice and reopens at the reported `next_seq`.
 
-The write side is shorter. `plasmite feed chat` on a local pool runs `cli/feed.rs` → `feed_support::ingest_from_stdin`. `message_stream::read_records` yields one complete message at a time, `record_payload` encodes it as Lite3, and `Pool::feed` with `FeedInput::Lite3` (`api/message.rs`) calls `core/pool.rs::append_with_options`. That function takes the writer lock, asks `plan.rs` where the frame goes, writes and commits it, publishes the header and wakes waiting readers.
+For `plasmite feed chat`, the CLI splits stdin into messages, checks their data and prepares JSON bodies. It groups complete messages for a local or HTTPS batch. A local batch takes the writer lock once, places the records in the ring, publishes the new range and wakes waiting readers. Each receipt identifies one record by sequence and time.
 
 ## Message representation
 
-Storage holds Lite3 payloads plus a sequence and timestamp per frame. Every reader starts from one owned copy of a frame's bytes, taken under the storage lock (`core/pool.rs`). Overwrite, close or delete cannot change a message after the reader returns it, and the reader holds no lock while the caller works.
+Every stored record holds an integrity line and a JSON message line. A library reader copies a record while it holds the storage lock (`core/pool.rs`). Overwrite, close or delete cannot change a message after the reader returns it, and the reader holds no lock while the caller works.
 
 ### Immutable message ownership
 
-The libraries return one `Message` that owns an immutable Lite3 payload. `MessageView` (`src/view.rs`) holds the payload and its validation result. Metadata and selected-field reads use those bytes directly. Access to the full data object decodes and caches an ordinary language value. A retained child (`view/owned.rs`) keeps the whole snapshot alive.
+The libraries return a `Message` that owns an immutable JSON snapshot. `MessageView` (`src/view.rs`) holds the payload and its validation result. Metadata and selected-field reads use those bytes directly. Access to the full data object decodes and caches an ordinary language value. A retained child (`view/owned.rs`) keeps the whole snapshot alive.
 
 C gets retained message owners and borrowed references (`abi_views.rs`). Rust borrows values or takes an owned child. Python and Node keep the message owner alive through its wrapper. Go keeps its bytes and validation proof in its heap. A mutable byte export copies its payload.
 
 Writers validate each input as they encode it. `view/ser.rs` and `abi_builder.rs` read each value once. A forwarded message keeps its data and tags. The destination assigns its own sequence, time and sender. It can reuse the bytes and proof when the stored metadata already matches.
 
-Reader selection and loss checks live in `api/message.rs`. The CLI and wire codecs can format a frame directly. Node's portable client runs the same checked Lite3 core in WebAssembly and returns the same JavaScript `Message`.
+Reader selection and loss checks live in `api/message.rs`. The CLI and wire codecs can format a frame directly. Node's portable client runs the same checked JSON parser in WebAssembly and returns the same JavaScript `Message`.
 
 ### JSON output
 
@@ -176,6 +175,10 @@ Callers stop readers, choose deadlines, decide whether to retry a write and filt
 
 ### Plaintext publication and recovery
 
+Plasmite 2.0 creates plaintext pools and identifies a 1.x file from its
+header before mapping it. Read its retained messages with Plasmite 1.3 and create a fresh pool
+for 2.0.
+
 The plaintext ring publishes history through two checked control records.
 Before reusing retained space, the writer publishes the retired range and
 keeps its sequence high-water mark. It then writes the new record and
@@ -231,17 +234,19 @@ The listeners share one waiter per watched pool file. The waiter uses the native
 
 Fetch keeps its opening end and its response deadline. A follow whose output stalls for 30 seconds reports an error if the connection can deliver it and frees its slot.
 
-JSON and binary streams end with an explicit record. `complete` ends a finite fetch; `error` carries a failure; `cutoff` carries the next unread sequence when a fetch hits the server's deadline. The client reopens at that sequence with the original end boundary and the pool's incarnation, so it never mistakes partial history for a finished fetch or reads from a replaced pool. A connection that ends without a final record raises `Io`.
+JSON streams end with an explicit record. `complete` ends a finite fetch; `error` carries a failure; `cutoff` carries the next unread sequence when a fetch hits the server's deadline. The client reopens at that sequence with the original end boundary and the pool's incarnation, so it never mistakes partial history for a finished fetch or reads from a replaced pool. A connection that ends without a final record raises `Io`.
 
-An HTTP feed can return the committed message as JSON or as the stored Lite3 bytes with sequence and time headers. The server stamps keyed writes with the access key name.
+An HTTP feed returns the committed sequence and time. A batch returns one receipt per record after the server commits the batch. The server stamps keyed writes with the access key name.
 
 ### UDP
 
 `plasmite serve --udp` (`udp_input.rs`) routes each datagram to the ordinary append path. A UDP feed reports only that the datagram left the sender; it carries no receipt.
 
-With `--udp-follow`, the server also serves reads. A subscriber first answers a cookie challenge, which proves the server can reach its return address before any pool opens. Readers take bounded turns on the shared live-read workers. They send each message's sequence, timestamp and original Lite3 bytes on a nonblocking socket. A live reader waits for the pool to change when it runs out of data. Each subscriber renews a lease. Closing the subscription or letting the lease expire ends the read. A finite read releases its pool mapping after its final progress packet, and the receive loop keeps only a small completion record and a file-identity guard until the lease ends, so idle completed reads cost no thread or polling.
+With `--udp-follow`, the server also serves reads. A subscriber first answers a cookie challenge, which proves the server can reach its return address before any pool opens. Readers take bounded turns on the shared live-read workers. They send the stored JSON line, including its sequence and timestamp, on a nonblocking socket. A live reader waits for the pool to change when it runs out of data. Each subscriber renews a lease. Closing the subscription or letting the lease expire ends the read. A finite read releases its pool mapping after its final progress packet, and the receive loop keeps only a small completion record and a file-identity guard until the lease ends, so idle completed reads cost no thread or polling.
 
-The client (`api/udp.rs`) delivers valid matching messages in arrival order, including late and duplicate packets. Only the server can report a known skip or retention gap. A jump in sequence numbers over UDP can mean loss or reordering, so the client delivers later arrivals without trying to repair the stream. The [UDP receive policy](../../spec/udp/v1/SPEC.md#receive-ordering-and-notices) defines these rules.
+The client (`api/udp.rs`) delivers valid matching messages in arrival order, including late and duplicate packets. Only the server can report a known skip or retention gap. A jump in sequence numbers over UDP can mean loss or reordering, so the client delivers later arrivals without trying to repair the stream. See the [UDP receive policy](../../spec/udp/v2/SPEC.md#receive-ordering-and-notices).
+
+A serial bridge uses the same feed decoder as UDP. It verifies each serial frame, then stores readings in short batches. The bridge follows new messages in a separate command pool. It sends raw bytes for a command whose only data field is a byte field named `bytes`, and sends the stored JSON line for every other command. See the [serial frame contract](../../spec/udp/v2/SPEC.md#serial-frames).
 
 ## Server state and access
 

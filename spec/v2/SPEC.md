@@ -5,7 +5,7 @@ This contract covers the 2.0 CLI, libraries, HTTP, UDP and MCP. The correspondin
 ## Common operations
 
 - A client selects one local directory or remote server. The default local directory is `.plasmite/pools` in the user's home directory. A bare name resolves within that directory. The CLI and bindings that accept string references recognize a native path separator as a file reference. An HTTPS pool reference selects a server. Plasmite's native HTTP clients can use a saved connection. A UDP reference selects the datagram transport and the subset described under [UDP](#udp).
-- `open_pool(ref)` returns a pool handle or `NotFound`. `open_pool(ref, create=true)` creates a missing pool at the default size of 1 MiB (1,048,576 bytes) and leaves an existing pool's size unchanged. `create_pool(ref, size)` returns a pool handle and reports `AlreadyExists` for an existing pool. Both work for local and HTTPS references.
+- Opening a pool by reference returns a handle or `NotFound`. Opening with the create option makes a missing pool at the default size of 1 MiB (1,048,576 bytes) and leaves an existing pool's size unchanged. `create_pool(ref, size)` returns a pool handle and reports `AlreadyExists` for an existing pool. Both work for local and HTTPS references.
 - `pool.info()` and `list_pools()` describe the reference, file size, and first and last retained sequences. Pools can have `about` text and an `example` JSON object that describe their intended use. Each can use up to 1,024 UTF-8 bytes. Plasmite stores both with the pool and treats the example as guidance. Empty pools have no bounds. A list includes each 1.x file with a warning and no bounds, alongside pools that 2.0 can open. Each result describes what the inspection saw and can go stale after it returns. Diagnostic fields, such as message counts and utilization, may accompany the shared fields. `delete_pool` waits for an active feed to finish, needs permission to open the pool for locking, and reports `Busy` when it can't remove the pool safely. Releasing a handle leaves the pool on disk.
 - `feed(value, tags, durability)` accepts an object, explicitly identified JSON bytes, or a `Message`. JSON bytes hold an application object. A `Message` forwards data and tags, and the destination assigns sequence and time. Supplying tags with a forwarded message produces `Usage`.
 - A feed assigns a new sequence and samples system wall time. A successful local or HTTPS feed returns a receipt with only the committed sequence and time. `fast` is the default durability. `flush` waits for storage to flush before a successful return. Writes never retry automatically. An I/O failure can arrive after the message is already in the pool.
@@ -70,7 +70,7 @@ A checkpoint belongs to one pool. After completing sequence N, resume by opening
 | Operation | Python | JavaScript | Rust | Go | C |
 | --- | --- | --- | --- | --- | --- |
 | Create | `create_pool` | `createPool` | `create_pool` | `CreatePool` | `pls_pool_create` |
-| Open | `open_pool` | `openPool` | `Pool::open` | `Open` | `pls_pool_open` |
+| Open | `open` | `openPool` | `Pool::open` | `Open` | `pls_pool_open` |
 | Info | `pool.info` | `pool.info` | `pool.info` | `pool.Info` | `pls_pool_info` |
 | List | `list_pools` | `listPools` | `list_pools` | `ListPools` | `pls_pool_list` |
 | Delete | `delete_pool` | `deletePool` | `delete_pool` | `DeletePool` | `pls_pool_delete` |

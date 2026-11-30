@@ -1,30 +1,17 @@
 # Upgrade to Plasmite 2.0
 
-Plasmite 2.0 opens existing pool files in place. Upgrade HTTP clients and servers together, rebuild against the C library if you link it, and update the calls and commands below. This guide covers every 1.x release, 1.0 through 1.3.
+Plasmite 2.0 creates plaintext pools. Upgrade HTTP clients and servers
+together, rebuild programs that link the C library, and update the calls
+and commands below. This guide covers 1.0 through 1.3.
 
-## Copy a binary pool to plaintext
+## Open a new pool for 2.0
 
-Stop applications that write the source pool, then create a plaintext copy
-under a new name. The original file stays available as your backup.
-
-```sh
-plasmite pool migrate events events-text --size 8M
-plasmite fetch events-text --since 1234
-```
-
-Use the sequence after your last processed message to resume. Migration
-preserves the entire retained range, including sequence numbers, original
-nanosecond times, tags, data, and native byte fields. It also carries over
-the pool description and the sequence from which the next write starts.
-Point applications at the new pool after checking the result. Its file
-identity changes, so start a new read instead of reusing a continuation tied
-to the original file identity.
-
-Without `--size`, migration starts with the source file size or the 32 KiB
-plaintext minimum, whichever is larger. If the converted records need more
-space, retry with a larger destination. Migration keeps the source unchanged
-and only publishes a complete destination. An existing destination causes
-the command to fail.
+Read any retained messages you need with Plasmite 1.3. Then create a new
+pool for 2.0 and point your applications at it. If you open a 1.x file
+with 2.0, it identifies the old format and leaves the bytes intact. Pool
+lists show a warning beside each 1.x file.
+Start a fresh read on the new pool because its sequence and file identity
+belong to that pool.
 
 ## Commands
 
@@ -36,8 +23,8 @@ the command to fail.
 | `--yaml` | `--format yaml` |
 | `--data-only` | `jq -c '.data'` |
 | `feed --in jsonl`, `feed --in jq` | Omit the flag. Feed detects JSON objects from the input. |
-| `feed --in lite3` | `feed --input-format binary-raw` for a single attachment |
-| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Use `--format binary-raw` to write a single attachment. Use `--format binary` for a stream. |
+| `feed --in lite3` | Convert the message to JSON with Plasmite 1.3, then feed the JSON in 2.0. |
+| `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Use `fetch POOL SEQ --format json` to read the message envelope. |
 | `feed --data OBJECT` | `feed OBJECT`; ordinary objects are application data |
 | `--errors skip` | Removed; bad input stops the command and earlier messages stay stored |
 | `--timeout` (including on `duplex`) | Stop the process from outside: `timeout 30 plasmite follow chat` on Linux, `gtimeout` from GNU coreutils on macOS, or your process manager |
@@ -54,28 +41,28 @@ the command to fail.
 
 `fetch POOL SEQ` and `follow --one` work as before. In Bash, use `set -o pipefail` when a captured command's failure should fail the pipeline.
 
-Framed Lite3 streams (`--format binary` and `feed --input-format binary`) start with `PLS2`. To import a saved `PLS1` stream, use a 1.2 or 1.3 executable to `feed` it into a scratch pool with `--input-format lite3 --format json`. Feed those JSON receipts into your 2.0 destination. The destination assigns new sequences and times.
+To import a saved Lite3 stream, use Plasmite 1.3 to load it in a scratch pool. Read that pool with Plasmite 1.3 and JSON output, then feed those JSON messages to the 2.0 destination. The destination assigns new sequences and times.
 
 ## Library calls
 
-Every binding shares one model: `feed` writes, `follow` waits for new messages, and `fetch` reads what the pool holds and exits. Both reads start at `since` (a sequence, `oldest`, a time or a duration) or `last`, and filter by `tags`. Across bindings:
+Every binding shares one model: `feed` writes, `follow` waits for new messages, and `fetch` reads what the pool holds and exits. Both reads start at `since` (a sequence, `oldest`, a time or a duration), `after`, or `last`, and filter by `tags`. Across bindings:
 
 - `time` is integer Unix nanoseconds. 1.x gave a `datetime`, `Date`, `time.Time` or RFC 3339 string, plus separate nanosecond fields.
 - A read that falls behind retention raises `RetentionGap` with `missing` and `next_seq`. 1.x skipped lost messages by default.
 - Read options select where to start. For the old message cap, count delivered messages and close the reader when you reach the cap. For a timeout, close or cancel the reader at your deadline, or use the binding's bounded wait for each call. `last` selects a starting position.
 - Reading one message by sequence means opening `fetch` at that sequence and taking the first message.
-- Open-or-create helpers become `open_pool(ref, create=True)` or its equivalent. Use `create_pool` separately if a new pool needs a particular size.
+- Open-or-create helpers become `plasmite.open(ref, create=True)` in Python. Use `create_pool` separately if a new pool needs a particular size.
 
 **Python**
 
 | 1.x | 2.0 |
 | --- | --- |
-| `append`, `append_json`, `append_lite3` | `feed`, with `format="json"` or `format="binary"` for bytes |
-| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.to_binary()` for the Lite3 bytes. |
+| `append`, `append_json`, `append_lite3` | Use `feed`, with `format="json"` for encoded JSON. |
+| `get(seq)`, `get_json`, `get_lite3` | Take the first item in a `with pool.fetch(since=seq) as reader:` block. Use `message.json` for the JSON envelope. |
 | `tail(...)`, `open_stream`, `open_lite3_stream` | `follow(...)` or `fetch(...)` |
 | `replay(speed=...)` | `fetch()` and your own timer |
 | `since_seq=N`, `max_messages`, `timeout_ms`, `error_on_gap` | Use `since=N`, count results yourself and use `reader.get(timeout=seconds)` for a bounded wait. Retention gaps always raise an error. |
-| `Client.pool(ref, size)` | `Client.open_pool(ref, create=True)` |
+| `Client.pool(ref, size)` | `Client.open(ref, create=True)` |
 | `message.time` (`datetime`), `time_rfc3339` | `message.time` (nanoseconds) |
 | `UdpPool.send_json`, `send_lite3` | `UdpPool.feed` with the input format when passing bytes |
 | `UdpPool.follow(UdpFollowOptions(...))` | `UdpPool.follow(since=..., last=...)` or `fetch(...)` |
@@ -84,7 +71,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 
 | 1.x | 2.0 |
 | --- | --- |
-| `append`, `appendJson`, `appendLite3` | `feed`, with `format: "json"` or `format: "binary"` for bytes |
+| `append`, `appendJson`, `appendLite3` | Use `feed`, with `format: "json"` for encoded JSON. |
 | `get(seq)`, `getJson` | The first message of `await pool.fetch({ since: seq })` |
 | `tail(options)`, `replay(options)`, `openStream` | `follow(options)` or `fetch(options)` |
 | `sinceSeq`, `maxMessages`, `timeoutMs`, `errorOnGap` | Use `since`, count results yourself and pass a `signal` or call `reader.read({ timeoutMs })`. Retention gaps always raise an error. |
@@ -99,24 +86,24 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | --- | --- |
 | `Append`, `AppendOption` | `Feed`, `FeedOption` |
 | `AppendJSON`, `FeedJSON`, `FeedJSONView` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` |
-| `AppendLite3`, `FeedLite3` | `FeedBinary(ctx, payload)` |
-| `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Call `Seq()` and `Time()` on the message from `Feed` |
+| `AppendLite3`, `FeedLite3` | Convert the payload to JSON before calling `FeedJSON(ctx, payload)`. |
+| `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Use the `Seq` and `Time` fields on the receipt from `Feed` |
 | `FeedView` | `Feed(ctx, value, plasmite.Tags(tags...))` for new data or `Feed(ctx, message)` for a forward |
-| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(ctx, plasmite.Since(seq))`. Use `message.JSON()` for the JSON envelope or `message.ToBinary()` for Lite3. |
+| `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(ctx, plasmite.Since(seq))`. Use `message.JSON()` for the JSON envelope. |
 | `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream`, `FollowLite3`, `FollowView`, `FetchLite3`, `FetchView` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
 | `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `plasmite.Since`, count results yourself and pass a context deadline to `Next`. |
-| `Client.Pool(ref, size)` | `Client.Open(ctx, ref, plasmite.Create())` |
+| `Client.Pool(ref, size)` | `Client.Open(ctx, ref, plasmite.Create)` |
 | `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`time.Time` with nanosecond precision), `message.Data()`, `message.Tags()` |
-| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `message.JSON()` for the RFC 3339 envelope or `message.ToBinary()` for Lite3 |
+| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `message.JSON()` for the envelope with an RFC 3339 timestamp. |
 | `Prepare` and `selector.Read` | Decode selected fields with `message.Decode(&target)` where `target` is a struct |
-| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` or `FeedBinary(ctx, payload)` |
+| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` sends JSON over UDP. |
 | `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(ctx, opts...)` or `Fetch(ctx, opts...)`. Each `*plasmite.UDPFrame` from `NextEvent` carries the record in `frame.Message`. |
 
 **Rust**
 
 | 1.x | 2.0 |
 | --- | --- |
-| `append_json`, `append_json_now`, `append_lite3` | `feed`, with `FeedInput::Json` or `FeedInput::Lite3` for bytes |
+| `append_json`, `append_json_now`, `append_lite3` | `pool.feed(data)` for a Rust value or `pool.feed_json(bytes)` for JSON. Convert saved binary documents to JSON first. |
 | `get_message(seq)` | The first message of `fetch(Read::since(Since::Seq(seq)))` |
 | `tail(TailOptions)`, `replay(ReplayOptions)` | `follow(Read)` or `fetch(Read)` |
 | `TailOptions::gap_policy` | Removed; reads always report `RetentionGap` |
@@ -127,15 +114,15 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 
 | Former operation | Use in 2.0 |
 | --- | --- |
-| Python/Rust `feed_json`, JavaScript `feedJson` | `feed` with explicit JSON input |
-| Python/Rust `feed_lite3`, JavaScript `feedLite3` | `feed` with explicit Lite3 input |
+| Python `feed_json`, JavaScript `feedJson` | `feed` with explicit JSON input |
+| Python/Rust `feed_lite3`, JavaScript `feedLite3` | Convert the document to JSON before feeding it, or place the original bytes in a byte field. |
 | `feed_view` / `feedView`, including JSON-to-view forms | `feed` with a message or the matching explicit input |
-| Numeric receipt forms of any feed | Read sequence and time from the returned message |
+| Numeric receipt forms of any feed | Read sequence and time from the receipt |
 | `follow_view` / `followView` and `fetch_view` / `fetchView` | `follow` and `fetch` return immutable messages |
-| `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the stored bytes from the message |
-| Python `next_batch` | Iterate the reader or call `reader.get(timeout=...)`. Collect messages in your own batch when the next operation takes several at once. |
-| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.to_binary()` in Python and `message.toBinary()` in JavaScript for Lite3. |
-| Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for JSON and `message.to_binary()` for Lite3. |
+| `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the message’s JSON envelope |
+| Python `next_batch` | Use `reader.get_many(max=N, timeout=seconds)`. |
+| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.json` for the JSON envelope. |
+| Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for the JSON envelope. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
 
@@ -182,7 +169,7 @@ For an installed server, run the new executable's `plasmite --dir DIR serve inst
 
 ## Upgrade HTTP clients and servers together
 
-A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses. A binary feed receipt carries its identity in `Plasmite-Seq` and `Plasmite-Time-Ns`.
+A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses. A feed returns a JSON receipt with the new sequence and time. Reads return JSON lines.
 
 | 1.x route | 2.0 route |
 | --- | --- |
@@ -191,12 +178,12 @@ A 2.0 server answers old versioned pool routes with an error that names the requ
 | `DELETE /v0/pools/{p}` | `DELETE /pools/{p}` |
 | `POST /v0/pools/open` | `GET /pools/{p}` to open an existing pool, or `PUT /pools/{p}` to create it if missing |
 | `POST /v0/pools/{p}/append` | `POST /pools/{p}/feed` |
-| `POST /v0/pools/{p}/append_lite3` | `POST /pools/{p}/feed` with `Content-Type: application/x-plasmite-lite3` |
+| `POST /v0/pools/{p}/append_lite3` | Convert the payload to JSON, then send it to `POST /pools/{p}/feed`. Use a byte field if the application needs to retain the original bytes. |
 | `GET /v0/pools/{p}/messages/{seq}` | First record of `GET /pools/{p}/fetch?since={seq}` |
-| `GET /v0/pools/{p}/messages/{seq}/lite3` | The same, with `Accept: application/x-plasmite-lite3-stream` |
+| `GET /v0/pools/{p}/messages/{seq}/lite3` | First JSON record of `GET /pools/{p}/fetch?since={seq}` |
 | `GET /v0/pools/{p}/tail` | `GET /pools/{p}/follow`, or `/fetch` for a finite read |
-| `GET /v0/pools/{p}/tail_lite3` | The same, with `Accept: application/x-plasmite-lite3-stream` |
-| `since_seq`, `max`, `timeout_ms`, `gap_policy` query parameters | `since`, `last`, repeated `tag`; the client closes the response to stop |
+| `GET /v0/pools/{p}/tail_lite3` | `GET /pools/{p}/follow` for JSON lines |
+| `since_seq`, `max`, `timeout_ms`, `gap_policy` query parameters | `since`, `after`, `last`, and repeated `tag`. The client closes the response to stop. |
 
 Sign in again in the browser after upgrading. The browser uses `/browser/session` and gets a cookie that reaches the new pool routes.
 
@@ -208,15 +195,15 @@ Rebuild C programs against the 2.0 header. The function and type prefix changes 
 
 | 1.x C call | 2.0 C call |
 | --- | --- |
-| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass `NULL` to open an existing pool or set `create` for a missing pool. |
-| `plsm_pool_append_json`, `plsm_pool_append_lite3` | `pls_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` and `pls_feed_options_t` |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_binary` to borrow its Lite3 bytes. |
+| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass NULL options to open an existing pool or set `create` for a missing pool. Pass a NULL client to use the default directory. |
+| `plsm_pool_append_json` | `pls_pool_feed_json` takes JSON bytes and feed options. Pass a `pls_receipt_t` pointer for the committed sequence and time, or NULL to skip it. |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_json` for its JSON envelope. |
 | `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
 | `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Export it with `pls_message_to_binary` or `pls_message_to_json`. |
-| Earlier 2.0 `plsm_pool_feed_json`, `plsm_pool_feed_lite3`, view and receipt variants | Use `pls_pool_feed` with the input kind. Read the sequence and time from the returned message, then release it with `pls_message_release`. |
+| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Export its envelope with `pls_message_to_json`. |
+| Earlier 2.0 JSON view and receipt variants | Use `pls_pool_feed_json` and pass a receipt pointer if you need the sequence and time. Use a reader for the stored message. |
 | `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
-| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | `pls_udp_pool_feed` with `PLS_FEED_JSON` or `PLS_FEED_LITE3` |
+| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | Send application JSON with `pls_udp_pool_feed_json`. Convert a Lite3 document to JSON before handing it to Plasmite. |
 | `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
 ## Upgrade Go imports
@@ -225,7 +212,7 @@ Replace the old local and UDP imports with `github.com/sandover/plasmite/binding
 
 ## Duplex sends and receives ordinary messages
 
-`duplex` uses the same input parser as `feed`, including at a terminal. Enter JSON objects, complete messages, marked YAML or framed Lite3. Remove `--me` and `--echo-self`. The receive stream includes the process's own messages, so use `meta.sender` for access-key names and put any other application identity in `data` or tags.
+`duplex` uses the same input parser as `feed`, including at a terminal. Enter JSON objects, complete messages, or marked YAML. Remove `--me` and `--echo-self`. The receive stream includes the process's own messages, so use `meta.sender` for access-key names and put any other application identity in `data` or tags.
 
 `plasmite duplex chat` opens its reader before it sends its first message. Input EOF closes sending, so a program can send a request, close stdin, and still read a reply. Stop the process or close stdout when it has what it needs. Use `feed` for a finite copy that exits at input EOF.
 
@@ -237,9 +224,9 @@ Rust parses JSON floats with correct rounding, and C JSON reads format stored va
 
 The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Windows), and every client now finds it the same way. Unix clients use an absolute, nonempty `HOME`, then the current account's home. Windows clients use an absolute `USERPROFILE`, then the platform's profile directory. Empty or relative values never select a relative directory. If no home resolves, pass `--dir PATH` or an explicit client directory. Installed services keep their configured directories.
 
-Pools already in the home directory need no migration. Some 1.x clients chose other places when home resolution failed: Rust clients with no `HOME` created `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Inspect those places before you upgrade. Select an old location explicitly, or stop its writers and move the pool files to your chosen directory; Plasmite never moves files or searches other locations.
+Keep 1.x pool files in a separate directory and use Plasmite 1.3 to read them. If you need to find an old pool, check the locations that 1.x used when home resolution failed. Rust clients with no `HOME` used `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Plasmite leaves files in place and opens only the directory you select.
 
-Rust's `open_pool` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
+Rust's `Pool::open` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
 
 ## Node error fields use bigint
 

@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Plasmite 2.0
 
-**Plasmite 2.0 brings the same three operations to the CLI, every language library, HTTP and agent tools.** Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. Existing pool files open in place. If you use 1.x scripts, libraries or a shared server, start with the [upgrade guide](docs/record/upgrading-2.0.md).
+**Plasmite 2.0 brings the same three operations to the CLI, every language library, HTTP and agent tools.** Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. New pools use plaintext. If you use 1.x scripts, libraries or a shared server, start with the [upgrade guide](docs/record/upgrading-2.0.md).
 
 #### Read and write the same way everywhere
 
@@ -66,9 +66,9 @@ The CLI also reads YAML input faster. In seven paired tests on Apple Silicon, it
 
 #### Reliability and upgrade checks
 
-- **Copy a 1.x pool to plaintext.** Stop its writers and run `plasmite pool migrate SOURCE DESTINATION`. The copy keeps the retained sequence numbers, times, tags and data, including native byte fields. The source file stays available as a backup. [Plaintext migration](docs/record/upgrading-2.0.md#copy-a-binary-pool-to-plaintext)
+- **Start a fresh plaintext pool for 2.0.** Read any retained 1.x history with Plasmite 1.3, then create a new pool for 2.0. [Upgrade guide](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
 - **Readers stay tied to their original pool.** A local or resumed HTTP read reports when the name points to a replacement file. The browser resets to the new pool's history. Clients also agree on the default pool directory and handle native Windows paths consistently. If 1.x put your pool under a fallback directory, use the [upgrade guide to find it](docs/record/upgrading-2.0.md#default-pools-stay-in-the-users-home-directory).
-- **Read stored numbers accurately.** JSON output preserves stored floating-point values, and Lite3 readers catch malformed records with improved bounds and alignment checks. Framed Lite3 exports use `PLS2`. Convert saved `PLS1` exports with a 1.x executable before feeding them to 2.0. [Upgrade guide](docs/record/upgrading-2.0.md#commands)
+- **Read stored numbers accurately.** JSON feeds reject bare integers outside the signed 64-bit range. JSON output preserves the stored number spelling. [Numeric limits](spec/v2/SPEC.md#limits)
 - **Upgrade HTTP clients and servers together.** Pool routes now live under `/pools` and responses carry `Plasmite-Version: 2`. Remove both `--max-tail-*` flags from foreground startup commands. For an installed service, rerun `serve install` with the new executable to rewrite the startup command using its saved settings. Windows service updates restore the previous installation if the replacement fails. [Server upgrade instructions](docs/record/upgrading-2.0.md#update-server-startup-commands)
 - **Sign in again and update native clients.** After upgrading, browser users sign in again. New HTTPS MCP sign-ins require a client that supports Client ID Metadata Documents. If you used Dynamic Client Registration, sign in again with your existing access key. Go imports move to `/v2`, and C programs need to rebuild against the 2.0 header and native library. Python, Go and the Node add-on check the library's major version when they load it. [MCP migration](docs/record/upgrading-2.0.md#migrate-mcp-clients) · [Native library versions](docs/record/distribution.md#native-library-versions)
 
