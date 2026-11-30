@@ -107,14 +107,19 @@ sdist_file="$(ls -1 "$WORKDIR"/sdist/*.tar.gz)"
 cp "$sdist_file" "$ROOT/bindings/python/dist/"
 
 for variant in "${variants[@]}"; do
+  build_options=()
   case "$variant" in
-    abi3) build_python="$abi3_python"; view_mode=1; expected_backend=native ;;
-    cp310) build_python=3.10; view_mode=1; expected_backend=native ;;
-    fallback) build_python="$abi3_python"; view_mode=0; expected_backend=python ;;
+    abi3) build_python="$abi3_python"; expected_backend=native ;;
+    cp310) build_python=3.10; expected_backend=native ;;
+    fallback)
+      build_python="$abi3_python"
+      expected_backend=python
+      build_options+=(--config-setting=--global-option=--without-native-views)
+      ;;
   esac
   wheel_dir="$WORKDIR/wheels-$variant"
-  PLASMITE_SDK_DIR="$SDK_DIR" PLASMITE_PYTHON_VIEWS="$view_mode" \
-    uv build --wheel --python "$build_python" --out-dir "$wheel_dir" "$sdist_file"
+  PLASMITE_SDK_DIR="$SDK_DIR" uv build --wheel --python "$build_python" \
+    "${build_options[@]}" --out-dir "$wheel_dir" "$sdist_file"
   wheel_file="$(ls -1 "$wheel_dir"/*.whl)"
   if [[ -n "${PLASMITE_MANYLINUX_PLATFORM:-}" ]]; then
     uv venv "$build_env" --python 3.11 --cache-dir "$UV_CACHE_DIR" --allow-existing
@@ -133,7 +138,7 @@ for variant in "${variants[@]}"; do
   uv venv "$install_env-$variant" --python "$build_python" --cache-dir "$UV_CACHE_DIR"
   activate_venv "$install_env-$variant"
   uv pip install --cache-dir "$UV_CACHE_DIR" "$wheel_file"
-  unset PLASMITE_LIB_DIR DYLD_LIBRARY_PATH LD_LIBRARY_PATH PLASMITE_PYTHON_VIEWS
+  unset PLASMITE_LIB_DIR DYLD_LIBRARY_PATH LD_LIBRARY_PATH
   EXPECTED_VIEW_BACKEND="$expected_backend" python - <<'PY'
 import gc
 import os

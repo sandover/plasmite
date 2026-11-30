@@ -3,7 +3,6 @@
 import base64
 import ctypes
 import json
-import os
 import platform
 import sysconfig
 import sys
@@ -28,7 +27,6 @@ def _native_error(address):
 _native_available = (
     platform.python_implementation() == "CPython"
     and not sysconfig.get_config_var("Py_GIL_DISABLED")
-    and os.environ.get("PLASMITE_PYTHON_VIEWS", "1") != "0"
 )
 if _native_available:
     try:

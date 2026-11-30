@@ -50,7 +50,7 @@ def main():
         commands[lane] = [sys.executable, "-B", runner, "--lane", lane, "--cli", cli,
                           "--fixtures", fixtures, "--durability", args.durability]
         envs[lane] = dict(os.environ, PYTHONPATH=str(source / "bindings" / "python"),
-                          PLASMITE_LIB_DIR=str(lib), PLASMITE_PYTHON_VIEWS="1")
+                          PLASMITE_LIB_DIR=str(lib))
         if lane != "1.3":
             subprocess.run([sys.executable, "-c", "from plasmite._views import backend; "
                             "assert backend.__name__ == 'plasmite._views_native', backend"],

@@ -173,4 +173,4 @@ From the repo root, build and stage the native library and run the binding tests
 just bindings-python-test
 ```
 
-Set `PLASMITE_LIB_DIR` to require a specific library directory. Otherwise the package checks for the bundled library first, then searches the system library path. From `bindings/python`, run `PLASMITE_SDK_DIR=/path/to/sdk uv build --wheel` to build a wheel that bundles that SDK's library and CLI. Set `PLASMITE_PYTHON_VIEWS=1` to require the native view extension or `0` to build without it.
+Set `PLASMITE_LIB_DIR` to require a specific library directory. Otherwise the package checks for the bundled library first, then searches the system library path. From `bindings/python`, run `PLASMITE_SDK_DIR=/path/to/sdk uv build --wheel` to build a wheel that bundles that SDK's library and CLI.

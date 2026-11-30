@@ -1,4 +1,4 @@
-"""Run with native wheels and with PLASMITE_PYTHON_VIEWS=0 for fallback parity."""
+"""Check message views on native CPython and the ctypes fallback."""
 
 import gc
 import json

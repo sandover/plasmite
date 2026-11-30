@@ -143,19 +143,15 @@ header = next(
     ),
     None,
 )
-view_mode = os.environ.get("PLASMITE_PYTHON_VIEWS", "auto")
-if view_mode not in {"auto", "0", "1"}:
-    raise RuntimeError("PLASMITE_PYTHON_VIEWS must be auto, 0 or 1")
+without_native_views = "--without-native-views" in sys.argv
+if without_native_views:
+    sys.argv.remove("--without-native-views")
 native_views = (
-    view_mode != "0"
+    not without_native_views
     and platform.python_implementation() == "CPython"
     and not sysconfig.get_config_var("Py_GIL_DISABLED")
     and header is not None
 )
-if view_mode == "1" and not native_views:
-    raise RuntimeError(
-        "native views need standard CPython and the owned-view SDK header"
-    )
 
 
 class SourceWithViewHeader(sdist):
