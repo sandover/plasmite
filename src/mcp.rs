@@ -7,6 +7,7 @@
 
 use crate::api::internal::LocalPoolTransport;
 use serde::{Deserialize, Serialize};
+use serde_json::value::{RawValue, to_raw_value};
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -14,10 +15,10 @@ use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
 use crate::api::{
-    DEFAULT_POOL_SIZE, Error, ErrorKind, HostedRead, LocalClient, MessageEnvelope, Pool, PoolInfo,
-    PoolOptions, PoolRef, Read, ReadStatus, Since,
+    DEFAULT_POOL_SIZE, Error, ErrorKind, HostedRead, LocalClient, Pool, PoolInfo, PoolOptions,
+    PoolRef, Read, ReadStatus, Since,
 };
-use crate::interface_wire::{ErrorKindWire, MessageWire, error_policy};
+use crate::interface_wire::{ErrorKindWire, error_policy};
 #[cfg(test)]
 use crate::{api::Durability, since::parse_rfc3339_ns};
 
@@ -74,18 +75,25 @@ pub struct JsonRpcRequest {
     pub params: Option<Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JsonRpcResponse {
     pub jsonrpc: String,
     pub id: JsonRpcId,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub result: Option<Value>,
+    pub result: Option<Box<RawValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<JsonRpcError>,
 }
 
 impl JsonRpcResponse {
-    fn success(id: JsonRpcId, result: Value) -> Self {
+    #[cfg(test)]
+    fn result(&self) -> Option<Value> {
+        self.result
+            .as_ref()
+            .map(|result| serde_json::from_str(result.get()).unwrap())
+    }
+
+    fn success(id: JsonRpcId, result: Box<RawValue>) -> Self {
         Self {
             jsonrpc: JSON_RPC_VERSION.to_string(),
             id,
@@ -170,7 +178,7 @@ pub fn uses_modern_mcp(method: &str, params: Option<&Value>) -> bool {
             })
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum DispatchOutcome {
     Response(JsonRpcResponse),
     NoResponse,
@@ -414,13 +422,13 @@ pub struct ToolCallRequest {
     pub arguments: Map<String, Value>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCallResult {
     pub content: Vec<Value>,
     #[serde(rename = "isError", default, skip_serializing_if = "is_false")]
     pub is_error: bool,
     #[serde(rename = "structuredContent", skip_serializing_if = "Option::is_none")]
-    pub structured_content: Option<Value>,
+    pub structured_content: Option<Box<RawValue>>,
 }
 
 impl ToolCallResult {
@@ -433,6 +441,13 @@ impl ToolCallResult {
     }
 
     pub fn success_with_structured(message: impl Into<String>, structured_content: Value) -> Self {
+        Self::success_with_json(
+            message,
+            to_raw_value(&structured_content).expect("JSON value"),
+        )
+    }
+
+    fn success_with_json(message: impl Into<String>, structured_content: Box<RawValue>) -> Self {
         Self {
             content: vec![json!({
                 "type": "text",
@@ -457,8 +472,16 @@ impl ToolCallResult {
                 "text": message.into(),
             })],
             is_error: true,
-            structured_content,
+            structured_content: structured_content
+                .map(|value| to_raw_value(&value).expect("JSON value")),
         }
+    }
+
+    #[cfg(test)]
+    fn structured(&self) -> Option<Value> {
+        self.structured_content
+            .as_ref()
+            .map(|json| serde_json::from_str(json.get()).unwrap())
     }
 }
 
@@ -569,7 +592,7 @@ impl<H: McpHandler> McpDispatcher<H> {
         })
     }
 
-    fn route_legacy(&mut self, request: JsonRpcRequest) -> Result<Value, JsonRpcError> {
+    fn route_legacy(&mut self, request: JsonRpcRequest) -> Result<Box<RawValue>, JsonRpcError> {
         let empty = Map::new();
         let params = match request.params.as_ref() {
             Some(Value::Object(params)) => params,
@@ -580,7 +603,11 @@ impl<H: McpHandler> McpDispatcher<H> {
                 ));
             }
         };
-        match request.method.as_str() {
+        if request.method == "tools/call" {
+            let result = self.call_tool(params)?;
+            return encode_tool_result(result, None);
+        }
+        let result = match request.method.as_str() {
             "initialize" => Ok(json!({
                 "protocolVersion": LEGACY_MCP_PROTOCOL_VERSION,
                 "capabilities": {"tools": {}, "resources": {}, "prompts": {}},
@@ -604,11 +631,16 @@ impl<H: McpHandler> McpDispatcher<H> {
                     }
                     error
                 }),
-        }
+        }?;
+        encode_result(&result)
     }
 
-    fn route_modern(&mut self, request: JsonRpcRequest) -> Result<Value, JsonRpcError> {
+    fn route_modern(&mut self, request: JsonRpcRequest) -> Result<Box<RawValue>, JsonRpcError> {
         let params = modern_params(request.params.as_ref())?;
+        if request.method == "tools/call" {
+            let result = self.call_tool(params)?;
+            return encode_tool_result(result, Some(&self.metadata));
+        }
         let cacheable = matches!(
             request.method.as_str(),
             "server/discover"
@@ -657,7 +689,12 @@ impl<H: McpHandler> McpDispatcher<H> {
             _ => self.route_method(&request.method, params)?,
         };
         add_modern_result_fields(&mut result, &self.metadata, cacheable);
-        Ok(result)
+        encode_result(&result)
+    }
+
+    fn call_tool(&mut self, params: &Map<String, Value>) -> Result<ToolCallResult, JsonRpcError> {
+        let request = parse_tool_call_params(params)?;
+        self.handler.call_tool(request)
     }
 
     fn route_method(
@@ -668,10 +705,6 @@ impl<H: McpHandler> McpDispatcher<H> {
         match method {
             "ping" => Ok(json!({})),
             "tools/list" => Ok(json!({"tools": self.handler.list_tools()?})),
-            "tools/call" => {
-                let request = parse_tool_call_params(params)?;
-                to_value(self.handler.call_tool(request)?)
-            }
             "resources/list" => Ok(json!({"resources": self.handler.list_resources()?})),
             "resources/read" => {
                 let request = parse_resource_read_params(params)?;
@@ -684,6 +717,31 @@ impl<H: McpHandler> McpDispatcher<H> {
             ))),
         }
     }
+}
+
+fn encode_result(value: &impl Serialize) -> Result<Box<RawValue>, JsonRpcError> {
+    to_raw_value(value).map_err(|_| JsonRpcError::internal_error("failed to encode result"))
+}
+
+fn encode_tool_result(
+    tool: ToolCallResult,
+    metadata: Option<&ServerMetadata>,
+) -> Result<Box<RawValue>, JsonRpcError> {
+    #[derive(Serialize)]
+    struct ToolResult {
+        #[serde(flatten)]
+        tool: ToolCallResult,
+        #[serde(flatten)]
+        metadata: Option<Value>,
+    }
+    encode_result(&ToolResult {
+        tool,
+        metadata: metadata.map(|metadata| {
+            let mut fields = json!({});
+            add_modern_result_fields(&mut fields, metadata, false);
+            fields
+        }),
+    })
 }
 
 fn add_modern_result_fields(result: &mut Value, metadata: &ServerMetadata, cacheable: bool) {
@@ -1128,13 +1186,12 @@ impl HostedFollowRequest {
         })
     }
 
-    pub fn response(self, result: ToolCallResult, modern: bool) -> Value {
-        let mut result = serde_json::to_value(result).expect("tool result is serializable");
-        if modern {
-            add_modern_result_fields(&mut result, &ServerMetadata::default(), false);
+    pub fn response(self, result: ToolCallResult, modern: bool) -> JsonRpcResponse {
+        let metadata = modern.then(ServerMetadata::default);
+        match encode_tool_result(result, metadata.as_ref()) {
+            Ok(result) => JsonRpcResponse::success(self.id, result),
+            Err(error) => JsonRpcResponse::error(self.id, error),
         }
-        serde_json::to_value(JsonRpcResponse::success(self.id, result))
-            .expect("MCP response is serializable")
     }
 }
 
@@ -1428,8 +1485,7 @@ impl McpHandler for PlasmiteMcpHandler {
             options = options.cancel(cancel.clone());
         }
         let payload = read_batch(&opened, options, false, DEFAULT_READ_COUNT, Duration::ZERO)
-            .map_err(api_error_jsonrpc)?
-            .into_json();
+            .map_err(api_error_jsonrpc)?;
         let text = serde_json::to_string(&payload)
             .map_err(|_| JsonRpcError::internal_error("failed to encode resource payload"))?;
         Ok(ResourceReadResult {
@@ -1771,48 +1827,46 @@ fn pool_info_json_value(pool_ref: &str, info: &PoolInfo) -> Value {
         .expect("pool-info wire data is serializable")
 }
 
-fn message_json_value(message: crate::api::MessageEnvelope) -> Value {
-    MessageWire::new(
-        message.seq,
-        message.time_rfc3339(),
-        message.meta.tags,
-        message.data,
-    )
-    .with_sender(message.meta.sender)
-    .with_source(message.meta.source)
-    .into_json()
-}
-
 fn select_mcp_message(
     frame: crate::api::FrameRef,
     tags: &[String],
-) -> Result<Option<Value>, Error> {
-    if frame.flags & crate::core::cursor::TEXT_FRAME != 0 {
-        return crate::api::select_frame_json(frame, tags)?
-            .map(|json| {
-                serde_json::from_slice(&json).map_err(|err| {
-                    Error::new(ErrorKind::Corrupt)
-                        .with_message("invalid message JSON")
-                        .with_source(err)
-                })
-            })
-            .transpose();
-    }
-    if crate::api::frame_matches_tags(&frame, tags)? {
-        Ok(Some(message_json_value(MessageEnvelope::from_lite3(
-            frame.seq,
-            frame.time,
-            &frame.payload,
-        )?)))
-    } else {
-        Ok(None)
-    }
+) -> Result<Option<Box<RawValue>>, Error> {
+    crate::api::select_frame_json(frame, tags)?
+        .map(|json| {
+            let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid message JSON");
+            let line = String::from_utf8(json).map_err(|err| corrupt().with_source(err))?;
+            RawValue::from_string(line).map_err(|err| corrupt().with_source(err))
+        })
+        .transpose()
 }
 
+#[derive(Serialize)]
 struct ReadBatch {
-    messages: Vec<Value>,
+    messages: Vec<Box<RawValue>>,
     next_seq: Option<u64>,
     ended: &'static str,
+}
+
+#[cfg(test)]
+#[test]
+fn read_result_keeps_the_stored_data_spelling() {
+    let data = r#"{"z":1e+20, "a":1}"#;
+    let raw = format!(
+        r#"{{"seq":1,"time":"1970-01-01T00:00:00.000000000Z","meta":{{"tags":[]}},"data":{data}}}"#
+    );
+    for include_time in [false, true] {
+        let batch = ReadBatch {
+            messages: vec![RawValue::from_string(raw.clone()).unwrap()],
+            next_seq: Some(2),
+            ended: "complete",
+        };
+        let tool = batch.tool_result("events", include_time);
+        let result = encode_tool_result(tool, Some(&ServerMetadata::default())).unwrap();
+        let response = JsonRpcResponse::success(JsonRpcId::Number(1), result);
+        let body = serde_json::to_string(&response).unwrap();
+        assert!(body.contains(data));
+        assert_eq!(body.contains("\"time\""), include_time);
+    }
 }
 
 impl ReadBatch {
@@ -1821,19 +1875,21 @@ impl ReadBatch {
     fn tool_result(mut self, pool: &str, include_time: bool) -> ToolCallResult {
         if !include_time {
             for message in &mut self.messages {
-                if let Some(message) = message.as_object_mut() {
-                    message.remove("time");
-                }
+                let line = message.get();
+                let Some((seq, tail)) = line.split_once(",\"time\":") else {
+                    continue;
+                };
+                let Some((_, body)) = tail.split_once(",\"meta\":") else {
+                    continue;
+                };
+                *message = RawValue::from_string(format!("{seq},\"meta\":{body}"))
+                    .expect("stored messages have a checked JSON envelope");
             }
         }
-        ToolCallResult::success_with_structured(
+        ToolCallResult::success_with_json(
             format!("Read {} message(s) from `{pool}`.", self.messages.len()),
-            self.into_json(),
+            to_raw_value(&self).expect("read batch contains checked JSON"),
         )
-    }
-
-    fn into_json(self) -> Value {
-        json!({"messages": self.messages, "next_seq": self.next_seq, "ended": self.ended})
     }
 }
 
@@ -1863,7 +1919,12 @@ fn collect_batch(
     count: usize,
     wait: Duration,
     upper: Option<u64>,
-    mut poll: impl FnMut(Duration) -> (Result<ReadStatus<Option<Value>>, Error>, Option<u64>),
+    mut poll: impl FnMut(
+        Duration,
+    ) -> (
+        Result<ReadStatus<Option<Box<RawValue>>>, Error>,
+        Option<u64>,
+    ),
 ) -> Result<ReadBatch, Error> {
     let deadline = Instant::now() + wait;
     let mut messages = Vec::with_capacity(count);
@@ -2137,7 +2198,7 @@ mod tests {
             "server/discover",
             None,
         )));
-        let result = response.result.expect("result");
+        let result = response.result().expect("result");
         assert_eq!(response.error, None);
         assert_eq!(
             result["supportedVersions"],
@@ -2165,7 +2226,7 @@ mod tests {
             "jsonrpc": "2.0",
             "method": "notifications/initialized",
         }));
-        assert_eq!(outcome, DispatchOutcome::NoResponse);
+        assert!(matches!(outcome, DispatchOutcome::NoResponse));
     }
 
     #[test]
@@ -2178,7 +2239,7 @@ mod tests {
             Some(json!({})),
         )));
         assert_eq!(response.error, None);
-        assert_eq!(response.result.unwrap()["resultType"], "complete");
+        assert_eq!(response.result().unwrap()["resultType"], "complete");
     }
 
     #[test]
@@ -2192,7 +2253,7 @@ mod tests {
             Some(json!({})),
         )));
         assert_eq!(list_response.error, None);
-        let list_result = list_response.result.expect("tools list result");
+        let list_result = list_response.result().expect("tools list result");
         let tools = list_result["tools"].as_array().expect("tools");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0]["name"], json!("plasmite_pool_list"));
@@ -2220,7 +2281,7 @@ mod tests {
             })),
         )));
         assert_eq!(call_response.error, None);
-        let call_result = call_response.result.expect("tools call result");
+        let call_result = call_response.result().expect("tools call result");
         assert_eq!(call_result["content"][0]["text"], json!("ok"));
 
         assert_eq!(dispatcher.handler_mut().list_tools_calls, 1);
@@ -2243,7 +2304,7 @@ mod tests {
         )));
         assert_eq!(list_response.error, None);
         assert_eq!(
-            list_response.result.expect("resources list result")["resources"][0]["uri"],
+            list_response.result().expect("resources list result")["resources"][0]["uri"],
             json!("plasmite:///pools/events")
         );
 
@@ -2256,7 +2317,7 @@ mod tests {
         )));
         assert_eq!(read_response.error, None);
         assert_eq!(
-            read_response.result.expect("resources read result")["contents"][0]["uri"],
+            read_response.result().expect("resources read result")["contents"][0]["uri"],
             json!("plasmite:///pools/events")
         );
 
@@ -2280,7 +2341,7 @@ mod tests {
         let error = response.error.expect("error");
         assert_eq!(error.code, METHOD_NOT_FOUND_CODE);
         assert!(error.message.contains("method not found"));
-        assert_eq!(response.result, None);
+        assert!(response.result.is_none());
     }
 
     #[test]
@@ -2297,7 +2358,7 @@ mod tests {
         )));
         let error = response.error.expect("error");
         assert_eq!(error.code, INVALID_PARAMS_CODE);
-        assert_eq!(response.result, None);
+        assert!(response.result.is_none());
     }
 
     #[test]
@@ -2316,7 +2377,7 @@ mod tests {
             })),
         )));
         assert_eq!(response.error, None);
-        let result = response.result.expect("result");
+        let result = response.result().expect("result");
         assert_eq!(result["isError"], json!(true));
         assert_eq!(result["content"][0]["text"], json!("pool not found"));
     }
@@ -2339,7 +2400,7 @@ mod tests {
             let result = api_error_tool_result("plasmite_test", Error::new(kind));
             assert!(result.is_error);
             assert_eq!(
-                result.structured_content.expect("structured error")["error_kind"],
+                result.structured().expect("structured error")["error_kind"],
                 json!(name)
             );
         }
@@ -2351,7 +2412,7 @@ mod tests {
 
     fn read_messages_from_result(result: &ToolCallResult) -> Vec<Value> {
         result
-            .structured_content
+            .structured()
             .as_ref()
             .expect("structured content")
             .get("messages")
@@ -2416,7 +2477,7 @@ mod tests {
             .expect("feed");
         assert!(!feed_result.is_error);
         let seq = feed_result
-            .structured_content
+            .structured()
             .as_ref()
             .and_then(|value| value.get("seq"))
             .and_then(Value::as_u64)
@@ -2434,7 +2495,7 @@ mod tests {
         assert!(!fetch_result.is_error);
         assert_eq!(
             fetch_result
-                .structured_content
+                .structured()
                 .as_ref()
                 .expect("structured")
                 .pointer("/messages/0/data")
@@ -2450,8 +2511,8 @@ mod tests {
             })
             .expect("list");
         assert!(!list_result.is_error);
-        let listed = list_result
-            .structured_content
+        let structured = list_result.structured();
+        let listed = structured
             .as_ref()
             .and_then(|value| value.get("pools"))
             .and_then(Value::as_array)
@@ -2486,14 +2547,14 @@ mod tests {
         assert!(create_result.is_error);
         assert_eq!(
             create_result
-                .structured_content
+                .structured()
                 .as_ref()
                 .and_then(|value| value.get("error_kind"))
                 .and_then(Value::as_str),
             Some("AlreadyExists")
         );
-        let hint = create_result
-            .structured_content
+        let structured = create_result.structured();
+        let hint = structured
             .as_ref()
             .and_then(|value| value.get("hint"))
             .and_then(Value::as_str)
@@ -2523,7 +2584,7 @@ mod tests {
             })
             .expect("list");
         assert!(!list_result.is_error);
-        assert_eq!(list_result.structured_content, Some(json!({"pools": []})));
+        assert_eq!(list_result.structured(), Some(json!({"pools": []})));
         assert!(
             list_result.content[0]["text"]
                 .as_str()
@@ -2547,7 +2608,7 @@ mod tests {
         assert!(feed_result.is_error);
         assert!(
             feed_result
-                .structured_content
+                .structured()
                 .as_ref()
                 .and_then(|value| value.get("hint"))
                 .and_then(Value::as_str)
@@ -2563,7 +2624,7 @@ mod tests {
         assert!(read_result.is_error);
         assert!(
             read_result
-                .structured_content
+                .structured()
                 .as_ref()
                 .and_then(|value| value.get("hint"))
                 .and_then(Value::as_str)
@@ -2585,7 +2646,7 @@ mod tests {
         assert!(create_result.is_error);
         assert_eq!(
             create_result
-                .structured_content
+                .structured()
                 .as_ref()
                 .and_then(|value| value.get("error_kind"))
                 .and_then(Value::as_str),
@@ -2599,7 +2660,7 @@ mod tests {
             })
             .expect("list");
         assert!(!list_result.is_error);
-        assert_eq!(list_result.structured_content, Some(json!({"pools": []})));
+        assert_eq!(list_result.structured(), Some(json!({"pools": []})));
         assert!(!tmp.path().join("too-small.plasmite").exists());
     }
 
@@ -2616,7 +2677,7 @@ mod tests {
                 })
                 .expect("read");
             assert!(result.is_error);
-            let structured = result.structured_content.expect("structured");
+            let structured = result.structured().expect("structured");
             assert_eq!(structured["error_kind"], json!("Usage"));
             assert_eq!(structured["field"], json!(field));
             assert!(
@@ -2643,7 +2704,7 @@ mod tests {
             .expect("feed");
 
         assert!(result.is_error);
-        let structured = result.structured_content.expect("structured");
+        let structured = result.structured().expect("structured");
         assert_eq!(structured["error_kind"], json!("Usage"));
         assert_eq!(structured["field"], json!("tags"));
     }
@@ -2657,7 +2718,7 @@ mod tests {
                 "pool": "events", "data": {}, "create": true, "tags": [tag]
             })));
             assert!(!fed.is_error);
-            let result = fed.structured_content.expect("feed receipt");
+            let result = fed.structured().expect("feed receipt");
             assert!(result["seq"].as_u64().is_some());
             assert!(
                 result.get("message").is_none(),
@@ -2672,7 +2733,7 @@ mod tests {
                 false,
             );
             assert!(!fetched.is_error);
-            let result = fetched.structured_content.expect("fetch data");
+            let result = fetched.structured().expect("fetch data");
             assert_eq!(result["messages"].as_array().unwrap().len(), 1);
             assert_eq!(result["messages"][0]["seq"], seq);
             assert_eq!(result["messages"][0]["meta"]["tags"], json!([tag]));
@@ -2801,7 +2862,7 @@ mod tests {
             })
             .expect("wait");
         assert!(!wait_result.is_error);
-        let structured = wait_result.structured_content.expect("structured");
+        let structured = wait_result.structured().expect("structured");
         assert_eq!(structured["messages"], json!([]));
         assert_eq!(structured["next_seq"], json!(4));
         assert!(matches!(
@@ -2827,7 +2888,7 @@ mod tests {
             })
             .expect("wait");
         assert!(!wait_result.is_error);
-        let structured = wait_result.structured_content.expect("structured");
+        let structured = wait_result.structured().expect("structured");
         assert_eq!(structured["next_seq"], json!(4));
         assert!(matches!(
             structured["ended"].as_str(),
@@ -2856,7 +2917,7 @@ mod tests {
             })
             .expect("wait");
         assert!(!wait_result.is_error);
-        let structured = wait_result.structured_content.expect("structured");
+        let structured = wait_result.structured().expect("structured");
         assert_eq!(structured["next_seq"], json!(2));
         assert_eq!(structured["messages"], json!([]));
     }
@@ -2878,7 +2939,7 @@ mod tests {
                 })),
             })
             .expect("wait");
-        let structured = wait_result.structured_content.expect("structured");
+        let structured = wait_result.structured().expect("structured");
         assert_eq!(structured["messages"], json!([]));
         assert_eq!(structured["next_seq"], json!(4));
         assert!(matches!(
@@ -2903,7 +2964,7 @@ mod tests {
                 })),
             })
             .expect("read");
-        let structured = read_result.structured_content.expect("structured");
+        let structured = read_result.structured().expect("structured");
         assert_eq!(structured["messages"], json!([]));
         assert_eq!(structured["next_seq"], json!(4));
         assert!(matches!(
@@ -2954,7 +3015,7 @@ mod tests {
             })
             .expect("read");
         assert!(read_result.is_error);
-        let structured = read_result.structured_content.expect("structured");
+        let structured = read_result.structured().expect("structured");
         assert_eq!(structured["error_kind"], json!("RetentionGap"));
         assert_eq!(structured["missing"], json!(1));
         assert_eq!(structured["next_seq"], json!(oldest));
@@ -2972,7 +3033,11 @@ mod tests {
         let pool = Pool::open(&path).unwrap();
         let mut reader = pool.follow_lite3(Read::since(Since::Oldest)).unwrap();
         let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |wait| {
-            let result = reader.poll_selected(wait, |frame, _| Ok(Some(Some(json!(frame.seq)))));
+            let result = reader.poll_selected(wait, |frame, _| {
+                Ok(Some(Some(
+                    serde_json::value::to_raw_value(&frame.seq).unwrap(),
+                )))
+            });
             if matches!(result, Ok(ReadStatus::Message(_))) {
                 let large = json!({"padding": "x".repeat(4096)});
                 for _ in 0..40 {
@@ -2984,7 +3049,8 @@ mod tests {
             (result, reader.position().0)
         })
         .unwrap();
-        assert_eq!(batch.messages, vec![json!(1)]);
+        assert_eq!(batch.messages.len(), 1);
+        assert_eq!(batch.messages[0].get(), "1");
         assert_eq!(batch.next_seq, Some(2));
         assert_eq!(batch.ended, "limit");
         let gap = pool.follow_lite3(Read::since(Since::Seq(2))).err().unwrap();
@@ -3082,7 +3148,7 @@ mod tests {
             .map(|message| message["seq"].as_u64().expect("seq"))
             .collect::<Vec<_>>();
         assert_eq!(seqs, vec![5, 6, 7]);
-        let structured = read_result.structured_content.expect("structured");
+        let structured = read_result.structured().expect("structured");
         assert_eq!(structured["next_seq"], json!(8));
     }
 
@@ -3130,7 +3196,7 @@ mod tests {
             assert!(read_result.is_error);
             assert_eq!(
                 read_result
-                    .structured_content
+                    .structured()
                     .as_ref()
                     .and_then(|value| value.get("field"))
                     .and_then(Value::as_str),
@@ -3200,8 +3266,8 @@ mod tests {
                 arguments: map_args(json!({"pool": "events", "last": 20, "include_time": true})),
             })
             .unwrap();
-        assert_eq!(Some(&payload), fetched.structured_content.as_ref());
-        assert_eq!(fetched.structured_content.unwrap()["next_seq"], json!(4));
+        assert_eq!(Some(&payload), fetched.structured().as_ref());
+        assert_eq!(fetched.structured().unwrap()["next_seq"], json!(4));
     }
 
     #[test]
@@ -3280,7 +3346,7 @@ mod tests {
             }
             let result = handler.tool_read(&map_args(args), live);
             assert!(!result.is_error);
-            let messages = result.structured_content.expect("read result")["messages"].clone();
+            let messages = result.structured().expect("read result")["messages"].clone();
             let messages = messages.as_array().expect("messages");
             assert_eq!(messages.len(), 2);
             for message in messages {

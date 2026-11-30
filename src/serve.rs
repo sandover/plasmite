@@ -1526,17 +1526,7 @@ async fn mcp_post(
                 Some(-32602 | -32600) if modern => StatusCode::BAD_REQUEST,
                 _ => StatusCode::OK,
             };
-            let payload = match serde_json::to_value(response) {
-                Ok(value) => value,
-                Err(err) => {
-                    return error_response(
-                        Error::new(ErrorKind::Internal)
-                            .with_message("failed to encode MCP response")
-                            .with_source(err),
-                    );
-                }
-            };
-            let mut reply = json_response(payload);
+            let mut reply = json_response(response);
             *reply.status_mut() = status;
             reply
         }
@@ -2515,7 +2505,7 @@ fn message_json(message: plasmite::api::MessageEnvelope) -> Value {
     .into_json()
 }
 
-fn json_response(payload: serde_json::Value) -> Response {
+fn json_response(payload: impl serde::Serialize) -> Response {
     Json(payload).into_response()
 }
 

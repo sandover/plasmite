@@ -67,6 +67,10 @@ impl<D, T> MessageWire<D, T> {
 
 impl MessageWire {
     /// Move the existing data tree into the JSON envelope.
+    #[allow(
+        dead_code,
+        reason = "The CLI and HTTP server use this in the binary crate"
+    )]
     pub(crate) fn into_json(self) -> Value {
         let mut meta = Value::from_iter([("tags", Value::from(self.meta.tags))]);
         if let Some(sender) = self.meta.sender {

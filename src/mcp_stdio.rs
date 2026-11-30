@@ -164,12 +164,7 @@ fn dispatch_requests(
                     handler = handler.with_source(Some(source));
                 }
             }
-            let payload = serde_json::to_value(response).map_err(|err| {
-                Error::new(ErrorKind::Internal)
-                    .with_message("failed to encode MCP response")
-                    .with_source(err)
-            })?;
-            write_json_line(&mut writer, &payload)?;
+            write_json_line(&mut writer, &response)?;
         }
     }
     Ok(())
@@ -177,7 +172,7 @@ fn dispatch_requests(
 
 fn write_json_line(
     writer: &mut BufWriter<io::StdoutLock<'_>>,
-    payload: &Value,
+    payload: &impl serde::Serialize,
 ) -> Result<(), Error> {
     serde_json::to_writer(&mut *writer, payload).map_err(|err| {
         Error::new(ErrorKind::Internal)
