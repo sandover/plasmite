@@ -47,3 +47,18 @@ check_direction() {
 }
 check_direction 64 32
 check_direction 32 64
+
+oversized="$workdir/oversized.plasmite"
+if run_cli 32 pool create --size 2147483648 "$oversized" >"$workdir/limit.log" 2>&1; then
+  echo "32-bit create accepted a pool above its mapping limit" >&2
+  exit 1
+fi
+grep -F "pool size 2147483648 bytes exceeds this process's 2147483647-byte mapping limit" "$workdir/limit.log"
+[[ ! -e "$oversized" ]]
+truncate -s 2147483648 "$oversized"
+if run_cli 32 pool info "$oversized" >"$workdir/limit.log" 2>&1; then
+  echo "32-bit open accepted a pool above its mapping limit" >&2
+  exit 1
+fi
+grep -F "pool size 2147483648 bytes exceeds this process's 2147483647-byte mapping limit" "$workdir/limit.log"
+echo "32-bit mapping limit checks passed"
