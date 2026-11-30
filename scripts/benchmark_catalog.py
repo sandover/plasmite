@@ -3,15 +3,30 @@
 import argparse
 import hashlib
 import json
-import os
 from pathlib import Path, PurePosixPath
 import shutil
+import subprocess
 import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
-# Raw archives live outside the repository so clones stay small.
-STORE = Path(os.environ.get("PLASMITE_EVIDENCE", ROOT.parent / "plasmite-evidence")) / "archives"
+
+
+def main_checkout():
+    """The main checkout's folder, the same from every linked worktree."""
+    try:
+        common = subprocess.run(
+            ["git", "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            cwd=ROOT, check=True, capture_output=True, text=True,
+        ).stdout.strip()
+        return Path(common).parent
+    except (OSError, subprocess.CalledProcessError):
+        return ROOT
+
+
+# Raw archives live outside the repository so clones stay small and cleanup
+# can't delete them; every worktree finds the store beside the main checkout.
+STORE = main_checkout().parent / "plasmite-evidence" / "archives"
 
 
 def catalog():
@@ -39,7 +54,7 @@ def checked_archive(dataset):
         raise ValueError(f"archive {name} must be a file name in the evidence store")
     path = STORE / name
     if not path.is_file():
-        raise ValueError(f"archive {name} is not in {STORE}; set PLASMITE_EVIDENCE")
+        raise ValueError(f"archive {name} is not in {STORE}")
     with path.open("rb") as archive:
         if hashlib.file_digest(archive, "sha256").hexdigest() != dataset["sha256"]:
             raise ValueError(f"checksum mismatch for {path}")

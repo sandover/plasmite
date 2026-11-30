@@ -4,9 +4,9 @@ Search the [benchmark catalog](catalog.json) before starting a run. It brings
 together the project's published measurements and recovered sample files across
 versions, languages and platforms. Reports and the catalog live in the
 repository. Raw sample archives live in an evidence store outside it, so clones
-stay small: by default `../plasmite-evidence/archives/` beside your checkout, or
-the directory `PLASMITE_EVIDENCE` names. The catalog records each archive's
-SHA-256, so a restore checks the bytes wherever the store lives.
+stay small and cleanup can't delete them: `plasmite-evidence/archives/` beside
+the main checkout, which every worktree finds. The catalog records each archive's
+SHA-256, so a restore checks the bytes before using them.
 
 ```sh
 python3 scripts/benchmark_catalog.py find Python Windows
