@@ -225,6 +225,7 @@ def worker(args):
 
 def trial(args, lane, directory, profile=False):
     environment = dict(os.environ, PLASMITE_LIB_DIR=str(args.library),
+                       LD_LIBRARY_PATH=str(args.library), DYLD_LIBRARY_PATH=str(args.library),
                        PYTHONDONTWRITEBYTECODE="1")
     command = [sys.executable, str(Path(__file__).resolve()), "--worker",
                "--lane", lane, "--messages", str(args.messages),
@@ -435,7 +436,8 @@ def main():
               "first_record_json_bytes": len(json.dumps(record()).encode()),
               "runs": []}
     if args.reader_views:
-        os.environ["PLASMITE_LIB_DIR"] = str(args.library)
+        from bench_python_loader import use_sdk_library
+        _dll_directory = use_sdk_library(args.library)
         sys.path.insert(0, str(args.bindings))
         import plasmite._views as view_facade
         result["view_backend"] = view_facade.VIEW_BACKEND

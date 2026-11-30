@@ -73,7 +73,7 @@ bindings-go-contract-test:
 bindings-python-test:
 	cargo build -p plasmite
 	bash scripts/stage_versioned_library.sh target/debug
-	cd bindings/python && PLASMITE_LIB_DIR="$(pwd)/../../target/debug" PLASMITE_BIN="$(pwd)/../../target/debug/plasmite" python3 -m unittest discover -s tests
+	cd bindings/python && DYLD_LIBRARY_PATH="$(pwd)/../../target/debug" LD_LIBRARY_PATH="$(pwd)/../../target/debug" PLASMITE_BIN="$(pwd)/../../target/debug/plasmite" python3 -m unittest discover -s tests
 
 # Run Node bindings tests.
 bindings-node-test:

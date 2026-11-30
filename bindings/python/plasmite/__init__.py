@@ -336,12 +336,6 @@ def _load_lib() -> CDLL:
     candidate = Path(__file__).resolve().parent / "_native" / versioned
     if candidate.is_file():
         return _check_abi(CDLL(str(candidate)))
-    env_dir = os.environ.get("PLASMITE_LIB_DIR")
-    if env_dir:
-        candidate = Path(env_dir).resolve() / versioned
-        if candidate.is_file():
-            return _check_abi(CDLL(str(candidate)))
-        raise OSError(f"Plasmite 2 library not found in {env_dir}")
     return _check_abi(CDLL(versioned))
 
 
@@ -488,11 +482,11 @@ _LIB.pls_udp_client_open_pool.argtypes = [
 _LIB.pls_udp_client_open_pool.restype = c_int
 _LIB.pls_udp_pool_free.argtypes = [POINTER(pls_udp_pool_t)]
 _LIB.pls_udp_pool_free.restype = None
-_LIB.pls_internal_udp_pool_read.argtypes = [
-    POINTER(pls_udp_pool_t), POINTER(pls_read_options_t), c_uint32, c_uint32,
+_LIB.pls_udp_pool_follow.argtypes = _LIB.pls_udp_pool_fetch.argtypes = [
+    POINTER(pls_udp_pool_t), POINTER(pls_read_options_t),
     POINTER(POINTER(pls_udp_follow_t)), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.pls_internal_udp_pool_read.restype = c_int
+_LIB.pls_udp_pool_follow.restype = _LIB.pls_udp_pool_fetch.restype = c_int
 _LIB.pls_internal_udp_pool_feed_device.argtypes = [
     POINTER(pls_udp_pool_t), c_char_p, c_size_t, POINTER(POINTER(pls_error_t)),
 ]
@@ -1283,7 +1277,8 @@ class UdpPool:
         native = POINTER(pls_udp_follow_t)()
         error = POINTER(pls_error_t)()
         _require_open(self._ptr, "UDP pool")
-        if _LIB.pls_internal_udp_pool_read(self._ptr, byref(options), live, True, byref(native), byref(error)) != 0:
+        open_read = _LIB.pls_udp_pool_follow if live else _LIB.pls_udp_pool_fetch
+        if open_read(self._ptr, byref(options), byref(native), byref(error)) != 0:
             raise _take_error(error)
         return UdpFollow(native, cancel=cancel)
 

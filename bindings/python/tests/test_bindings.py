@@ -24,9 +24,6 @@ from typing import Any, Iterator
 
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
-LIB_DIR = os.environ.get("PLASMITE_LIB_DIR") or str(REPO_ROOT / "target" / "debug")
-if "PLASMITE_LIB_DIR" not in os.environ:
-    os.environ["PLASMITE_LIB_DIR"] = LIB_DIR
 
 import plasmite
 from plasmite import (

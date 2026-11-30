@@ -2,15 +2,10 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
-import os
-from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
 import unittest
 from unittest import mock
-
-REPO_ROOT = Path(__file__).resolve().parents[3]
-os.environ.setdefault("PLASMITE_LIB_DIR", str(REPO_ROOT / "target" / "debug"))
 
 import plasmite
 from plasmite import _views

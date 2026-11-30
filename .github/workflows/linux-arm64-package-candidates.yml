@@ -65,7 +65,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd bindings/python && python -m unittest discover -s tests)
+          (cd bindings/python && LD_LIBRARY_PATH="$PLASMITE_SDK_DIR/lib" python -m unittest discover -s tests)
           (
             cd bindings/node
             npm ci

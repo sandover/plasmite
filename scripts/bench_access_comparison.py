@@ -281,6 +281,8 @@ def main():
     ext = ".exe" if os.name == "nt" else ""
     binary = root / "target" / "release" / f"plasmite{ext}"
     helper = root / "target" / "release" / "examples" / f"bench_transport_native{ext}"
+    from bench_python_loader import use_sdk_library
+    _dll_directory = use_sdk_library(binary.parent)
     key_path = Path(args.access_key_file)
     if os.name == "posix" and key_path.stat().st_mode & 0o077:
         raise RuntimeError("access-key file must be owner-only")

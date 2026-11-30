@@ -36,7 +36,8 @@ printf '%s\n' "$key" | "$bin" access connect "$origin" >/dev/null
 unset key
 export PLASMITE_TEST_HTTPS_ORIGIN="$origin"
 
-PYTHONPATH="$root/bindings/python" python3 - <<'PY'
+PLASMITE_LIB_DIR="$work/unused" DYLD_LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib" \
+  PYTHONPATH="$root/bindings/python" python3 - <<'PY'
 import os
 import plasmite
 
@@ -128,7 +129,7 @@ export LD_LIBRARY_PATH="$lib"
 )
 
 DYLD_LIBRARY_PATH="$PLASMITE_WRONG_ABI" LD_LIBRARY_PATH="$PLASMITE_WRONG_ABI" \
-  PLASMITE_LIB_DIR="$PLASMITE_WRONG_ABI" PYTHONPATH="$root/bindings/python" python3 - <<'PY'
+  PYTHONPATH="$root/bindings/python" python3 - <<'PY'
 try:
     import plasmite
 except ImportError as error:

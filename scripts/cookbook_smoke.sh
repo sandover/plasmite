@@ -77,14 +77,14 @@ run_binding_fixtures() {
   mkdir -p "${fresh_home}"
 
   PYTHONPATH="${ROOT_DIR}/bindings/python" \
-    PLASMITE_LIB_DIR="${ROOT_DIR}/target/debug" \
+    DYLD_LIBRARY_PATH="${ROOT_DIR}/target/debug" LD_LIBRARY_PATH="${ROOT_DIR}/target/debug" \
     python3 "${ROOT_DIR}/bindings/python/cmd/cookbook_smoke_fixture.py" "${fixtures_dir}/python-pools" >"${python_out}"
   assert_jq_true "${python_out}" '.data.task == "resize"' "Python cookbook fixture"
   assert_jq_true "${python_out}" '.tags == ["cookbook"]' "Python cookbook fixture"
 
   HOME="${fresh_home}" \
     PYTHONPATH="${ROOT_DIR}/bindings/python" \
-    PLASMITE_LIB_DIR="${ROOT_DIR}/target/debug" \
+    DYLD_LIBRARY_PATH="${ROOT_DIR}/target/debug" LD_LIBRARY_PATH="${ROOT_DIR}/target/debug" \
     python3 - >"${python_home_out}" <<'PY'
 import json
 from pathlib import Path

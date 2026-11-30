@@ -1,6 +1,6 @@
 """Measure Python feed and finite reads at the public message boundary.
 
-Set PLASMITE_LIB_DIR to the SDK directory and PYTHONPATH to the Python binding
+Put the SDK on the operating system's library search path and point PYTHONPATH to the Python binding
 under test. The script also runs against the prior 2.0 development binding.
 """
 

@@ -1,6 +1,6 @@
 """Compare two asyncio handoffs using local Plasmite readers.
 
-Run from the repository root with PLASMITE_LIB_DIR and PYTHONPATH set.
+Run from the repository root with the SDK on the operating system's library search path and PYTHONPATH set.
 Both handoffs use the same native wait on one pool file.
 """
 

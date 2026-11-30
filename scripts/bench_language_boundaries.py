@@ -262,10 +262,10 @@ def main():
     expected = args.library.parent/('libplasmite.dylib' if sys.platform=='darwin' else 'libplasmite.so')
     if not expected.is_file() or sha(expected)!=sha(args.library):
         parser.error('the loader requires libplasmite with its standard platform filename')
+    from bench_python_loader import use_sdk_library
+    _dll_directory = use_sdk_library(args.library.parent)
     os.environ['PLASMITE_BENCH_DIAGNOSTICS']='1' if args.diagnostics else '0'
     os.environ['PLASMITE_LIB_DIR'] = str(args.library.parent)
-    for key in ['DYLD_LIBRARY_PATH','LD_LIBRARY_PATH']:
-        os.environ[key] = str(args.library.parent)+os.pathsep+os.environ.get(key,'')
     sys.path.insert(0, str(ROOT/'bindings/python'))
     import plasmite  # Bind once; compare builds in separate runner invocations.
     result = run(args)

@@ -151,7 +151,7 @@ class HandleCallbacks(unittest.TestCase):
                 plasmite.UdpPool,
                 plasmite.pls_udp_pool_t,
                 "follow",
-                "pls_internal_udp_pool_read",
+                "pls_udp_pool_follow",
                 "read_tags",
             ),
             (

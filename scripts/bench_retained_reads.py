@@ -100,6 +100,7 @@ class Build:
 
     def environment(self):
         return {**os.environ, **self.access, "PLASMITE_LIB_DIR": str(self.release),
+                "LD_LIBRARY_PATH": str(self.release), "DYLD_LIBRARY_PATH": str(self.release),
                 "PYTHONPATH": str(self.binding)}
 
     def describe(self, surfaces):

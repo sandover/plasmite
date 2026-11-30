@@ -151,7 +151,8 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
             parser.error(f"Python binding directory has no plasmite package: {bindings}")
         add(name, Driver((sys.executable, "-B", worker), files, {
             "PYTHONPATH": str(package.parent),
-            "PLASMITE_LIB_DIR": str(library),
+            "LD_LIBRARY_PATH": str(library),
+            "DYLD_LIBRARY_PATH": str(library),
         }, "python", fixtures=binding_fixtures(by_name[name])))
 
     for name, executable, bindings in node_specs:

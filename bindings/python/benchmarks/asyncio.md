@@ -22,7 +22,7 @@ probe_dir=$(mktemp -d)
 rustc --edition 2024 --crate-type cdylib \
   --extern plasmite=target/debug/libplasmite.rlib -L dependency=target/debug/deps \
   bindings/python/benchmarks/async_wake_native.rs -o "$probe_dir/async_wake.dylib"
-PLASMITE_LIB_DIR="$PWD/target/debug" PYTHONPATH="$PWD/bindings/python" \
+DYLD_LIBRARY_PATH="$PWD/target/debug" PYTHONPATH="$PWD/bindings/python" \
   uv run --no-project python bindings/python/benchmarks/async_wake.py \
   --native "$probe_dir/async_wake.dylib"
 ```
@@ -43,6 +43,6 @@ Once Python's bounded read workers had started, the 100-pool run added 100 threa
 ```sh
 cargo build --release --lib
 bash scripts/stage_versioned_library.sh target/release
-PLASMITE_LIB_DIR="$PWD/target/release" PYTHONPATH="$PWD/bindings/python" \
+DYLD_LIBRARY_PATH="$PWD/target/release" PYTHONPATH="$PWD/bindings/python" \
   uv run --no-project python bindings/python/benchmarks/async_runtime.py
 ```

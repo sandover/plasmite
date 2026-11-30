@@ -175,4 +175,4 @@ From the repo root, build and stage the native library and run the binding tests
 just bindings-python-test
 ```
 
-Wheels load their bundled library. For development from an unbundled source install, set `PLASMITE_LIB_DIR` to the SDK library directory or make the SDK available on the system library path. From `bindings/python`, run `PLASMITE_SDK_DIR=/path/to/sdk uv build --wheel` to build a wheel that bundles that SDK's library and CLI.
+Wheels load their bundled library. An unbundled source install uses the operating system's library search path. From `bindings/python`, run `PLASMITE_SDK_DIR=/path/to/sdk uv build --wheel` to build a wheel that bundles that SDK's library and CLI.

@@ -21,7 +21,8 @@ def main():
     root = Path(__file__).resolve().parents[3]
     bindings = root / "bindings/python"
     sys.path[:0] = [str(bindings), str(root / "scripts")]
-    os.environ["PLASMITE_LIB_DIR"] = str(args.library.resolve())
+    from bench_python_loader import use_sdk_library
+    _dll_directory = use_sdk_library(args.library)
     os.environ["PLASMITE_BENCH_NOTE_BYTES"] = "0"
     os.environ.pop("PLASMITE_BENCH_EXTRA_FIELDS", None)
     import plasmite

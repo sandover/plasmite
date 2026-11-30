@@ -21,8 +21,18 @@ export PLASMITE_LIB_DIR="$PLASMITE_SDK_DIR"
 export PLASMITE_BIN="$PLASMITE_SDK_DIR/plasmite.exe"
 cargo test --release --locked --target "$target" --lib core::notify::windows::tests
 cargo test --release --locked --target "$target" --bin plasmite serve_service::windows::tests -- --test-threads=1
-cargo test --release --locked --target "$target" --test cli_binary_pipes --test remote_integration -- --test-threads=1
-(cd bindings/python && python -m unittest discover -s tests)
+cargo test --release --locked --target "$target" --test cli_pipes --test remote_integration -- --test-threads=1
+(
+  cd bindings/python
+  python - "$PLASMITE_SDK_DIR" <<'PY'
+import os
+import sys
+import unittest
+
+with os.add_dll_directory(sys.argv[1]):
+    unittest.main(module=None, argv=["unittest", "discover", "-s", "tests"])
+PY
+)
 bash scripts/python_wheel_smoke.sh
 (
   cd bindings/node
