@@ -37,7 +37,7 @@ These are invariants, not preferences. Each states what would violate it.
 
 **No silent loss.** A local or HTTP reader whose position falls behind retention reports the missing sequence range and where to continue. A UDP reader reports any skip or retention error it receives from the server. The network can drop these notices or the messages themselves.
 
-**JSON-first.** Every interface provides a stable plain-JSON path for reading and writing messages. CLI commands print readable output in a terminal and compact JSON in a pipe or file, and a global format choice overrides that rule. Binary formats are optional paths for speed. No normal message workflow may require understanding a binary format.
+**JSON-first.** Every interface reads and writes the same JSON message shape. CLI commands print readable output in a terminal and compact JSON in a pipe or file, and a global format choice overrides that rule. Applications can carry opaque bytes in message data and interpret them at their own edge.
 
 **Predictable contracts.** CLI flags, library types, HTTP endpoints and on-disk formats stay stable within a major version. A script written for one major version runs unmodified across that major version. Any break to an existing flag, type or endpoint requires a new major version, and that release states whether it provides migration guidance. A behavior change merged without a matching spec update is a violation.
 

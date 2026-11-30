@@ -117,6 +117,7 @@ The header defines `PLS_ABI_MAJOR 2`, and the library exports `uint32_t pls_abi_
 - `--input-format lines` stores one `{"line":"..."}` object per input line. A line ends at `\n`; a trailing `\r` is removed. A final line without a newline is stored. Input that isn't valid UTF-8 fails with `Usage` at the offending line, after the earlier lines are stored.
 - `follow`, `fetch`, and `duplex` default to `compact` in a terminal. Each line shows the local time, sequence, sender if present, tags, and compact JSON data, trimmed to fit the terminal. To see the complete message in a terminal, select `--format pretty` or `-o pretty`. Output to a pipe or file defaults to one complete JSON message per line. Diagnostics go to stderr. The exit status reports how the read ended.
 - `duplex` opens its receiver before sending and uses the shared feed and follow options where they apply.
+- `serve --ready-file PATH` writes the bound HTTPS socket address as plain text after all listeners start. The address includes the port and encloses IPv6 hosts in brackets. If publication fails, the server shuts down and reports `Io`.
 
 ## HTTP
 

@@ -153,6 +153,8 @@ Remote pools use a URL in the same place:
 | `pool info`, `pool list`, `pool describe` | yes | yes | no |
 | `pool create`, `pool delete`, `doctor` | yes | no | no |
 
+When a script starts a foreground server, it can pass `plasmite serve --ready-file PATH`. After all listeners start, Plasmite writes the bound HTTPS address as plain `host:port` text, with brackets around IPv6 addresses. Use a new path for each run. If Plasmite cannot write the file, it shuts down and reports the error.
+
 The [serving guide](record/serving.md) covers starting a server, access keys and [UDP](record/serving.md#send-and-read-over-udp).
 
 ## Duplex
