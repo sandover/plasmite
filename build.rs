@@ -21,6 +21,7 @@ fn main() {
     println!("cargo:rerun-if-changed=c/lite3_shim.c");
     println!("cargo:rerun-if-changed=c/lite3_builder.c");
     println!("cargo:rerun-if-changed=c/json_view.c");
+    println!("cargo:rerun-if-changed=c/json_view.h");
     println!("cargo:rerun-if-changed=c/lite3_shim.h");
     println!("cargo:rerun-if-changed=vendor/lite3/include/lite3.h");
     println!("cargo:rerun-if-changed=vendor/lite3/include/lite3_context_api.h");

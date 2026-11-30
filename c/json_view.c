@@ -1,19 +1,16 @@
 /* Expose checked JSON values and cursors to Rust without decoding Lite3. */
-#include "lite3_shim.h"
+#include "json_view.h"
 
 #include <errno.h>
 #include <math.h>
 #include <string.h>
 
-#include "lite3.h"
 #include "yyjson/yyjson.h"
 
-/* Match JSON value semantics before the C-string-keyed storage builder runs.
- * A signed integer zero comes only from the token -0; preserve its sign.
- */
+/* A signed integer zero comes only from the token -0. Preserve its sign. */
 static int prepare_json_values(yyjson_val *value, unsigned depth)
 {
-        if (depth > LITE3_JSON_NESTING_DEPTH_MAX || yyjson_is_raw(value)) { errno = EINVAL; return -1; }
+        if (depth > 32 || yyjson_is_raw(value)) { errno = EINVAL; return -1; }
         if (yyjson_is_sint(value) && yyjson_get_sint(value) == 0)
                 yyjson_set_real(value, -0.0);
         if (yyjson_is_obj(value)) {
@@ -52,26 +49,26 @@ void *plasmite_lite3_json_parse_view(const char *json, size_t len, size_t *value
 
 uintptr_t plasmite_json_root(void *doc) { return (uintptr_t)yyjson_doc_get_root(doc); }
 size_t plasmite_json_count(uintptr_t node) { return yyjson_get_len((yyjson_val *)node); }
-void plasmite_json_value_view(uintptr_t node, plasmite_lite3_value *out)
+void plasmite_json_value_view(uintptr_t node, plasmite_json_value *out)
 {
         yyjson_val *value = (yyjson_val *)node;
-        *out = (plasmite_lite3_value){0};
+        *out = (plasmite_json_value){0};
         switch (yyjson_get_type(value)) {
-        case YYJSON_TYPE_NULL: out->type = LITE3_TYPE_NULL; break;
-        case YYJSON_TYPE_BOOL: out->type = LITE3_TYPE_BOOL; out->integer = yyjson_get_bool(value); break;
+        case YYJSON_TYPE_NULL: out->type = PLASMITE_NULL; break;
+        case YYJSON_TYPE_BOOL: out->type = PLASMITE_BOOL; out->integer = yyjson_get_bool(value); break;
         case YYJSON_TYPE_STR:
-                out->type = LITE3_TYPE_STRING; out->text = yyjson_get_str(value); out->text_len = yyjson_get_len(value); break;
-        case YYJSON_TYPE_OBJ: out->type = LITE3_TYPE_OBJECT; break;
-        case YYJSON_TYPE_ARR: out->type = LITE3_TYPE_ARRAY; break;
+                out->type = PLASMITE_STRING; out->text = yyjson_get_str(value); out->text_len = yyjson_get_len(value); break;
+        case YYJSON_TYPE_OBJ: out->type = PLASMITE_OBJECT; break;
+        case YYJSON_TYPE_ARR: out->type = PLASMITE_ARRAY; break;
         case YYJSON_TYPE_NUM:
-                if (yyjson_is_real(value)) { out->type = LITE3_TYPE_F64; out->real = yyjson_get_real(value); }
+                if (yyjson_is_real(value)) { out->type = PLASMITE_F64; out->real = yyjson_get_real(value); }
                 else if (yyjson_is_uint(value)) {
-                        out->type = 9; /* Parsed JSON uint64; Lite3 stores only signed integers. */
+                        out->type = PLASMITE_U64;
                         uint64_t integer = yyjson_get_uint(value);
                         memcpy(&out->integer, &integer, sizeof(integer));
-                } else { out->type = LITE3_TYPE_I64; out->integer = yyjson_get_sint(value); }
+                } else { out->type = PLASMITE_I64; out->integer = yyjson_get_sint(value); }
                 break;
-        default: out->type = LITE3_TYPE_INVALID; break;
+        default: out->type = PLASMITE_INVALID; break;
         }
 }
 static int check_message_json(yyjson_val *node, unsigned depth, int *native_safe)
@@ -160,23 +157,23 @@ int plasmite_json_cursor_init(uintptr_t node, void *state, size_t size)
         return 0;
 }
 
-int plasmite_json_cursor_next(void *state, plasmite_lite3_entry *out)
+int plasmite_json_cursor_next(void *state, plasmite_json_entry *out)
 {
         json_cursor *cursor = state;
         if (cursor->object) {
                 yyjson_val *name = yyjson_obj_iter_next(&cursor->iter.object);
                 if (!name) return 0;
-                *out = (plasmite_lite3_entry){yyjson_get_str(name), yyjson_get_len(name),
+                *out = (plasmite_json_entry){yyjson_get_str(name), yyjson_get_len(name),
                     (uintptr_t)yyjson_obj_iter_get_val(name)};
         } else {
                 yyjson_val *item = yyjson_arr_iter_next(&cursor->iter.array);
                 if (!item) return 0;
-                *out = (plasmite_lite3_entry){NULL, 0, (uintptr_t)item};
+                *out = (plasmite_json_entry){NULL, 0, (uintptr_t)item};
         }
         return 1;
 }
 
-int plasmite_json_entries(uintptr_t node, plasmite_lite3_entry *out, size_t count)
+int plasmite_json_entries(uintptr_t node, plasmite_json_entry *out, size_t count)
 {
         yyjson_val *value = (yyjson_val *)node;
         size_t i = 0;
@@ -185,7 +182,7 @@ int plasmite_json_entries(uintptr_t node, plasmite_lite3_entry *out, size_t coun
                 yyjson_val *key;
                 while ((key = yyjson_obj_iter_next(&iter))) {
                         if (i == count) return -1;
-                        out[i++] = (plasmite_lite3_entry){yyjson_get_str(key), yyjson_get_len(key),
+                        out[i++] = (plasmite_json_entry){yyjson_get_str(key), yyjson_get_len(key),
                                                         (uintptr_t)yyjson_obj_iter_get_val(key)};
                 }
         } else {
@@ -193,7 +190,7 @@ int plasmite_json_entries(uintptr_t node, plasmite_lite3_entry *out, size_t coun
                 yyjson_val *item;
                 while ((item = yyjson_arr_iter_next(&iter))) {
                         if (i == count) return -1;
-                        out[i++] = (plasmite_lite3_entry){NULL, 0, (uintptr_t)item};
+                        out[i++] = (plasmite_json_entry){NULL, 0, (uintptr_t)item};
                 }
         }
         return i == count ? 0 : -1;

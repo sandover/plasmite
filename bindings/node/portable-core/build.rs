@@ -40,6 +40,9 @@ fn main() {
         println!("cargo:rerun-if-changed={}", path.display());
         cc.file(path);
     }
+    for header in ["c/lite3_shim.h", "c/json_view.h"] {
+        println!("cargo:rerun-if-changed={}", root.join(header).display());
+    }
     println!("cargo:rerun-if-env-changed=WASI_SDK_PATH");
     // One ordinary libc primitive is needed. Extract that object rather than
     // link a second allocator or WASI initialization/runtime into Rust's heap.
