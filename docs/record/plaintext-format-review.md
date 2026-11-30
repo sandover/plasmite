@@ -15,7 +15,30 @@ out-of-range integer tokens and rejects others.
 | JSON numbers | The file preserves signed 64-bit integers and finite binary64 values, including negative zero. JavaScript’s ordinary `JSON.parse` can round integers beyond `9007199254740991`. Plasmite's Node binding can return those integers as BigInt. | Reject all out-of-range bare integer tokens consistently before storage. Continue to accept finite values written with a fraction or exponent. Preserve the original record text in independent exports. |
 | JSON strings, duplicate keys and order | The current writer rejects invalid UTF-8 and lone surrogates. It accepts valid surrogate pairs. Duplicate data keys use the last value. Key order carries no meaning. | Keep last-value semantics for valid duplicate keys and retain the spellings in an export where the file supplies them. Make clear that an exporter must check JSON even for filtered records. |
 | Extensions | Existing readers understand `bytes/base64`. They stop on unknown type markers. A nonempty guide `requires` stops a reader before it sees records. Advisory guide fields are optional. | Register any future type under a versioned required feature and refuse unknown names. Place advisory fields before the guide checksum field. A producer label can help diagnose a file later and should carry no reading rules. |
-| Ordinary text tools | A stored record contains a 180-byte prefix, followed by data and padding. The physical record order wraps. Unused sparse regions contain NULs on the measured Mac, and ordinary grep can treat the file as binary. | Provide checked chronological extraction as the supported path. Decide the record shape with the measured examples from the layout study. |
+| Ordinary text tools | Each record stores an integrity line and the message line that readers receive. The physical record order wraps. The fixed-size writer fills unused space with ASCII spaces. | Use ordinary text tools to inspect a stopped copy. Use the extractor to verify the retained range and read it in sequence order. |
+
+## Large pools and compatibility
+
+**Defer the time index.** A reader can derive each block's maximum time from
+retained messages. Today's linear scan and a future indexed scan can use the
+same record bytes and return the same first qualifying sequence, even when
+the highest timestamp expired or the clock stepped backwards. The performance
+study checked those cases against a linear scan. The file format need not
+promise how the reader finds that sequence. For 2.0, scan in bounded chunks and release the pool lock between chunks so a long search leaves writers time to proceed.
+
+**Defer progressive growth.** The current reader
+computes geometry from the physical file length and requires it to equal the
+length in the guide. A file that advertises 50 GB of ring capacity and has
+only grown to 1 GB fails that check. Moving checkpoints near their records
+makes space for growth, but that move alone cannot make a short file readable.
+
+A future release may introduce growable pools as an opt-in feature and mark
+them in `requires`. Plasmite 2.0 can reject those files as unsupported. The
+release that introduces growth must still open 2.0 pools. It should prove
+that the guide separates capacity from physical length and that recovery
+accepts a valid published range in a shorter file. The Mac allocation
+experiment establishes the text-tool behavior of holes. Windows mappings
+and the first wrap still need tests. [Large-pool study](../performance/pool-formats/layout-study.md#large-pools)
 
 ## Integer tokens at input
 
