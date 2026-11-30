@@ -87,7 +87,7 @@ pub(super) fn prepare_json_message(
     crate::view::MessageView::from_typed_json_bytes(
         message.data,
         message.meta.tags,
-        source.map(str::to_owned).or(message.meta.source),
+        message.meta.source.or_else(|| source.map(str::to_owned)),
         None,
         message.meta.types,
     )
@@ -249,6 +249,25 @@ pub extern "C" fn pls_view_stream_next(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_batch_source_overrides_the_pool_default() {
+        let explicit = br#"{"seq":1,"time":"2026-11-30T00:00:00.000000000Z","meta":{"tags":[],"source":"panel"},"data":{}}"#;
+        let absent =
+            br#"{"seq":1,"time":"2026-11-30T00:00:00.000000000Z","meta":{"tags":[]},"data":{}}"#;
+        assert_eq!(
+            prepare_json_message(explicit, Some("laptop"))
+                .unwrap()
+                .source(),
+            Some("panel")
+        );
+        assert_eq!(
+            prepare_json_message(absent, Some("laptop"))
+                .unwrap()
+                .source(),
+            Some("laptop")
+        );
+    }
 
     #[test]
     fn c_batch_rejects_invalid_input_and_returns_owned_messages() {

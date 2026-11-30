@@ -2079,6 +2079,25 @@ mod tests {
             pls_error_free(error);
             error = ptr::null_mut();
         }
+        let token = "9".repeat(512);
+        let input = format!(r#"{{"a/b":[{token}]}}"#);
+        assert_ne!(
+            pls_pool_feed_json(
+                pool,
+                input.as_ptr(),
+                input.len(),
+                ptr::null(),
+                &mut identity,
+                &mut error,
+            ),
+            0
+        );
+        let (kind, message, ..) = take_error(error);
+        assert_eq!(kind, 2);
+        assert!(message.contains(&token), "{message}");
+        assert!(message.contains("/data/a~1b/0"), "{message}");
+        assert_eq!((identity.seq, identity.time), (999, 888));
+        error = ptr::null_mut();
         assert_ne!(
             pls_pool_feed_lite3_receipt(
                 pool,
