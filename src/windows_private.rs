@@ -660,6 +660,11 @@ impl Shared {
             return Err(io::Error::from_raw_os_error(status as i32));
         }
         let _updated = LocalMemory(updated.cast());
+        if ancestor {
+            // The handles still pin this path. Use the file ACL operation
+            // that applies to this directory without walking its descendants.
+            return set_ancestor_acl(path, descriptor, updated);
+        }
         let status = unsafe {
             SetSecurityInfo(
                 file.as_raw_handle(),
@@ -689,6 +694,36 @@ impl Shared {
             true,
         )
     }
+}
+
+fn set_ancestor_acl(
+    path: &Path,
+    original: windows_sys::Win32::Security::PSECURITY_DESCRIPTOR,
+    acl: *const windows_sys::Win32::Security::ACL,
+) -> io::Result<()> {
+    use windows_sys::Win32::Security::{
+        InitializeSecurityDescriptor, SE_DACL_AUTO_INHERIT_REQ, SE_DACL_AUTO_INHERITED,
+        SECURITY_DESCRIPTOR, SetFileSecurityW, SetSecurityDescriptorControl,
+        SetSecurityDescriptorDacl,
+    };
+    use windows_sys::Win32::System::SystemServices::SECURITY_DESCRIPTOR_REVISION;
+
+    let mut control = 0;
+    let mut revision = 0;
+    let mut security = SECURITY_DESCRIPTOR::default();
+    let descriptor = (&mut security as *mut SECURITY_DESCRIPTOR).cast();
+    let inheritance = SE_DACL_PROTECTED | SE_DACL_AUTO_INHERITED | SE_DACL_AUTO_INHERIT_REQ;
+    let name = wide(path)?;
+    if unsafe {
+        GetSecurityDescriptorControl(original, &mut control, &mut revision) == 0
+            || InitializeSecurityDescriptor(descriptor, SECURITY_DESCRIPTOR_REVISION) == 0
+            || SetSecurityDescriptorDacl(descriptor, 1, acl, 0) == 0
+            || SetSecurityDescriptorControl(descriptor, inheritance, control & inheritance) == 0
+            || SetFileSecurityW(name.as_ptr(), DACL_SECURITY_INFORMATION, descriptor) == 0
+    } {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 fn sid_memory(text: &str) -> io::Result<LocalMemory> {

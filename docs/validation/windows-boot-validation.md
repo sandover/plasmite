@@ -57,3 +57,25 @@ An initial Windows native client connection through SSH reached the Mac but fail
 Sol-high reviewed correctness, service ownership, permissions, rollback and simplicity. The implementation addressed the material findings. The Mac full `just release-gate` passed, including formatting, Clippy, `just check`, ABI and package checks. Final Windows all-target release Clippy, service binary tests, private permission tests and the release build passed.
 
 These results do not establish native Windows ARM64 artifact support, older Windows compatibility, Tailscale unattended routing, physical Linux/Pi boot, or macOS startup before disk unlock. The report excludes credentials and private TLS keys. Abrupt installer or host termination during an update can leave retained backups and a disabled service for administrator repair.
+
+## November 30, 2026. ARM64 service installation
+
+Windows 11 ARM64 in VMware Fusion reproduced an install stall from an
+elevated SSH session. The foreground registry contained 92 entries.
+The installer now checks only entries for the selected pool before
+contacting a server. Windows then reached registration but stalled
+while applying permissions to parent directories. The installer now
+uses a directory-only permissions write for those grants and revocations.
+[Microsoft documentation](https://learn.microsoft.com/en-us/windows/win32/api/securitybaseapi/nf-securitybaseapi-setfilesecurityw)
+
+The final ARM64 binary installed and started an automatic service on
+loopback, returned a healthy response and produced service logs. Uninstall
+removed the registration and preserved the seeded pool record. The test
+also checked the permissions on an unrelated sibling and the inheritance
+setting on each parent directory. Both checks passed with the original
+foreground registry in place.
+
+The binary used Rust 1.99.1 and Windows SDK 10.0.26100.0. Its SHA-256 is
+`69995ba2db09aa93b2ce9f1a74f57f763281e7e3647d405363d27d4209d76c53`.
+This check used an elevated SSH session on the guest. The interactive
+desktop session was unavailable.
