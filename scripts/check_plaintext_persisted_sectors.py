@@ -36,7 +36,8 @@ def check(binary, extractor, root, durability):
                    check=True, capture_output=True, timeout=5)
     before = intact.read_bytes()
     expected[201] = {"n": 201, "text": "σ" * 6000}
-    subprocess.run(base + ["feed", "--durability", durability, str(intact), json.dumps(expected[201])],
+    subprocess.run(base + ["feed", "-i", "json", "--durability", durability, str(intact)],
+                   input=(json.dumps(expected[201]) + "\n").encode(),
                    check=True, capture_output=True, timeout=5)
     after = intact.read_bytes()
     assert len(before) == len(after) and len(before) % SECTOR == 0

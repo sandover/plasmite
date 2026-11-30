@@ -433,6 +433,7 @@ jobs:
           cargo test --release --lib core::notify::windows::tests
           cargo test --release --lib commit_without_notification_is_recovered
           cargo test --release --lib independent_registered_tail_reads_publications_and_cancels
+          python -B scripts/check_plaintext_process_recovery.py .\target\release\plasmite.exe
           python -B scripts/check_plaintext_persisted_sectors.py .\target\release\plasmite.exe
       - name: Check private state and secure sharing
         shell: pwsh

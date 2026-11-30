@@ -86,3 +86,11 @@ The binary used Rust 1.99.1 and Windows SDK 10.0.26100.0. Its SHA-256 is
 `69995ba2db09aa93b2ce9f1a74f57f763281e7e3647d405363d27d4209d76c53`.
 This check used an elevated SSH session on the guest. The interactive
 desktop session was unavailable.
+
+## November 30, 2026. ARM64 plaintext recovery
+
+A native Windows ARM64 debug build of `372cad2c` passed 24 forced writer
+terminations and matched retained records to receipts after each reopen.
+The persisted-sector fixture covered both `fast` and `flush`. For each mode,
+the CLI and independent extractor each reported damage in 14 of 16
+snapshots. The fixtures ran over SSH while the console stayed active.

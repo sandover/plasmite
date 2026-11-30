@@ -45,6 +45,26 @@ namespace and passed 85 tests, including all eight subprocess cases. The
 directory-permission test needs an ordinary user and passed in the first
 run. The two runs cover the complete core suite in this environment.
 
+## Plaintext recovery on Debian ARM64
+
+On November 30, source revision `ad017ef` passed the recovery checks in the
+same guest with a native ARM64 build. The process recovery script killed 24
+writers while other writers ran and compared retained records with their
+receipts after each reopen. The persisted-sector script assembled 16 images
+each for `fast` and `flush`. The CLI and the standalone extractor each
+reported 14 damaged images in both groups.
+
+The LazyFS test created two 1 MiB pools in the backing directory. It flushed
+a seed record to each, then wrote a second record through the mounted
+filesystem using `fast` in one pool and `flush` in the other. A fetch through
+the mount saw both records in both pools. After LazyFS confirmed it had
+cleared its cache, a fetch from copies of the backing files found only the
+seed in the `fast` pool and both records in the `flush` pool. LazyFS aborted
+during teardown after the checks passed and the filesystem was unmounted.
+These checks exercise dropped and mixed persisted writes. See the [format
+specification](../../spec/plaintext/v1/SPEC.md#recover-without-reusing-sequence-numbers)
+for the pool's durability contract.
+
 ## Build and environment
 
 - Source archive: `git archive 69cafd7`; no Git metadata in the guest checkout.

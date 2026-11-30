@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
     highest = 0
     for round_no in range(rounds):
         receipts = {}
+        victim_index = round_no % 3
         with tempfile.TemporaryDirectory(dir=directory) as lane:
             processes = []
             logs = []
@@ -44,12 +45,17 @@ with tempfile.TemporaryDirectory(prefix="plasmite-process-kill-") as directory:
                     inputs = Path(lane, f"{writer}.input")
                     with inputs.open("rb") as source, Path(lane, f"{writer}.out").open("wb") as out:
                         processes.append(subprocess.Popen(
-                            base + ["feed", "-i", "json", "stress"], stdin=source,
+                            base + ["feed", "-i", "json", "stress"],
+                            stdin=subprocess.PIPE if writer == victim_index else source,
                             stdout=out, stderr=subprocess.PIPE
                         ))
                     logs.append(Path(lane, f"{writer}.out"))
-                victim_index = round_no % len(processes)
                 victim = processes[victim_index]
+                # Keep the victim's pipe open so a fast writer cannot exit
+                # before the test can kill it.
+                with Path(lane, f"{victim_index}.input").open("rb") as source:
+                    victim.stdin.write(b"".join(source.readline() for _ in range(64)))
+                    victim.stdin.flush()
                 deadline = time.monotonic() + 5
                 while not logs[victim_index].stat().st_size:
                     if victim.poll() is not None or time.monotonic() >= deadline:
