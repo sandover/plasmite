@@ -16,9 +16,6 @@ class ViewABI:
         self.lib.pls_internal_pool_feed_json_view.argtypes = [pool, c.c_char_p, c.c_size_t,
                                                         c.POINTER(module.pls_feed_options_t), owner, error]
         self.lib.pls_internal_pool_feed_json_view.restype = c.c_int
-        self.lib.pls_view_from_lite3.argtypes = [c.c_char_p, c.c_size_t,
-            c.c_uint64, c.c_uint64, owner, error]
-        self.lib.pls_view_from_lite3.restype = c.c_int
         self.lib.pls_internal_pool_feed_view.argtypes = [pool, c.c_void_p, c.c_void_p, owner, error]
         self.lib.pls_internal_pool_feed_view.restype = c.c_int
         for name in ['pls_message_seq', 'pls_message_time']:
@@ -36,7 +33,13 @@ class ViewABI:
         return output
 
     def from_bytes(self, payload):
-        return self.checked(self.lib.pls_view_from_lite3, payload, len(payload), 1, 1)
+        legacy = getattr(self.lib, 'pls_view_from_lite3', None)
+        if legacy is None:
+            raise RuntimeError('This binary benchmark needs a pre-2.0 library with Lite3 support.')
+        legacy.argtypes = [c.c_char_p, c.c_size_t, c.c_uint64, c.c_uint64,
+                           c.POINTER(c.c_void_p), c.POINTER(c.POINTER(self.module.pls_error_t))]
+        legacy.restype = c.c_int
+        return self.checked(legacy, payload, len(payload), 1, 1)
 
     def receipt(self, owner):
         try:

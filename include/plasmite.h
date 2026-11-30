@@ -429,8 +429,6 @@ typedef struct pls_view_entry {
     pls_value_ref_t value;
 } pls_view_entry_t;
 #ifdef PLS_INTERNAL_ABI
-int pls_view_from_lite3(const uint8_t *bytes, size_t len, uint64_t seq,
-    uint64_t timestamp_ns, const pls_message_view_t **out, pls_error_t **err);
 /* New view API: exact integer tokens must fit i64; rejects before publication. */
 int pls_pool_feed_json_view(pls_pool_t *pool, const uint8_t *json, size_t len,
     const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);

@@ -785,8 +785,11 @@ impl HostedRead {
     /// budget reaches zero before a match, run another turn before waiting
     /// for a write. A waiting result with budget left means the reader
     /// reached the newest record.
-    pub fn turn(&mut self, remaining: &mut usize) -> Result<ReadStatus<FrameRef>, Error> {
-        self.turn_selected(remaining, select_lite3_frame)
+    pub fn turn(
+        &mut self,
+        remaining: &mut usize,
+    ) -> Result<ReadStatus<crate::view::MessageView>, Error> {
+        self.turn_selected(remaining, select_view)
     }
 
     pub fn turn_json(&mut self, remaining: &mut usize) -> Result<ReadStatus<Vec<u8>>, Error> {

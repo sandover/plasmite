@@ -65,33 +65,6 @@ pub(crate) fn publish(view: MessageView, out: *mut *const pls_message_view) -> R
     Ok(())
 }
 #[unsafe(no_mangle)]
-pub extern "C" fn pls_view_from_lite3(
-    bytes: *const u8,
-    len: usize,
-    seq: u64,
-    timestamp_ns: u64,
-    out: *mut *const pls_message_view,
-    err: *mut *mut pls_error,
-) -> i32 {
-    finish(
-        (|| {
-            if bytes.is_null() {
-                return Err(usage());
-            }
-            publish(
-                MessageView::from_bytes(
-                    unsafe { std::slice::from_raw_parts(bytes, len) },
-                    seq,
-                    timestamp_ns,
-                )?,
-                out,
-            )
-        })(),
-        err,
-    )
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_view_from_snapshot(
     bytes: *const u8,
     len: usize,
@@ -661,23 +634,23 @@ pub unsafe extern "C" fn pls_message_to_json(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::core::lite3::Lite3Buf;
     #[test]
     fn retained_owner_and_prepared_selector_keep_borrowed_results() {
         assert!(!unsafe { pls_view_json_native_safe(std::ptr::null()) });
-        let mut bytes = Lite3Buf::from_json_str(
-            r#"{"meta":{"tags":[]},"data":{"nested":{"x":7},"s":"hello"}}"#,
-        )
-        .unwrap()
-        .as_slice()
-        .to_vec();
+        let mut bytes = br#"{"meta":{"tags":[]},"data":{"nested":{"x":7},"s":"hello"}}"#.to_vec();
         let mut owner = std::ptr::null();
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            pls_view_from_lite3(bytes.as_ptr(), bytes.len(), 17, 99, &mut owner, &mut err),
+            pls_internal_view_from_snapshot(
+                bytes.as_ptr(),
+                bytes.len(),
+                17,
+                99,
+                &mut owner,
+                &mut err
+            ),
             0
         );
-        assert!(unsafe { pls_view_json_native_safe(owner) });
         bytes.fill(0);
         unsafe {
             pls_message_retain(owner);
@@ -875,15 +848,14 @@ mod cursor_tests {
     #[test]
     fn cursor_reads_bounded_chunks_and_retains_its_owner() {
         let samples: Vec<_> = (0..1000).collect();
-        let encoded = crate::core::lite3::Lite3Buf::from_json_str(
-            &serde_json::json!({"meta":{"tags":[]},"data":{"samples":samples}}).to_string(),
-        )
-        .unwrap();
+        let encoded =
+            serde_json::to_vec(&serde_json::json!({"meta":{"tags":[]},"data":{"samples":samples}}))
+                .unwrap();
         let mut owner = std::ptr::null();
         let mut err = std::ptr::null_mut();
         assert_eq!(
-            pls_view_from_lite3(
-                encoded.as_slice().as_ptr(),
+            pls_internal_view_from_snapshot(
+                encoded.as_ptr(),
                 encoded.len(),
                 1,
                 2,
