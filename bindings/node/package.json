@@ -36,7 +36,7 @@
     "native/win32-x64/**",
     "native/win32-arm64/**",
     "portable.js",
-    "portable/plasmite_core.wasm",
+    "portable/plasmite_core.wasm.br",
     "portable/manifest.json",
     "portable/COPYRIGHT.musl"
   ],

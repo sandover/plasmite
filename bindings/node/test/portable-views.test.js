@@ -8,7 +8,9 @@ const { field, toNative, toJson, valueReference, messageReference } = require('.
 const round = async (data, tags) => portable.decodeMessage(await portable.encodeMessage(data, tags), 7n, 1234567890n);
 
 test('remote-only import stays lazy and the checked artifact needs no runtime imports', () => {
-  const module = new WebAssembly.Module(fs.readFileSync(path.join(__dirname, '../portable/plasmite_core.wasm')));
+  const { brotliDecompressSync } = require('node:zlib');
+  const packed = fs.readFileSync(path.join(__dirname, '../portable/plasmite_core.wasm.br'));
+  const module = new WebAssembly.Module(brotliDecompressSync(packed));
   assert.deepEqual(WebAssembly.Module.imports(module), []);
   execFileSync(process.execPath, ['-e', `const p=require(${JSON.stringify(require.resolve('../portable'))});
     if(p.diagnostics().initialized)throw new Error('eager initialization');

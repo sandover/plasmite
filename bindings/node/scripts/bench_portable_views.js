@@ -164,7 +164,8 @@ async function operations() {
       'All lanes await operation results equally; process startup and fixture preparation stay outside timing.'] });
 }
 function metadata() {
-  const artifact = fs.readFileSync(path.join(packageRoot, 'portable/plasmite_core.wasm'));
+  const packed = path.join(packageRoot, 'portable/plasmite_core.wasm.br');
+  const artifact = fs.readFileSync(fs.existsSync(packed) ? packed : path.join(packageRoot, 'portable/plasmite_core.wasm'));
   const files = ['portable.js', 'views.js', 'input.js', 'scripts/bench_portable_views.js'];
   return { node: process.version, platform: process.platform, arch: process.arch,
     wasmSha256: sha(artifact), wasmBytes: artifact.length, wasmGzipBytes: zlib.gzipSync(artifact).length,

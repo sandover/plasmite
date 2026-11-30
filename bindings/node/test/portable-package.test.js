@@ -21,7 +21,7 @@ test('packed remote-only package uses portable checked views without native arti
     : ['npm'];
   const runNpm = (args, options) => execFileSync(npm[0], [...npm.slice(1), ...args], options);
   const packed = JSON.parse(runNpm(['pack', '--ignore-scripts', '--json'], { cwd: root, encoding: 'utf8', env: npmEnv }))[0];
-  assert.ok(packed.files.some(file => file.path === 'portable/plasmite_core.wasm'));
+  assert.ok(packed.files.some(file => file.path === 'portable/plasmite_core.wasm.br'));
   assert.ok(packed.files.some(file => file.path === 'portable/COPYRIGHT.musl'));
   assert.equal(packed.files.some(file => file.path.endsWith('.node')), false);
   const consumer = path.join(directory, 'consumer'); fs.mkdirSync(consumer);

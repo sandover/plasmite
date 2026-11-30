@@ -71,7 +71,7 @@ npm run test:portable
 The Rust target follows the [Rust target contract](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html).
 `PLASMITE_PORTABLE_BUILD_DIR` selects an isolated build directory. Set
 `CARGO_NET_OFFLINE=true` to reuse cached dependencies without network access.
-The build writes `portable/plasmite_core.wasm` and a manifest with compiler,
+The build writes the Brotli-compressed `portable/plasmite_core.wasm.br` and a manifest with compiler,
 artifact and shared-source hashes. Normal npm installs use those checked-in
 files and run no build. Package tests install a tarball containing no native
 artifacts and exercise exact views, binary input and conversion.

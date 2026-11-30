@@ -93,7 +93,7 @@ async function main() {
       measurements.push({ fixture, encodedBytes: payload.length, rows });
     }
     const hashes = {};
-    for (const file of ['remote.js', 'views.js', 'portable.js', 'portable/plasmite_core.wasm', 'portable/manifest.json']) {
+    for (const file of ['remote.js', 'views.js', 'portable.js', 'portable/plasmite_core.wasm', 'portable/plasmite_core.wasm.br', 'portable/manifest.json']) {
       const full = path.join(root, file);
       if (fs.existsSync(full)) hashes[file] = crypto.createHash('sha256').update(fs.readFileSync(full)).digest('hex');
     }

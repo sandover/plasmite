@@ -34,7 +34,9 @@ async function main() {
     for (const message of messages) assert.deepEqual(toNative(message.data), input);
   } finally {pool.close();client.close();fs.rmSync(dir,{recursive:true,force:true});}
   const hashes={};
-  for (const name of ['index.js','input.js','portable.js','portable/plasmite_core.wasm','native/darwin-arm64/index.node','native/darwin-arm64/libplasmite.2.dylib']) {
+  const packed = 'portable/plasmite_core.wasm.br';
+  const artifact = fs.existsSync(path.join(root, packed)) ? packed : 'portable/plasmite_core.wasm';
+  for (const name of ['index.js','input.js','portable.js',artifact,'native/darwin-arm64/index.node','native/darwin-arm64/libplasmite.2.dylib']) {
     hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,name))).digest('hex');
   }
   const diagnostics = require(path.join(root,'portable')).diagnostics();
