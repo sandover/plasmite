@@ -23,6 +23,27 @@ that waits for a scheduled write to finish before opening the next reader.
 This test used glibc 2.41. The package candidate workflow on Ubuntu 22.04
 still needs to establish the glibc 2.35 compatibility claim.
 
+## Plaintext pools under ARMv7 emulation
+
+On November 30, 2026, Rust 1.99.1 built source `58eed596` for native
+ARM64 and emulated ARMv7 in the Debian 13 ARM64 Fusion guest. QEMU user
+mode ran the ARMv7 executable with the Debian armhf C library.
+
+- The [ARM compatibility script](../../scripts/arm_pool_compatibility.sh)
+  passed in both directions. Each reader checked the retained records in a
+  wrapped pool created by the other build. Both builds appended after the
+  handoff and read the new record.
+- The ARMv7 build rejected creation and opening at 2,147,483,648 bytes.
+  Creation left no file. Both errors named the 2,147,483,647-byte mapping
+  limit.
+- An idle ARMv7 follower woke when three independent ARMv7 writers began
+  feeding. A fetch returned all 300 distinct readings in sequence.
+
+The core suite passed 78 tests. Eight subprocess tests could not start
+their own ARMv7 test executables because this guest had no ARMv7 binary
+handler. The live follow check launched each process explicitly through
+QEMU. The test covers pool compatibility and wake-up in this environment.
+
 ## Build and environment
 
 - Source archive: `git archive 69cafd7`; no Git metadata in the guest checkout.
