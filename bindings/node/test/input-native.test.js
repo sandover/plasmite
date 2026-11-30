@@ -5,7 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Client, ErrorKind } = require('..');
 const { toNative, toJson } = require('../advanced');
-const { valueReference, createNativeMessage, createMessageView, messageReference, toLite3 } = require('../views');
+const { valueReference, createNativeMessage, createMessageView, messageReference } = require('../views');
 
 function fixture(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-node-input-'));
@@ -31,7 +31,7 @@ test('foreign checked backends import once and preserve exact subtrees', async t
   const mixed = await feedView(pool, { subset: foreign.data, nested: foreign.data.nested });
   assert.deepEqual(toNative(mixed.data), { subset: data, nested: { value: 17 } });
   assert.equal(copies, 1);
-  const exported = toLite3(source);
+  const exported = original.owner.encodedBytes();
   exported.fill(0);
   assert.equal(forwarded.data.exact, data.exact);
   assert.equal(foreign.data.nested.value, 17);

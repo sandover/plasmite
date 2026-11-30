@@ -1,5 +1,5 @@
 const { timeText, normalizeMessageSeq } = require("./message");
-// Immutable language views. Backends own checked Lite3 bytes and return node
+// Immutable language views. Backends own checked JSON snapshots and return node
 // descriptors for containers/bytes; scalars cross directly and undefined means absent.
 const refs = new WeakMap();
 const messages = new WeakMap();
@@ -192,10 +192,4 @@ function createNativeMessage(owner) {
 
 const valueReference = value => refs.get(value);
 const messageReference = value => messages.get(value);
-function toLite3(message) {
-  const reference = messages.get(message);
-  if (!reference) throw new TypeError('expected a Plasmite message view');
-  const backend = reference.backend;
-  return backend.encodedBytes ? backend.encodedBytes() : backend.owner.encodedBytes();
-}
-module.exports = { Message, createMessageView, createNativeMessage, field, toNative, toJson, toLite3, valueReference, messageReference };
+module.exports = { Message, createMessageView, createNativeMessage, field, toNative, toJson, valueReference, messageReference };

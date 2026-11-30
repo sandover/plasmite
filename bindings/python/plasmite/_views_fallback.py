@@ -1,4 +1,4 @@
-"""Functional Lite3 fallback; native wheels avoid these ctypes field crossings.
+"""JSON view fallback; native wheels avoid these ctypes field crossings.
 
 The bytes subclass supplies a safe readonly buffer on Python 3.10 too. It keeps
 an encoded copy for that buffer; it never constructs an eager native data tree.

@@ -388,8 +388,8 @@ class BindingTests(unittest.TestCase):
                     next(reader)
                 self.assertEqual(raised.exception.missing, lost.seq)
 
-    def test_lite3_reader_reports_retention_gap_at_open(self) -> None:
-        with self._new_client() as client, client.create_pool("lite3-gap", 64 * 1024) as pool:
+    def test_fetch_reports_retention_gap_at_open(self) -> None:
+        with self._new_client() as client, client.create_pool("fetch-gap", 64 * 1024) as pool:
             first = pool.feed({"kind": "first"})
             self._fill_past(pool, first.seq)
             with self.assertRaises(RetentionGapError) as raised:
@@ -410,8 +410,8 @@ class BindingTests(unittest.TestCase):
 
 
 
-    def test_lite3_invalid_payload(self) -> None:
-        with self._client_pool("lite3-bad") as (_, pool):
+    def test_binary_feed_format_is_rejected(self) -> None:
+        with self._client_pool("binary-format") as (_, pool):
             with self.assertRaises(PlasmiteError):
                 pool.feed(b"\x01", format="binary")
 
@@ -751,11 +751,11 @@ class BindingTests(unittest.TestCase):
                                 self.assertEqual(stored_json.data, json_message.data)
 
                                 self.assertIsNone(udp_pool.feed(original))
-                                lite3_frame = follow.next(wait=5)
-                                self.assertEqual(lite3_frame.data, original.data)
-                                self.assertEqual(lite3_frame.tags, ["source"])
-                                stored_lite3 = get_message(local_pool, lite3_frame.seq)
-                                self.assertEqual(stored_lite3.data, original.data)
+                                forwarded_message = follow.next(wait=5)
+                                self.assertEqual(forwarded_message.data, original.data)
+                                self.assertEqual(forwarded_message.tags, ["source"])
+                                stored_forwarded = get_message(local_pool, forwarded_message.seq)
+                                self.assertEqual(stored_forwarded.data, original.data)
 
                                 for number in ["9223372036854775808", "-9223372036854775809"]:
                                     with self.assertRaisesRegex(plasmite.UsageError, f"{number} at /data/id"):
