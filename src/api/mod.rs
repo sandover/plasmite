@@ -20,8 +20,13 @@ mod validation;
 pub mod internal {
     pub use super::message::LocalPoolTransport;
     pub use super::remote::RemotePoolTransport;
+    #[cfg(unix)]
+    pub use super::serial::{SerialDecoder, SerialEvent, encode_command as encode_serial_command};
     pub use super::udp::UdpPoolTransport;
 }
+
+#[cfg(unix)]
+mod serial;
 
 pub use crate::core::cursor::{Cursor, CursorResult, FrameRef};
 #[doc(hidden)]

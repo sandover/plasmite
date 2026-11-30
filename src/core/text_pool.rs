@@ -54,7 +54,7 @@ const fn make_crc_table() -> [u32; 256] {
     table
 }
 
-fn crc32c(bytes: &[u8]) -> u32 {
+pub(crate) fn crc32c(bytes: &[u8]) -> u32 {
     #[cfg(target_arch = "aarch64")]
     if std::arch::is_aarch64_feature_detected!("crc") {
         // The runtime feature check covers every instruction in crc_arm.
