@@ -243,6 +243,19 @@ jobs:
             export PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_x86_64
           fi
           ./scripts/python_wheel_smoke.sh
+      - name: Check representative workloads on native Linux x64
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        shell: bash
+        run: >-
+          python -B scripts/bench_live_matrix.py cli "$RUNNER_TEMP/cli-workloads" --smoke --
+          --build candidate "$GITHUB_SHA" "target/${{ matrix.target }}/release" plaintext
+          --host 'GitHub Actions Ubuntu 22.04 x64' --repeat 1
+      - uses: actions/upload-artifact@v4
+        if: always() && matrix.target == 'x86_64-unknown-linux-gnu'
+        with:
+          name: cli-workloads-linux-x64
+          path: ${{ runner.temp }}/cli-workloads
+          if-no-files-found: ignore
 
   arm-sdk-smoke:
     needs: [pr-paths]
@@ -468,6 +481,18 @@ jobs:
           PLASMITE_SDK_DIR: ${{ github.workspace }}/target/release
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
         run: ./scripts/python_wheel_smoke.sh
+      - name: Check representative workloads on native Windows x64
+        shell: pwsh
+        run: >-
+          python -B scripts/bench_live_matrix.py cli "$env:RUNNER_TEMP/cli-workloads" --smoke --
+          --build candidate "$env:GITHUB_SHA" target/release plaintext
+          --host 'GitHub Actions Windows x64' --repeat 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cli-workloads-windows-x64
+          path: ${{ runner.temp }}/cli-workloads
+          if-no-files-found: ignore
 
   full:
     if: github.event_name != 'pull_request'
