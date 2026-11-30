@@ -967,6 +967,12 @@ async fn serve_plain(
     Ok(())
 }
 
+#[cfg(unix)]
+fn tls_connection_limit_from_descriptors(open_file_limit: libc::rlim_t) -> usize {
+    // Leave half the descriptors for files, local requests, and other sockets.
+    (open_file_limit / 2).clamp(1, MAX_TLS_CONNECTIONS as libc::rlim_t) as usize
+}
+
 fn tls_connection_limit() -> usize {
     #[cfg(unix)]
     {
@@ -989,9 +995,7 @@ fn tls_connection_limit() -> usize {
                         limit = raised;
                     }
                 }
-                // Keep descriptors available for files, local requests, and other sockets.
-                let sockets = limit.rlim_cur / 2;
-                return sockets.min(MAX_TLS_CONNECTIONS as libc::rlim_t).max(1) as usize;
+                return tls_connection_limit_from_descriptors(limit.rlim_cur);
             }
         }
     }
@@ -2593,6 +2597,33 @@ mod tests {
     use serde_json::json;
     use std::sync::{Arc, Mutex};
     use tokio::sync::Semaphore;
+
+    #[cfg(unix)]
+    #[test]
+    fn tls_connection_limit_reserves_descriptors_and_caps_connections() {
+        for (descriptors, connections) in [
+            (0, 1),
+            (1, 1),
+            (3, 1),
+            (4, 2),
+            (1023, 511),
+            (4095, 2047),
+            (4096, 2048),
+            (4097, 2048),
+            (libc::RLIM_INFINITY, 2048),
+        ] {
+            assert_eq!(
+                super::tls_connection_limit_from_descriptors(descriptors),
+                connections
+            );
+        }
+    }
+
+    #[cfg(not(unix))]
+    #[test]
+    fn tls_connection_limit_uses_the_full_cap_without_unix_descriptors() {
+        assert_eq!(super::tls_connection_limit(), 2048);
+    }
 
     #[tokio::test]
     async fn listener_failure_waits_for_peer_shutdown_before_returning() {
