@@ -215,10 +215,9 @@ fn running_selected(
     Ok(servers)
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
-    use std::os::unix::ffi::OsStringExt;
 
     #[test]
     fn pool_check_does_not_probe_an_unrelated_registration() {
@@ -240,7 +239,14 @@ mod tests {
             .unwrap();
 
         let wanted = home.path().join("target-pool");
-        let found = running_selected(&directory, |entry| entry.pool_dir == wanted).unwrap();
+        let reached_filter = std::cell::Cell::new(false);
+        let found = running_selected(&directory, |entry| {
+            reached_filter.set(true);
+            assert_eq!(entry.pool_dir, registration.details.pool_dir);
+            entry.pool_dir == wanted
+        })
+        .unwrap();
+        assert!(reached_filter.get());
         assert!(found.is_empty());
         assert_eq!(
             listener.accept().unwrap_err().kind(),
@@ -248,8 +254,11 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[test]
     fn non_utf8_directory_serializes_for_registry_and_live_status() {
+        use std::os::unix::ffi::OsStringExt;
+
         let registration = Registration {
             instance: "test".to_owned(),
             details: ServerDetails {
