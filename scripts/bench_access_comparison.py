@@ -290,7 +290,6 @@ def main():
     os.environ["PLASMITE_LIB_DIR"] = str(binary.parent)
     factories = {
         "local_rust": lambda: Worker([str(helper), "--local", args.pool_dir, args.pool]),
-        "local_lite3": lambda: Worker([str(helper), "--local-lite3", args.pool_dir, args.pool]),
         "local_c": lambda: CWorker([str(root / "target" / "release" / f"bench_access_c{ext}"), args.pool_dir, args.pool]),
         "local_python": lambda: PythonPool(root, args.pool_dir, args.pool),
         "local_node": lambda: Worker([args.node, str(root / "scripts" / "bench_access_node.cjs"), "local", str(root), args.pool_dir, args.pool]),
@@ -300,9 +299,7 @@ def main():
         "local_http": lambda: HttpPool(args.local_server, args.pool, key, args.ca_file),
         "local_http_rust": lambda: Worker([str(helper), "--http", args.local_server, args.pool]),
         "https_rust_key": lambda: Worker([str(helper), "--key", args.server, args.pool, args.access_key_file]),
-        "https_lite3_key": lambda: Worker([str(helper), "--lite3-key", args.server, args.pool, args.access_key_file]),
         "https_rust": lambda: Worker([str(helper), args.server, args.pool, args.access_key_file]),
-        "https_lite3": lambda: Worker([str(helper), "--lite3", args.server, args.pool, args.access_key_file]),
         "https_json": lambda: HttpPool(args.server, args.pool, key, args.ca_file),
         "https_browser_api": lambda: HttpPool(args.server, args.pool, key, args.ca_file, browser=True),
         "local_http_node": lambda: Worker([args.node, str(root / "scripts" / "bench_access_node.cjs"), "http", str(root), args.local_server, args.pool]),
