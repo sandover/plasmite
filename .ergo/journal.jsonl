@@ -1712,3 +1712,8 @@
 {"version":1,"task_id":"ZPFOPR","kind":"result","at":"2026-11-30T23:21:28.658214Z","text":"All seven published examples pass locally. Commit 0bd8cb3 adds the hosted examples to CI."}
 {"version":1,"task_id":"BTFKTW","kind":"result","at":"2026-11-30T23:21:28.684655Z","text":"TLS admission math and the constrained ARM mapping boundary passed after the codec change. See Debian validation.","file":{"path":"docs/validation/debian-vm-validation.md","sha256":"924573b09a8d6cf48f361eab726b7df63809da208361be8f214b06c0d3f27d2e","mtime":"2026-11-30T23:21:07.380100002Z","git_commit":"d19a336ceb5ace81fcb8244010c6467aaa4b7278"}}
 {"version":1,"task_id":"TAPEZV","kind":"result","at":"2026-11-30T23:21:28.726521Z","text":"Archived 188 raw evidence files, verified restored bytes, retired four duplicate runners and ported JSON drivers."}
+{"version":1,"task_id":"5JGIWC","kind":"created","at":"2026-11-30T23:22:46.720847Z"}
+{"version":1,"task_id":"NUEY2V","kind":"created","at":"2026-11-30T23:22:47.360375Z"}
+{"version":1,"task_id":"6HR42V","kind":"created","at":"2026-11-30T23:22:47.5627Z"}
+{"version":1,"task_id":"7MIMH3","kind":"done","at":"2026-11-30T23:22:47.999589Z","text":"Moved all child tasks to Aspirational."}
+{"version":1,"task_id":"STJHO4","kind":"done","at":"2026-11-30T23:22:48.045787Z","text":"Moved all child tasks to Aspirational."}
