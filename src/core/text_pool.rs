@@ -429,7 +429,10 @@ impl Layout {
 }
 
 fn sequence_exhausted() -> Error {
-    Error::new(ErrorKind::Usage).with_message("sequence space exhausted; create another pool")
+    Error::new(ErrorKind::Usage).with_message(format!(
+        "sequence space exhausted at the limit of {}; create another pool",
+        u64::MAX
+    ))
 }
 
 struct PreparedRecord<'a> {
@@ -447,10 +450,11 @@ impl<'a> PreparedRecord<'a> {
             .strip_prefix(b"{")
             .ok_or_else(|| corrupt("invalid message body"))?;
         let length = identity.len() + body.len();
-        if length > MAX_PAYLOAD_ABS {
-            return Err(Error::new(ErrorKind::Usage).with_message("message exceeds 256 MiB"));
-        }
-        let width = frame_len(length).expect("checked message size");
+        let width = frame_len(length).ok_or_else(|| {
+            Error::new(ErrorKind::Usage).with_message(format!(
+                "message line uses {length} bytes and the limit is {MAX_PAYLOAD_ABS} bytes"
+            ))
+        })?;
         Ok(Self {
             seq,
             time,
@@ -832,6 +836,9 @@ pub(crate) fn checkpoint(raw: &[u8], header: PoolHeader, seq: u64) -> Option<(u6
 }
 
 pub(crate) fn frame_len(payload: usize) -> Option<usize> {
+    if payload > MAX_PAYLOAD_ABS {
+        return None;
+    }
     Some(
         PREFIX
             .checked_add(payload)?
@@ -1301,6 +1308,15 @@ mod tests {
             assert!(message.contains(&size.to_string()));
             assert!(message.contains(&format!("{MIN_FILE}..={MAX_FILE}")));
         }
+    }
+
+    #[test]
+    fn message_line_limit_includes_storage_alignment() {
+        let width = frame_len(MAX_PAYLOAD_ABS).unwrap();
+        assert!(width.is_multiple_of(64));
+        assert_eq!(width, MAX_PAYLOAD_ABS + 192);
+        assert!(frame_len(MAX_PAYLOAD_ABS + 1).is_none());
+        assert!(frame_len(usize::MAX).is_none());
     }
 
     #[test]
