@@ -21,7 +21,7 @@ A separate run counted TCP connections. After warmup, the baseline opened
 50 connections for 50 writes on each workload. The candidate opened zero
 additional connections. The timed runs connected directly to the server.
 
-The [archive](results/python-async-https-feed-2026-11-22.tar.gz) contains the
+The archive (evidence archive `python-async-https-feed-2026-11-22.tar.gz`) contains the
 samples, the comparison runner, the connection-counting probe, the source
 patch against `8c636a4`, and the artifact hashes. Restore it with
 `python3 scripts/benchmark_catalog.py restore python-async-https-feed mac OUTPUT`.

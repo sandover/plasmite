@@ -2,8 +2,11 @@
 
 Search the [benchmark catalog](catalog.json) before starting a run. It brings
 together the project's published measurements and recovered sample files across
-versions, languages and platforms. Existing reports keep their links. The
-[results directory](results/) holds archives of runs that lived outside Git.
+versions, languages and platforms. Reports and the catalog live in the
+repository. Raw sample archives live in an evidence store outside it, so clones
+stay small: by default `../plasmite-evidence/archives/` beside your checkout, or
+the directory `PLASMITE_EVIDENCE` names. The catalog records each archive's
+SHA-256, so a restore checks the bytes wherever the store lives.
 
 ```sh
 python3 scripts/benchmark_catalog.py find Python Windows
@@ -69,12 +72,15 @@ Runnable benchmarks live in [scripts](../../scripts/),
 a decision, keep the individual samples, harness revision and command, workload,
 builds, and environment together. Link the report and the evidence in an
 existing catalog collection or add one if the workload is new. Keep one copy of
-each dataset. For large sets of samples, put a compressed archive in
-[`results/`](results/) and register its path, SHA-256 and the directory prefix
-for each dataset it contains. Git ignores compressed files by default. Stage
-each registered archive by name with `git add -f -- PATH`. Run
-`python3 scripts/benchmark_catalog.py verify` to check that the catalog covers
-the evidence and that archives can be restored.
+each dataset. In the repository, keep only what a reader needs: the report with
+its tables and conclusions, the runnable harness, and small summaries. Put raw
+samples in a compressed archive in the evidence store, commit the archive there,
+and register its file name, SHA-256 and the directory prefix of each dataset in
+the catalog. Never add archives or bulky raw files to this repository; `just
+check` rejects archives and any file over 256 KiB that isn't on its short
+allowlist. Run `python3 scripts/benchmark_catalog.py verify` to check that the
+catalog covers the evidence; with the store present, it also checks every
+archive.
 
 ## Focused measurements
 

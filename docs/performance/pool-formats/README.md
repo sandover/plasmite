@@ -537,7 +537,7 @@ client downloading checked history on a local host.
 | Download 512 escaped 16 KiB prompts over HTTPS | 29 ms | 29 ms | 28 ms |
 
 Figures are medians of eight matched samples per build and encoding. The
-[benchmark archive](../results/plaintext-cli-wire-mac-2026-11-23.tar.gz)
+benchmark archive (evidence archive `plaintext-cli-wire-mac-2026-11-23.tar.gz`)
 contains the driver, patch, build hashes, and individual trials. HTTPS writes,
 UDP, and slower links need separate runs before changing protocol defaults.
 

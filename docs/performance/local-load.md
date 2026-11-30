@@ -180,7 +180,7 @@ publication, mixed disk snapshots and late input rejection.
 
 Plaintext calls wake after each append. In binary pools, a waiting reader
 arms the wake, so a writer can skip the call when nobody waits. An
-[earlier Debian write-only probe](results/plaintext-checked-fast-paths-2026-11-22.tar.gz)
+earlier Debian write-only probe (evidence archive `plaintext-checked-fast-paths-2026-11-22.tar.gz`)
 raised median feed throughput from 381k to 401k/s by suppressing the
 plaintext wake call. The many-reader results above measure the entire write
 and delivery path. They include the cost of reader scheduling and lock waits.

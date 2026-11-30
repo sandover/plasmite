@@ -22,7 +22,7 @@ per second.
 Use `benchmark_catalog.py restore shared-binary-fast-paths mac OUTPUT` to
 recover the runner and samples. The baseline source is `109b222`. The archive
 holds the candidate source patch and exact library hashes.
-[Shared benchmark archive](shared-binary-fast-paths-2026-11-22.tar.gz)
+Shared benchmark archive (evidence archive `shared-binary-fast-paths-2026-11-22.tar.gz`)
 
 ### Go and Node publishing
 
@@ -42,7 +42,7 @@ reading the assigned sequence. Both variants used the same binding code.
 The baseline uses `109b222` and the current library uses `15b3bb1`. Restore
 the harness and raw results with
 `python3 scripts/benchmark_catalog.py restore shared-binary-fast-paths go-node-mac OUTPUT`.
-[Go and Node benchmark archive](go-node-binary-publish-2026-11-22.tar.gz)
+Go and Node benchmark archive (evidence archive `go-node-binary-publish-2026-11-22.tar.gz`)
 
 ### Streaming JSON into the CLI
 
@@ -60,7 +60,7 @@ and data value. The comparison used `8c636a4` as its baseline.
 | Small JSON reading | 154,246 | 173,345 |
 | 16 KiB JSON | 13,056 | 16,139 |
 
-[CLI feed samples and harness](cli-json-feed-2026-11-22.tar.gz)
+CLI feed samples and harness (evidence archive `cli-json-feed-2026-11-22.tar.gz`)
 
 ## Publishing ready bursts
 
@@ -155,7 +155,7 @@ latest 16 KiB message in 6.43 µs, down from 9.36 µs. Inspecting a pool with
 16 KiB boundary messages took 19.28 µs, down from 24.51 µs. The archive includes
 these trials and the writer-cache and Linux wake experiments. The writer cache
 and alternate wake protocol stayed in the experiments.
-[Checked benchmark archive](plaintext-checked-fast-paths-2026-11-22.tar.gz)
+Checked benchmark archive (evidence archive `plaintext-checked-fast-paths-2026-11-22.tar.gz`)
 
 ## Copy and checksum in one pass
 
@@ -305,4 +305,4 @@ trial.
   final sweep with the matching CPython and staged scratch variants.
   `receipt-parity.py`, `receipt-rss.py`, and test logs preserve the checks.
 
-The [optimization archive](plaintext-optimization-2026-11-22.tar.gz) contains the patches, samples, and harness.
+The optimization archive (evidence archive `plaintext-optimization-2026-11-22.tar.gz`) contains the patches, samples, and harness.

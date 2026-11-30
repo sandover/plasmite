@@ -182,7 +182,7 @@ The native-byte workload published 1,000 identical 16 KiB fields through
 Rust and checked every retained byte and sequence. Compact records make
 room for more small readings. Their larger checkpoint region leaves less
 room for 16 KiB byte fields in these pools.
-[Typed-byte retention samples and reproducer](../results/plaintext-typed-layout-retention-mac-2026-11-23.tar.gz)
+Typed-byte retention samples and reproducer (evidence archive `plaintext-typed-layout-retention-mac-2026-11-23.tar.gz`)
 
 Focused tests covered interruption before and after publication, mixed
 controls and frames, and distinct routing and body damage. CLI and offline
@@ -190,7 +190,7 @@ export preserved native bytes and exact sequences above 2^53 and at the u64
 limit. The process tests cannot establish physical power-loss behavior.
 The separate effect of removing alignment padding and platform timings
 beyond macOS remain open. The experimental format has
-its own identifier. [Samples, reproduction and source](../results/plaintext-compact-routing-mac-2026-11-23.tar.gz)
+its own identifier. Samples, reproduction and source (evidence archive `plaintext-compact-routing-mac-2026-11-23.tar.gz`)
 
 ## Real CLI, HTTPS and feed comparisons
 
@@ -223,7 +223,7 @@ and data in records that produce no output. The compact framing numbers
 above do not describe the full-size descriptor prototype's retention.
 The tested prototype passed focused Mac pool and publication checks. A
 production version still needs the complete integrity, byte-field, writer,
-and platform checks. [End-to-end samples and candidate source](../results/plaintext-line-e2e-2026-11-23.tar.gz)
+and platform checks. End-to-end samples and candidate source (evidence archive `plaintext-line-e2e-2026-11-23.tar.gz`)
 
 ## Large pools
 
@@ -276,5 +276,5 @@ integrity checks. A decimal-field trial preserved the format and moved the
 median of paired small Rust runs by about 2% within noisy repeats. It stays an
 experiment.
 
-The [raw evidence archive](../results/plaintext-layout-study-2026-11-23.tar.gz)
+The raw evidence archive (evidence archive `plaintext-layout-study-2026-11-23.tar.gz`)
 holds the sample layouts, trials, profile and reproduction notes.

@@ -3,12 +3,15 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path, PurePosixPath
 import shutil
 import sys
 import tarfile
 
 ROOT = Path(__file__).resolve().parents[1]
+# Raw archives live outside the repository so clones stay small.
+STORE = Path(os.environ.get("PLASMITE_EVIDENCE", ROOT.parent / "plasmite-evidence")) / "archives"
 
 
 def catalog():
@@ -31,10 +34,15 @@ def evidence(entry):
 
 
 def checked_archive(dataset):
-    path = ROOT / dataset["archive"]
+    name = dataset["archive"]
+    if PurePosixPath(name).name != name:
+        raise ValueError(f"archive {name} must be a file name in the evidence store")
+    path = STORE / name
+    if not path.is_file():
+        raise ValueError(f"archive {name} is not in {STORE}; set PLASMITE_EVIDENCE")
     with path.open("rb") as archive:
         if hashlib.file_digest(archive, "sha256").hexdigest() != dataset["sha256"]:
-            raise ValueError(f"checksum mismatch for {path.relative_to(ROOT)}")
+            raise ValueError(f"checksum mismatch for {path}")
     return path
 
 
@@ -57,6 +65,7 @@ def members(archive, prefix):
 def verify(entries):
     covered = set()
     datasets = 0
+    check_archives = STORE.is_dir()
     for entry in entries.values():
         report = ROOT / entry["report"]
         if not report.is_file():
@@ -67,22 +76,27 @@ def verify(entries):
             if dataset["id"] in ids:
                 raise ValueError(f"{entry['id']}: duplicate dataset {dataset['id']}")
             ids.add(dataset["id"])
-            path = checked_archive(dataset)
-            covered.add(path)
-            with tarfile.open(path, "r:gz") as archive:
+            datasets += 1
+            if not check_archives:
+                continue
+            with tarfile.open(checked_archive(dataset), "r:gz") as archive:
                 for _ in members(archive, dataset["prefix"]):
                     pass
-            datasets += 1
     files = ROOT / "docs/performance"
     results = {
         path for path in files.rglob("*")
         if path.is_file() and path.suffix in {".json", ".csv", ".tsv", ".gz"}
         and path != files / "catalog.json"
     }
+    archives = sorted(path for path in results if path.suffix == ".gz")
+    if archives:
+        raise ValueError("archives belong in the evidence store, not the repository: "
+                         + ", ".join(str(p.relative_to(ROOT)) for p in archives))
     missing = sorted(results - covered)
     if missing:
         raise ValueError("uncataloged raw results: " + ", ".join(str(p.relative_to(ROOT)) for p in missing))
-    print(f"{len(entries)} collections, {datasets} archived datasets, {len(results)} raw result files or archives verified")
+    state = f"checked in {STORE}" if check_archives else f"not checked: no evidence store at {STORE}"
+    print(f"{len(entries)} collections, {len(results)} raw result files; {datasets} archived datasets {state}")
 
 
 def restore(entry, name, output):

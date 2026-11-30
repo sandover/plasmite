@@ -29,7 +29,7 @@ docs/
 │   ├── layout-study.md                          — Read when comparing plaintext record layouts or planning large pools
 │   └── compression.py                          — Run when measuring compressed backups and JSON-line exports
 ├── performance/async-https-feed.md            — Read when measuring latency or connection reuse for Python async HTTPS writes
-├── performance/results/                        — Read when restoring archived benchmarks or evaluating plaintext trials
+├── performance/results/                        — Read when evaluating plaintext trials and their recorded reports
 │   ├── plaintext-cross-language.md             — Read when comparing plaintext and binary application paths across languages
 │   ├── plaintext-stored-json.md                — Read when choosing a Python or Node decoder for plaintext reads
 │   └── plaintext-optimization.md               — Read when evaluating the plaintext writer experiments against Binary 1.3
@@ -127,6 +127,7 @@ When you add, rename, move, or delete a doc in `docs/` or `spec/`, update the tr
 - Keep the repository small, readable, and useful to future contributors.
 - Use Git history to preserve source versions. Keep disposable experiment and build output outside the repository.
 - Performance evidence should support review and reproduction through runnable benchmarks, concise measurements, and source revision references.
+- Never commit archives, raw sample dumps, build output, recordings or other bulky artifacts. Raw benchmark archives go in the evidence store outside the repository and are registered by checksum in docs/performance/catalog.json (see docs/performance/README.md). `just check` rejects archives and files over 256 KiB not on the allowlist in scripts/check_repo_files.py; don't extend the allowlist without Brandon's OK.
 - Check the benchmark catalog before rerunning a workload. Reuse matching results and register new evidence there.
 - Each commit should express one coherent change and preserve unrelated work.
 

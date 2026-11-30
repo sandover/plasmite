@@ -23,145 +23,145 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/pool-formats-mac-2026-11-22.tar.gz",
+          "archive": "pool-formats-mac-2026-11-22.tar.gz",
           "prefix": "mac",
           "sha256": "cdf89d14b1bbf75b7b0c291f56782683431cc561fff3dc10cd60c75230baddf5"
         },
         {
           "id": "compact",
-          "archive": "docs/performance/results/pool-formats-mac-2026-11-22.tar.gz",
+          "archive": "pool-formats-mac-2026-11-22.tar.gz",
           "prefix": "compact",
           "sha256": "cdf89d14b1bbf75b7b0c291f56782683431cc561fff3dc10cd60c75230baddf5"
         },
         {
           "id": "debian",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-one",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-one",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-limited",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-limited",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-flush",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-flush",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-sustained",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-sustained",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-ext4-fast",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-ext4-fast",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "debian-ext4-flush",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "debian-ext4-flush",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "windows",
-          "archive": "docs/performance/results/pool-formats-vms-2026-11-22.tar.gz",
+          "archive": "pool-formats-vms-2026-11-22.tar.gz",
           "prefix": "windows",
           "sha256": "e40a6d7415fea3766f8e26fb4ec13292bcdf8ed1f431528561e16f5f9e911aea"
         },
         {
           "id": "typed-byte-parser-mac-debian",
-          "archive": "docs/performance/results/plaintext-typed-byte-parse-2026-11-23.tar.gz",
+          "archive": "plaintext-typed-byte-parse-2026-11-23.tar.gz",
           "prefix": "typed-byte-parser",
           "sha256": "a9678c8497d4138b010dc9b88f54d057a08f631413f4423646903583b6705b80"
         },
         {
           "id": "python-receipt-byte-reuse",
-          "archive": "docs/performance/results/plaintext-python-receipt-2026-11-23.tar.gz",
+          "archive": "plaintext-python-receipt-2026-11-23.tar.gz",
           "prefix": "python-receipt",
           "sha256": "bf837bf2ca24cad67318da509839b144682dc27d2f735cf561a3afe4ebd9a05e"
         },
         {
           "id": "rust-receipt-byte-reuse",
-          "archive": "docs/performance/results/plaintext-rust-receipt-2026-11-23.tar.gz",
+          "archive": "plaintext-rust-receipt-2026-11-23.tar.gz",
           "prefix": "rust-receipt-evidence",
           "sha256": "840a593ac8539b5f0dd99dd4eb83b273aec3ec3a7ff75b9175bb96ff2d97473c"
         },
         {
           "id": "layout-study-mac",
-          "archive": "docs/performance/results/plaintext-layout-study-2026-11-23.tar.gz",
+          "archive": "plaintext-layout-study-2026-11-23.tar.gz",
           "prefix": "plaintext-layout",
           "sha256": "0543fe78cfc85a76f4b6d1204fa214632b5cd12f53b37329ffb6195c5ad3185a"
         },
         {
           "id": "compact-two-line-mac",
-          "archive": "docs/performance/results/plaintext-compact-two-line-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-compact-two-line-mac-2026-11-23.tar.gz",
           "prefix": "compact-layout",
           "sha256": "e545d3e04a1e0c2c05c7e8086060c731dc4bd6be8a4a6f966ed136975cf43b74"
         },
         {
           "id": "compact-routing-mac",
-          "archive": "docs/performance/results/plaintext-compact-routing-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-compact-routing-mac-2026-11-23.tar.gz",
           "prefix": "plaintext-routing-e2e",
           "sha256": "9c9f0edd72234bd014fb3c61e2eac4a00c4fcde3b6303780c79860030d310e58"
         },
         {
           "id": "cli-wire-mac",
-          "archive": "docs/performance/results/plaintext-cli-wire-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-cli-wire-mac-2026-11-23.tar.gz",
           "prefix": "wire-study",
           "sha256": "da2734477c42fc4b6a39e3562810a7013cec025cadfcb38171850ce681f12c97"
         },
         {
           "id": "wire-write-mac",
-          "archive": "docs/performance/results/plaintext-wire-writes-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-wire-writes-mac-2026-11-23.tar.gz",
           "prefix": "wire-writes",
           "sha256": "b1fa8511e5f979fe8b32261c806e948101a584c64226f496a3ea6ef272d7caca"
         },
         {
           "id": "wire-write-debian",
-          "archive": "docs/performance/results/plaintext-wire-writes-debian-2026-11-23.tar.gz",
+          "archive": "plaintext-wire-writes-debian-2026-11-23.tar.gz",
           "prefix": "wire-writes-debian",
           "sha256": "a3efe3a57550db20bb1dfb6b732dfdf52042ae7f917fcb1a83c832d288bb9272"
         },
         {
           "id": "layout-line-e2e-mac",
-          "archive": "docs/performance/results/plaintext-line-e2e-2026-11-23.tar.gz",
+          "archive": "plaintext-line-e2e-2026-11-23.tar.gz",
           "prefix": "plaintext-line-e2e",
           "sha256": "6fbf6a0d48534aefcfced2b2bebd11d8104973430eb10232ea14dc7c6b189390"
         },
         {
           "id": "tag-filter-mac",
-          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "archive": "pool-formats-tag-mac-2026-11-23.tar.gz",
           "prefix": "tag-filter-mac",
           "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
         },
         {
           "id": "mac-checked-rust-profile",
-          "archive": "docs/performance/results/pool-formats-tag-mac-2026-11-23.tar.gz",
+          "archive": "pool-formats-tag-mac-2026-11-23.tar.gz",
           "prefix": "mac-checked-rust-profile",
           "sha256": "3e5d38b9ed393571d371e28a8d8db31b99670d3dc5c57722fc557d5731361e21"
         },
         {
           "id": "cost-map-mac-debian",
-          "archive": "docs/performance/results/plaintext-cost-map-2026-11-23.tar.gz",
+          "archive": "plaintext-cost-map-2026-11-23.tar.gz",
           "prefix": "cost-map",
           "sha256": "fd277bd75897e3183dd2250981821803e3fd29f8147d2abfaaace923b223920d"
         },
         {
           "id": "typed-layout-retention-mac",
-          "archive": "docs/performance/results/plaintext-typed-layout-retention-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-typed-layout-retention-mac-2026-11-23.tar.gz",
           "prefix": "typed-layout-retention",
           "sha256": "57fd995d7a2d0f020416fcf00d47f27bf68cc8886d160c9cf4e21f985e1ff1ee"
         }
@@ -185,37 +185,37 @@
       "datasets": [
         {
           "id": "one-pass-write",
-          "archive": "docs/performance/results/plaintext-one-pass-write-2026-11-23.tar.gz",
+          "archive": "plaintext-one-pass-write-2026-11-23.tar.gz",
           "prefix": "one-pass-write",
           "sha256": "5ec2e1be3c8e46801c73cf91e8b02ea840984ead649d74c01be1af0ba64a6eb6"
         },
         {
           "id": "mac",
-          "archive": "docs/performance/results/plaintext-optimization-2026-11-22.tar.gz",
+          "archive": "plaintext-optimization-2026-11-22.tar.gz",
           "prefix": "",
           "sha256": "4eb2ab26446c73c4b7e690ba14954be734a0c23c562920e5afca3d2ab2cddee2"
         },
         {
           "id": "checked-fast-paths",
-          "archive": "docs/performance/results/plaintext-checked-fast-paths-2026-11-22.tar.gz",
+          "archive": "plaintext-checked-fast-paths-2026-11-22.tar.gz",
           "prefix": "checked",
           "sha256": "9fd9d7d310183dd540f9d1e5b6f15436fb64c9de210f1f0292bb7fcfbd4c15ef"
         },
         {
           "id": "read-trial",
-          "archive": "docs/performance/results/plaintext-checked-fast-paths-2026-11-22.tar.gz",
+          "archive": "plaintext-checked-fast-paths-2026-11-22.tar.gz",
           "prefix": "reads",
           "sha256": "9fd9d7d310183dd540f9d1e5b6f15436fb64c9de210f1f0292bb7fcfbd4c15ef"
         },
         {
           "id": "mac-bursts",
-          "archive": "docs/performance/results/plaintext-bursts-2026-11-23.tar.gz",
+          "archive": "plaintext-bursts-2026-11-23.tar.gz",
           "prefix": "mac-plaintext-burst",
           "sha256": "c664ff30f22bb42334e167a7e21f47e77cfe8d0d0622f11545d4697576584336"
         },
         {
           "id": "mac-bursts-wrap",
-          "archive": "docs/performance/results/plaintext-bursts-wrap-2026-11-23.tar.gz",
+          "archive": "plaintext-bursts-wrap-2026-11-23.tar.gz",
           "prefix": "mac-plaintext-burst-wrap",
           "sha256": "d10579fdf5e53abf0f2ab747e0c9fc0d037e9d12836f5ac30df7b435eab02514"
         }
@@ -240,13 +240,13 @@
       "datasets": [
         {
           "id": "pool-layout",
-          "archive": "docs/performance/results/plaintext-cross-language-2026-11-21.tar.gz",
+          "archive": "plaintext-cross-language-2026-11-21.tar.gz",
           "prefix": "",
           "sha256": "8ca9577dcffabcee7d90e8fa70cdc8b33d423f725afb18c287372711a8aa61eb"
         },
         {
           "id": "earlier-payload-trial",
-          "archive": "docs/performance/results/text-payload-trial-2026-11-21.tar.gz",
+          "archive": "text-payload-trial-2026-11-21.tar.gz",
           "prefix": "",
           "sha256": "ce3ac9363143e1dc964fc058cdd0fdaf95a903270752579a257265fecada01b8"
         }
@@ -594,25 +594,25 @@
       "datasets": [
         {
           "id": "scratch-results",
-          "archive": "docs/performance/results/recovered-benchmarks-2026-11-22.tar.gz",
+          "archive": "recovered-benchmarks-2026-11-22.tar.gz",
           "prefix": "recovered",
           "sha256": "dc9ada972aea28709ef2ac7e572bf25790cdba31b3201f6db7741d8f5de4d7b2"
         },
         {
           "id": "language-boundary",
-          "archive": "docs/performance/results/recovered-run-series-2026-11-22.tar.gz",
+          "archive": "recovered-run-series-2026-11-22.tar.gz",
           "prefix": "language-boundary",
           "sha256": "d6a36fd4479de30adc02198e0a8ad9270e8b4317b162b8864c0d2af5113b49b1"
         },
         {
           "id": "plaintext",
-          "archive": "docs/performance/results/recovered-run-series-2026-11-22.tar.gz",
+          "archive": "recovered-run-series-2026-11-22.tar.gz",
           "prefix": "plaintext",
           "sha256": "d6a36fd4479de30adc02198e0a8ad9270e8b4317b162b8864c0d2af5113b49b1"
         },
         {
           "id": "rust-single-message",
-          "archive": "docs/performance/results/recovered-run-series-2026-11-22.tar.gz",
+          "archive": "recovered-run-series-2026-11-22.tar.gz",
           "prefix": "rust-single-message",
           "sha256": "d6a36fd4479de30adc02198e0a8ad9270e8b4317b162b8864c0d2af5113b49b1"
         }
@@ -676,13 +676,13 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/shared-binary-fast-paths-2026-11-22.tar.gz",
+          "archive": "shared-binary-fast-paths-2026-11-22.tar.gz",
           "prefix": "shared",
           "sha256": "8090058f001c6f8c2e524538946cfa4637eb1210d325bd35909242ca5068d947"
         },
         {
           "id": "go-node-mac",
-          "archive": "docs/performance/results/go-node-binary-publish-2026-11-22.tar.gz",
+          "archive": "go-node-binary-publish-2026-11-22.tar.gz",
           "prefix": "go-node",
           "sha256": "356e188401f45d24d829190e59acfec23add26fba4239394d00a18c4c0d55dae"
         }
@@ -705,7 +705,7 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/cli-json-feed-2026-11-22.tar.gz",
+          "archive": "cli-json-feed-2026-11-22.tar.gz",
           "prefix": "cli-feed",
           "sha256": "da13f1005258769d49a9c1d94ed14bce1ebf7f9cec56f2796c3e7bad71f59b29"
         }
@@ -729,7 +729,7 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/python-async-https-feed-2026-11-22.tar.gz",
+          "archive": "python-async-https-feed-2026-11-22.tar.gz",
           "prefix": "python-https",
           "sha256": "10d6c634cdda967e440c2d55a6aa24de7a3ec59c09b8470d698dd1529f6dc5f4"
         }
@@ -767,55 +767,55 @@
       "datasets": [
         {
           "id": "mac-cli",
-          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "mac-cli",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
         },
         {
           "id": "mac-local",
-          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "mac-local",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
         },
         {
           "id": "mac-network",
-          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "mac-network",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
         },
         {
           "id": "debian",
-          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "debian",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
         },
         {
           "id": "debian-native",
-          "archive": "docs/performance/results/2.0-decision-2026-11-22.tar.gz",
+          "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "debian-native",
           "sha256": "eacad723fec238c5eec377cd65ab523de52c6ba38a7dd7eb537dfed7e52513ac"
         },
         {
           "id": "mac-images",
-          "archive": "docs/performance/results/python-image-handoff-2026-11-22.tar.gz",
+          "archive": "python-image-handoff-2026-11-22.tar.gz",
           "prefix": "mac-images",
           "sha256": "a66b5df44bf409ee5e0f5dff0061ddcfd42651dad8e9b1343a4423bd9d922538"
         },
         {
           "id": "debian-cli-catchup",
-          "archive": "docs/performance/results/debian-cli-catchup-2026-11-22.tar.gz",
+          "archive": "debian-cli-catchup-2026-11-22.tar.gz",
           "prefix": "debian-cli-catchup",
           "sha256": "cc47210d7744121b9ed336ad92ef430533110a848cdf1f97c77c5501e16b9f18"
         },
         {
           "id": "mac-node-local-reads",
-          "archive": "docs/performance/results/node-local-reads-2026-11-22.tar.gz",
+          "archive": "node-local-reads-2026-11-22.tar.gz",
           "prefix": "mac-node-local-reads",
           "sha256": "d22cc3ab3ebc4eb40ad338a437c70b729bdad851476b9ec91e9e4daf3f4f5798"
         },
         {
           "id": "typed-bytes-json",
-          "archive": "docs/performance/results/plaintext-typed-bytes-json-2026-11-22.tar.gz",
+          "archive": "plaintext-typed-bytes-json-2026-11-22.tar.gz",
           "prefix": "typed-bytes-json",
           "sha256": "79ef7b255894d3c6f18c3c1b6aff867c7a51a614532c6a9fffede622e189acae"
         }
@@ -850,103 +850,103 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/local-rust-load-mac-2026-11-23.tar.gz",
+          "archive": "local-rust-load-mac-2026-11-23.tar.gz",
           "prefix": "mac-evidence",
           "sha256": "e65c4d67ef9a69d81b761e52b30345350e808724f1717b346e33cd3b44817555"
         },
         {
           "id": "mac-contention",
-          "archive": "docs/performance/results/local-rust-contention-mac-2026-11-23.tar.gz",
+          "archive": "local-rust-contention-mac-2026-11-23.tar.gz",
           "prefix": "mac-contention",
           "sha256": "d8ecaa84131d652ed3d512b85460778dee4840785bfbcfa866c660a2074c1fc1"
         },
         {
           "id": "debian-arm64",
-          "archive": "docs/performance/results/local-rust-load-debian-2026-11-23.tar.gz",
+          "archive": "local-rust-load-debian-2026-11-23.tar.gz",
           "prefix": "debian-load",
           "sha256": "d3b2f6867e10ed731bf445cd0e34bc2549704728873ff9582aba93d517b11bf7"
         },
         {
           "id": "mac-debian-append-lock",
-          "archive": "docs/performance/results/plaintext-append-lock-2026-11-23.tar.gz",
+          "archive": "plaintext-append-lock-2026-11-23.tar.gz",
           "prefix": "append-lock",
           "sha256": "af24ca449be7c0697a466cf294e463432372a7a6c5739294486e036442d2e35e"
         },
         {
           "id": "mac-mixed-languages",
-          "archive": "docs/performance/results/local-mixed-languages-mac-2026-11-23.tar.gz",
+          "archive": "local-mixed-languages-mac-2026-11-23.tar.gz",
           "prefix": "mixed-evidence",
           "sha256": "5cb3f8edfdb7f90ec4c9fe83609e43fa48542ebff37ea965f635915b2c488113"
         },
         {
           "id": "mac-c-node",
-          "archive": "docs/performance/results/local-c-node-mac-2026-11-23.tar.gz",
+          "archive": "local-c-node-mac-2026-11-23.tar.gz",
           "prefix": "c-node-evidence",
           "sha256": "7f7e32f99f02a02ff878af66f61358c2b3f8a127eb5481f9069b0d8ceac566aa"
         },
         {
           "id": "mac-cli-transports",
-          "archive": "docs/performance/results/cli-transport-smoke-mac-2026-11-23.tar.gz",
+          "archive": "cli-transport-smoke-mac-2026-11-23.tar.gz",
           "prefix": "transport-smoke",
           "sha256": "d2e3f53026c771fcd08e4b35f87b5f3751ed5bc11cf97f9789131d98628041cf"
         },
         {
           "id": "mac-agent-team-cli",
-          "archive": "docs/performance/results/agent-team-cli-mac-2026-11-23.tar.gz",
+          "archive": "agent-team-cli-mac-2026-11-23.tar.gz",
           "prefix": "agent-team-cli",
           "sha256": "f0c0a97c10bec222d9fa200f0630f095ad2908ede884b65d08e2f58ec361f5bb"
         },
         {
           "id": "debian-codec-instructions",
-          "archive": "docs/performance/results/codec-instructions-debian-2026-11-23.tar.gz",
+          "archive": "codec-instructions-debian-2026-11-23.tar.gz",
           "prefix": "instruction-counts",
           "sha256": "b47bf1d81294acdcdd1ca700a3b00411d3a1f7de95472e484c32bd37c458d637"
         },
         {
           "id": "debian-live-workloads",
-          "archive": "docs/performance/results/live-workloads-debian-2026-11-23.tar.gz",
+          "archive": "live-workloads-debian-2026-11-23.tar.gz",
           "prefix": "debian-cli",
           "sha256": "805ebce3e41b74bc09454e3f601d8d68476dd856060896289c8bfb877ebe9d05"
         },
         {
           "id": "mac-live-bindings",
-          "archive": "docs/performance/results/live-binding-workloads-mac-2026-11-23.tar.gz",
+          "archive": "live-binding-workloads-mac-2026-11-23.tar.gz",
           "prefix": "mac-live-bindings",
           "sha256": "42363c2f93749acc6654614f9c9b1c48faea6df3612a179dc7d5462f0db875f4"
         },
         {
           "id": "mac-debian-virtual-link",
-          "archive": "docs/performance/results/live-workload-virtual-link-2026-11-23.tar.gz",
+          "archive": "live-workload-virtual-link-2026-11-23.tar.gz",
           "prefix": "virtual-link",
           "sha256": "5fc2957bf6ed263cca82e240e3bb6c1020bc58a75b129458dfeef1b3e394e798"
         },
         {
           "id": "windows-c-smoke",
-          "archive": "docs/performance/results/live-workload-c-windows-2026-11-23.tar.gz",
+          "archive": "live-workload-c-windows-2026-11-23.tar.gz",
           "prefix": "windows-c",
           "sha256": "299821f446dab4a9e18717803a8eeca9ee1770a1f657f2596d2a362c6883a375"
         },
         {
           "id": "debian-constrained-fan-in",
-          "archive": "docs/performance/results/live-workloads-constrained-debian-2026-11-23.tar.gz",
+          "archive": "live-workloads-constrained-debian-2026-11-23.tar.gz",
           "prefix": "debian-constrained",
           "sha256": "2286b3463febc2f1ba86f4d8552804be698df813759fcb0e1fb3de06cdf1496c"
         },
         {
           "id": "mac-live-cli",
-          "archive": "docs/performance/results/live-cli-workloads-mac-2026-11-23.tar.gz",
+          "archive": "live-cli-workloads-mac-2026-11-23.tar.gz",
           "prefix": "mac-live-cli",
           "sha256": "67fe8b67601ddc1715c8e7b7946ab8557f9688a86125297f3d4f5d51736e73f8"
         },
         {
           "id": "windows-live-cli",
-          "archive": "docs/performance/results/live-cli-workloads-windows-2026-11-23.tar.gz",
+          "archive": "live-cli-workloads-windows-2026-11-23.tar.gz",
           "prefix": "windows-cli",
           "sha256": "4f0174cd47b247b113ddc4fbb80ec3934f10d8d248619e734871f49516d7d53b"
         },
         {
           "id": "model-holdouts",
-          "archive": "docs/performance/results/benchmark-model-holdouts-2026-11-23.tar.gz",
+          "archive": "benchmark-model-holdouts-2026-11-23.tar.gz",
           "prefix": "benchmark-model",
           "sha256": "7e9a946d7f955159c3e28411198e75e7deff9c0cf2930daef79b2b69050f4245"
         }
@@ -977,19 +977,19 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/plaintext-stored-json-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-stored-json-mac-2026-11-23.tar.gz",
           "prefix": "stored-json",
           "sha256": "0251c81e8656ea364fef095be82ef9c45dc97becd93e3061527d86fac7f92494"
         },
         {
           "id": "rust-go-mac",
-          "archive": "docs/performance/results/plaintext-stored-json-rust-go-mac-2026-11-23.tar.gz",
+          "archive": "plaintext-stored-json-rust-go-mac-2026-11-23.tar.gz",
           "prefix": "stored-json-rust-go",
           "sha256": "1c1aa03fd07c6e6072f11e170ab1a14f6a71b4f291f2470ef5244ba8fc09bfde"
         },
         {
           "id": "debian-read-spike",
-          "archive": "docs/performance/results/plaintext-reads-debian-2026-11-23.tar.gz",
+          "archive": "plaintext-reads-debian-2026-11-23.tar.gz",
           "prefix": "debian-plaintext-reads",
           "sha256": "75a0120c1347ec7765ab074f379f1594bd869645dbecd961f42ccc418fc1e852"
         }
@@ -1017,43 +1017,43 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "docs/performance/results/retained-reads-2026-11-23.tar.gz",
+          "archive": "retained-reads-2026-11-23.tar.gz",
           "prefix": "mac-retained",
           "sha256": "ee1b35d3cc27581a00e99defaf9a3777a9f35f3b677628f999994f74e765fc06"
         },
         {
           "id": "debian-arm64",
-          "archive": "docs/performance/results/retained-reads-2026-11-23.tar.gz",
+          "archive": "retained-reads-2026-11-23.tar.gz",
           "prefix": "debian-retained",
           "sha256": "ee1b35d3cc27581a00e99defaf9a3777a9f35f3b677628f999994f74e765fc06"
         },
         {
           "id": "mac-log-catch-up",
-          "archive": "docs/performance/results/cli-log-catch-up-mac-2026-11-23.tar.gz",
+          "archive": "cli-log-catch-up-mac-2026-11-23.tar.gz",
           "prefix": "log-catch-up",
           "sha256": "1846dc9a1ba3006db8fba5ae048db01fcc7886ec9deab089984db18cb9ea4dfa"
         },
         {
           "id": "mac-https-log-catch-up",
-          "archive": "docs/performance/results/cli-log-catch-up-https-mac-2026-11-23.tar.gz",
+          "archive": "cli-log-catch-up-https-mac-2026-11-23.tar.gz",
           "prefix": "log-catch-up-https",
           "sha256": "77e83d89392a9501b83165461d6812f67f8860610cc7ece345d64b699e147755"
         },
         {
           "id": "debian-log-catch-up",
-          "archive": "docs/performance/results/cli-log-catch-up-debian-2026-11-23.tar.gz",
+          "archive": "cli-log-catch-up-debian-2026-11-23.tar.gz",
           "prefix": "debian-retained",
           "sha256": "7161ba49c41742379f236d4595328bad3093313ab5294767598e13d1ddf75e10"
         },
         {
           "id": "debian-current-https-log-catch-up",
-          "archive": "docs/performance/results/cli-log-catch-up-current-debian-2026-11-23.tar.gz",
+          "archive": "cli-log-catch-up-current-debian-2026-11-23.tar.gz",
           "prefix": "debian-retained-current",
           "sha256": "b7794796f698dc5e8861cf31338f4b5a3cce8441dfa9133ddc757fffe0f96599"
         },
         {
           "id": "windows-log-catch-up",
-          "archive": "docs/performance/results/cli-log-catch-up-windows-2026-11-23.tar.gz",
+          "archive": "cli-log-catch-up-windows-2026-11-23.tar.gz",
           "prefix": "windows-retained",
           "sha256": "928e75ac5ef311f610f528f7eddf5e7667b1e73e934f3ee638ab9043bcac1e2b"
         }

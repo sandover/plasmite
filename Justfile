@@ -120,8 +120,12 @@ serve-dev-test:
 osc-example-test:
 	PYTHONDONTWRITEBYTECODE=1 uv run --with python-osc==1.10.2 python scripts/test_osc_example.py
 
+# Keep archives and oversized files out of the repository.
+repo-files:
+	python3 scripts/check_repo_files.py
+
 # Core, deterministic checks for every local change and pull request.
-check: _trim-target fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-lite3
+check: _trim-target repo-files fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-lite3
 
 # Cargo never removes builds that newer ones replace, so target/ grows without bound.
 # A clean build is about 1 GB and takes under a minute, so past 2 GB start over.
