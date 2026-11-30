@@ -112,24 +112,36 @@ reader wakeups, or a resource that all pools share. Use those same named jobs
 for the native platform checks, then add HTTPS and UDP as separate runs with
 their own delivery checks.
 
-## Proposed scenario targets
+## Release scenarios and targets
 
-These starting targets need approval before they become release criteria.
-The 1.3 upgrade comparison stays separate from each scenario's target.
+Brandon approved the agent team, CI log catch-up, image handoff and fan-in
+targets on November 28. The device hub replaces the earlier sensor hub
+scenario. Its target remains a proposal. Compare each scenario with the
+same work on 1.3.0 as well as with its own target.
 
-| Scenario | Representative work | Proposed target |
-| --- | --- | --- |
-| Agent team | One writer sends five 16 KiB prompts or diffs per second to sixteen matching readers. Exercise local follow, HTTPS, and MCP with equivalent consumer work where each path supports it. | No missing committed messages on reliable paths. P99 to the last reader stays within 100 ms. On a named host, sixteen quiet readers together use at most 1% of one core. |
-| Sensor hub | Four producers each send 25 small JSON readings per second to one reader on a physical Raspberry Pi, using explicit flush to the card. | No missing committed readings. P99 to the reader stays within 100 ms. Size the pool for at least 60 seconds of retained history. |
-| CI log catch-up | A running CLI pipe reads 10,000 retained JSON log records carrying 16 KiB each and checks every record. | Drain the history in two seconds. Report command startup separately. |
-| Image handoff | Two processes send and verify exact image bytes, first at thirty 192 KiB images per second, then at five 769 KiB images per second. | P99 stays within 100 ms with no missing committed images. Include retention and memory with throughput and latency. |
-| Fan-in | Four processes each offer 250 small JSON writes per second to one pool, with one and four independent readers. Extend the rate until queues or lag grow. | At 1,000 total writes per second, deliver every committed message with local P99 within 10 ms. Report the rate where each topology starts to fall behind. |
+| Scenario | Workload and hosts | 1.3.0 comparison | Target | If 2.0 falls short |
+| --- | --- | --- | --- | --- |
+| Agent team | One writer sends five 16 KiB prompts or diffs per second to sixteen readers on Mac, Debian ARM64 with and without limits, and Windows. Exercise local follow, HTTPS and MCP. | Run the same local and HTTPS follow workload. Report MCP separately where 1.3 uses different delivery semantics. | Deliver every committed message on reliable paths. Keep p99 to the last reader within 100 ms and the CPU use of sixteen quiet readers within 1% of one core. | Brandon decides whether to optimize reader coordination, document the reader limit, or revise the target. |
+| Device hub | Four writers send bursts of eight 16-byte IMU readings at 400 or 1,000 samples per second per writer on Mac, Debian ARM64 with and without limits, and Windows. | Feed the same native byte fields individually through the 1.3 binary path, with the same arrival schedule and readback. | Proposed target on constrained Debian at 4,000 readings per second: deliver every committed reading within 10 ms at p99 from hub feed to verified read. Track queue rejections and CPU. | Brandon decides whether to optimize batch handling, document the supported sensor rate, or revise the target. |
+| CI log catch-up | A CLI pipe reads 10,000 retained 16 KiB JSON logs and checks the next live message on Mac, Debian ARM64 with and without limits, and Windows. Run locally and over HTTPS. | Seed the same log and check the same sequence, data and next live message in 1.3. | Drain the history within two seconds. Report CLI startup separately. | Brandon decides whether to optimize the affected read path, document its catch-up limit, or revise the target. |
+| Image handoff | Two processes send and verify images at thirty 192 KiB images per second and then at five 769 KiB images per second on Mac, Debian ARM64 with and without limits, and Windows. | Pass the same image bytes through the 1.3 binary path on the same schedule. | Deliver every committed image within 100 ms at p99. Report retention and memory. | Brandon decides whether to optimize byte conversion, document a payload limit, or revise the target. |
+| Fan-in | Four writers offer 250 small JSON messages per second each to one pool, with one and four readers on Mac, Debian ARM64 with and without limits, and Windows. | Use the same four writers, rates, and reader counts in 1.3. | Deliver every committed message within 10 ms at p99 at 1,000 total writes per second. Increase the rate and report where readers fall behind. | Brandon decides whether to optimize writer contention, document a rate limit, or revise the target. |
 
-The first [live matrix](README.md#run-the-live-workload-matrix) uses four
-checked-in profiles. [Fan-in](../../scripts/performance/fan-in.json) covers
-small JSON. [Agent team](../../scripts/performance/agent-team.json) covers
-16 KiB text. [Small binary](../../scripts/performance/small-binary.json)
-and [image handoff](../../scripts/performance/image-handoff.json) cover
-256-byte and 256 KiB payloads. The [retained-history harness](retained-reads.md)
-covers log catch-up. Use these profiles to measure delivery while the
-targets remain proposals.
+Label Windows runs with the artifact architecture and whether the VM
+emulates it. Report missed targets with the measured difference, the
+affected workload and the proposed response. Use matched durability,
+arrival schedules and consumer checks where the transports support them.
+
+The device hub measures single-message writes and reads before the cutover.
+After batch support lands, repeat with batched writes and reads on the final
+candidate. Count readings as well as messages and report the device's time
+to fill a batch separately from the hub's delivery latency.
+
+The [live matrix](README.md#run-the-live-workload-matrix) has runnable
+[fan-in](../../scripts/performance/fan-in.json),
+[agent-team](../../scripts/performance/agent-team.json) and
+[image-handoff](../../scripts/performance/image-handoff.json) profiles.
+The current image profile uses a 256 KiB sample. Extend it to the two
+release fixture sizes before measuring the image target. The
+[CI log catch-up profile](../../scripts/performance/ci-log-catch-up.json) runs in the
+[retained-history harness](retained-reads.md).

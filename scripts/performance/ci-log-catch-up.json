@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "scenario": "ci-log-catch-up",
+  "surface": "cli",
+  "lane": "follow-lookback",
+  "seed_records": 10000,
+  "depth": 10000,
+  "log_bytes": 16384,
+  "repeats": 5
+}

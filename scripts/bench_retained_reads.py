@@ -126,24 +126,48 @@ class Build:
                 "python": python, "sha256": {str(path.relative_to(self.root)): file_hash(path)
                                              for path in files}}
 
-    def prepare(self, directory, fixture, count, text, pool_bytes):
+    def prepare(self, directory, fixture, count, text, pool_bytes, exact_time):
         self.path = directory / f"{self.name}.plasmite"
         command = [self.cli, "pool", "create", self.path, "--size", str(pool_bytes)]
         if self.format == "plaintext":
-            command.append("--text")
+            help_text = subprocess.check_output(
+                [self.cli, "pool", "create", "--help"], text=True, timeout=10,
+            )
+            if "--text" in help_text:
+                command.append("--text")
         subprocess.run(command, check=True, capture_output=True, timeout=20)
+        with self.path.open("rb") as pool:
+            binary = pool.read(4) == b"PLSM"
+        if binary != (self.format == "binary"):
+            raise ValueError(f"{self.name} did not create the requested {self.format} pool")
         self.times = []
+        receipt_only = False
         fixture.seek(0)
         with child(self.feed(self.path), stdin=fixture) as process:
             for seq in range(1, count + 1):
                 record = object_line(process)
-                verify(record["seq"], record["data"], seq, text, record["meta"]["tags"])
+                if "data" in record:
+                    verify(record["seq"], record["data"], seq, text, record["meta"]["tags"])
+                else:
+                    receipt_only = True
+                    if record["seq"] != seq:
+                        raise ValueError("feed returned an unexpected sequence")
                 self.times.append(record["time"])
             if process.stdout.readline() or process.wait(timeout=5):
                 raise RuntimeError("fixture feed did not finish cleanly")
-        nanoseconds = list(map(timestamp_ns, self.times))
-        if any(a >= b for a, b in zip(nanoseconds, nanoseconds[1:])):
-            raise ValueError("fixture requires strictly increasing stored times")
+        if receipt_only:
+            with child([self.cli, "--format", "json", "fetch", self.path]) as process:
+                for seq, instant in enumerate(self.times, start=1):
+                    record = object_line(process)
+                    verify(record["seq"], record["data"], seq, text, record["meta"]["tags"])
+                    if record["time"] != instant:
+                        raise ValueError("feed receipt time disagrees with stored time")
+                if process.stdout.readline() or process.wait(timeout=5):
+                    raise RuntimeError("fixture verification did not finish cleanly")
+        if exact_time:
+            nanoseconds = list(map(timestamp_ns, self.times))
+            if any(a >= b for a, b in zip(nanoseconds, nanoseconds[1:])):
+                raise ValueError("exact-time fixture requires strictly increasing stored times")
 
     def target(self):
         return f"{self.origin}/{self.path.stem}" if self.origin else self.path
@@ -210,7 +234,12 @@ def measure(build, surface, lane, depth, fixture, text):
                 raise ValueError("binding lost the history-to-live transition")
             result["live_ns"] = CLOCK() - began_live
             receipt = object_line(writer)
-            verify(receipt["seq"], receipt["data"], last + 1, text, receipt["meta"]["tags"])
+            if receipt["seq"] != last + 1:
+                raise ValueError("live feed returned an unexpected sequence")
+            if "data" in receipt:
+                verify(receipt["seq"], receipt["data"], last + 1, text, receipt["meta"]["tags"])
+            if surface == "cli" and received["time"] != receipt["time"]:
+                raise ValueError("live feed receipt time disagrees with the delivered time")
             build.times.append(receipt["time"])
             writer.stdin.close()
             if writer.wait(timeout=5):
@@ -227,7 +256,8 @@ def python_worker(path, lane, first, last, instant, fixture):
     first, last = int(first), int(last)
     text = Path(fixture).read_text(encoding="utf-8")
     following = lane == "follow-lookback"
-    legacy = not hasattr(plasmite, "open_pool")
+    open_default = getattr(plasmite, "open", getattr(plasmite, "open_pool", None))
+    legacy = open_default is None
     with ExitStack() as stack:
         began = CLOCK()
         if legacy:
@@ -238,7 +268,7 @@ def python_worker(path, lane, first, last, instant, fixture):
                 timeout_ms=5000, error_on_gap=True
             ))
         else:
-            pool = stack.enter_context(plasmite.open_pool(path))
+            pool = stack.enter_context(open_default(path))
             if following:
                 reader = stack.enter_context(pool.follow(last=last - first + 1))
             else:
@@ -266,17 +296,32 @@ def python_worker(path, lane, first, last, instant, fixture):
 
 
 def main():
+    settings = argparse.ArgumentParser(add_help=False)
+    settings.add_argument("--workload", type=Path)
+    selected, _ = settings.parse_known_args()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", nargs=4, metavar=("NAME", "REVISION", "ROOT", "FORMAT"),
                         action="append", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--workload", type=Path, help="load a versioned catch-up profile")
     parser.add_argument("--transport", choices=("local", "https"), default="local")
     parser.add_argument("--surface", choices=SURFACES, action="append")
     parser.add_argument("--lane", choices=LANES, action="append")
     parser.add_argument("--seed-records", default=4096, type=int)
     parser.add_argument("--depth", default=[], action="append", type=int)
     parser.add_argument("--repeats", default=5, type=int)
+    if selected.workload is not None:
+        try:
+            profile = json.loads(selected.workload.read_text())
+            if (profile["version"] != 1 or profile["surface"] not in SURFACES
+                    or profile["lane"] not in LANES or profile["log_bytes"] != 16384):
+                raise ValueError("unsupported catch-up profile")
+            parser.set_defaults(surface=[profile["surface"]], lane=[profile["lane"]],
+                                seed_records=int(profile["seed_records"]), depth=[int(profile["depth"])],
+                                repeats=int(profile["repeats"]))
+        except (OSError, ValueError, TypeError, KeyError) as error:
+            parser.error(f"invalid workload {selected.workload}: {error}")
     args = parser.parse_args()
     depths = args.depth or [128, 2048]
     surfaces = args.surface or SURFACES
@@ -306,7 +351,8 @@ def main():
                       "runner_sha256": file_hash(Path(__file__)), "builds": metadata,
                       "payload_sha256": file_hash(text_path), "log_bytes": len(text.encode()),
                       "pool_bytes": pool_bytes, "seed_records": args.seed_records, "depths": depths,
-                      "surfaces": surfaces, "lanes": lanes, "transport": args.transport})
+                      "surfaces": surfaces, "lanes": lanes, "transport": args.transport,
+                      "workload_sha256": file_hash(args.workload) if args.workload else None})
         for index, build in enumerate(builds):
             pool_directory = directory
             if args.transport == "https":
@@ -316,7 +362,8 @@ def main():
                     servers, build.cli, server, https=True, udp=False, udp_follow=False,
                 )
                 build.origin = origins["https"]
-            build.prepare(pool_directory, fixture, args.seed_records, text, pool_bytes)
+            build.prepare(pool_directory, fixture, args.seed_records, text, pool_bytes,
+                          exact_time="fetch-time" in lanes)
         cases = [(surface, lane, depth, build) for surface in surfaces for lane in lanes
                  for depth in depths for build in builds]
         for repeat in range(args.repeats):
@@ -334,7 +381,7 @@ if __name__ == "__main__":
     elif sys.argv[1:2] == ["_version"]:
         import plasmite
         backend = "ctypes"
-        if hasattr(plasmite, "open_pool"):
+        if hasattr(plasmite, "open") or hasattr(plasmite, "open_pool"):
             from plasmite._views import VIEW_BACKEND
             backend = VIEW_BACKEND
         print(f"{platform.python_version()} ({backend})")
