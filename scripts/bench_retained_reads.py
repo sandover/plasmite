@@ -295,6 +295,20 @@ def python_worker(path, lane, first, last, instant, fixture):
             raise RuntimeError("finite reader returned extra records")
 
 
+def load_workload(path):
+    profile = json.loads(path.read_text(encoding="utf-8"))
+    if (profile["version"] != 1 or profile["surface"] not in SURFACES
+            or profile["lane"] not in LANES or profile["log_bytes"] != 16384):
+        raise ValueError("unsupported catch-up profile")
+    seed, depth, repeats = (profile[field] for field in ("seed_records", "depth", "repeats"))
+    if any(type(value) is not int for value in (seed, depth, repeats)) or not (
+        0 < depth <= seed and repeats > 0
+    ):
+        raise ValueError("provide a positive depth up to the seed count and positive repeats")
+    return dict(surface=[profile["surface"]], lane=[profile["lane"]],
+                seed_records=seed, depth=[depth], repeats=repeats)
+
+
 def main():
     settings = argparse.ArgumentParser(add_help=False)
     settings.add_argument("--workload", type=Path)
@@ -313,13 +327,7 @@ def main():
     parser.add_argument("--repeats", default=5, type=int)
     if selected.workload is not None:
         try:
-            profile = json.loads(selected.workload.read_text())
-            if (profile["version"] != 1 or profile["surface"] not in SURFACES
-                    or profile["lane"] not in LANES or profile["log_bytes"] != 16384):
-                raise ValueError("unsupported catch-up profile")
-            parser.set_defaults(surface=[profile["surface"]], lane=[profile["lane"]],
-                                seed_records=int(profile["seed_records"]), depth=[int(profile["depth"])],
-                                repeats=int(profile["repeats"]))
+            parser.set_defaults(**load_workload(selected.workload))
         except (OSError, ValueError, TypeError, KeyError) as error:
             parser.error(f"invalid workload {selected.workload}: {error}")
     args = parser.parse_args()

@@ -6,6 +6,7 @@ import unittest
 
 from bench_live_matrix import SCENARIOS, workload_set
 from bench_local_load import fixture_file, summarize, udp_supports_fixture, validate
+from bench_retained_reads import load_workload
 
 
 class WorkloadFormat(unittest.TestCase):
@@ -15,8 +16,10 @@ class WorkloadFormat(unittest.TestCase):
         self.assertTrue(workloads)
         for path in workloads:
             with self.subTest(workload=path.name):
-                validate(json.loads(path.read_text(encoding="utf-8")))
-
+                if path.name == "ci-log-catch-up.json":
+                    self.assertEqual(load_workload(path)["depth"], [10_000])
+                else:
+                    validate(json.loads(path.read_text(encoding="utf-8")))
 
     def test_matrix_covers_each_binding_in_both_roles(self):
         for scenario in SCENARIOS:
