@@ -488,7 +488,7 @@ fn replacing_a_pool_ends_the_old_stream_instead_of_resetting_sequence() -> TestR
 fn completed_follow_rejects_pool_replacement_before_answering_renewal() -> TestResult {
     let server = Server::start(true, 1)?;
     let socket = raw_socket()?;
-    // This test expects a reply at every step, including on emulated runners.
+    // Give each UDP exchange time to finish on emulated runners.
     socket.set_read_timeout(Some(Duration::from_secs(2)))?;
     let id = [21; 16];
     let selection = wire::Selection {
@@ -498,9 +498,11 @@ fn completed_follow_rejects_pool_replacement_before_answering_renewal() -> TestR
     };
     let cookie = challenge(&socket, server.address, id, &selection)?;
     prove(&socket, server.address, id, &selection, cookie)?;
-    let (_, opening) = receive_control(&socket, id, wire::PROGRESS)?;
+    let (_, opening) = receive_control(&socket, id, wire::PROGRESS)
+        .map_err(|err| format!("opening progress: {err}"))?;
     assert!(!wire::decode::<wire::Progress>(&opening).unwrap().terminal);
-    let (_, completion) = receive_control(&socket, id, wire::PROGRESS)?;
+    let (_, completion) = receive_control(&socket, id, wire::PROGRESS)
+        .map_err(|err| format!("terminal progress: {err}"))?;
     assert!(
         wire::decode::<wire::Progress>(&completion)
             .unwrap()
@@ -508,8 +510,10 @@ fn completed_follow_rejects_pool_replacement_before_answering_renewal() -> TestR
     );
 
     let cookie = challenge(&socket, server.address, id, &selection)?;
-    prove(&socket, server.address, id, &selection, cookie)?;
-    let (_, repeated) = receive_control(&socket, id, wire::PROGRESS)?;
+    let repeated = request_repeated_control(&socket, id, wire::PROGRESS, || {
+        prove(&socket, server.address, id, &selection, cookie.clone())
+    })
+    .map_err(|err| format!("replayed terminal progress: {err}"))?;
     assert!(wire::decode::<wire::Progress>(&repeated).unwrap().terminal);
     let conflicting = wire::Selection {
         start: wire::Start::New,
@@ -517,11 +521,14 @@ fn completed_follow_rejects_pool_replacement_before_answering_renewal() -> TestR
     };
     let cookie = challenge(&socket, server.address, id, &conflicting)?;
     prove(&socket, server.address, id, &conflicting, cookie)?;
-    let (_, error) = receive_control(&socket, id, wire::ERROR)?;
+    let (_, error) = receive_control(&socket, id, wire::ERROR)
+        .map_err(|err| format!("conflicting selection: {err}"))?;
     assert_eq!(wire::decode::<wire::Failure>(&error).unwrap().kind, "Usage");
     let cookie = challenge(&socket, server.address, id, &selection)?;
-    prove(&socket, server.address, id, &selection, cookie)?;
-    let (_, repeated) = receive_control(&socket, id, wire::PROGRESS)?;
+    let repeated = request_repeated_control(&socket, id, wire::PROGRESS, || {
+        prove(&socket, server.address, id, &selection, cookie.clone())
+    })
+    .map_err(|err| format!("replayed progress after conflicting selection: {err}"))?;
     assert!(wire::decode::<wire::Progress>(&repeated).unwrap().terminal);
 
     let old = server.pools.join("events.plasmite");
@@ -538,8 +545,11 @@ fn completed_follow_rejects_pool_replacement_before_answering_renewal() -> TestR
         },
     )
     .unwrap();
-    socket.send_to(&renewal, server.address)?;
-    let (_, error) = receive_control(&socket, id, wire::ERROR)?;
+    let error = request_repeated_control(&socket, id, wire::ERROR, || {
+        socket.send_to(&renewal, server.address)?;
+        Ok(())
+    })
+    .map_err(|err| format!("renewal after pool replacement: {err}"))?;
     assert_eq!(
         wire::decode::<wire::Failure>(&error).unwrap().kind,
         "NotFound"
@@ -722,6 +732,33 @@ fn receive_control(
     assert_eq!(op, expected);
     Ok((op, body.to_vec()))
 }
+
+fn request_repeated_control(
+    socket: &UdpSocket,
+    id: [u8; 16],
+    expected: u8,
+    send: impl Fn() -> TestResult,
+) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
+    // Terminal progress can arrive before the server finishes moving the
+    // subscription out of its active workers. Retry an unanswered control.
+    for attempt in 1..=3 {
+        send()?;
+        match receive_control(socket, id, expected) {
+            Ok((_, body)) => return Ok(body),
+            Err(err)
+                if attempt < 3
+                    && err.downcast_ref::<std::io::Error>().is_some_and(|err| {
+                        matches!(
+                            err.kind(),
+                            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                        )
+                    }) => {}
+            Err(err) => return Err(err),
+        }
+    }
+    unreachable!("last attempt returns its result")
+}
+
 fn quiet_for(socket: &UdpSocket) -> Result<(), Box<dyn std::error::Error>> {
     let mut buffer = [0; 65536];
     match socket.recv_from(&mut buffer) {

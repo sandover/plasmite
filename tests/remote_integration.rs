@@ -654,11 +654,13 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
     let append_client = base_client.clone();
     let writer_pool = append_client.open_pool(&pool_ref, false)?;
     let tail_pool = base_client.open_pool(&pool_ref, false)?;
+    // Complete the HTTPS setup within the client's request deadline before
+    // starting the writer. The one-second assertion covers cancellation.
+    let mut tail = tail_pool.follow(ReadOptions::since(Since::Oldest))?;
 
     let cancel = Arc::new(AtomicBool::new(false));
     let done = Arc::new(AtomicBool::new(false));
 
-    let (tail_started_tx, tail_started_rx) = mpsc::channel::<()>();
     let (first_message_tx, first_message_rx) = mpsc::channel::<()>();
 
     let done_writer = Arc::clone(&done);
@@ -682,15 +684,6 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
     let cancel_tail = Arc::clone(&cancel);
     let done_tail = Arc::clone(&done);
     let reader = std::thread::spawn(move || -> Result<usize, String> {
-        // No timeout: a tail's timeout is a deadline from its start, so a slow first
-        // append would end it empty. The writer appends every 10 ms, so each read
-        // returns soon and the loop checks for cancellation.
-        let mut tail = tail_pool
-            .follow(ReadOptions::since(Since::Oldest))
-            .map_err(|err| err.to_string())?;
-        tail_started_tx
-            .send(())
-            .map_err(|err| format!("failed to signal tail start: {err}"))?;
         let mut observed = 0usize;
         loop {
             if cancel_tail.load(Ordering::Acquire) {
@@ -715,9 +708,6 @@ fn remote_tail_cancel_under_active_writes_is_prompt() -> TestResult<()> {
         }
     });
 
-    tail_started_rx
-        .recv_timeout(Duration::from_secs(1))
-        .map_err(|err| format!("tail failed to start: {err}"))?;
     first_message_rx
         .recv_timeout(Duration::from_secs(5))
         .map_err(|err| format!("tail did not observe a message before cancel: {err}"))?;
