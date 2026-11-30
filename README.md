@@ -12,7 +12,7 @@
 
 What would make it pleasant and predictable for programs (and agents) to communicate?
 
-- Programs come and go... so **message channels should outlast them**
+- Programs and agents come and go... so **message channels should outlast them**
 - Machines crash... so **channels should live on disk**
 - Disks are finite... so **channels should have a bounded size**
 - Brokers bring complexity and ceremony... so **local messaging shouldn't need one**
@@ -21,13 +21,11 @@ What would make it pleasant and predictable for programs (and agents) to communi
 
 So, there's **Plasmite**.
 
-Programs and scripts (shell, Rust, C, Python, Go or JS) send JSON messages into a channel called a *pool*. A pool is a ring buffer on disk: it keeps the most recent messages and overwrites the oldest when it fills. Three verbs, in the CLI and every library:
+Participants (shell, Rust, C, Python, Go, JS and MCP clients) send JSON messages into a channel called a *pool*. A pool is a ring buffer on disk: it keeps the most recent messages and overwrites the oldest when it fills. Three basic verbs do most of the work:
 
 - `feed` sends a message
 - `fetch` reads what's already in the pool, then stops
 - `follow` waits for new messages (like `tail -f`)
-
-On the command line, `pls` is short for `plasmite`, and `pls` on its own lists your pools.
 
 #### Local message passing
 
