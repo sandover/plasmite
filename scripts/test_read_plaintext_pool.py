@@ -163,6 +163,7 @@ class PlaintextReaderTests(unittest.TestCase):
             size = 5 * 2**30 if sys.platform != "win32" else 32768
             pool(path, size=size, advice={"future": "optional"})
             result = extract(path)
+            verify_plasmite(path, result.stdout)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(IDENTITY.encode(), result.stderr)
         expected = [

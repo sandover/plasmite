@@ -110,7 +110,8 @@ benchmark-harness-test:
 
 # Check standalone time, type and sequence preservation at large file offsets.
 plaintext-reader-test:
-	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_read_plaintext_pool.py
+	mkdir -p "${GOCACHE:-tmp/go-cache}"
+	GOCACHE="${GOCACHE:-$(pwd)/tmp/go-cache}" PYTHONDONTWRITEBYTECODE=1 PLASMITE_BIN="$(pwd)/target/debug/plasmite" python3 scripts/test_read_plaintext_pool.py --with-go
 
 # Check development server readiness and process ownership with disposable children.
 serve-dev-test:
