@@ -11,7 +11,7 @@ repeats per process. Both clients use the same portable Wasm artifact. Tests and
 builds stopped during timing. The fixtures contain JSON-safe values, so both
 paths request the same application data. Each append returns committed identity
 and permits reading the selected field. Setup and complete verification sit
-outside timing. See [build fingerprints](environment.json), [raw runs](runs.json)
+outside timing. See [build fingerprints](environment.json), [raw runs](#archived-evidence "runs.json")
 and client/server sources (outside Git).
 
 ## Removing repeated acquisition
