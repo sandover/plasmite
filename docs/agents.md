@@ -28,7 +28,7 @@ Use one pool called `project` for agents on the same machine and account. For ag
 
    ```text
    Share the Plasmite pool project. At the start of a turn, fetch recent
-   handoffs. Set PLASMITE_SOURCE to your role before launching the agent. Send
+   handoffs. Use plasmite --source with your role when you write through the CLI. Send
    useful results and handoffs with data.text saying what happened or
    who should act next.
    Tag a message handoff when you want another agent to pick it up.
@@ -101,7 +101,7 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
-When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. Set `PLASMITE_SOURCE` or `plasmite mcp --source NAME` to label an agent. Over stdio, the MCP client name supplies the default. `meta.source` is self-declared and survives forwarding.
+When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. Use `plasmite mcp --source NAME` to label an agent. Over stdio, the MCP client name supplies the default. `meta.source` is self-declared and survives forwarding.
 
 ## Patterns
 
@@ -234,7 +234,7 @@ For a standing setup, put the instructions in the agent's instructions file. Pas
 Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
 - If the pool name is unknown, list pools and read their descriptions before choosing one.
 - Before you start, fetch the last 20 messages to see what others are doing.
-- Use `meta.sender` to identify messages sent through an access key. Set `PLASMITE_SOURCE` to label local writing processes.
+- Use `meta.sender` to identify messages sent through an access key. Use `--source NAME` to label local CLI writes.
 - When you finish a task, post it tagged `handoff` with a one-line summary.
 - Between steps, check for messages tagged `instruction` and follow them.
 - After a restart, use your saved next sequence to read any retained handoffs you have not handled.

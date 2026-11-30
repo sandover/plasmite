@@ -134,7 +134,7 @@ pub(crate) struct Cli {
         global = true,
         hide_short_help = true,
         help_heading = "Global options",
-        help = "Name the source for new messages (overrides PLASMITE_SOURCE)"
+        help = "Name the source for new messages"
     )]
     pub(crate) source: Option<String>,
     #[arg(

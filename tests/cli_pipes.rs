@@ -76,10 +76,7 @@ fn feed_preserves_the_source_through_a_json_pipe() {
     };
     let from_env = write(None);
     assert!(from_env.status.success(), "{from_env:?}");
-    assert_eq!(
-        parse_json_lines(&from_env.stdout)[0]["meta"]["source"],
-        "env-agent"
-    );
+    assert!(parse_json_lines(&from_env.stdout)[0]["meta"].get("source").is_none());
     let explicit = write(Some("cli-agent"));
     assert!(explicit.status.success(), "{explicit:?}");
     assert_eq!(

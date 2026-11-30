@@ -95,7 +95,7 @@ A forwarded message brings its own tags, so adding `--tag` fails.
 
 **Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`. UDP allows up to 65,507 bytes including Plasmite's framing, and the sending operating system can set a lower limit. Use HTTPS when a message exceeds the sender's UDP limit. See the [shared limits](../spec/v2/SPEC.md#limits) for server capacity.
 
-Use `--source NAME` or set `PLASMITE_SOURCE` to label new messages. The flag takes precedence. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
+Use `--source NAME` to label new messages. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
 
 ## Output
 

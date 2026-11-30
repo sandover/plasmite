@@ -208,7 +208,6 @@ fn mcp_stdio_negotiates_legacy_and_still_validates_modern_requests() {
     let pool_dir = temp.path().join("pools");
     let mut child = cli()
         .args(["--dir", pool_dir.to_str().expect("pool dir"), "mcp"])
-        .env_remove("PLASMITE_SOURCE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
@@ -306,7 +305,6 @@ fn two_mcp_stdio_connections_label_messages_in_the_same_pool() {
             .arg("--dir")
             .arg(directory.path())
             .args(["mcp", "--source", source])
-            .env_remove("PLASMITE_SOURCE")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
