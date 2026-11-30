@@ -45,6 +45,14 @@ namespace and passed 85 tests, including all eight subprocess cases. The
 directory-permission test needs an ordinary user and passed in the first
 run. The two runs cover the complete core suite in this environment.
 
+Source `9c4c8d7`, after Lite3 removal, passed 220 native ARM64 library
+tests and both serial bridge tests. The serial fixture delivered the 1 kHz
+stream, skipped corrupt and oversized frames, and sent only new commands
+back to the device. The ARM compatibility script also passed again in
+both directions with the 64-byte record alignment. It confirmed the
+32-bit mapping limit. The QEMU process ran with a 25% CPU quota and a
+512 MiB memory limit in the Debian guest.
+
 ## Plaintext recovery on Debian ARM64
 
 On November 30, source revision `ad017ef` passed the recovery checks in the
