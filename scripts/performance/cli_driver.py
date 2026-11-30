@@ -9,7 +9,10 @@ import subprocess
 import sys
 from threading import Event, Thread
 
-from load_schedule import Clock, fixture_payload, write_results
+if __package__:
+    from .load_schedule import Clock, fixture_payload, write_results
+else:
+    from load_schedule import Clock, fixture_payload, write_results
 
 # Native readers also know this fixture. The runner omits untimed sequences.
 WARMUP = {"device": "roof", "id": 9007199254740991, "reading": 21}
@@ -43,7 +46,16 @@ def next_message(process):
     return json.loads(line) if line else None
 
 
-def feed_through_pipe(cli, path, clock, ready, args, payload):
+def receipt_sequence(receipt, payload, *, legacy):
+    if isinstance(receipt, dict):
+        sequence = receipt.get("seq")
+        confirmed = receipt.get("data") == payload if legacy else isinstance(receipt.get("time"), str)
+        if type(sequence) is int and sequence > 0 and confirmed:
+            return sequence
+    raise ValueError(f"invalid CLI write receipt for ID {payload.get('id')}")
+
+
+def feed_through_pipe(cli, legacy, path, clock, ready, args, payload):
     datagram_send = path.startswith("udp://")
     with open_pipe(feed_command(cli, path, args[4]), writing=True, datagram_send=datagram_send) as process:
         def feed(payload):
@@ -51,10 +63,7 @@ def feed_through_pipe(cli, path, clock, ready, args, payload):
             process.stdin.flush()
             if datagram_send:
                 return None
-            message = next_message(process)
-            if message is None or message["data"] != payload:
-                raise ValueError(f"invalid CLI write receipt for ID {payload.get('id')}")
-            return message["seq"]
+            return receipt_sequence(next_message(process), payload, legacy=legacy)
 
         if datagram_send:
             # This notice says the sender is ready. It acknowledges no datagram.
@@ -139,7 +148,9 @@ def main():
     clock = Clock()
     started = clock.now()
     if role == "write":
-        result, startup_key, first_receipt_ns = feed_through_pipe(cli, path, clock, ready, args[2:], payload)
+        result, startup_key, first_receipt_ns = feed_through_pipe(
+            cli, release == "legacy", path, clock, ready, args[2:], payload,
+        )
     elif role == "read":
         result, startup_key, first_receipt_ns = follow_through_pipe(cli, release == "legacy", path, clock, ready, payload)
     else:

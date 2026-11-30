@@ -7,6 +7,7 @@ import unittest
 from bench_live_matrix import SCENARIOS, workload_set
 from bench_local_load import fixture_file, summarize, udp_supports_fixture, validate
 from bench_retained_reads import load_workload
+from performance.cli_driver import receipt_sequence
 
 
 class WorkloadFormat(unittest.TestCase):
@@ -44,6 +45,22 @@ class WorkloadFormat(unittest.TestCase):
 
 
 class DeliveryAccounting(unittest.TestCase):
+    def test_current_cli_receipt_has_a_sequence_and_time(self):
+        payload = {"id": 3, "reading": 21}
+        receipt = {"seq": 2, "time": "2026-11-30T00:00:00.000000000Z"}
+        self.assertEqual(receipt_sequence(receipt, payload, legacy=False), 2)
+        with self.assertRaisesRegex(ValueError, "invalid CLI write receipt for ID 3"):
+            receipt_sequence({**receipt, "seq": True}, payload, legacy=False)
+        with self.assertRaisesRegex(ValueError, "invalid CLI write receipt for ID 3"):
+            receipt_sequence({"seq": 2}, payload, legacy=False)
+
+    def test_legacy_cli_receipt_checks_payload(self):
+        payload = {"id": 3, "reading": 21}
+        receipt = {"seq": 2, "data": payload}
+        self.assertEqual(receipt_sequence(receipt, payload, legacy=True), 2)
+        with self.assertRaisesRegex(ValueError, "invalid CLI write receipt for ID 3"):
+            receipt_sequence({**receipt, "data": {"id": 3}}, payload, legacy=True)
+
     def test_udp_send_keeps_loss_and_queue_rejections_distinct(self):
         writer = {
             "scheduled": [
