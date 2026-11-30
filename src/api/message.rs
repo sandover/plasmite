@@ -1201,14 +1201,21 @@ impl TailReader<'_> {
         max_count: usize,
         max_bytes: usize,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
+        self.poll_batch_selected(wait, max_count, max_bytes, select_frame_json)
+    }
+
+    fn poll_batch_selected<T>(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<ReadStatus<Vec<T>>, Error> {
         Ok(
-            match self.state.next_batch_wait(
-                self.pool,
-                Some(wait),
-                max_count,
-                max_bytes,
-                select_frame_json,
-            )? {
+            match self
+                .state
+                .next_batch_wait(self.pool, Some(wait), max_count, max_bytes, select)?
+            {
                 TailOutcome::Item(messages) => ReadStatus::Message(messages),
                 TailOutcome::WaitExpired => ReadStatus::Waiting,
                 TailOutcome::Finished => ReadStatus::Complete,
@@ -1259,6 +1266,17 @@ impl ViewFollow<'_> {
         max_bytes: usize,
     ) -> Result<ReadStatus<Vec<Vec<u8>>>, Error> {
         self.0.poll_json_batch(wait, max_count, max_bytes)
+    }
+
+    pub(crate) fn poll_batch_selected<T>(
+        &mut self,
+        wait: Duration,
+        max_count: usize,
+        max_bytes: usize,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<ReadStatus<Vec<T>>, Error> {
+        self.0
+            .poll_batch_selected(wait, max_count, max_bytes, select)
     }
 
     pub(crate) fn poll_selected<T>(

@@ -2021,11 +2021,17 @@ fn read_batch(
         pool.fetch_view(options)?
     };
     let (_, upper) = reader.position();
-    collect_batch(count, wait, upper, |remaining| {
-        let result = reader.poll_selected(remaining, |frame, tags| {
+    collect_batch(count, wait, upper, |remaining, limit| {
+        let select = |frame, tags: &[String]| {
             // Even a filtered record counts against the per-call scan limit.
             select_mcp_message(frame, tags, include_time).map(Some)
-        });
+        };
+        let result = match reader.poll_batch_selected(remaining, limit, 128 * 1024, select) {
+            Err(error) if error.kind() == ErrorKind::Usage => {
+                reader.poll_batch_selected(remaining, 1, usize::MAX, select)
+            }
+            result => result,
+        };
         (result, reader.position().0)
     })
 }
@@ -2036,8 +2042,9 @@ fn collect_batch(
     upper: Option<u64>,
     mut poll: impl FnMut(
         Duration,
+        usize,
     ) -> (
-        Result<ReadStatus<Option<Box<RawValue>>>, Error>,
+        Result<ReadStatus<Vec<Option<Box<RawValue>>>>, Error>,
         Option<u64>,
     ),
 ) -> Result<ReadBatch, Error> {
@@ -2045,11 +2052,15 @@ fn collect_batch(
     let mut messages = Vec::with_capacity(count);
     let mut examined = 0;
     loop {
-        let (result, mut next_seq) = poll(deadline.saturating_duration_since(Instant::now()));
+        let limit = (count - messages.len())
+            .min(MAX_EXAMINED_COUNT - examined)
+            .min(32);
+        let (result, mut next_seq) =
+            poll(deadline.saturating_duration_since(Instant::now()), limit);
         let ended = match result {
-            Ok(ReadStatus::Message(message)) => {
-                examined += 1;
-                messages.extend(message);
+            Ok(ReadStatus::Message(batch)) => {
+                examined += batch.len();
+                messages.extend(batch.into_iter().flatten());
                 if upper.is_some() && (next_seq.is_none() || next_seq > upper) {
                     "complete"
                 } else if messages.len() == count || examined == MAX_EXAMINED_COUNT {
@@ -3164,8 +3175,8 @@ mod tests {
             .unwrap();
         let pool = Pool::open(&path).unwrap();
         let mut reader = pool.follow_view(Read::since(Since::Oldest)).unwrap();
-        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |wait| {
-            let result = reader.poll_selected(wait, |frame, _| {
+        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |wait, limit| {
+            let result = reader.poll_batch_selected(wait, limit, usize::MAX, |frame, _| {
                 Ok(Some(Some(
                     serde_json::value::to_raw_value(&frame.seq).unwrap(),
                 )))
@@ -3228,9 +3239,9 @@ mod tests {
     fn a_filter_that_matches_nothing_still_has_a_scan_limit() {
         use crate::api::ReadStatus;
         let mut next = 1;
-        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |_| {
+        let batch = super::collect_batch(20, std::time::Duration::ZERO, None, |_, _| {
             next += 1;
-            (Ok(ReadStatus::Message(None)), Some(next))
+            (Ok(ReadStatus::Message(vec![None])), Some(next))
         })
         .unwrap();
         assert!(batch.messages.is_empty());
