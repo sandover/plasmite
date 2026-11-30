@@ -48,7 +48,8 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 | `src/core/text_pool.rs` | Plaintext record layout, paired control records, checksums, checkpoints and full validation for `doctor`. |
 | `src/core/cursor.rs` | Walks retained records in the ring and reports when a writer overwrites a reader's position. |
 | `src/core/notify.rs`, `src/core/notify/` | Best-effort wake-ups using Linux shared-file waits, a Windows event per sequence, and macOS address waits or named semaphores. |
-| `src/core/lite3/` | Private compatibility code for the old snapshot encoding and Rust calls into the C JSON parser. |
+| `src/core/json/` | The Rust interface to the C JSON parser, value validation and Base64 byte fields. |
+| `src/core/lite3/` | Private compatibility code for the old snapshot encoding. |
 | `src/core/error.rs` | `ErrorKind`, `Error` and the exit-code mapping. |
 | `src/core/ring_layout.rs` | The ring map the web UI draws. |
 | `src/api/` | The public Rust API. `client.rs` resolves `PoolRef`s and opens local pools; `message.rs` holds `feed`, `fetch`, `follow` and the shared reader state; `remote.rs` and `remote/` are the HTTP client; `udp.rs` is the UDP client; `access*.rs` and `browser_trust.rs` manage saved connections. |
@@ -83,7 +84,7 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 1. **CLI.** `main.rs` parses the arguments with `cli/args.rs` and calls `cli::dispatch`. `cli/stream.rs::follow` turns the start options into a `Read`, and `cli/support.rs::resolve_pool_target` classifies the reference as a local path, an HTTPS pool or a UDP pool.
 2. **HTTP client.** `RemoteClient::open_pool` checks that the pool exists. `RemotePool::follow` sends `GET /pools/chat/follow?tag=error` with the saved access key. The server streams JSON lines. On Unix, the CLI cancels when the downstream reader closes stdout.
 3. **Server.** `serve.rs` authorizes the key against `access_store.rs`. `http_v2.rs` takes a live-read slot, returns the pool's identity in the `plasmite-incarnation` header, and streams the read in short turns.
-4. **Core.** `api/message.rs` resolves the start under the pool's read lock and keeps each reader's own position. At the end of the pool, the server stops reading until the shared pool waiter reports a change. A skipped sequence raises `RetentionGap`.
+4. **Core.** `api/message.rs` resolves the start and tracks the reader's position. A time start scans retained records in chunks, releasing the read lock between chunks so writers can proceed. At the end of the pool, the server stops reading until the shared pool waiter reports a change. A skipped sequence raises `RetentionGap`.
 5. **Back in the CLI.** Each frame reaches `emit_frame`, which writes each message to stdout in the selected format. If the reader falls behind retention, `report_read_gap` prints a notice and reopens at the reported `next_seq`.
 
 For `plasmite feed chat`, the CLI splits stdin into messages, checks their data and prepares JSON bodies. It groups complete messages for a local or HTTPS batch. A local batch takes the writer lock once, places the records in the ring, publishes the new range and wakes waiting readers. Each receipt identifies one record by sequence and time.

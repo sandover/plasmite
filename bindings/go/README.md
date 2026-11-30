@@ -85,6 +85,7 @@ apply to both.
 | Option | Start or filter |
 | --- | --- |
 | `plasmite.Since(42)` | Start at sequence 42, inclusive. |
+| `plasmite.After(42)` | Resume at sequence 43. |
 | `plasmite.SinceTime(instant)` | Start at a `time.Time`. |
 | `plasmite.SinceAgo(5 * time.Minute)` | Start five minutes ago. |
 | `plasmite.Oldest()` | Start at the oldest retained message. |
@@ -112,16 +113,14 @@ returns `io.EOF`. Close the reader when you finish. A concurrent call
 to `Next` returns `plasmite.ErrBusy` while the first wait continues.
 An operating system lock or an in-flight native call can delay cancellation.
 
-After handling sequence N, save N+1 and reopen at `plasmite.Since(N+1)`.
-If the pool overwrote that sequence, `errors.Is(err, plasmite.ErrRetentionGap)`
+Save the last sequence you handled and reopen with `plasmite.After(seq)`.
+Choose one of `Since`, `After`, and `Last` for each read.
+If the pool overwrote unread messages, `errors.Is(err, plasmite.ErrRetentionGap)`
 matches. Use `errors.As(err, &plasmiteError)` with a
 `*plasmite.Error` variable to read `Missing` and `NextSeq`.
 The [cookbook](../../docs/cookbook.md#go) shows the full resume loop.
 
 ## Feed and forward
-
-Use `plasmite.After(seq)` to resume just after a saved sequence. Choose
-one of `Since`, `After`, and `Last` for each read.
 
 A local or HTTPS feed returns a `Receipt` with `Seq` and `Time`. UDP
 feeds return a zero receipt. Use `Message.Decode` to read native byte
@@ -136,7 +135,7 @@ assigns its own sequence and time.
 `message.Time()` returns a nanosecond-precision `time.Time`.
 `message.Data()` returns the JSON object. `message.JSON()` returns
 the full envelope. Use `message.Decode(&value)` to read it into a Go
-type. `message.JSON()` returns the JSON envelope. A message remains valid
+type. A message remains valid
 after the reader closes or the pool overwrites the record.
 
 
@@ -145,13 +144,23 @@ to label fresh writes. `message.Source()` returns the declared label.
 Forwarding keeps it. `message.Sender()` is the access key name a server
 verified independently.
 
+## Batches
+
+Use `pool.FeedMany(ctx, values, opts...)` on a local or HTTPS pool.
+Plasmite validates all entries before publishing, commits them together,
+and returns receipts in input order.
+
+`reader.NextMany(ctx, 32)` waits for one message, then returns up to 32
+available messages. It uses the same context deadlines and `io.EOF`
+as `Next`.
+
 ## HTTPS and UDP
 
 Connect to a shared server with `plasmite access connect`, then
 open a pool URL such as `https://pools.example.net:9743/sensors`.
 For an existing UDP pool, use `udp://127.0.0.1:9701/sensors`.
 UDP offers no creation or pool info. A successful UDP send returns a
-nil receipt because the socket cannot confirm a commit. `Next` yields
+zero receipt because the socket cannot confirm a commit. `Next` yields
 messages in arrival order. Use `NextEvent` when you also need skip
 notices and progress. See the [UDP contract](../../spec/udp/v2/SPEC.md)
 for delivery behavior and transport limits.

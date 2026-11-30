@@ -46,7 +46,7 @@ Every read starts at a position. `follow` starts at the next new message by defa
 import { at } from "plasmite";
 
 await pool.fetch({ since: "oldest" });               // everything the pool still holds
-await pool.fetch({ since: 42n });                    // sequence 42 onward, inclusive
+await pool.fetch({ since: 42 });                     // sequence 42 onward, inclusive
 await pool.fetch({ since: "5m" });                   // the last five minutes
 await pool.fetch({ since: "2026-11-19T09:00:00Z" }); // an RFC 3339 time
 await pool.fetch({ since: at(1795078800000000000n) }); // the same time as Unix nanoseconds
@@ -56,32 +56,45 @@ await pool.follow({ tags: ["error"] });              // only messages carrying e
 
 `follow` takes the same options. Choose one of `since`, `after`, and `last`. Use `pool.follow({ after: seq })` to resume just past a saved sequence. The binding throws when a sequence exceeds `Number.MAX_SAFE_INTEGER`.
 
-Resume after a restart by saving the next sequence to read. If the pool overwrote messages before you read them, opening or advancing the reader can throw a `RetentionGap` error.
+Save the last sequence you handled and pass it as `after` to resume.
+If the pool overwrote unread messages, opening or advancing the reader
+can throw a `RetentionGap` error.
 
 ```js
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { ErrorKind } from "plasmite";
 
-const checkpoint = "sensors.seq";
-let start = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : "oldest";
+const checkpoint = "sensors.last";
+let last = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : 0;
 for (;;) {
   try {
-    for await (const message of await pool.follow({ since: start })) {
+    for await (const message of await pool.follow({ after: last })) {
       console.log(message.data.temp_c);
-      writeFileSync(checkpoint, String(message.seq + 1));
+      last = message.seq;
+      writeFileSync(checkpoint, String(last));
     }
   } catch (err) {
     if (err.kind !== ErrorKind.RetentionGap) throw err;
-    console.log(`lost ${err.missing}..${err.nextSeq - 1}; resuming at ${err.nextSeq}`);
-    start = err.nextSeq;
-    writeFileSync(checkpoint, String(start));
+    last = err.nextSeq - 1;
+    console.log(`Missed ${err.missing} through ${last}. Resuming at ${err.nextSeq}.`);
   }
 }
 ```
 
-`err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained. Saving `nextSeq` accepts the loss and moves on.
+`err.missing` is the first sequence you missed and `err.nextSeq` the oldest
+one still retained. The example logs the loss and continues at `nextSeq`.
 
 Use `await reader.read()` to get one message. Pass `{ timeoutMs: 2000 }` to bound the wait. A timeout returns `null` and leaves the reader open. `reader.read({ timeoutMs: 0 })` polls. Declare pools and readers with `await using` to close them at scope exit. You can also close them explicitly or pass `signal` from an `AbortController` when you open a reader.
+
+## Batches
+
+Use `await pool.feedMany(values, { tags })` on a local or HTTPS pool.
+Plasmite validates every object before publishing, commits the batch
+together, and returns receipts in input order.
+
+`await reader.readMany({ max: 32, timeoutMs: 2000 })` waits for one
+message, then returns up to 32 available messages. It returns `null`
+if the wait expires and `[]` when a fetch reaches its end.
 
 ## HTTPS pools and UDP
 

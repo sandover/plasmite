@@ -91,16 +91,16 @@ Repeated `--tag` options require every tag. Use `jq` to filter on fields inside 
 ## Resume after a restart
 
 ```bash
-next=$(cat sensors.next 2>/dev/null || echo 1)
-plasmite follow sensors --since "$next" | while read -r msg; do
-  jq -c .data <<<"$msg"
-  jq '.seq + 1' <<<"$msg" > sensors.next
+last=$(cat sensors.last 2>/dev/null || echo 0)
+plasmite follow sensors --after "$last" | while read -r msg; do
+  jq -c .data <<<"$msg" || exit
+  jq .seq <<<"$msg" > sensors.last
 done
 ```
 
-`sensors.next` holds the next sequence to handle, so a restarted script continues where the last run stopped. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library examples](#use-plasmite-from-python-javascript-and-go) show the same pattern with explicit gap handling.
+`sensors.last` holds the last sequence the script handled. An initial zero starts at sequence one. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library examples](#use-plasmite-from-python-javascript-and-go) show the same pattern with explicit gap handling.
 
-Save the next sequence only after handling the message successfully. Keep
+Save the sequence only after handling the message successfully. Keep
 the checkpoint with its pool and discard it if you replace the pool, because
 the new pool starts at sequence 1. A gap reports which sequence numbers
 expired, even when you filter by tag. If missing a matching message would
@@ -115,7 +115,7 @@ plasmite feed replay --create < incident.jsonl
 plasmite fetch replay --tag error
 ```
 
-Saved messages keep their data and tags. The destination pool gives each one a new sequence and time.
+Saved messages keep their data, tags and declared source. The destination pool gives each one a new sequence and time.
 
 ## Chat between two terminals
 
@@ -142,7 +142,7 @@ The default listener accepts only local traffic at `127.0.0.1:9701`. A successfu
 
 ### Send raw bytes without Plasmite on the device
 
-The datagram contains the pool name, a zero separator, a zero byte that marks the body as raw bytes, and the payload. This sends the two bytes `0x15 0x04` to `sensors`. A reader receives them in `data.bytes`.
+The datagram contains the pool name, a zero separator, a zero byte that marks the body as raw bytes, and the payload. This sends the two bytes `0x15 0x04` to `sensors`. The message carries a byte field at `data.bytes`. In JSON output, that field appears as a Base64 string with the marker `"/data/bytes": "bytes/base64"` in `meta.types`.
 
 ```bash
 python3 - <<'PY'
@@ -176,7 +176,6 @@ RequiresMountsFor=/home/sensors/.plasmite
 
 [Service]
 User=sensors
-Environment=HOME=/home/sensors
 ExecStart=/home/sensors/collect.sh
 Restart=on-failure
 
@@ -189,7 +188,7 @@ sudo systemctl enable --now sensor-collector.service
 journalctl -u sensor-collector.service -n 20
 ```
 
-Create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's. A restarted process may have to resend a reading whose write was interrupted. If duplicates matter, give each reading an application ID and check retained history for that ID before resending. To serve the pools at boot too, use [the server installer](record/serving.md#start-a-server-at-boot).
+Create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite --dir /home/sensors/.plasmite/pools feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's. A restarted process may have to resend a reading whose write was interrupted. If duplicates matter, give each reading an application ID and check retained history for that ID before resending. To serve the pools at boot too, use [the server installer](record/serving.md#start-a-server-at-boot).
 
 ## Record TouchOSC messages
 
@@ -244,20 +243,20 @@ with open("builds", create=True) as pool:
 from pathlib import Path
 from plasmite import RetentionGapError, open
 
-checkpoint = Path("sensors.next")  # the next sequence to handle
-since = int(checkpoint.read_text()) if checkpoint.exists() else 1
+checkpoint = Path("sensors.last")
+last = int(checkpoint.read_text()) if checkpoint.exists() else 0
 
 with open("sensors", create=True) as pool:
     while True:
         try:
-            with pool.follow(since=since) as reader:
+            with pool.follow(after=last) as reader:
                 for msg in reader:
                     print(msg.seq, msg.data)
-                    since = msg.seq + 1
-                    checkpoint.write_text(str(since))
+                    last = msg.seq
+                    checkpoint.write_text(str(last))
         except RetentionGapError as gap:
-            print(f"missed {gap.missing}-{gap.next_seq - 1}; resuming at {gap.next_seq}")
-            since = gap.next_seq
+            last = gap.next_seq - 1
+            print(f"Missed {gap.missing} through {last}. Resuming at {gap.next_seq}.")
 ```
 
 ### JavaScript
@@ -277,28 +276,28 @@ pool.close();
 
 ```js
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { ErrorKind, openPool, toJson } from "plasmite";
+import { ErrorKind, openPool } from "plasmite";
 
-const checkpoint = "sensors.next"; // the next sequence to handle
-let since = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : 1;
+const checkpoint = "sensors.last";
+let last = existsSync(checkpoint) ? Number(readFileSync(checkpoint, "utf8")) : 0;
 
 const pool = await openPool("sensors", { create: true });
 for (;;) {
   try {
-    for await (const msg of await pool.follow({ since })) {
-      console.log(toJson(msg));
-      since = msg.seq + 1;
-      writeFileSync(checkpoint, String(since));
+    for await (const msg of await pool.follow({ after: last })) {
+      console.log(msg.json);
+      last = msg.seq;
+      writeFileSync(checkpoint, String(last));
     }
   } catch (err) {
     if (err.kind !== ErrorKind.RetentionGap) throw err;
-    console.log(`missed ${err.missing}-${err.nextSeq - 1}; resuming at ${err.nextSeq}`);
-    since = err.nextSeq;
+    last = err.nextSeq - 1;
+    console.log(`Missed ${err.missing} through ${last}. Resuming at ${err.nextSeq}.`);
   }
 }
 ```
 
-Sequences and times are `bigint` values, so the arithmetic uses `1n`.
+Sequences use safe integer numbers. Message times use `bigint` nanoseconds.
 
 ### Go
 
@@ -346,30 +345,32 @@ func must[T any](value T, err error) T {
 The second program has the same imports, minus `io` and plus `os` and `strconv`, and the same `must` helper.
 
 ```go
-const checkpoint = "sensors.next" // the next sequence to handle
+const checkpoint = "sensors.last"
 
 func main() {
 	pool := must(plasmite.Open(context.Background(), "sensors", plasmite.Create))
 	defer pool.Close()
 
-	since := uint64(1)
+	var last uint64
 	if saved, err := os.ReadFile(checkpoint); err == nil {
-		since = must(strconv.ParseUint(string(saved), 10, 64))
+		last = must(strconv.ParseUint(string(saved), 10, 64))
+	} else if !errors.Is(err, os.ErrNotExist) {
+		log.Fatal(err)
 	}
 	for {
-		err := follow(pool, &since)
+		err := follow(pool, &last)
 		var gap *plasmite.Error
 		if !errors.As(err, &gap) || gap.Kind != plasmite.ErrorRetentionGap {
 			log.Fatal(err)
 		}
-		fmt.Printf("missed %d-%d; resuming at %d\n", gap.Missing, gap.NextSeq-1, gap.NextSeq)
-		since = gap.NextSeq
+		last = gap.NextSeq - 1
+		fmt.Printf("Missed %d through %d. Resuming at %d.\n", gap.Missing, last, gap.NextSeq)
 	}
 }
 
-// follow prints each message from since onward and saves the next sequence.
-func follow(pool *plasmite.Pool, since *uint64) error {
-	reader, err := pool.Follow(context.Background(), plasmite.Since(*since))
+// follow prints and saves each message after the checkpoint.
+func follow(pool *plasmite.Pool, last *uint64) error {
+	reader, err := pool.Follow(context.Background(), plasmite.After(*last))
 	if err != nil {
 		return err
 	}
@@ -380,8 +381,8 @@ func follow(pool *plasmite.Pool, since *uint64) error {
 			return err
 		}
 		fmt.Println(msg.Seq(), string(msg.Data()))
-		*since = msg.Seq() + 1
-		if err := os.WriteFile(checkpoint, []byte(strconv.FormatUint(*since, 10)), 0o644); err != nil {
+		*last = msg.Seq()
+		if err := os.WriteFile(checkpoint, []byte(strconv.FormatUint(*last, 10)), 0o644); err != nil {
 			return err
 		}
 	}

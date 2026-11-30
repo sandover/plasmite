@@ -27,7 +27,7 @@ belong to that pool.
 | `fetch POOL SEQ --format lite3` on 1.0 or 1.1 | Use `fetch POOL SEQ --format json` to read the message envelope. |
 | `feed --data OBJECT` | `feed OBJECT`; ordinary objects are application data |
 | `--errors skip` | Removed; bad input stops the command and earlier messages stay stored |
-| `--timeout` (including on `duplex`) | Stop the process from outside: `timeout 30 plasmite follow chat` on Linux, `gtimeout` from GNU coreutils on macOS, or your process manager |
+| `--timeout` | Use `follow --timeout 30s` to bound a follow. For `duplex`, stop the process from your shell or process manager. |
 | `--where EXPR` | `jq 'select(EXPR)'` |
 | `-f/--file FILE` | `< FILE` |
 | `--create-size SIZE` | `--create` at the default size, or `pool create --size SIZE` first |
@@ -47,7 +47,7 @@ To import a saved Lite3 stream, use Plasmite 1.3 to load it in a scratch pool. R
 
 Every binding shares one model: `feed` writes, `follow` waits for new messages, and `fetch` reads what the pool holds and exits. Both reads start at `since` (a sequence, `oldest`, a time or a duration), `after`, or `last`, and filter by `tags`. Across bindings:
 
-- `time` is integer Unix nanoseconds. 1.x gave a `datetime`, `Date`, `time.Time` or RFC 3339 string, plus separate nanosecond fields.
+- Messages carry time at nanosecond precision. Python, JavaScript and C expose Unix nanoseconds. Rust and Go expose `SystemTime` and `time.Time`.
 - A read that falls behind retention raises `RetentionGap` with `missing` and `next_seq`. 1.x skipped lost messages by default.
 - Read options select where to start. For the old message cap, count delivered messages and close the reader when you reach the cap. For a timeout, close or cancel the reader at your deadline, or use the binding's bounded wait for each call. `last` selects a starting position.
 - Reading one message by sequence means opening `fetch` at that sequence and taking the first message.
@@ -64,7 +64,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `since_seq=N`, `max_messages`, `timeout_ms`, `error_on_gap` | Use `since=N`, count results yourself and use `reader.get(timeout=seconds)` for a bounded wait. Retention gaps always raise an error. |
 | `Client.pool(ref, size)` | `Client.open(ref, create=True)` |
 | `message.time` (`datetime`), `time_rfc3339` | `message.time` (nanoseconds) |
-| `UdpPool.send_json`, `send_lite3` | `UdpPool.feed` with the input format when passing bytes |
+| `UdpPool.send_json`, `send_lite3` | Use `UdpPool.feed` with `format="json"` for JSON bytes or `format="raw"` to preserve the original bytes as a byte field. |
 | `UdpPool.follow(UdpFollowOptions(...))` | `UdpPool.follow(since=..., last=...)` or `fetch(...)` |
 
 **JavaScript**
@@ -104,11 +104,11 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | 1.x | 2.0 |
 | --- | --- |
 | `append_json`, `append_json_now`, `append_lite3` | `pool.feed(data)` for a Rust value or `pool.feed_json(bytes)` for JSON. Convert saved binary documents to JSON first. |
-| `get_message(seq)` | The first message of `fetch(Read::since(Since::Seq(seq)))` |
-| `tail(TailOptions)`, `replay(ReplayOptions)` | `follow(Read)` or `fetch(Read)` |
+| `get_message(seq)` | The first message of `pool.reader().since(seq).fetch()?` |
+| `tail(TailOptions)`, `replay(ReplayOptions)` | `pool.follow()` or `pool.fetch()`. Set the position and tags with `pool.reader()`. |
 | `TailOptions::gap_policy` | Removed; reads always report `RetentionGap` |
 | `create_pool` returns `PoolInfo` | `create_pool` returns a pool handle |
-| `Message.time` (RFC 3339 `String`) | `Message.time` (`u64` nanoseconds) |
+| `Message.time` (RFC 3339 `String`) | `message.time()` (`SystemTime` at nanosecond precision) |
 
 **Earlier 2.0 development builds**
 
@@ -171,6 +171,11 @@ For an installed server, run the new executable's `plasmite --dir DIR serve inst
 
 A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses. A feed returns a JSON receipt with the new sequence and time. Reads return JSON lines.
 
+Use `POST /pools/{p}/feed-many` to commit a batch together. The server
+validates every entry before writing and returns one receipt per message
+in input order. The batch must fit within the server's request size limit
+and the pool's ring. See the [HTTP contract](../../spec/v2/SPEC.md#http).
+
 | 1.x route | 2.0 route |
 | --- | --- |
 | `GET /v0/pools`, `POST /v0/pools` | `GET /pools`, `POST /pools` |
@@ -228,13 +233,15 @@ Keep 1.x pool files in a separate directory and use Plasmite 1.3 to read them. I
 
 Rust's `Pool::open` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
 
-## Node error fields use bigint
+## Node error fields distinguish sequences and byte offsets
 
-`PlasmiteError` exposes optional `seq` and `offset` fields as `bigint`, so IDs above JavaScript's safe-integer limit stay exact. Compare with bigint literals and convert to strings before you serialize them:
+`PlasmiteError` exposes sequence fields as safe integer numbers and byte
+`offset` as a `bigint`. Convert a byte offset to a string to include it
+in a JSON report.
 
 ```javascript
-if (error.seq !== undefined) {
-  console.error(`Message ${error.seq.toString()} failed`);
+if (error.offset !== undefined) {
+  console.error(`Read failed at byte ${error.offset.toString()}`);
 }
 ```
 
@@ -244,7 +251,8 @@ C, Node and Python tell names from paths by native path separators. Use `./work.
 
 ## New in 2.0
 
-- **One owned message per result.** `feed`, `follow`, and `fetch` return messages that keep their stored bytes. Access sequence, time, tags, and sender without decoding data. Forward a message by passing it to `feed`.
+- **Receipts from writes and messages from reads.** Local and HTTPS feeds return the committed sequence and time. `follow` and `fetch` yield messages that keep their stored bytes. Access sequence, time, tags, and sender without decoding data.
+- **Resume by saved sequence.** Save the last sequence you handled and pass it as `after` in the CLI, library or HTTPS read.
 - **Read-only keys and sender names.** Use `access invite --read-only` for a reader. On a keyed write, the server stores the key name with the message.
 - **Pool descriptions.** Use `pool create --about` and `--example` to explain what a pool carries.
 - **Compact terminal messages.** `follow`, `fetch`, and `duplex` use one line per message in a terminal. Choose `--format pretty` for complete indented JSON.

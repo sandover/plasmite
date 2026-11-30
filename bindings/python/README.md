@@ -61,29 +61,43 @@ pool.follow(tags=["error"])                   # only messages carrying every lis
 
 `follow` takes the same arguments. Choose one of `since`, `after`, and `last`.
 
-Resume after a restart by saving the next sequence to read. If the pool overwrote messages before you read them, opening or advancing the reader can raise `RetentionGapError`.
+Save the last sequence you handled and pass it as `after` to resume.
+If the pool overwrote unread messages, opening or advancing the reader
+can raise `RetentionGapError`.
 
 ```python
 from pathlib import Path
 from plasmite import RetentionGapError
 
-checkpoint = Path("sensors.seq")
-start = int(checkpoint.read_text()) if checkpoint.exists() else "oldest"
+checkpoint = Path("sensors.last")
+last = int(checkpoint.read_text()) if checkpoint.exists() else 0
 while True:
     try:
-        with pool.follow(since=start) as reader:
+        with pool.follow(after=last) as reader:
             for message in reader:
                 print(message.data)
-                checkpoint.write_text(str(message.seq + 1))
+                last = message.seq
+                checkpoint.write_text(str(last))
     except RetentionGapError as gap:
-        print(f"lost {gap.missing}..{gap.next_seq - 1}; resuming at {gap.next_seq}")
-        start = gap.next_seq
-        checkpoint.write_text(str(start))
+        last = gap.next_seq - 1
+        print(f"Missed {gap.missing} through {last}. Resuming at {gap.next_seq}.")
 ```
 
-`gap.missing` is the first sequence you missed and `gap.next_seq` the oldest one still retained. Saving `next_seq` accepts the loss and moves on.
+`gap.missing` is the first sequence you missed and `gap.next_seq` the oldest
+one still retained. The example logs the loss and continues at `next_seq`.
 
 Use `reader.get()` or `next(reader)` to wait for a message. Call `reader.get(timeout=2.0)` to wait up to two seconds. A timeout returns `None` and leaves the reader open. Pass `timeout=0` to poll. A finished reader raises `StopIteration`.
+
+## Batches
+
+On local and HTTPS pools, `pool.feed_many(values, tags=...)` takes an
+iterable of dictionaries. Plasmite validates all entries before publishing,
+commits them together, and returns receipts in input order.
+
+`reader.get_many(max=32, timeout=2)` waits for one message, then returns up
+to 32 available messages. It returns `None` if the wait expires and
+`[]` when a fetch reaches its end. Async pools and readers offer the
+same calls with `await`.
 
 ## HTTPS pools and UDP
 
@@ -109,6 +123,10 @@ with open("udp://127.0.0.1:9701/sensors") as pool:
 ```
 
 Read with `reader.events()` or `reader.next_event(wait=...)` to include `UdpSkip` for ranges the server skipped and `UdpProgress` for subscription progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery and limits.
+
+Open a UDP pool with `source="sensor-a"` to label new messages. Use
+`pool.feed(payload, format="raw")` to send a byte string that the
+receiver reads as `message.data["bytes"]`.
 
 ## Errors and threads
 

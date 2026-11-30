@@ -101,7 +101,11 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
-When you write through a server with an access key, leave your name out of the message. The server records the key name in `meta.sender`. Use `plasmite mcp --source NAME` to label an agent. Over stdio, the MCP client name supplies the default. `meta.source` is self-declared and survives forwarding.
+When you write through a server with an access key, the server records the
+key name in `meta.sender`. Set `meta.source` in `plasmite_feed` to add your
+own label. For a local MCP server, `plasmite mcp --source NAME` sets the
+default. Over stdio, the MCP client name supplies that default when you
+omit the option. Forwarding keeps the original source.
 
 ## Patterns
 

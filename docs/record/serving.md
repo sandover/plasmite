@@ -311,6 +311,10 @@ plasmite feed udp://127.0.0.1:9701/sensors '{"temp_c": 21.4}'
 
 Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to bind another numeric address. Each datagram carries one feed and must fit in 65,507 bytes, including the pool name. A device can send JSON or raw bytes. The hub stores raw bytes in `data.bytes`. See the [device wire protocol](../../spec/udp/v2/SPEC.md#feed-messages) and the [raw byte sender example](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device).
 
+Device JSON puts tags at the top level. Use `meta.source` for a
+device's own label and `meta.types` for byte fields. The listener
+discards datagrams with other metadata keys, including `meta.sender`.
+
 The listener can feed every pool in the directory, including pools created later, and it checks no credentials. A non-loopback bind gives that access to every sender that can reach it, so bind one only on a network whose rules limit senders. Use HTTPS when a sender needs authentication or confirmation that the server stored its message.
 
 `--udp-follow` also lets clients `fetch`, `follow` and `duplex` over `udp://HOST:PORT/POOL`, and implies `--udp`. Any client that reaches the socket can then read every pool. Plasmite first checks that the client receives replies at its address, which stops spoofed requests from aiming large replies at a victim. Readers receive messages in arrival order, including late messages and duplicates, and a `fetch` can end with messages still in flight. A feed can fit on the wire and grow past the limit as a JSON reply. The server counts that message as an oversized skip. The UDP listener admits up to 64 subscriptions independently of the HTTP listeners. A slow follower never holds up input. See the [device wire protocol](../../spec/udp/v2/SPEC.md#subscription-lifecycle).

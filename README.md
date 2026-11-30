@@ -39,7 +39,7 @@ Read down: each row happens after the one above.
 | 2 | | **Starts watching**<br>`pls follow channel` |
 | 3 | **Sends a message**<br>`pls feed channel '{"msg":"hello world"}'` | **Sees it**<br>`14:02:11  #1  {"msg":"hello world"}` |
 
-The message stays in the pool, so a later reader can fetch it with `pls fetch channel --last 1`. To pick up after a restart, save the sequence of the last message you handled and follow from the next one. If you saved sequence 42, run `pls follow channel --since 43`. See the [restart recipe](docs/cookbook.md#resume-after-a-restart). The [API examples](docs/record/vocabulary.md) show the same workflow in each language.
+The message stays in the pool, so a later reader can fetch it with `pls fetch channel --last 1`. To pick up after a restart, save the sequence of the last message you handled. If you saved sequence 42, run `pls follow channel --after 42`. See the [restart recipe](docs/cookbook.md#resume-after-a-restart). The [API examples](docs/record/vocabulary.md) show the same workflow in each language.
 
 #### Remote message passing
 
@@ -79,14 +79,14 @@ pls feed udp://alice.local:9701/channel '{"temp_c": 21.4}'              # Bob
 
 ## How it works
 
-A pool is a `.plasmite` file in `~/.plasmite/pools/` by default. Any number of programs can feed and follow the same pool.
+A pool is a plaintext `.plasmite` file in `~/.plasmite/pools/` by default. Multiple programs can feed and follow the same pool.
 
 Every message has four fields:
 
-- `data`: your JSON payload
-- `meta`: labels you attach with `--tag` and the sender name when you write with a server access key
 - `seq`: message index, counting up from 1
 - `time`: when the pool stored it
+- `meta`: tags, a source you can name with `--source`, and the sender name the server records for access-key writes
+- `data`: your JSON object
 
 `fetch` and `follow` can start wherever:
 
@@ -94,6 +94,9 @@ Every message has four fields:
 pls fetch channel --last 5         # the last 5 messages, then stop
 pls follow channel --since 10m     # the last 10 minutes, then keep waiting
 ```
+
+Each local or HTTPS feed returns a receipt with the assigned sequence and
+time. Libraries also offer [batch feeds and reads](spec/v2/SPEC.md#binding-names-and-representations).
 
 **Pipes just work.** Pipe `fetch` or `follow` into `feed` to copy messages between pools, tags and all. `jq` and similar tools work great.
 

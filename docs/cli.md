@@ -36,7 +36,7 @@ plasmite follow events --last 20         # the 20 newest, then keep waiting
 plasmite follow events --tag deploy | jq -c 'select(.data.service == "api")'
 ```
 
-`fetch` stops at the newest message present when it started, even while writers keep going. `follow` runs until you stop it, with two exceptions that make it useful in scripts:
+`fetch` stops at the newest message present when it started, even while writers keep going. Use these options to end a `follow` in a script.
 
 - `follow --one` exits after the first matching message: `plasmite follow builds --tag ci --one && ./deploy.sh`.
 - `follow --timeout 30s` ends the read after 30 seconds. It exits successfully and keeps any messages it printed before the timeout. Combine it with `--one` to wait for one message within a time limit.
@@ -59,7 +59,7 @@ A reader can ask for messages the pool has already overwritten: a `--since` sequ
 {"error":{"hint":"Reopen at the next available sequence or rebuild from an authoritative source.","kind":"RetentionGap","message":"messages 1-187 are no longer retained; the next available message is 188","missing":1,"next_seq":188,"seq":1}}
 ```
 
-`fetch` prints the error on stderr and exits 9. `follow` prints it on stderr and carries on from `next_seq`. A filter can't hide a gap, because Plasmite checks for loss before it applies `--tag`. A time or duration start never reports a gap: the pool can't know whether the messages it dropped fell inside your window, so the read starts at the oldest message it holds.
+`fetch` prints the error on stderr and exits 9. `follow` prints it on stderr and carries on from `next_seq`. Plasmite checks for loss before it applies `--tag`. A time or duration start searches the history the pool holds when the read opens. If writers overwrite part of that range before the search reaches it, the reader reports a gap.
 
 To resume after a restart, save the `seq` of the last message you handled and pass it to `--after` on the next run. The [cookbook](cookbook.md#resume-after-a-restart) shows the pattern.
 
@@ -73,13 +73,13 @@ plasmite feed events --tag deploy --tag api '{"sha": "f4e5d6c"}'
 jq -c '.[]' readings.json | plasmite feed sensors
 ```
 
-`data` must be an object. `--create` makes a missing pool at the default 1 MiB. Use `plasmite pool create sensors --size 64M` to choose a size.
+`data` must be an object. `--create` makes a missing local or HTTPS pool at the default 1 MiB. Use `plasmite pool create sensors --size 64M` to choose a local pool size. A UDP feed sends one datagram and prints no receipt.
 
 Piped input into a local or HTTPS pool commits up to 32 messages together. A batch closes after 2 milliseconds, at the size limit, or at the end of input. Each message gets its own receipt after the batch commits. If parsing fails, the command commits the valid messages before the error, gives their receipts, and stops. If the receipt pipe closes, the last committed batch stays in the pool.
 
-If the HTTPS server rejects a batch because it exceeds the request size limit, `plasmite feed` retries in smaller batches. A message that exceeds the limit on its own stops the feed. Direct batch calls from a library commit the batch together or return an error.
+If the HTTPS server rejects a batch because it exceeds the request size limit, `plasmite feed` retries in smaller batches. A message that exceeds the limit on its own stops the feed. A direct batch call from a library validates the entire batch before any write and returns receipts after it commits. See the [batch contract](../spec/v2/SPEC.md#binding-names-and-representations).
 
-By default `feed` returns once the message is in the pool. `--durability flush` also waits for the disk. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
+By default `feed` returns once the message is in the pool. `--durability flush` also waits for the operating system to flush its writes. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
 
 **Command output.** `--input-format lines` stores each line of text as `{"line": "..."}`:
 
@@ -99,11 +99,13 @@ A forwarded message brings its own tags, so adding `--tag` fails.
 
 **Size limits.** A message can hold up to 256 MiB and must fit in the pool. A server accepts 1 MiB per request unless started with `--max-body-bytes`. UDP allows up to 65,507 bytes including Plasmite's framing, and the sending operating system can set a lower limit. Use HTTPS when a message exceeds the sender's UDP limit. See the [shared limits](../spec/v2/SPEC.md#limits) for server capacity.
 
+**Numbers.** Bare JSON integers must fit in the signed 64-bit range. If one is too large or too small, the error names the value and its path in `data`. Send larger IDs or counters as strings. A number written with a fraction or exponent uses binary64 floating point.
+
 Use `--source NAME` to label new messages. `meta.source` is self-declared. `meta.sender` comes from a verified access key.
 
 ## Output
 
-In a terminal, `follow`, `fetch`, and `duplex` show one line per message with its local time, sequence, source and sender when available, tags, and JSON data. The display includes the date for messages from other days and trims the line to the terminal width. `feed` shows indented JSON in a terminal. Pipes and files receive one complete JSON message per line by default. Choose a format with `--format` or `-o`.
+In a terminal, `follow`, `fetch`, and `duplex` show one line per message with its local time, sequence, source and sender when available, tags, and JSON data. The display includes the date for messages from other days and trims the line to the terminal width. Read output to a pipe or file defaults to one complete JSON message per line. `feed` prints its receipts as indented JSON in a terminal or one JSON line per receipt to a pipe or file. Choose a format with `--format` or `-o`.
 
 | `--format` | Output |
 | --- | --- |

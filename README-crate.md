@@ -1,6 +1,6 @@
 # plasmite
 
-Plasmite makes interprocess communication easy for programs, people, and agents. Programs send and receive JSON messages through a pool: a bounded ring buffer in one file on disk. The pool keeps recent messages after writers exit, and when it fills, new messages overwrite the oldest ones. Local pools need no server or broker.
+Plasmite makes interprocess communication easy for programs, people, and agents. Programs send and receive JSON messages through a pool, a bounded plaintext file on disk. The pool keeps recent messages after writers exit. When it fills, new messages overwrite the oldest ones. Local pools need no server or broker.
 
 Three verbs cover almost everything:
 
@@ -58,10 +58,14 @@ fn recent() -> Result<(), Error> {
 
 Call `recv()` to wait for one message or
 `recv_timeout(Duration::from_secs(2))` to bound the wait. A timeout leaves
-the reader open. After handling sequence N, save N+1 and reopen using
-`pool.reader().since(next).follow()`. If the pool overwrote the checkpoint,
+the reader open. Save the last sequence you handled and reopen using
+`pool.reader().after(saved).follow()`. If the pool overwrote unread messages,
 `ErrorKind::RetentionGap` carries the first missing and next available
 sequence. Drop or close the reader when you finish.
+
+Call `reader.recv_many(&mut buffer, max)` to wait for one message and
+append up to `max` available messages to the buffer. With a positive
+`max`, a return of zero means the read has ended.
 
 ## Feed and forward
 
@@ -84,6 +88,10 @@ Use `feed_json` for a JSON object you already encoded. `forward(&message)` keeps
 source. The destination assigns a new sequence and time. A keyed server
 write records the destination access key as the sender.
 
+Call `pool.feed_many(&values)` or `writer.feed_many(&values)` to commit
+a local or HTTPS batch together. Plasmite validates every entry before
+publishing and returns the receipts in input order.
+
 `message.seq()` returns the sequence and `message.time()` returns a
 nanosecond-precision `SystemTime`. `message.data::<T>()` decodes into a
 Rust type. Use `message.json()` for the JSON envelope. A message keeps its own storage
@@ -93,7 +101,7 @@ after the pool closes or overwrites it.
 
 Open a shared HTTPS pool by URL with the same functions. Run
 `plasmite access connect` first if the server needs a key. A local or
-HTTPS feed returns the committed message.
+HTTPS feed returns `Some(Receipt)` with the committed sequence and time.
 
 For an existing UDP pool, open a reference such as
 `udp://127.0.0.1:9701/events`. UDP offers no creation or pool inspection.

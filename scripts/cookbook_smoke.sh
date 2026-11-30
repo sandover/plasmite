@@ -249,17 +249,17 @@ assert_line_count_at_least jq_filter.jsonl 3 "Read only the messages you need"
 plasmite pool create sensors --size 64K >/dev/null
 for i in $(seq 1 300); do echo "{\"temp_c\": 21.4, \"sample\": $i}"; done | plasmite feed sensors >/dev/null
 resume_once() {
-  next=$(cat sensors.next 2>/dev/null || echo 1)
-  plasmite follow sensors --since "$next" 2>>resume.err | head -2 | while read -r msg; do
-    jq -c .data <<<"$msg"
-    jq '.seq + 1' <<<"$msg" > sensors.next
+  last=$(cat sensors.last 2>/dev/null || echo 0)
+  plasmite follow sensors --after "$last" 2>>resume.err | head -2 | while read -r msg; do
+    jq -c .data <<<"$msg" || exit
+    jq .seq <<<"$msg" > sensors.last
   done
 }
 resume_once >resume1.jsonl
 assert_contains resume.err '"kind":"RetentionGap"' "Resume after a restart"
-first_next="$(cat sensors.next)"
+first_last="$(cat sensors.last)"
 resume_once >resume2.jsonl
-[[ "$(cat sensors.next)" -eq $((first_next + 2)) ]] || fail "Resume after a restart: checkpoint did not advance"
+[[ "$(cat sensors.last)" -eq $((first_last + 2)) ]] || fail "Resume after a restart: checkpoint did not advance"
 
 # Save history to a file and replay it
 plasmite fetch events --since 1h > incident.jsonl
@@ -308,6 +308,24 @@ done
 [[ "${udp_stored:-false}" == true ]] || fail "Collect sensor readings over UDP: reading was not stored"
 plasmite follow "udp://127.0.0.1:${udp_port}/sensors" --last 1 --one >udp.jsonl
 assert_contains udp.jsonl '"tags":["sensor"]' "Collect sensor readings over UDP"
+
+# Send raw bytes without Plasmite on the device
+python3 - "${udp_port}" <<'PY'
+import socket
+import sys
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sender:
+    sender.sendto(b"sensors\x00\x00\x15\x04", ("127.0.0.1", int(sys.argv[1])))
+PY
+for _ in $(seq 1 60); do
+  plasmite fetch sensors --last 1 >udp-raw.jsonl
+  if jq -e '.data.bytes == "FQQ=" and .meta.types["/data/bytes"] == "bytes/base64"' udp-raw.jsonl >/dev/null; then
+    udp_raw_stored=true
+    break
+  fi
+  sleep 0.05
+done
+[[ "${udp_raw_stored:-false}" == true ]] || fail "Send raw bytes over UDP: byte field was not stored"
 
 kill "${SERVE_PID}"
 wait "${SERVE_PID}" 2>/dev/null || true
