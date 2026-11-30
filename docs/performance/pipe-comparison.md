@@ -121,7 +121,7 @@ to collect a separate Plasmite trial with writer and reader cProfile files.
 The script uses only Python's standard library and the repository's Python
 bindings. It supports Unix hosts and removes its temporary pools and directories.
 
-The [paired raw results](pipe-comparison-results/paired.raw.json) identify the
+The [paired raw results](#archived-evidence "paired.raw.json") identify the
 exact measured library hashes. The baseline came from the existing dirty working
 tree at `ddcc67f`, including prior uncommitted work; HEAD alone does not reproduce
 it. The optimization patch (outside Git) records
@@ -158,7 +158,7 @@ and Python bindings from the first optimization with the updated implementation.
 Throughput rose 3.1%; combined CPU rose 2.3%. This is a small throughput gain,
 with overlapping ranges. The substantial gain concerns delivery latency.
 Every reader verified all records and their ordering; each writer checked its
-receipts. The [raw runs](pipe-comparison-results/followup-final.raw.json)
+receipts. The [raw runs](#archived-evidence "followup-final.raw.json")
 identify both library and binding hashes. These timings use normal release
 compiler settings.
 
@@ -180,7 +180,7 @@ once. Values below are the median of each repeat's median or 95th percentile.
 The native C interface had disabled notifications for both JSON and Lite3
 streams. Its readers checked for new messages at 50 ms intervals. Enabling the
 existing notification path reduced median latency 84.5% and the 95th percentile
-87.1%. The [paced runs](pipe-comparison-results/followup-paced.raw.json)
+87.1%. The [paced runs](#archived-evidence "followup-paced.raw.json")
 preserve every latency sample. They do not establish a hard deadline.
 
 The Unix notification backend in these runs emulated a timed semaphore wait
@@ -195,8 +195,8 @@ All variants used the updated Python wrapper. Median CPU consumption was
 0.065% of one core for the original notification-disabled stream, 0.259% with
 5 ms notification checks, and 0.837% with 1 ms checks. The retained latency
 improvement therefore costs about 0.19 percentage points of one core per idle
-reader on this Mac. The [idle samples](pipe-comparison-results/followup-idle.raw.json)
-and [1 ms experiment](pipe-comparison-results/followup-wake-paced.raw.json)
+reader on this Mac. The [idle samples](#archived-evidence "followup-idle.raw.json")
+and [1 ms experiment](#archived-evidence "followup-wake-paced.raw.json")
 record this tradeoff. Lowering the global sleep interval does not solve efficient
 event-driven wake-up across platforms.
 
@@ -279,12 +279,12 @@ Per-record flushing reduces pipe throughput 10.0% and increases worker CPU
 12.9%. Batching explains part of the difference; the remaining throughput ratio
 is about 3.4 times for this transient-data versus retained-message workload.
 It does not establish that retaining history intrinsically costs that much.
-See [pipe-batching.raw.json](pipe-comparison-results/pipe-batching.raw.json).
+See [pipe-batching.raw.json](#archived-evidence "pipe-batching.raw.json").
 
 A separate 10,000-record diagnostic injects a macOS native-call counter into
 the controlled worker processes. Its timing includes instrumentation and must
 not serve as a performance result. The ordinary seven-repeat table above runs
-without the counter. [native-operations.raw.json](pipe-comparison-results/native-operations.raw.json)
+without the counter. [native-operations.raw.json](#archived-evidence "native-operations.raw.json")
 records every worker's calls and verified counts. The buffered producer makes
 72 writes and the consumer makes 143 reads, moving about 9.3 MB. A write holds
 up to 130,982 bytes on this Python build. Flushing every record forces 10,000
@@ -329,3 +329,14 @@ instead of allowing rotation and reversal to cancel each other.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore python-pipe historical-samples /tmp/plasmite-python-pipe
+```
+
+See the [evidence store guide](README.md) for archive checks and setup.

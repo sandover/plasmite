@@ -24,7 +24,7 @@ cold startup, warmed loops, process CPU, and allocation diagnostics.
 
 [Input summaries](input-batching-summary.json),
 [scheduling summaries](stream-scheduling-summary.json), and
-[copy comparisons](raw-vs-json-copy.raw.json) retain measurements and controls.
+[copy comparisons](#archived-evidence "raw-vs-json-copy.raw.json") retain measurements and controls.
 Encoding through the portable core lost enough complete-path comparisons that
 it did not become the native input default; the
 [rejected experiment](wasm-input-reuse-summary.json) retains cold and warm costs.
@@ -114,3 +114,14 @@ The before CPU range spans 321–627 ms; the unchanged JSON control also varies
 widely. The one-handle paced p95 median rises from 317 to 372 µs. Keep these higher
 median costs visible. This simplification establishes no general fanout performance gain. The benchmark
 measures the complete producer/consumer process and excludes the UDP server CPU.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore node-views historical-samples /tmp/plasmite-node-views
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

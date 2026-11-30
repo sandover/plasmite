@@ -71,7 +71,7 @@ records. The pipe retains no history. These results establish one Python
 producer/consumer workload on one host; they do not establish other bindings'
 performance or a universal transport comparison.
 
-[Small samples](small.raw.json) and [large samples](large.raw.json) record every
+[Small samples](#archived-evidence "small.raw.json") and [large samples](#archived-evidence "large.raw.json") record every
 worker's counts, checksum, CPU, repeat order and build fingerprints. [bench.py](bench.py)
 preserves the exact measured harness. When running that saved copy, pass
 `--bindings /absolute/path/to/plasmite/bindings/python`; its normal default assumes
@@ -89,3 +89,14 @@ No retained-memory or operating-system-wide claim follows from these timing and
 CPU measurements. The operation adds no persistent owner, background work or
 shared mutable state. Cross-binding allocation/memory measurements belong to
 the broader language-boundary benchmark ticket.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore append-receipts historical-samples /tmp/plasmite-append-receipts
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

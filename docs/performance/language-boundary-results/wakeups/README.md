@@ -190,7 +190,7 @@ The bridge compiles against the supported minimum macOS version, rather than
 the installed SDK's default. An initial development build inherited the SDK's
 27.2 minimum for this C object, which removed its runtime guards despite Rust's
 11.0 minimum. The final build explicitly sets the bridge's deployment target.
-[compatibility.raw.json](compatibility.raw.json) verifies both weak imports,
+[compatibility.raw.json](#archived-evidence "compatibility.raw.json") verifies both weak imports,
 the availability check and the final library's 11.0 minimum. The macOS
 measurements below only cover the tested host. Weak imports and
 guarded calls establish the build mechanism, not an older-host execution result.
@@ -213,7 +213,7 @@ object construction, before full record verification.
 
 The p95 falls 91%; combined CPU falls 11%. The remaining p99 includes scheduling
 and the complete conversion path; the native wait does not eliminate that work.
-[paced.raw.json](paced.raw.json) preserves individual delivery samples and runs.
+[paced.raw.json](#archived-evidence "paced.raw.json") preserves individual delivery samples and runs.
 
 [fanout.py](fanout.py) uses three independently opened reader processes. Each
 reader checks every sequence and full data. Three alternating repeats each send
@@ -229,7 +229,7 @@ reports, rather than a percentile over a merged sample set.
 The semaphore consumes one permit for one waiter. The shared-address operation
 wakes every registered waiter, so independent readers no longer depend on their
 50 ms cursor recheck when another reader consumes a permit. Idle CPU falls 50%.
-[fanout.raw.json](fanout.raw.json) retains all worker reports and exact library
+[fanout.raw.json](#archived-evidence "fanout.raw.json") retains all worker reports and exact library
 hashes. Mixed old-writer/new-reader and new-writer/old-reader runs both deliver
 all 150 records to all three readers. Their different hints do not interoperate:
 the fallback produces per-reader p95 around 50 ms. Keep that compatibility
@@ -255,8 +255,8 @@ uses 0.641 CPU seconds instead of 0.596; reader CPU stays near 0.442 seconds.
 Full JSON loses 2.0% throughput and uses 5.2% more CPU. The numeric medians remain
 within host variation. These results support adoption for much lower delivery
 latency and idle CPU, with an explicit bulk-writer cost. They do not support a
-claim that every workload gets faster. [binary.raw.json](binary.raw.json),
-[full.raw.json](full.raw.json) and [identity.raw.json](identity.raw.json) contain
+claim that every workload gets faster. [binary.raw.json](#archived-evidence "binary.raw.json"),
+[full.raw.json](#archived-evidence "full.raw.json") and [identity.raw.json](#archived-evidence "identity.raw.json") contain
 all repeats, worker CPU and peak resident memory.
 
 The separate injected [native-wait-probe.c](native-wait-probe.c) counts operations;
@@ -267,8 +267,8 @@ For 30 paced records, the old reader calls sem_trywait 127 times; the new reader
 calls native wait 29 times. These counts explain the different costs: accumulated
 semaphore permits can remain in userspace under load, while wake-all enters the
 kernel even without a sleeping reader. Native waits avoid periodic 5 ms retries
-when delivery is sparse. See [operations.raw.json](operations.raw.json) and
-[paced-operations.raw.json](paced-operations.raw.json). The probe counts the
+when delivery is sparse. See [operations.raw.json](#archived-evidence "operations.raw.json") and
+[paced-operations.raw.json](#archived-evidence "paced-operations.raw.json"). The probe counts the
 listed API entries; it does not trace every kernel operation.
 
 ## Reproduction and validation
@@ -310,7 +310,7 @@ The SDK documents transient EFAULT/EINTR and advises reading the current value
 before retrying. Production integration must preserve this state check and its
 existing best-effort fallback rather than assume every kernel wait succeeds.
 
-[shared-wait-spike.raw.json](shared-wait-spike.raw.json) records the compiler,
+[shared-wait-spike.raw.json](#archived-evidence "shared-wait-spike.raw.json") records the compiler,
 platform, hashes, functional results and diagnostics. Its elapsed fields verify
 timeout/changed-value behavior; they do not establish end-to-end latency,
 throughput, CPU or a production performance gain. The spike requires macOS 14.4
@@ -334,3 +334,14 @@ No helper thread, broker or new notification registry follows from this spike.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore wakeups historical-samples /tmp/plasmite-wakeups
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

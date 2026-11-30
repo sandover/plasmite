@@ -70,3 +70,14 @@ establish network throughput or multi-client capacity.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore http-views historical-samples /tmp/plasmite-http-views
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

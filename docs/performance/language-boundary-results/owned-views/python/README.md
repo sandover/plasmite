@@ -92,7 +92,7 @@ lanes return the same mutable Python data value.
 With the same requested native result, wide/text/array receiving takes
 44%/58%/36% less time. Reader-thread CPU falls from 57.79/59.00/81.36 µs to
 25.07/15.39/44.50 µs per message. Process CPU also includes the peer thread;
-[all raw repeats](udp.raw.json) keep both measures and the exact library,
+[all raw repeats](#archived-evidence "udp.raw.json") keep both measures and the exact library,
 extension, source and worker fingerprints. Small full-native receiving takes
 19% less time. Selected reads avoid the requested native copy and therefore
 measure a different caller job from full-native conversion.
@@ -116,8 +116,8 @@ backend does not establish fallback performance.
 
 Use [bindings/python/benchmarks](../../../../../bindings/python/benchmarks/)
 for view access, native input, complete pipelines and streams. The
-[native raw runs](native.raw.json), [fallback runs](fallback.raw.json),
-[producer summary](producer-summary.json), and [UDP runs](udp.raw.json)
+[native raw runs](#archived-evidence "native.raw.json"), [fallback runs](#archived-evidence "fallback.raw.json"),
+[producer summary](producer-summary.json), and [UDP runs](#archived-evidence "udp.raw.json")
 record interpreter, backend and artifact identity. Initial view comparisons
 used CPython 3.15.2 on macOS/Apple M5 Pro; they precede later core constructor
 changes. Rebuild both candidates and compare matching requested results before
@@ -125,3 +125,14 @@ applying those historical numbers to a new change.
 
 [Explicit batch results](batches/README.md) cover complete consumer work,
 including the cases where batching adds idle cost or retains more owners.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore owned-views-python historical-samples /tmp/plasmite-owned-views-python
+```
+
+See the [evidence store guide](../../../README.md) for archive checks and setup.

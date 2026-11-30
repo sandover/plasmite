@@ -58,5 +58,16 @@ python3 scripts/bench_transport_comparison.py \
 
 The default run performs five repeats at each size, with 100 appends and 100 exact reads per lane in each repeat. For the second session, change the output to `/tmp/transport-comparison-current-2.raw.json`. The historical raw sessions contain ten repeats per condition across the three lanes:
 
-- [First final-profile raw session](transport-comparison-2026-09-26.raw.json)
-- [Independent final-profile repeat](transport-comparison-2026-09-26-repeat2.raw.json)
+- [First final-profile raw session](#archived-evidence "transport-comparison-2026-09-26.raw.json")
+- [Independent final-profile repeat](#archived-evidence "transport-comparison-2026-09-26-repeat2.raw.json")
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore transports historical-samples /tmp/plasmite-transports
+```
+
+See the [evidence store guide](README.md) for archive checks and setup.

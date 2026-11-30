@@ -33,8 +33,8 @@ binding raw consumer; they do not isolate Rust raw-tail or tag-filter costs.
 They repeat one pre-encoded record. They do not compare binary work with JSON
 pipe work or establish performance on another operating system.
 
-[Small raw samples](binary-small.raw.json), [large raw samples](binary-large.raw.json)
-and [JSON control](json-control.raw.json) include toolchain, script/binding/library
+[Small raw samples](#archived-evidence "binary-small.raw.json"), [large raw samples](#archived-evidence "binary-large.raw.json")
+and [JSON control](#archived-evidence "json-control.raw.json") include toolchain, script/binding/library
 hashes and worker verification counts. The small run used the binary benchmark
 before its later configurable text size and dynamic pool capacity changes;
 its script hash records that distinction. The large run uses the current script.
@@ -59,14 +59,14 @@ a failed post drops the handle so the next append retries. Pool drop closes its
 reference. Read-only pools acquire no writer handle. Unsupported platforms retain
 the existing polling fallback. The cache adds no thread, timer or idle operation.
 
-The [seven-repeat ordinary JSON comparison](writer-handles.raw.json) shows
+The [seven-repeat ordinary JSON comparison](#archived-evidence "writer-handles.raw.json") shows
 47,385 to 48,811 messages/s, a 3.0% gain. Combined CPU changes from 3.296423 to
-3.321993 seconds. The [paced control](writer-handles-paced.raw.json) shows the
+3.321993 seconds. The [paced control](#archived-evidence "writer-handles-paced.raw.json") shows the
 same p95 delivery latency, about 7.63 ms. Handle reuse removes one open and close
 per append after the first; it does not change the reader's timed polling.
 These measurements support a small throughput gain on this host.
 
-The [resource experiment](writer-resources.raw.json) runs three open/write/close
+The [resource experiment](#archived-evidence "writer-resources.raw.json") runs three open/write/close
 cycles with 64 pools per library. Both start with four process descriptors and
 reach 68 after opening pools. The baseline remains at 68 after writing; handle
 reuse reaches 132. Every close returns to four, including after reopen and
@@ -136,7 +136,7 @@ control is 2.6% slower; the others differ by about 0.5%. Snapshot-only point-rea
 controls differ by at most 1.2%. JSON allocation counts remain identical. The
 binary gain does not imply faster full-object decoding. CPU medians, process
 peak resident memory, allocation diagnostics and every repeat live in
-[selection.raw.json](selection.raw.json).
+[selection.raw.json](#archived-evidence "selection.raw.json").
 
 [selection-bench.rs](selection-bench.rs) implements the consumer;
 [selection-bench.py](selection-bench.py) prepares each history once, alternates
@@ -159,3 +159,14 @@ input/encoded-payload hashes and exact verified counts.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore core-binary historical-samples /tmp/plasmite-core-binary
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

@@ -96,8 +96,8 @@ repeats; large and wide use 10,000/20,000 messages and five repeats.
 | 200 extra fields | 20,000 | 955.203 / 699.799 | 0.952795 / 0.697351 |
 
 Small/large readers take 17%/17% less elapsed time; wide readers take 27% less.
-Their CPU falls by similar amounts. Raw reports: [small](reader.raw.json),
-[large](reader-large.raw.json), [wide](reader-wide.raw.json).
+Their CPU falls by similar amounts. Raw reports: [small](#archived-evidence "reader.raw.json"),
+[large](#archived-evidence "reader-large.raw.json"), [wide](#archived-evidence "reader-wide.raw.json").
 
 The concurrent [pipeline harness](bench.py) includes producer encoding, committed
 receipts, native reads and complete consumer decoding/verification. Small runs
@@ -107,11 +107,11 @@ history and caller work match. No builds or other experiments run concurrently.
 
 | Complete producer/consumer work | Previous / direct messages/s | Previous / direct CPU s |
 | --- | ---: | ---: |
-| [Small, numeric receipt](identity.raw.json) | 75,954 / 75,064 | 2.483250 / 2.365651 |
-| [Small, complete receipt](full.raw.json) | 47,373 / 46,775 | 3.555492 / 3.476716 |
-| [16 KiB text, numeric receipt](large.raw.json) | 30,314 / 29,509 | 0.637574 / 0.618755 |
-| [200 extra fields, numeric receipt](wide.raw.json) | 20,490 / 22,610 | 1.817883 / 1.644627 |
-| [Binary forwarding control](binary.raw.json) | 140,144 / 138,772 | 0.998474 / 1.006537 |
+| [Small, numeric receipt](#archived-evidence "identity.raw.json") | 75,954 / 75,064 | 2.483250 / 2.365651 |
+| [Small, complete receipt](#archived-evidence "full.raw.json") | 47,373 / 46,775 | 3.555492 / 3.476716 |
+| [16 KiB text, numeric receipt](#archived-evidence "large.raw.json") | 30,314 / 29,509 | 0.637574 / 0.618755 |
+| [200 extra fields, numeric receipt](#archived-evidence "wide.raw.json") | 20,490 / 22,610 | 1.817883 / 1.644627 |
+| [Binary forwarding control](#archived-evidence "binary.raw.json") | 140,144 / 138,772 | 0.998474 / 1.006537 |
 
 Wide-record throughput rises 10.3%, with 9.5% less combined CPU. Small/large
 throughput medians fall 1.2–2.7% while CPU falls 2.2–4.7%; the unchanged binary
@@ -136,8 +136,8 @@ never serves as a speed result.
 
 | 10,000 verified reads | Previous / direct allocation calls | Previous / direct requested bytes |
 | --- | ---: | ---: |
-| [Small](allocations.raw.json) | 650,023 / 260,023 | 231,029,189 / 110,454,005 |
-| [200 extra fields](allocations-wide.raw.json) | 3,060,023 / 370,023 | 1,081,449,115 / 691,363,931 |
+| [Small](#archived-evidence "allocations.raw.json") | 650,023 / 260,023 | 231,029,189 / 110,454,005 |
+| [200 extra fields](#archived-evidence "allocations-wide.raw.json") | 3,060,023 / 370,023 | 1,081,449,115 / 691,363,931 |
 
 The small reader removes 39 allocator entries per record (60%); the wide reader
 removes 269 (88%). Cumulative requested bytes fall about 52% and 36%. These
@@ -173,3 +173,14 @@ publication forms part of this change.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore c-json historical-samples /tmp/plasmite-c-json
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

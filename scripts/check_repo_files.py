@@ -21,13 +21,6 @@ ALLOWED_LARGE = {
     "vendor/lite3/lib/yyjson/yyjson.c": "vendored until N3KKQ3 removes Lite3",
     "vendor/lite3/lib/yyjson/yyjson.h": "vendored until N3KKQ3 removes Lite3",
     # Raw 1.0-era results; TAPEZV moves them to the evidence store.
-    "docs/performance/language-boundary-results/owned-views/five-runtime.raw.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/owned-views/go/dispatch-exact.raw.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/owned-views/key-buffers.raw.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/owned-views/go/dispatch.raw.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/http-views/runs.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/node-views/raw-vs-json-copy.raw.json": "raw results, moving out",
-    "docs/performance/language-boundary-results/node-views/input-scope-batching-ab.raw.json": "raw results, moving out",
 }
 
 

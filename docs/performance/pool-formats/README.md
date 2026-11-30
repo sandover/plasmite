@@ -513,7 +513,7 @@ python3 docs/performance/pool-formats/compression.py \
   /path/to/plaintext/plasmite 2d8eb34 5223b6c
 ```
 
-[Recorded compression result](backup-compression-mac-2026-11-23.raw.json)
+[Recorded compression result](#archived-evidence "backup-compression-mac-2026-11-23.raw.json")
 
 ## Local pipes and HTTPS fetch
 
@@ -572,3 +572,14 @@ the wire protocol with the storage format.
 python3 scripts/benchmark_catalog.py restore pool-formats wire-write-mac /tmp/plasmite-wire-writes
 python3 scripts/benchmark_catalog.py restore pool-formats wire-write-debian /tmp/plasmite-wire-writes-debian
 ```
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore pool-formats historical-samples /tmp/plasmite-pool-formats
+```
+
+See the [evidence store guide](../README.md) for archive checks and setup.

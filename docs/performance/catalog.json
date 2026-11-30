@@ -17,9 +17,7 @@
         "binary"
       ],
       "report": "docs/performance/pool-formats/README.md",
-      "evidence": [
-        "docs/performance/pool-formats/backup-compression-mac-2026-11-23.raw.json"
-      ],
+      "evidence": [],
       "datasets": [
         {
           "id": "alignment-arm64-mac",
@@ -176,6 +174,12 @@
           "archive": "plaintext-typed-layout-retention-mac-2026-11-23.tar.gz",
           "prefix": "typed-layout-retention",
           "sha256": "57fd995d7a2d0f020416fcf00d47f27bf68cc8886d160c9cf4e21f985e1ff1ee"
+        },
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "pool-formats",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
         }
       ]
     },
@@ -307,8 +311,14 @@
         "Python"
       ],
       "report": "docs/performance/transport-comparison.md",
-      "evidence": [
-        "docs/performance/transport-comparison-*.raw.json"
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "transports",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -352,6 +362,14 @@
       "report": "docs/performance/pipe-comparison.md",
       "evidence": [
         "docs/performance/pipe-comparison-results/**/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "python-pipe",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -380,6 +398,14 @@
       "report": "docs/performance/language-boundary-results/c-json/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/c-json/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "c-json",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -392,6 +418,14 @@
       "report": "docs/performance/language-boundary-results/append-descriptors/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/append-descriptors/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "append-descriptors",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -405,6 +439,14 @@
       "report": "docs/performance/language-boundary-results/append-receipts/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/append-receipts/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "append-receipts",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -419,6 +461,14 @@
       "report": "docs/performance/language-boundary-results/core-binary/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/core-binary/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "core-binary",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -434,6 +484,14 @@
       "evidence": [
         "docs/performance/language-boundary-results/encoding/*",
         "docs/performance/language-boundary-results/encoding/fixtures/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "encoding",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -447,6 +505,14 @@
       "report": "docs/performance/language-boundary-results/http-views/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/http-views/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "http-views",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -460,6 +526,14 @@
       "report": "docs/performance/language-boundary-results/node-owned/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/node-owned/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "node-owned",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -473,6 +547,14 @@
       "report": "docs/performance/language-boundary-results/node-views/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/node-views/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "node-views",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -502,6 +584,14 @@
       "report": "docs/performance/language-boundary-results/wakeups/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/wakeups/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "wakeups",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -518,6 +608,14 @@
       "report": "docs/performance/language-boundary-results/owned-views/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/owned-views/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "owned-views",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -531,6 +629,14 @@
       "report": "docs/performance/language-boundary-results/owned-views/python/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/owned-views/python/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "owned-views-python",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -571,6 +677,14 @@
         "docs/performance/language-boundary-results/owned-views/go/*",
         "docs/performance/language-boundary-results/owned-views/go/array-packing-runs/*",
         "docs/performance/language-boundary-results/owned-views/go/producer-runs/*"
+      ],
+      "datasets": [
+        {
+          "id": "historical-samples",
+          "archive": "plasmite-historical-raw-samples.tar.gz",
+          "prefix": "owned-views-go",
+          "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        }
       ]
     },
     {
@@ -1035,7 +1149,16 @@
     {
       "id": "local-batches",
       "description": "Matched local Rust feed bursts and CLI piped feeds on two native ARM64 hosts.",
-      "labels": ["macOS", "Debian", "ARM64", "CLI", "Rust", "Batches", "1.3.0", "2.0"],
+      "labels": [
+        "macOS",
+        "Debian",
+        "ARM64",
+        "CLI",
+        "Rust",
+        "Batches",
+        "1.3.0",
+        "2.0"
+      ],
       "report": "docs/performance/results/2.0-batches.md",
       "evidence": [],
       "datasets": [

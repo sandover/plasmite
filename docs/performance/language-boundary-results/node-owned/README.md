@@ -34,7 +34,7 @@ results vary more; inspect all samples rather than assuming a fixed gain.
 Complete-object results show no material timing change. Post-GC resident memory
 for complete objects stays near the baseline: small 32.39/32.41 MiB and large
 495.41/495.28 MiB. These are resident-memory samples, not live-object sizes or
-peak-memory claims. The [small](release.raw.json) and [large](release-large.raw.json)
+peak-memory claims. The [small](#archived-evidence "release.raw.json") and [large](#archived-evidence "release-large.raw.json")
 runs include CPU, verification counts and memory fields.
 
 ## Why JSON keeps a copy
@@ -48,10 +48,10 @@ allocation occupied 2,560. At 66,908 bytes both occupied 81,920. The copy can
 compact the original JSON serializer's allocation on this host. This diagnostic
 does not establish other allocators' size classes.
 
-The rejected [all-external small](release-all-external.raw.json) and
-[large](release-large-all-external.raw.json) runs preserve that comparison.
-[An earlier reference-wrapper prototype](release-ref-prototype.raw.json) and
-[debug runs](debug.raw.json) supplied diagnostics, not the adoption result.
+The rejected [all-external small](#archived-evidence "release-all-external.raw.json") and
+[large](#archived-evidence "release-large-all-external.raw.json") runs preserve that comparison.
+[An earlier reference-wrapper prototype](#archived-evidence "release-ref-prototype.raw.json") and
+[debug runs](#archived-evidence "debug.raw.json") supplied diagnostics, not the adoption result.
 
 ## Reproduction and limits
 
@@ -79,3 +79,14 @@ snapshots, pool close, forced collection, async cancellation and stream teardown
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore node-owned historical-samples /tmp/plasmite-node-owned
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

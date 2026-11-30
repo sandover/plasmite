@@ -21,19 +21,19 @@ their documented semantics.
 
 The raw comparisons preserve the controls and limits:
 
-- [Rust decoding](rust-decode.raw.json) and [encoding](rust-codec.raw.json).
-- [Construction proof: core paths](proven-seal.raw.json) and
-  [Rust paths](proven-seal-rust.raw.json).
-- [Native builders](native-builder.raw.json) and
-  [field-name allocation](key-buffers.raw.json).
-- [Validation](strict-proof.raw.json), [JSON conversion](json-capability.raw.json),
-  and [sequential iteration](cursor.raw.json).
+- [Rust decoding](#archived-evidence "rust-decode.raw.json") and [encoding](#archived-evidence "rust-codec.raw.json").
+- [Construction proof: core paths](#archived-evidence "proven-seal.raw.json") and
+  [Rust paths](#archived-evidence "proven-seal-rust.raw.json").
+- [Native builders](#archived-evidence "native-builder.raw.json") and
+  [field-name allocation](#archived-evidence "key-buffers.raw.json").
+- [Validation](#archived-evidence "strict-proof.raw.json"), [JSON conversion](#archived-evidence "json-capability.raw.json"),
+  and [sequential iteration](#archived-evidence "cursor.raw.json").
 - [Go](go/README.md), [Python](python/README.md), and
   [Node](../node-views/README.md) report their runtime-specific costs.
 
 ## Central Rust stream measurements
 
-The [verified central repeats](rust-streams.raw.json) run each fixed release lane
+The [verified central repeats](#archived-evidence "rust-streams.raw.json") run each fixed release lane
 in three fresh processes with alternating lane order. Local snapshots stay
 prefilled outside timing; UDP keeps the one-packet pacing described above. Every
 run verifies the requested output, identity/count and final forwarded bytes.
@@ -84,3 +84,14 @@ Set `PLASMITE_BENCH_EXTRA_FIELDS=200` for wide fixtures or
 `PLASMITE_BENCH_NOTE_BYTES=65536` for large fixtures. Use the counts and repeat
 settings in each raw file. Alternate forward/reverse core processes, and keep
 allocation probes, builds and other benchmarks out of timed runs.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore owned-views historical-samples /tmp/plasmite-owned-views
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

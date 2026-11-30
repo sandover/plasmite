@@ -73,7 +73,7 @@ allocation reduction, while preserving the existing bounded retry path.
 
 [allocation-diagnostic.c](allocation-diagnostic.c) runs the actual pinned
 builders for four strategies and checks exact encoded bytes between them.
-[allocation.raw.json](allocation.raw.json) records every capacity attempt,
+[allocation.raw.json](#archived-evidence "allocation.raw.json") records every capacity attempt,
 requested output bytes, actual macOS allocation sizes, document allocation
 footprint and parse counts. These are allocation diagnostics, not elapsed-time
 measurements. Document footprint includes its value and string allocations.
@@ -118,3 +118,14 @@ wide/nested, Unicode, NUL-escape, numeric-limit and large-string cases. Tests al
 cover exact cap attempts, rejected oversized input followed by 100 small calls,
 bounded input borrowing and four independent concurrent encoders. The same
 parsed document feeds every retry; output ownership stays in Rust.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore encoding historical-samples /tmp/plasmite-encoding
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

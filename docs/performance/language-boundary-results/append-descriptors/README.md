@@ -41,8 +41,8 @@ These modest ordinary-path gains fit the work removed. The full consumer still
 pays its conversion and runtime costs. Do not infer that removing two operations
 must produce a fixed gain in every application or platform.
 
-[full.raw.json](full.raw.json), [identity.raw.json](identity.raw.json) and
-[binary.raw.json](binary.raw.json) preserve all repeats, per-worker CPU, peak
+[full.raw.json](#archived-evidence "full.raw.json"), [identity.raw.json](#archived-evidence "identity.raw.json") and
+[binary.raw.json](#archived-evidence "binary.raw.json") preserve all repeats, per-worker CPU, peak
 resident memory, hashes and verification counts. Peak memory includes process
 setup and mapped pages, rather than only the temporary append state. Candidate
 builds use an isolated Cargo target directory. The baseline library hash matches
@@ -51,7 +51,7 @@ old guard behavior. The candidate uses the same dependency lock and profile.
 
 ## Count the removed operation
 
-The separate [native-call diagnostic](operations.raw.json) checks 10,000 records
+The separate [native-call diagnostic](#archived-evidence "operations.raw.json") checks 10,000 records
 per library. The old writer makes 10,000 descriptor closes during append; the
 candidate makes zero. Both make 10,000 exclusive locks, unlocks, pathname stat
 calls and semaphore posts, and open their semaphore once. Both make zero msync
@@ -80,3 +80,14 @@ public guard exclusion, replacement after waiting for a lock, deletion,
 sequence exhaustion, overwrite, flush failure and forced termination after a
 flush acknowledgement. Formatting and clippy also pass. The full repository
 check (`just check`) also passes.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore append-descriptors historical-samples /tmp/plasmite-append-descriptors
+```
+
+See the [evidence store guide](../../README.md) for archive checks and setup.

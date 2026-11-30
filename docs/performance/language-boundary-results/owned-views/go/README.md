@@ -28,8 +28,8 @@ calls. Sparse reads avoid decoding unused fields. Warm ordinary Go objects still
 win repeated lookups after their initial construction. Full generic conversion
 uses the JSON-compatible fallback and can lose to decoding cached JSON directly.
 
-[Initial consumer runs](consumer.raw.json),
-[partial-struct comparisons](dispatch-exact.raw.json), and
+[Initial consumer runs](#archived-evidence "consumer.raw.json"),
+[partial-struct comparisons](#archived-evidence "dispatch-exact.raw.json"), and
 [stream results](streams/README.md) retain allocation, native-call, sizing and
 complete-delivery controls. Children retain immutable buffer headers, so
 reassigning a MessageView cannot change a child's data. This lifetime guarantee
@@ -118,3 +118,14 @@ benchmarks. Build against a fixed release library using the SDK's documented
 linker settings. The raw manifests record iteration counts and environment.
 Compare the same requested Go result, count cgo calls separately from timing,
 and keep Go allocations distinct from native allocation counts.
+
+## Archived evidence
+
+Restore the saved raw samples into an empty directory. The archive
+preserves the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore owned-views-go historical-samples /tmp/plasmite-owned-views-go
+```
+
+See the [evidence store guide](../../../README.md) for archive checks and setup.
