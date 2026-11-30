@@ -25,7 +25,6 @@ def main():
         environment = {
             **os.environ,
             "PATH": str(build) + os.pathsep + os.environ["PATH"],
-            "PLASMITE_LIB_DIR": str(build),
             "LD_LIBRARY_PATH": str(build),
             "DYLD_LIBRARY_PATH": str(build),
             "PYTHONPATH": str(ROOT / "bindings/python"),
