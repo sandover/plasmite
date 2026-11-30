@@ -319,15 +319,15 @@ def _load_lib() -> CDLL:
         versioned = "libplasmite.2.dylib"
     else:
         versioned = "libplasmite.so.2"
+    candidate = Path(__file__).resolve().parent / "_native" / versioned
+    if candidate.is_file():
+        return _check_abi(CDLL(str(candidate)))
     env_dir = os.environ.get("PLASMITE_LIB_DIR")
     if env_dir:
         candidate = Path(env_dir).resolve() / versioned
         if candidate.is_file():
             return _check_abi(CDLL(str(candidate)))
         raise OSError(f"Plasmite 2 library not found in {env_dir}")
-    candidate = Path(__file__).resolve().parent / "_native" / versioned
-    if candidate.is_file():
-        return _check_abi(CDLL(str(candidate)))
     return _check_abi(CDLL(versioned))
 
 

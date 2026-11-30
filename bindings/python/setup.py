@@ -2,7 +2,7 @@
 Purpose: Extend setuptools build to bundle native SDK artifacts into Python wheels.
 Key Exports: build_py override that stages libplasmite + plasmite CLI under plasmite/_native.
 Role: Packaging bridge for batteries-included Python distributions.
-Invariants: PLASMITE_LIB_DIR remains a runtime override; bundled assets are optional for source installs.
+Invariants: Source builds can find an unbundled SDK through PLASMITE_LIB_DIR.
 Invariants: Wheels should include at most one shared library and one CLI binary.
 Notes: Prefers PLASMITE_SDK_DIR (SDK layout), then falls back to repo-local target/debug.
 """
