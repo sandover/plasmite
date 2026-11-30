@@ -16,18 +16,15 @@ class Plasmite < Formula
   end
 
   on_linux do
-    if Hardware::CPU.arm?
-      url "https://github.com/sandover/plasmite/releases/download/v0.1.0/plasmite_0.1.0_linux_arm64.tar.gz"
-      sha256 "PLACEHOLDER_LINUX_ARM64_SHA256"
-    else
-      url "https://github.com/sandover/plasmite/releases/download/v0.1.0/plasmite_0.1.0_linux_amd64.tar.gz"
-      sha256 "74b60da6df31345580c4c805c187d47c6b5bef295fa9ba7cb13e08ba429a80c8"
-    end
+    depends_on arch: :x86_64
+    url "https://github.com/sandover/plasmite/releases/download/v0.1.0/plasmite_0.1.0_linux_amd64.tar.gz"
+    sha256 "74b60da6df31345580c4c805c187d47c6b5bef295fa9ba7cb13e08ba429a80c8"
   end
 
   def install
     bin.install "bin/plasmite"
     bin.install "bin/pls"
+    generate_completions_from_executable(bin/"plasmite", "completion")
     include.install "include/plasmite.h"
     (lib/"pkgconfig").install "lib/pkgconfig/plasmite.pc"
     if OS.mac?
@@ -40,6 +37,9 @@ class Plasmite < Formula
 
   test do
     assert_match version.to_s, shell_output("#{bin}/plasmite --version")
+    assert_path_exists bash_completion/"plasmite"
+    assert_path_exists zsh_completion/"_plasmite"
+    assert_path_exists fish_completion/"plasmite.fish"
     pc_version = shell_output("PKG_CONFIG_PATH=#{lib}/pkgconfig pkg-config --modversion plasmite").strip
     assert_equal version.to_s, pc_version
   end

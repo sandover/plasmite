@@ -145,7 +145,7 @@ fi
 
 original_formula="$formula_file"
 candidate="$(mktemp "${formula_file}.tmp.XXXXXX")"
-cp -p "$formula_file" "$candidate"
+cp -p "$root_dir/homebrew/plasmite.rb" "$candidate"
 formula_file="$candidate"
 export version version_tag formula_file
 

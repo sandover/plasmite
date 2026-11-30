@@ -117,6 +117,7 @@ export SCENARIO=absent
 grep -qx 'Fixture notes' "$scratch/runtime/release-body.md"
 "$root/scripts/verify_public_release_assets.sh" "$TAG" "$scratch/build/sha256sums.txt" github_sdk >/dev/null
 update >/dev/null
+rg -Fq 'generate_completions_from_executable(bin/"plasmite", "completion")' "$scratch/tap/Formula/plasmite.rb"
 cp "$scratch/tap/Formula/plasmite.rb" "$scratch/aligned.rb"
 update >/dev/null
 cmp "$scratch/aligned.rb" "$scratch/tap/Formula/plasmite.rb"
@@ -162,12 +163,21 @@ reject_update
 cp "$scratch/build/$file" "$scratch/public/$file"
 update >/dev/null
 # Malformed candidate template never replaces the original, even after verification.
-echo 'not a formula' > "$scratch/tap/Formula/plasmite.rb"
-if update > "$scratch/output" 2>&1; then exit 1; fi
-[[ "$(cat "$scratch/tap/Formula/plasmite.rb")" == 'not a formula' ]]
-cp "$scratch/original.rb" "$scratch/tap/Formula/plasmite.rb"
-echo '  url "https://example.com/unverified.tar.gz"' >> "$scratch/tap/Formula/plasmite.rb"
-cp "$scratch/tap/Formula/plasmite.rb" "$scratch/extra-url.rb"
-if update > "$scratch/output" 2>&1; then exit 1; fi
-cmp "$scratch/extra-url.rb" "$scratch/tap/Formula/plasmite.rb"
+template_root="$scratch/template-root"
+mkdir -p "$template_root/homebrew"
+ln -s "$root/release" "$template_root/release"
+mkdir "$template_root/scripts"
+cp "$root"/scripts/{update_homebrew_formula,verify_public_release_assets,release_channel_targets,verify_homebrew_formula_alignment}.sh "$template_root/scripts/"
+for invalid in missing extra-url; do
+  cp "$scratch/original.rb" "$scratch/tap/Formula/plasmite.rb"
+  if [[ "$invalid" == missing ]]; then
+    echo 'not a formula' > "$template_root/homebrew/plasmite.rb"
+  else
+    cp "$root/homebrew/plasmite.rb" "$template_root/homebrew/plasmite.rb"
+    echo '  url "https://example.com/unverified.tar.gz"' >> "$template_root/homebrew/plasmite.rb"
+  fi
+  if "$template_root/scripts/update_homebrew_formula.sh" "$TAG" "$scratch/tap" \
+    --sha256sums "$scratch/build/sha256sums.txt" > "$scratch/output" 2>&1; then exit 1; fi
+  cmp "$scratch/original.rb" "$scratch/tap/Formula/plasmite.rb"
+done
 echo 'Homebrew publication ordering / failed and resumed publication fixtures passed.'
