@@ -334,12 +334,14 @@ catch-up scenario.
 
 ### Count codec instructions on Linux
 
-The advisory **Benchmark instructions** workflow reports instructions per
-operation for JSON-to-Lite3 and Lite3-to-JSON. For a pull request, it builds
-the same probe against the base and proposed merge, then compares each
-operation using the same runner, compiler, fixtures and Valgrind version.
+The advisory **Benchmark instructions** workflow counts instructions to
+prepare a JSON feed and to export the checked data as JSON. For a pull
+request, it builds the same probe against the base and proposed merge, then
+compares each operation using the same runner, compiler, fixtures and
+Valgrind version.
 A positive change means the proposed merge executes more instructions.
-The pull request's base commit supplies the baseline for each run.
+When the base revision predates the JSON message view API, the workflow
+reports candidate counts.
 
 Callgrind counts the codec work. Fixture setup, disk access, live wakeups
 and latency stay outside the measured region. Check live latency and
@@ -355,3 +357,9 @@ python3 -B scripts/bench_instructions.py target/release/examples/bench_instructi
 Pass `--baseline /path/to/bench_instructions` to compare with a second
 release build. Build both executables from the same probe source and
 use the same toolchain and target.
+
+The older Debian counts cover JSON-to-Lite3 and Lite3-to-JSON. The
+`local-rust-load/debian-codec-instructions` dataset preserves that probe
+and runner. Its probe matches `3082eea5` and the measured library came
+from `bc3d78ac`. [Restore the historical run](local-load.md#restore-the-workload-traces)
+to repeat those operations.

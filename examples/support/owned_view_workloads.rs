@@ -1,7 +1,7 @@
 //! Focused immutable-view comparison; timings exclude fixture construction.
 //! Run: cargo run --release --example bench_owned_views -- 2000
 use plasmite::api::internal::LocalPoolTransport;
-use plasmite::api::{MessageEnvelope as Message, Pool, PoolOptions, lite3::Lite3Buf};
+use plasmite::api::{Pool, PoolOptions};
 use plasmite::view::MessageView;
 use std::hint::black_box;
 use std::time::Instant;
@@ -46,7 +46,7 @@ pub fn main() {
     array["samples"] = serde_json::json!((0..1000).collect::<Vec<_>>());
     println!(
         "{}",
-        serde_json::json!({"reverse_lane_order":reverse,"note":"Rust allocator counts exclude C malloc and mapped storage. Cold selected lanes include one snapshot copy; warm lanes reuse one validated owner. Repeat in alternating order externally. Retained child refs hold the complete encoded payload."})
+        serde_json::json!({"reverse_lane_order":reverse,"note":"Rust allocator counts exclude C malloc and mapped storage. Cold selected lanes construct a fresh owner or decode the JSON data. Warm lanes reuse an existing owner or value. Repeat in alternating order externally. A retained child keeps its view's full JSON snapshot."})
     );
     for (name, data) in [
         ("small", small),
@@ -60,21 +60,14 @@ pub fn main() {
             .iter()
             .map(|x| x.as_i64().unwrap())
             .sum();
-        let encoded = Lite3Buf::from_json_str(
-            &serde_json::json!({"meta":{"tags":[]},"data":data}).to_string(),
-        )
-        .unwrap();
-        let bytes = encoded.as_slice();
-        let v = MessageView::from_bytes(bytes, 17, 1).unwrap();
+        let json = serde_json::to_vec(&data).unwrap();
+        let v = MessageView::from_json(&json, &[]).unwrap();
         let samples = v.data().get("samples").unwrap().unwrap();
-        let native = Message::from_lite3(17, 1, bytes).unwrap();
-        let expected_typed: Reading<'_> = serde::Deserialize::deserialize(&native.data).unwrap();
+        let expected_typed: Reading<'_> = serde::Deserialize::deserialize(&data).unwrap();
         assert_eq!(v.data().decode::<Reading<'_>>().unwrap(), expected_typed);
         let direct = MessageView::encode(&data, &[]).unwrap();
-        let json = serde_json::to_vec(&data).unwrap();
-        let via_json = MessageView::from_json(&json, &[]).unwrap();
         assert_eq!(direct.data().decode::<serde_json::Value>().unwrap(), data);
-        assert_eq!(via_json.data().decode::<serde_json::Value>().unwrap(), data);
+        assert_eq!(v.data().decode::<serde_json::Value>().unwrap(), data);
         let typed_direct = MessageView::encode(&expected_typed, &[]).unwrap();
         let typed_json = serde_json::to_vec(&expected_typed).unwrap();
         let typed_via_json = MessageView::from_json(&typed_json, &[]).unwrap();
@@ -128,10 +121,10 @@ pub fn main() {
             "warm_json_typed",
             "warm_native_typed",
             "cold_view_typed",
-            "cold_legacy_typed",
+            "cold_json_typed",
             "warm_view_full_native",
             "warm_json_full_native",
-            "whole_root_validation",
+            "cold_view_validation",
             "snapshot_copy",
             "cold_view_selected",
             "cold_json_selected",
@@ -214,51 +207,40 @@ pub fn main() {
                 }),
                 "warm_native_typed" => run(name, lane, n, || {
                     let reading: Reading<'_> =
-                        serde::Deserialize::deserialize(black_box(&native.data)).unwrap();
+                        serde::Deserialize::deserialize(black_box(&data)).unwrap();
                     assert_eq!(reading, expected_typed);
                     black_box(reading);
                 }),
                 "cold_view_typed" => run(name, lane, n, || {
-                    let owner = MessageView::from_bytes(bytes, 17, 1).unwrap();
+                    let owner = MessageView::from_json(black_box(&json), &[]).unwrap();
                     let reading: Reading<'_> = owner.data().decode().unwrap();
                     assert_eq!(reading, expected_typed);
                     black_box(reading);
                 }),
-                "cold_legacy_typed" => run(name, lane, n, || {
-                    let snapshot = bytes.to_vec();
-                    let message = Message::from_lite3(17, 1, &snapshot).unwrap();
-                    let reading: Reading<'_> =
-                        serde::Deserialize::deserialize(&message.data).unwrap();
+                "cold_json_typed" => run(name, lane, n, || {
+                    let reading: Reading<'_> = serde_json::from_slice(black_box(&json)).unwrap();
                     assert_eq!(reading, expected_typed);
                     black_box(reading);
                 }),
                 "warm_view_full_native" => run(name, lane, n, || {
                     let decoded: serde_json::Value = black_box(v.data()).decode().unwrap();
-                    assert_eq!(decoded, native.data);
+                    assert_eq!(decoded, data);
                     black_box(decoded);
                 }),
                 "warm_json_full_native" => run(name, lane, n, || {
                     let json = black_box(v.data()).to_json().unwrap();
                     let decoded: serde_json::Value = serde_json::from_slice(&json).unwrap();
-                    assert_eq!(decoded, native.data);
+                    assert_eq!(decoded, data);
                     black_box(decoded);
                 }),
-                "whole_root_validation" => run(name, lane, n, || {
-                    assert!(
-                        unsafe {
-                            plasmite::api::lite3::sys::plasmite_lite3_verify_json(
-                                bytes.as_ptr(),
-                                bytes.len(),
-                                0,
-                            )
-                        } >= 0
-                    );
+                "cold_view_validation" => run(name, lane, n, || {
+                    black_box(MessageView::from_json(black_box(&json), &[]).unwrap());
                 }),
                 "snapshot_copy" => run(name, lane, n, || {
-                    black_box(bytes.to_vec());
+                    black_box(black_box(&json).to_vec());
                 }),
                 "cold_view_selected" => run(name, lane, n, || {
-                    let owner = MessageView::from_bytes(bytes, 17, 1).unwrap();
+                    let owner = MessageView::from_json(black_box(&json), &[]).unwrap();
                     assert_eq!(
                         owner.data().get("power").unwrap().unwrap().integer(),
                         Some(7)
@@ -266,10 +248,10 @@ pub fn main() {
                     black_box(owner);
                 }),
                 "cold_json_selected" => run(name, lane, n, || {
-                    let snapshot = bytes.to_vec();
-                    let message = Message::from_lite3(17, 1, &snapshot).unwrap();
-                    assert_eq!(message.data["power"], 7);
-                    black_box(message);
+                    let decoded: serde_json::Value =
+                        serde_json::from_slice(black_box(&json)).unwrap();
+                    assert_eq!(decoded["power"], 7);
+                    black_box(decoded);
                 }),
                 "warm_view_selected" => run(name, lane, n, || {
                     assert_eq!(
@@ -278,7 +260,7 @@ pub fn main() {
                     );
                 }),
                 "warm_native_selected" => run(name, lane, n, || {
-                    assert_eq!(black_box(&native.data)["power"].as_i64(), Some(7));
+                    assert_eq!(black_box(&data)["power"].as_i64(), Some(7));
                 }),
                 "view_array_cursor" => run(name, lane, n, || {
                     let sum: i64 = samples
@@ -289,7 +271,7 @@ pub fn main() {
                     assert_eq!(black_box(sum), expected_sum);
                 }),
                 "native_array_iteration" => run(name, lane, n, || {
-                    let sum: i64 = native.data["samples"]
+                    let sum: i64 = data["samples"]
                         .as_array()
                         .unwrap()
                         .iter()
@@ -314,7 +296,7 @@ pub fn main() {
         }
         println!(
             "{}",
-            serde_json::json!({"fixture":name,"retained_encoded_payload_bytes_for_child":v.to_lite3().unwrap().len()})
+            serde_json::json!({"fixture":name,"retained_json_bytes_for_child":v.retained_bytes()})
         );
     }
 }

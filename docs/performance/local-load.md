@@ -385,11 +385,11 @@ used x64 executables under Windows ARM64 emulation.
 | CLI transport matrix | Mac, Debian ARM64 and Windows x64 emulation | Native Linux x64 and Windows x64 hosted runs |
 | CLI log catch-up | Local and loopback HTTPS on Mac, Debian and Windows under emulation | Matched current native Windows timing |
 | Virtual link and constrained host | Mac-to-Debian HTTPS and UDP, and local fan-in in the limited Debian guest | Physical LAN and Raspberry Pi work |
-| Codec instructions | Debian ARM64 Callgrind run | First hosted CI result and a calibrated threshold |
+| Codec instructions | Historical Lite3 counts on Debian ARM64 | First hosted run of the current JSON probe |
 
 The Mac CLI archive also contains the short workflow smoke run on Binary
-2.0 `cbbb020b`, which checked 480 deliveries. The hosted workflow uses
-the same smoke command for native Linux and Windows x64.
+2.0 `cbbb020b`, which checked 480 deliveries. The hosted workflow runs
+the workload with plaintext pools on native Linux and Windows x64.
 
 ### Restore the workload traces
 

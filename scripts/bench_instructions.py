@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report Callgrind instruction counts for Plasmite's JSON and Lite3 codecs."""
+"""Report Callgrind instruction counts for checked JSON feed preparation and export."""
 
 import argparse
 import base64
@@ -59,7 +59,7 @@ def main():
         for name in PORTABLE_FIXTURES:
             fixture = root / f"{name}.json"
             fixture.write_text(json.dumps(fixture_value(name), separators=(",", ":")), encoding="utf-8")
-            for operation, label in (("encode", "JSON → Lite3"), ("decode", "Lite3 → JSON")):
+            for operation, label in (("encode", "Prepare JSON feed"), ("decode", "Export checked JSON data")):
                 candidate_count = collect(binary, operation, fixture, root / f"{name}-{operation}-candidate.out")
                 if baseline:
                     base_count = collect(baseline, operation, fixture, root / f"{name}-{operation}-base.out")

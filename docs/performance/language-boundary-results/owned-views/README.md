@@ -80,6 +80,13 @@ target/release/examples/bench_owned_views 2000 --reverse
 target/release/examples/bench_owned_view_allocations 200
 ```
 
+The current Rust examples use checked JSON snapshots. The cold view lanes
+construct a fresh owner. The cold JSON lanes decode the input with Serde.
+The warm lanes reuse a view or decoded value. The retained byte count
+reports the JSON storage a retained view keeps alive. Use the source
+fingerprints and build information with each archived run to reproduce
+the earlier Lite3 variants.
+
 Set `PLASMITE_BENCH_EXTRA_FIELDS=200` for wide fixtures or
 `PLASMITE_BENCH_NOTE_BYTES=65536` for large fixtures. Use the counts and repeat
 settings in each raw file. Alternate forward/reverse core processes, and keep
