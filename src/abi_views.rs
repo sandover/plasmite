@@ -330,6 +330,8 @@ pub struct pls_go_snapshot {
     meta: usize,
     meta_start: usize,
     meta_len: usize,
+    data_start: usize,
+    data_len: usize,
     seq: u64,
     timestamp: u64,
 }
@@ -346,6 +348,9 @@ pub unsafe extern "C" fn pls_go_text_snapshot(owner: *const pls_message_view) ->
     let (meta_start, meta_len) = view.stored_json_metadata().map_or((0, 0), |meta| {
         (meta.as_ptr() as usize - body.as_ptr() as usize, meta.len())
     });
+    let (data_start, data_len) = view.stored_json_data().map_or((0, 0), |data| {
+        (data.as_ptr() as usize - body.as_ptr() as usize, data.len())
+    });
     pls_go_snapshot {
         body: body.as_ptr(),
         len: body.len(),
@@ -358,9 +363,36 @@ pub unsafe extern "C" fn pls_go_text_snapshot(owner: *const pls_message_view) ->
             .map_or(0, |meta| meta.offset()),
         meta_start,
         meta_len,
+        data_start,
+        data_len,
         seq: view.seq,
         timestamp: view.time,
     }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_go_data_json(
+    bytes: *const u8,
+    len: usize,
+    out: *mut pls_buf,
+    err: *mut *mut pls_error,
+) -> i32 {
+    finish(
+        (|| {
+            if bytes.is_null() || len > isize::MAX as usize {
+                return Err(usage());
+            }
+            let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
+            let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid snapshot data");
+            let parsed = crate::core::json::ParsedJson::parse_view(bytes).map_err(|_| corrupt())?;
+            let value = parsed.value();
+            value.check_text_data()?;
+            let mut output = Vec::with_capacity(len);
+            value.write_json(&mut output).map_err(|_| corrupt())?;
+            write_json_buf(out, output)
+        })(),
+        err,
+    )
 }
 
 #[unsafe(no_mangle)]

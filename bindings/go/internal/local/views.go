@@ -29,6 +29,7 @@ type messageView struct {
 	dataNode           C.size_t
 	metaNode           C.size_t
 	metaStart, metaLen int
+	dataStart, dataLen int
 }
 
 func (p *Pool) getView(seq uint64) (*messageView, error) {
@@ -65,7 +66,19 @@ func (v *messageView) Meta() viewValue {
 }
 
 // DataJSON formats the data object directly, without a native object tree.
-func (v *messageView) DataJSON() ([]byte, error) { return v.Data().JSON() }
+func (v *messageView) DataJSON() ([]byte, error) {
+	if v == nil || v.dataLen == 0 {
+		return v.Data().JSON()
+	}
+	body := v.text[v.dataStart : v.dataStart+v.dataLen]
+	var output C.pls_buf_t
+	var nativeErr *C.pls_error_t
+	if C.pls_go_data_json((*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(body))),
+		C.size_t(len(body)), &output, &nativeErr) != 0 {
+		return nil, fromCError(nativeErr)
+	}
+	return copyNativeJSON(output), nil
+}
 
 // MetaJSON borrows immutable bytes for the message metadata decoder.
 func (v *messageView) MetaJSON() ([]byte, error) {

@@ -154,7 +154,8 @@ valid for the call and free any native owner when they finish with it.
 | `pls_go_decode_text_fields` | Reads selected JSON fields into Go's typed output slots. |
 | `pls_go_decoder_free` | Releases the compiled field decoder. |
 | `pls_go_decoder_new` | Builds a field decoder from a selector and a description of the Go destination fields. |
-| `pls_go_text_snapshot` | Returns identity, view offsets and the metadata span along with the borrowed body. Go copies the body before releasing the owner. |
+| `pls_go_text_snapshot` | Returns identity, view offsets, and the metadata and data spans along with the borrowed body. Go copies the body before releasing the owner. |
+| `pls_go_data_json` | Formats the checked data range without reopening the envelope. |
 | `pls_go_text_view` | Makes a checked native view when Go needs to pass its stored snapshot back to the library. |
 
 | Go header-only wrapper | Purpose |

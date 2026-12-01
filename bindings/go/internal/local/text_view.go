@@ -43,6 +43,8 @@ func adoptText(pointer *C.pls_message_t, snapshot C.pls_go_text_snapshot_t) (*me
 		metaNode:  snapshot.meta,
 		metaStart: int(snapshot.meta_start),
 		metaLen:   int(snapshot.meta_len),
+		dataStart: int(snapshot.data_start),
+		dataLen:   int(snapshot.data_len),
 	}, nil
 }
 

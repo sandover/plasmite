@@ -24,10 +24,11 @@ static inline pls_go_decoder_result_t pls_go_prepare_decoder(const pls_selector_
 }
 typedef struct {
     const uint8_t *body;
-    size_t len, data, meta, meta_start, meta_len;
+    size_t len, data, meta, meta_start, meta_len, data_start, data_len;
     uint64_t seq, timestamp;
 } pls_go_text_snapshot_t;
 pls_go_text_snapshot_t pls_go_text_snapshot(const pls_message_t *owner);
+int pls_go_data_json(const uint8_t *, size_t, pls_buf_t *, pls_error_t **);
 int32_t pls_go_text_view(const uint8_t *body, size_t len, uint64_t seq,
                          uint64_t time, const pls_message_t **out, pls_error_t **err);
 
