@@ -362,6 +362,12 @@
       ],
       "datasets": [
         {
+          "id": "candidate-mac-92715c6",
+          "archive": "plasmite-watcher-candidate-2026-11-30.tar.gz",
+          "prefix": "watcher-candidate",
+          "sha256": "cf276a097233c5d5a8379656e20b71dd4a29c2ba9cc50edb75025f5ed234ebcb"
+        },
+        {
           "id": "historical-runs",
           "archive": "plasmite-historical-run-evidence.tar.gz",
           "prefix": "watchers",

@@ -1,5 +1,23 @@
 # Live watcher capacity
 
+## Short Mac check on the release candidate
+
+The optimized `92715c6` build admitted 1,000 MCP Events streams, 16 HTTP
+followers and 16 MCP follow calls across ten pools. Each three-second run
+committed all 60 scheduled writes and delivered all 3,096 expected
+messages with an additional follower stalled. All short feed, fetch and
+MCP info requests succeeded on both connection shapes. The last-reader
+p95 was 9.68 ms on shared HTTP/2 and 12.57 ms on separate
+HTTP/1.1. There was one run per connection shape.
+
+At 64 watchers, both this build and `234cc5b` delivered all 1,280 expected
+events in each two-second run. The older build returned HTTP 423 for all
+five short fetches under load in each run. The candidate served all five.
+Longer trials and native x64 capacity measurements remain open.
+
+Restore the samples, runner and exact build hashes with
+`python3 scripts/benchmark_catalog.py restore watchers candidate-mac-92715c6 PATH`.
+
 The shared-wait implementation served 1,000 Model Context Protocol (MCP) Events
 streams, 16 HTTP followers and 16 MCP follow calls across ten pools. The release
 build delivered every tagged message to every matching reader in the mixed
