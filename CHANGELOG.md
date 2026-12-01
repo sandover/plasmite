@@ -36,49 +36,23 @@ All notable changes to this project will be documented in this file.
 
 Local writers wake waiting readers on Linux, Windows and macOS 14.4 or newer. In a local benchmark on an Apple M5 Pro Mac at 250 messages/s with 1 KiB payloads, the median p95 time to reach every reader was **0.13 ms with one reader** and **0.19 ms with four**. Every reader received every message, and each idle reader used **under 0.1% of one CPU core**. A separate Windows VM test cut four-reader paced p95 from about 50 ms to 2.5 ms, with 11–15% lower drain throughput at saturation. [Local wake-up measurements](docs/performance/language-boundary-results/wakeups/README.md)
 
-The server shares waits across HTTP follows, MCP event streams and UDP followers. In the mixed HTTPS benchmark at 20 writes per second, **1,000 event streams and 32 other live readers** across ten pools received every matching message, even with another HTTP follower stalled. Short-request latency exceeded the target in some runs. [Server capacity results](docs/performance/watcher-capacity/README.md)
-
-#### Publishing and replay
-
-An earlier 2.0 development build improved throughput in three specific local workloads on Apple Silicon. The replay column covers 4,000 retained messages of 16 KiB each through the earlier API. The single-message replay results for the release candidate appear below.
-
-| Language | Publish heartbeats | Write and read telemetry | Replay large log messages |
-| --- | ---: | ---: | ---: |
-| Rust | 89,200 → 404,900 | 42,100 → 77,200 | 100,000 → 423,600 |
-| C | 92,400 → 309,200 | 31,700 → 68,200 | 60,900 → 230,400 |
-| Python | 55,700 → 90,600 | 17,800 → 24,400 | 28,700 → 42,400 |
-| JavaScript / Node.js | 64,100 → 84,800 | 13,900 → 23,200 | 27,100 → 33,400 |
-| Go | 79,500 → 213,800 | 22,600 → 38,200 | 28,300 → 54,600 |
-
-Each workload ran seven times per version on one Apple M5 Pro Mac through local APIs. The publisher wrote 25,000 heartbeats and received a complete message for each write. The telemetry workload wrote and read back 12,000 messages with 16 sensor readings each. The replay read 4,000 preloaded messages of 16 KiB each.
-
-Peak memory stayed within about 1 MiB for Rust, C and Go and rose 1–4 MiB for Python. Node.js used less in every workload, 44% less when replaying large messages. Median peak resident memory in MiB, 1.3.0 → 2.0 development build:
-
-| Language | Publish heartbeats | Write and read telemetry | Replay large log messages |
-| --- | ---: | ---: | ---: |
-| Rust | 16.7 → 17.1 | 45.5 → 46.0 | 67.5 → 67.1 |
-| C | 16.8 → 17.7 | 87.9 → 89.0 | 67.7 → 67.5 |
-| Python | 36.6 → 39.8 | 107.7 → 111.1 | 87.5 → 88.7 |
-| JavaScript / Node.js | 77.2 → 67.2 | 175.8 → 136.0 | 199.9 → 112.4 |
-| Go | 26.7 → 27.5 | 98.5 → 99.2 | 77.2 → 77.1 |
-
-Later tests of the single-message API found that Rust's selected-field reads, typed decoding and whole-message forwarding held steady or improved on the tested workloads. Reading only raw bytes or decoding the entire object took longer than in the earlier 2.0 API. The [language performance report](docs/performance/language-interfaces.md#single-message-api) records those trade-offs and the focused Python, Go and Node results.
-
-The CLI also reads YAML input faster. In seven paired tests on Apple Silicon, it fed about **1.7× as many small YAML messages per second** and **2.7× as many nested YAML messages per second** as the previous parser. Small JSON throughput stayed within 1%.
+The server shares waits across HTTP follows, MCP event streams and UDP followers. In the mixed HTTPS benchmark at 20 writes per second, **1,000 event streams and 32 other live readers** across ten pools received every matching message, even with another HTTP follower stalled. macOS and Linux x64 also met the tested delivery and short-request latency targets at 100 writes/s over shared HTTP/2. Windows x64 fell behind at that rate. [Server capacity results](docs/performance/watcher-capacity/README.md)
 
 #### Performance differences when upgrading from 1.3
 
-- **Applications replaying local history on macOS.** The plain Node loop that reads `message.data` took 103 ms instead of 70 ms for 14,000 small records. Each read still creates a JavaScript message and exposes its metadata through lazy views. The CLI replayed 16 KiB records at a 19% lower rate in the test that includes startup and output verification. [Matched plain-loop results](docs/performance/plain-loops.md#node-replay-with-shared-view-methods)
-- **Applications replaying local history on Debian ARM64.** The plain Node loop that reads `message.data` took 109 ms instead of 67 ms for 14,000 small records. It beat 1.3 at 16 KiB. Go replayed 14,000 small records in 31 ms versus 25 ms on 1.3. It still copies the checked body into the Go heap and reopens it to export ordered JSON. [Go replay results](docs/performance/plain-loops.md#go-replay-with-direct-json-output) The CLI replayed 16 KiB records at a 31% lower rate in the test that includes startup and output verification. Rust still checks stored frames and replayed up to 6% fewer records per second. [Matched plain-loop results](docs/performance/plain-loops.md#node-replay-with-shared-view-methods)
-- **Async Python writers sending larger records on Debian ARM64.** Feeding and immediately reading 16 KiB messages ran at 10,265 messages/s, 21% below the 1.3 synchronous reference. Those feeds go to a worker to keep the event loop responsive. The smaller handoff and both retained-read workloads exceeded the synchronous reference. [Matched plain-loop results](docs/performance/plain-loops.md#debian-arm64-vm)
-- **Log replay and quiet readers on Windows.** Replaying 10,000 retained 16 KiB records locally took 1.36 s instead of 1.03 s. Native readers check the stored plaintext frames while draining the pool. HTTPS replay on the candidate took 1.66 s, and delivering the next record via the publisher's first HTTPS feed took 439 ms. Sixteen quiet local readers used 1.15–1.56% of one CPU core in the earlier idle check. [Final checks](docs/performance/2.0-decision.md#final-candidate-check)
-- **Log replay and busy fan-in under a shared CPU quota.** A Debian VM limited to one-quarter of a CPU took 5.19 s to replay 10,000 logs over HTTPS when Plasmite and the verifier shared that quota. With the verifier on a separate CPU, the final candidate took 1.57 s at the median and 2.03 s in the slowest run. With four readers and 4,000 attempts/s under the same cap, p99 rose from 24 ms to 1.3 s and the queue rejected about 2% of attempts in the cutover check. Every committed write arrived. [Replay CPU breakdown](docs/performance/retained-reads.md#final-candidate-on-constrained-debian) · [Fan-in results](docs/performance/2.0-decision.md#misses-and-recommended-responses)
-- **Device writers with tight send deadlines.** An eight-reading batch adds up to 17.5 ms to the device's first sample at 400 readings/s per writer. That time passes before the hub receives it. The final Windows run reduced the hub's scheduled p99 from 8.22 to 2.88 ms at 1,600 readings/s. An earlier Windows run added 7.2 ms on that clock. [Device trials](docs/performance/2.0-decision.md#final-candidate-check)
-- **Applications that store large images.** Checked Python PNG handoff throughput under saturation fell 43–45% on Debian and macOS in the cutover comparison. The plaintext encoding also holds about 25% fewer images in a pool of the same size. [Image comparison](docs/performance/2.0-decision.md#misses-and-recommended-responses)
+- **Local Node replay.** Reading and checking 14,000 small messages without tags took 88 ms on macOS versus 69 ms on 1.3. With one tag per message it took 111 ms versus 73 ms. On Debian ARM64, the latest matched single-message run took 109 ms versus 67 ms. Node replayed 16 KiB records faster than 1.3 on both hosts. [Node replay timings](docs/performance/plain-loops.md#node-replay-after-direct-metadata-lookup)
+- **Local CLI and Go replay.** The CLI read 16 KiB records at 19% lower throughput on macOS and 31% lower on Debian ARM64 in tests that include process startup and output checking. Go on Debian took 31 ms versus 25 ms to read 14,000 small records. [Preserved history timings](docs/performance/plain-loops.md)
+- **Local log replay and idle readers on Windows.** The ARM64 VM read 10,000 retained 16 KiB logs in 1.36 s versus 1.03 s on 1.3. Sixteen quiet local readers used 1.15–1.56% of one core in the idle test. [Windows measurements](docs/performance/2.0-decision.md#final-candidate-check)
+- **Shared CPU limits.** On a Debian ARM64 VM capped at a quarter of a core, 10,000 logs replayed over HTTPS in 1.57 s when the checker ran on another CPU. Sharing the quota with the checker took 5.19 s. At 4,000 feed attempts/s with four readers on that cap, delivery p99 rose from 24 ms to 1.3 s and the queue rejected about 2% of attempts. [Replay and feed measurements](docs/performance/retained-reads.md#final-candidate-on-constrained-debian)
+- **Python images and larger async writes.** In saturated local tests on macOS and Debian, Python sent and checked 43–45% fewer PNG messages per second than 1.3. A same-size pool holds about 25% fewer of those images. On Debian, async Python took 21% fewer 16 KiB local handoffs per second than the 1.3 synchronous API. [Image workload](docs/performance/2.0-decision.md#misses-and-recommended-responses) · [Python loop](docs/performance/plain-loops.md#debian-arm64-vm)
+- **Device batches.** A device sending eight readings per batch at 400 readings/s can wait up to 17.5 ms to fill the batch before the hub receives it. [Device workload](docs/performance/local-load.md)
 
-#### Reliability and upgrade checks
+[Performance overview](docs/performance/README.md)
 
-- **Start a fresh plaintext pool for 2.0.** Read any retained 1.x history with Plasmite 1.3, then create a new pool for 2.0. [Upgrade guide](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
+#### What to change when upgrading
+
+- **Export 1.x pools before switching.** 2.0 uses plaintext pools and removes binary pools, Lite3 input and output, and direct reads of 1.x pool files. Export retained history with 1.3 and import it into a fresh 2.0 pool. [Upgrade guide](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
+- **Remove environment overrides.** Reconnect to shared servers without `PLASMITE_ACCESS_HOME`. Python users can remove `PLASMITE_LIB_DIR` and use the matching wheel or system library. [Environment migration](docs/record/upgrading-2.0.md#remove-environment-overrides)
 - **Readers stay tied to their original pool.** A local or resumed HTTP read reports when the name points to a replacement file. The browser resets to the new pool's history. Clients also agree on the default pool directory and handle native Windows paths consistently. If 1.x put your pool under a fallback directory, use the [upgrade guide to find it](docs/record/upgrading-2.0.md#default-pools-stay-in-the-users-home-directory).
 - **Read stored numbers accurately.** JSON feeds reject bare integers outside the signed 64-bit range. JSON output preserves the stored number spelling. [Numeric limits](spec/v2/SPEC.md#limits)
 - **Upgrade HTTP clients and servers together.** Pool routes now live under `/pools` and responses carry `Plasmite-Version: 2`. Remove both `--max-tail-*` flags from foreground startup commands. For an installed service, rerun `serve install` with the new executable to rewrite the startup command using its saved settings. Windows service updates restore the previous installation if the replacement fails. [Server upgrade instructions](docs/record/upgrading-2.0.md#update-server-startup-commands)

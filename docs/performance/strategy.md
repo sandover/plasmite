@@ -91,7 +91,7 @@ Use that idea with Plasmite's existing harnesses. [OpenMessaging Benchmark](http
 
 ## Keep one record of the evidence
 
-Use the [existing catalog](catalog.json) and [archive workflow](README.md#reuse-a-result).
+Use the [existing catalog](catalog.json) and [archive workflow](benchmarking.md#reuse-a-result).
 A result needs an executable workload, source revision and artifact identity,
 settings, host and runtime details, and raw results. Record both the load the
 driver intended and the work it verified. For a coverage summary use four
@@ -144,7 +144,7 @@ After batch support lands, repeat with batched writes and reads on the final
 candidate. Count readings as well as messages and report the device's time
 to fill a batch separately from the hub's delivery latency.
 
-The [live matrix](README.md#run-the-live-workload-matrix) has runnable
+The [live matrix](benchmarking.md#run-the-live-workload-matrix) has runnable
 [fan-in](../../scripts/performance/fan-in.json),
 [agent-team](../../scripts/performance/agent-team.json) and
 [256 KiB image sweep](../../scripts/performance/image-handoff.json) profiles.

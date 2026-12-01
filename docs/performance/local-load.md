@@ -502,7 +502,7 @@ python3 scripts/benchmark_catalog.py restore release-2.0-decision release-scenar
 
 ## Reproduce and inspect the Rust sweep
 
-See the [runner instructions](README.md#shared-workloads). The evidence
+See the [runner instructions](benchmarking.md#shared-workloads). The evidence
 archive contains 96 individual trial summaries, exact Rust and Python driver
 sources for the timed run, artifact hashes and the raw neighbor smoke.
 The full raw sweep was 150 MiB compressed. The archive records its SHA-256

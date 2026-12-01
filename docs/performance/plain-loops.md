@@ -26,11 +26,10 @@ same.
 
 1.3's local readers use its bounded stream or tail. 2.0 uses the ordinary
 single-message iterator or next call. Async Python has no 1.3.0 equivalent.
-The 1.3 sync row gives a reference for 2.0 asyncio. On December 1, 2026,
-Brandon said, “i accept that node perf for now. we may come back to it
-later” about the Mac and Debian single-read measurements in the Node
-report. The plain-loop results below use a separate verifier and measure
-the documented loop. [Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
+The 1.3 sync row gives a reference for 2.0 asyncio. The December 1,
+2026 decision accepted the Mac and Debian Node single-read gap measured
+in the linked report. The plain-loop results use a separate verifier.
+[Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
 
 ## Where retained Rust reads spend time
 
