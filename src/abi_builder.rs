@@ -117,6 +117,31 @@ impl Builder {
             .ok_or_else(|| CodecError::Other("invalid parent node".into()))
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn fits_inline(&self) -> bool {
+        const BUDGET: usize = 4 * 1024;
+        if self.containers.len() > BUDGET / 32 {
+            return false;
+        }
+        let tags = self.tags.iter().map(|tag| tag.len().saturating_add(8));
+        let entries = self.containers.iter().flat_map(|container| {
+            container.values.iter().map(|(key, entry)| {
+                let text = match entry {
+                    Entry::Scalar(value) => value.text.len(),
+                    Entry::Container(_) => 0,
+                };
+                32_usize
+                    .saturating_add(key.as_ref().map_or(0, |key| key.len()))
+                    .saturating_add(text)
+            })
+        });
+        tags.chain(entries)
+            .try_fold(0, |used, charge| {
+                (charge <= BUDGET - used).then(|| used + charge)
+            })
+            .is_some()
+    }
+
     fn finish(self) -> Result<MessageView, Error> {
         let output = self.serialize()?;
         let tags = self.tags.iter().map(String::as_str).collect::<Vec<_>>();
@@ -420,6 +445,7 @@ pub extern "C" fn pls_internal_pool_feed_builder_receipt(
     options: *const pls_feed_options,
     out: *mut pls_feed_receipt,
     err: *mut *mut pls_error,
+    try_only: bool,
 ) -> i32 {
     if out.is_null() || builder.is_null() {
         return fail(err, usage("null append argument"));
@@ -428,12 +454,32 @@ pub extern "C" fn pls_internal_pool_feed_builder_receipt(
         Ok(pool) => pool,
         Err(code) => return code,
     };
-    finish(
-        (|| {
-            let feed = crate::abi::parse_feed(options)?;
-            let durability = feed.encoded_durability()?;
-            let builder = unsafe { &mut *builder }.take()?;
-            let receipt = match &mut pool.pool {
+    (|| {
+        let feed = crate::abi::parse_feed(options)?;
+        let durability = feed.encoded_durability()?;
+        let builder = unsafe { &mut *builder };
+        // Status 1 delegates without consuming the caller's input.
+        let receipt = if try_only {
+            let Some(value) = builder.value.as_ref() else {
+                return Err(usage("builder already finished"));
+            };
+            let PoolHandle::Local(pool) = &mut pool.pool else {
+                return Ok(1);
+            };
+            if durability != crate::api::Durability::Fast || !value.fits_inline() {
+                return Ok(1);
+            }
+            let body = value
+                .serialize()?
+                .finish_builder_body(value.tags.clone(), pool.source.as_deref())?;
+            let Some(receipt) = pool.try_append_prepared_text(&body)? else {
+                return Ok(1);
+            };
+            drop(builder.value.take());
+            receipt
+        } else {
+            let builder = builder.take()?;
+            match &mut pool.pool {
                 PoolHandle::Local(pool) => {
                     let body = builder
                         .serialize()?
@@ -449,17 +495,17 @@ pub extern "C" fn pls_internal_pool_feed_builder_receipt(
                         time: view.time,
                     }
                 }
-            };
-            unsafe {
-                out.write(pls_feed_receipt {
-                    seq: receipt.seq,
-                    time: receipt.time,
-                })
-            };
-            Ok(())
-        })(),
-        err,
-    )
+            }
+        };
+        unsafe {
+            out.write(pls_feed_receipt {
+                seq: receipt.seq,
+                time: receipt.time,
+            })
+        };
+        Ok(0)
+    })()
+    .unwrap_or_else(|error| fail(err, error))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -59,7 +59,7 @@ static int (*builder_put)(pls_builder_t *, size_t, const uint8_t *, size_t,
 static int (*append_builder)(pls_pool_t *, pls_builder_t *, const pls_feed_options_t *,
                              const pls_message_view_t **, pls_error_t **);
 static int (*append_builder_receipt)(pls_pool_t *, pls_builder_t *, const pls_feed_options_t *,
-                                     pls_feed_receipt_t *, pls_error_t **);
+                                     pls_feed_receipt_t *, pls_error_t **, bool);
 static void (*builder_free)(pls_builder_t *);
 static int (*copy_value)(pls_builder_t *, size_t, const uint8_t *, size_t, pls_value_ref_t,
                          pls_error_t **);
@@ -805,7 +805,20 @@ static int write_python(pls_builder_t *builder, size_t parent, const uint8_t *ke
         return fail(error);
     return container ? write_container(builder, node, value, parents) : 0;
 }
-static PyObject *append_python_input(PyObject *args, bool receipt_only) {
+static const char *pending_builder_name = "plasmite.pending_builder";
+
+static void free_pending_builder(PyObject *capsule) {
+    pls_builder_t *builder = PyCapsule_GetPointer(capsule, pending_builder_name);
+    if (builder)
+        builder_free(builder);
+}
+
+static PyObject *receipt_tuple(pls_feed_receipt_t receipt) {
+    return Py_BuildValue("(KK)", (unsigned long long)receipt.seq,
+                         (unsigned long long)receipt.time);
+}
+
+static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try_only) {
     if (!configured_handle) {
         PyErr_SetString(PyExc_RuntimeError, "view backend is not configured");
         return NULL;
@@ -825,6 +838,8 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only) {
         PyErr_SetString(PyExc_TypeError, "a feed receipt requires a pool and an exact dict");
         return NULL;
     }
+    if (try_only && !append_builder_receipt)
+        Py_RETURN_NONE;
     const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = durability};
     if (Py_IS_TYPE(data, snapshot_type) && tags == Py_None) {
         if (!pool)
@@ -899,13 +914,20 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only) {
     /* Input access has finished; the builder now owns all bytes. */
     Py_BEGIN_ALLOW_THREADS
     if (receipt_only && append_builder_receipt) {
-        rc = append_builder_receipt(pool, builder, &options, &receipt, &error);
+        rc = append_builder_receipt(pool, builder, &options, &receipt, &error, try_only);
     } else {
         rc = pool ? append_builder(pool, builder, &options, &view, &error)
                   : builder_finish(builder, &view, &error);
     }
-    builder_free(builder);
+    if (!try_only || rc != 1)
+        builder_free(builder);
     Py_END_ALLOW_THREADS
+    if (try_only && rc == 1) {
+        PyObject *pending = PyCapsule_New(builder, pending_builder_name, free_pending_builder);
+        if (!pending)
+            builder_free(builder);
+        return pending;
+    }
     if (rc) {
         fail(error);
         return NULL;
@@ -916,20 +938,49 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only) {
             receipt.time = view_time(view);
             release_view(view);
         }
-        return Py_BuildValue("(KK)", (unsigned long long)receipt.seq,
-                            (unsigned long long)receipt.time);
+        return receipt_tuple(receipt);
     }
     return snapshot_from_owner(view);
 }
 
 static PyObject *append_python(PyObject *module, PyObject *args) {
     (void)module;
-    return append_python_input(args, false);
+    return append_python_input(args, false, false);
 }
 
 static PyObject *append_python_receipt(PyObject *module, PyObject *args) {
     (void)module;
-    return append_python_input(args, true);
+    return append_python_input(args, true, false);
+}
+
+static PyObject *try_append_python_receipt(PyObject *module, PyObject *args) {
+    (void)module;
+    return append_python_input(args, true, true);
+}
+
+static PyObject *commit_pending_builder(PyObject *module, PyObject *args) {
+    (void)module;
+    PyObject *address, *pending;
+    if (!PyArg_ParseTuple(args, "OO", &address, &pending))
+        return NULL;
+    pls_pool_t *pool = PyLong_AsVoidPtr(address);
+    if (PyErr_Occurred())
+        return NULL;
+    pls_builder_t *builder = PyCapsule_GetPointer(pending, pending_builder_name);
+    if (!builder)
+        return NULL;
+    const pls_feed_options_t options = {.struct_size = sizeof(options)};
+    pls_feed_receipt_t receipt = {0};
+    pls_error_t *error = NULL;
+    int rc;
+    Py_BEGIN_ALLOW_THREADS
+    rc = append_builder_receipt(pool, builder, &options, &receipt, &error, false);
+    Py_END_ALLOW_THREADS
+    if (rc) {
+        fail(error);
+        return NULL;
+    }
+    return receipt_tuple(receipt);
 }
 
 static PyObject *configure(PyObject *module, PyObject *args) {
@@ -1012,6 +1063,8 @@ static PyMethodDef module_methods[] = {{"_configure", configure, METH_VARARGS, N
                                        {"adopt_owner", adopt_owner, METH_O, NULL},
                                        {"append", append_python, METH_VARARGS, NULL},
                                        {"append_receipt", append_python_receipt, METH_VARARGS, NULL},
+                                       {"try_append_receipt", try_append_python_receipt, METH_VARARGS, NULL},
+                                       {"commit_pending_builder", commit_pending_builder, METH_VARARGS, NULL},
                                        {"from_bytes", bytes_snapshot, METH_VARARGS, NULL},
                                        {"next_message", next_snapshot, METH_VARARGS, NULL},
                                        {"try_next_message", try_next_snapshot, METH_O, NULL},

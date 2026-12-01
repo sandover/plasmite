@@ -602,6 +602,16 @@ impl Pool {
         Ok(FeedReceipt { seq, time })
     }
 
+    /// Try one fast local append. A declined attempt leaves the pool unchanged.
+    pub(crate) fn try_append_prepared_text(
+        &mut self,
+        body: &[u8],
+    ) -> Result<Option<FeedReceipt>, Error> {
+        let time = now_ns()?;
+        self.try_append_stored(body, time)
+            .map(|seq| seq.map(|seq| FeedReceipt { seq, time }))
+    }
+
     /// Open a reader on new messages unless the caller explicitly selects history.
     pub fn follow(&self, read: Read) -> Result<Follow<'_>, Error> {
         self.open_read(read, true).map(Follow)

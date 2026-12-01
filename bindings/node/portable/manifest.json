@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 96248,
-  "sha256": "af4b963de715794e7e102094c351ce504da5bc0cdc7206b53004ce58c8606528",
+  "bytes": 96199,
+  "sha256": "892038f0ba30d4bb84c36c949c22759ee0653d722ede4df1a5d5f9bc5d42be1f",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
@@ -12,7 +12,7 @@
     "bindings/node/portable-core/src/lib.rs": "03ee8296c86e4f79eaf686cab949929ef2f584bd8142b67ea1b9ad1f1bcab140",
     "bindings/node/portable-core/src/core.rs": "b18ecbf07009e5fd7d578182848deaf7ab8e5bc3a06ea8f3e797b1f1d58adcac",
     "src/core/error.rs": "18a0b4b925735dd9aee2986d0a40cf37323662a4fa12d162258cd718443ffdd1",
-    "src/abi_builder.rs": "db48043783d63ec49889ef8ff052823aef6d403c81732a16f4d603d756a70d14",
+    "src/abi_builder.rs": "0558ef0e8607383c5924bf1289cce355f5c6ff20126d748df6ad3c9d040a978f",
     "src/api/feed_numbers.rs": "13158e9e92069e0d02d02a1478ea3faee0e7e67e71e3a703a6d952c9c9ad5777",
     "src/view.rs": "cf12e050ac105aa5635f920d82170d0e3057fabb4e60230aed83a953079b47db",
     "src/interface_wire.rs": "99239811fe60f1a5394d8475800ed7a356a920ed5127c06cab79d923d7b865cb",

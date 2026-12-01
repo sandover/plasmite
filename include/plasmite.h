@@ -380,13 +380,6 @@ typedef enum pls_field_kind {
  */
 typedef struct pls_message_view pls_message_view_t;
 typedef pls_message_view_t pls_message_t;
-#ifdef PLS_INTERNAL_ABI
-typedef enum pls_feed_input_kind {
-    PLS_FEED_JSON = 1,
-    PLS_FEED_MESSAGE = 3,
-    PLS_FEED_BUILDER = 4
-} pls_feed_input_kind_t;
-#endif
 int pls_udp_pool_follow(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
 int pls_udp_pool_fetch(pls_udp_pool_t *, const pls_read_options_t *, pls_udp_follow_t **, pls_error_t **);
 
@@ -487,8 +480,8 @@ int pls_message_to_json(const pls_message_view_t *view, pls_buf_t *out, pls_erro
  * non-NULL empty span names the empty object key. Kinds match pls_view_value_t.
  * Nodes are opaque handles, not byte offsets; pass them back unchanged and
  * use only nodes returned by this builder. Container puts return a child node.
- * Feeding with PLS_FEED_BUILDER consumes the contents after validating the
- * arguments. Free the handle once afterward. A build error stops publication.
+ * A successful feed consumes the builder contents. Free the handle once
+ * afterward. A build error stops publication.
  * A flush error can follow publication, as for other appends. */
 typedef struct pls_builder pls_builder_t;
 #ifdef PLS_INTERNAL_ABI
@@ -527,6 +520,10 @@ int pls_builder_put(pls_builder_t *builder, size_t parent,
 #ifdef PLS_INTERNAL_ABI
 int pls_pool_feed_builder_view(pls_pool_t *pool, pls_builder_t *builder,
     const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);
+/* With try_only, 1 means defer and leaves the builder available to retry. */
+int pls_internal_pool_feed_builder_receipt(pls_pool_t *pool, pls_builder_t *builder,
+    const pls_feed_options_t *options, pls_feed_receipt_t *out, pls_error_t **err,
+    bool try_only);
 #endif
 /* Copy a checked subtree while the source owner remains alive. SIZE_MAX parent
  * fills an empty data object from a source object and requires NULL key/zero

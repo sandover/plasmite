@@ -181,7 +181,7 @@ asyncio.run(main())
 
 Enter an async context or await `pool.follow()` or `pool.fetch()` to fix the read position before your next operation. Use `await anext(reader)` for one message, `async for message in reader` for a loop, or `await reader.get(timeout=2.0)` for a bounded wait. A zero timeout returns only a result that is already available. Cancelling a wait leaves the reader open and keeps any message it has already pulled for your next call. A second concurrent read raises `BusyError`. Exit the reader's context or call `await reader.aclose()` to close it.
 
-Use `await pool.feed(data, tags=["handoff"])` to write. A local feed runs inline unless you request `durability="flush"`, which runs on a worker. HTTPS feeds run through the async HTTP transport. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
+Use `await pool.feed(data, tags=["handoff"])` to write. A small local dictionary can commit inline when the pool lock is free. Larger values, contention and flushes go to a worker. HTTPS feeds run through the async HTTP transport. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
 
 Use `plasmite.open("udp://127.0.0.1:9701/sensors", source="sensor-west")` to label new UDP messages. With either the synchronous or async pool, `feed(payload, format="raw")` sends bytes into the message's `data.bytes` field.
 

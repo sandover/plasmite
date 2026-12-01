@@ -84,14 +84,14 @@ class HandleCallbacks(unittest.TestCase):
     def test_append_durability(self):
         pool = self.fresh_pool()
         self.assert_closed_before_native(
-            "pls_internal_pool_feed",
+            "pls_pool_feed_json",
             lambda: pool.feed(b"{}", format="json", durability=closing_int(pool.close)),
         )
 
     def test_append_tags(self):
         pool = self.fresh_pool()
         self.assert_closed_before_native(
-            "pls_internal_pool_feed",
+            "pls_pool_feed_json",
             lambda: pool.feed(b"{}", format="json", tags=closing_tags(pool.close)),
         )
 

@@ -429,11 +429,11 @@ _LIB.pls_pool_open.argtypes = [
     POINTER(POINTER(pls_pool_t)), POINTER(POINTER(pls_error_t)),
 ]
 _LIB.pls_pool_open.restype = c_int
-_LIB.pls_internal_pool_feed.argtypes = [
-    POINTER(pls_pool_t), c_uint32, c_void_p, c_size_t, POINTER(pls_feed_options_t),
-    POINTER(c_void_p), POINTER(POINTER(pls_error_t)),
+_LIB.pls_pool_feed_json.argtypes = [
+    POINTER(pls_pool_t), c_char_p, c_size_t, POINTER(pls_feed_options_t),
+    POINTER(_NativeReceipt), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.pls_internal_pool_feed.restype = c_int
+_LIB.pls_pool_feed_json.restype = c_int
 for _open_reader in (
     _LIB.pls_pool_follow, _LIB.pls_pool_fetch,
 ):
@@ -926,6 +926,25 @@ class Pool:
         """Store a message and return its assigned sequence and time."""
         return self._feed_receipt(value, tags, durability, format=format)
 
+    def _try_fast_feed(self, value, tags):
+        append = getattr(self._backend, "try_append_receipt", None)
+        if append is None or not self._lock.acquire(blocking=False):
+            return None
+        try:
+            _require_open(self._ptr, "pool")
+            try:
+                result = _append_native(append, self._address, value, tags, Durability.FAST)
+            except TypeError:
+                return None
+            return Receipt(*result) if type(result) is tuple else result
+        finally:
+            self._lock.release()
+
+    @_serialized_handle
+    def _finish_fast_feed(self, pending):
+        _require_open(self._ptr, "pool")
+        return Receipt(*self._backend.commit_pending_builder(self._address, pending))
+
     @_serialized_handle
     def feed_many(
         self, values: Iterable[dict[str, object]], tags: Iterable[str] | None = None,
@@ -997,13 +1016,12 @@ class Pool:
         encoded_tags, keepalive = _tag_array([] if tags is None else tags)
         options = pls_feed_options_t(sizeof(pls_feed_options_t), durability_code,
                                       encoded_tags, len(keepalive))
-        owner, error = c_void_p(), POINTER(pls_error_t)()
+        receipt, error = _NativeReceipt(), POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
-        if _LIB.pls_internal_pool_feed(self._ptr, 1, c_char_p(value), len(value),
-                               byref(options), byref(owner), byref(error)):
+        if _LIB.pls_pool_feed_json(self._ptr, value, len(value),
+                                   byref(options), byref(receipt), byref(error)):
             raise _take_error(error)
-        view = self._backend.adopt_owner(owner.value)
-        return Receipt(view.seq, view.time)
+        return Receipt(receipt.seq, receipt.time)
 
     @_serialized_handle
     def _open_reader(self, open_native, since, after, last, tags, cancel):

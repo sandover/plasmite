@@ -11,6 +11,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 pub(crate) use crate::core::json::MAX_JSON_BYTES as MAX_PAYLOAD_ABS;
+pub(crate) const MAX_INLINE_RECORD_BYTES: usize = 16 * 1024;
 pub(crate) const MAGIC: &str = "plasmite-text-2";
 const GUIDE: usize = 8192;
 const DESCRIPTION: usize = 8192;
@@ -383,7 +384,8 @@ impl Layout {
         raw: &mut [u8],
         payload: &[u8],
         time: u64,
-    ) -> Result<PoolHeader, Error> {
+        bounded: bool,
+    ) -> Result<Option<PoolHeader>, Error> {
         let opening = self.validated_controls(raw)?;
         let header = opening.2;
         let seq = header
@@ -391,8 +393,18 @@ impl Layout {
             .checked_add(1)
             .ok_or_else(sequence_exhausted)?;
         let record = PreparedRecord::new(seq, time, payload)?;
-        let plan = super::plan::plan_append_span(header, raw, record.width)?;
-        publish_records(raw, opening, plan, &[record])
+        let plan = if bounded {
+            if record.width > MAX_INLINE_RECORD_BYTES {
+                return Ok(None);
+            }
+            let Some(plan) = super::plan::try_plan_append_span(header, raw, record.width)? else {
+                return Ok(None);
+            };
+            plan
+        } else {
+            super::plan::plan_append_span(header, raw, record.width)?
+        };
+        publish_records(raw, opening, plan, &[record]).map(Some)
     }
 
     pub(crate) fn append_many(

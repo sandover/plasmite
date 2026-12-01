@@ -118,6 +118,7 @@ unsafe extern "C" {
         options: *const pls_feed_options_t,
         out: *mut pls_feed_receipt_t,
         error: *mut *mut pls_error_t,
+        try_only: bool,
     ) -> i32;
     fn pls_builder_free(arg0: *mut Builder);
     #[link_name = "pls_internal_pool_feed_view"]
@@ -459,7 +460,7 @@ impl NativeAppendTarget {
         strings: Vec<String>,
         count: u32,
         tags: Option<Vec<String>>,
-    ) -> Result<AsyncTask<AppendTask>> {
+    ) -> Result<Either<FeedReceipt, AsyncTask<AppendTask>>> {
         self.write(env, ops, numbers, strings, count, tags)?;
         let capture = self
             .capture
@@ -469,12 +470,39 @@ impl NativeAppendTarget {
             return Err(invalid(env, "captured input has unclosed parents"));
         }
         let (handle, _) = self.consume(env)?;
-        Ok(AsyncTask::new(AppendTask {
+        if self.receipt_only
+            && self.durability == Durability::Fast as u32
+            && let Ok(_operation) = handle.operation.try_lock()
+        {
+            let mut receipt = pls_feed_receipt_t::default();
+            let mut error = ptr::null_mut();
+            let options = pls_feed_options_t {
+                struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
+                durability: self.durability,
+                tags: ptr::null(),
+                tags_len: 0,
+            };
+            match unsafe {
+                pls_internal_pool_feed_builder_receipt(
+                    handle.ptr,
+                    capture.builder.pointer,
+                    &options,
+                    &mut receipt,
+                    &mut error,
+                    true,
+                )
+            } {
+                0 => return Ok(Either::A(receipt.into())),
+                1 => {}
+                _ => return Err(take_error(env, error)?),
+            }
+        }
+        Ok(Either::B(AsyncTask::new(AppendTask {
             handle,
             input: AppendInput::Encoded(capture.builder),
             durability: self.durability,
             receipt_only: self.receipt_only,
-        }))
+        })))
     }
     #[napi]
     pub fn copy(
@@ -579,6 +607,7 @@ impl Task for AppendTask {
                     &feed_options,
                     &mut receipt,
                     error,
+                    false,
                 )
             } else {
                 (builder.api.commit)(

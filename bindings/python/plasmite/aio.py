@@ -156,10 +156,20 @@ class Pool:
             raise UsageError(ErrorKind.USAGE, "raw format requires a UDP pool")
         if self._remote:
             return await _feed_http(pool, value, tags, _durability_code(durability), format)
-        feed = partial(pool.feed, value, tags, durability, format=format)
-        if _durability_code(durability) == Durability.FLUSH:
-            return await _work(feed)
-        return feed()
+        policy = _durability_code(durability)
+        if policy == Durability.FAST and type(value) is dict and format is None:
+            tags = None if tags is None else list(tags)
+            result = pool._try_fast_feed(value, tags)
+            if isinstance(result, Receipt):
+                return result
+            if result is not None:
+                return await _work(pool._finish_fast_feed, result)
+            return await _work(pool.feed, value, tags, policy)
+        # Own the caller's raw bytes before yielding. The worker handles
+        # other feed forms and durability levels.
+        if format == "json":
+            value = _feed_input(value, format, tags)
+        return await _work(pool.feed, value, tags, policy, format=format)
 
     async def info(self) -> PoolInfo:
         pool = await self._get_pool()

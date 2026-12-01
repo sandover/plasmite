@@ -5,6 +5,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { Client, ErrorKind } = require('..');
 const { toNative, toJson } = require('../advanced');
+const { captureNativeInput } = require('../input');
 const { valueReference, createNativeMessage, createMessageView, messageReference } = require('../views');
 
 function fixture(t) {
@@ -15,6 +16,33 @@ function fixture(t) {
 }
 
 const feedView = async (pool, ...args) => createNativeMessage(await pool._appendOwner(...args));
+
+test('small receipt feeds commit inline and yield during a sequence of writes', async t => {
+  const { pool } = fixture(t);
+  const put = (data, durability) => captureNativeInput(pool._inner.prepareAppend(durability, true), data, []);
+  const first = put({ value: 1 }, 0);
+  assert.equal(first.seq, 1n);
+
+  const large = put({ value: 'x'.repeat(32 * 1024) }, 0);
+  assert.ok(large instanceof Promise);
+  assert.equal((await large).seq, 2n);
+
+  const flush = put({ value: 3 }, 1);
+  assert.ok(flush instanceof Promise);
+  assert.equal((await flush).seq, 3n);
+
+  let sent = 0;
+  let sentAtTurn;
+  const turn = setImmediate(() => { sentAtTurn = sent; });
+  try {
+    for (; sent < 128; sent++) {
+      assert.equal((await pool.feed({ sent })).seq, sent + 4);
+    }
+    assert.ok(sentAtTurn > 0 && sentAtTurn < sent);
+  } finally {
+    clearImmediate(turn);
+  }
+});
 
 test('foreign checked backends import once and preserve exact subtrees', async t => {
   const { pool } = fixture(t);

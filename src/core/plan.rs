@@ -24,6 +24,28 @@ pub(crate) fn plan_append_span(
     storage: &[u8],
     frame_len: usize,
 ) -> Result<AppendPlan, Error> {
+    Ok(
+        plan_append_span_with_budget(header, storage, frame_len, None)?
+            .expect("unbounded append planning always returns a plan"),
+    )
+}
+
+pub(crate) fn try_plan_append_span(
+    header: PoolHeader,
+    storage: &[u8],
+    frame_len: usize,
+) -> Result<Option<AppendPlan>, Error> {
+    // Bound both the number of header checks and the mapped bytes publication
+    // may clear, including discarded wrap padding.
+    plan_append_span_with_budget(header, storage, frame_len, Some((8, 16 * 1024)))
+}
+
+fn plan_append_span_with_budget(
+    header: PoolHeader,
+    storage: &[u8],
+    frame_len: usize,
+    mut retirement: Option<(usize, usize)>,
+) -> Result<Option<AppendPlan>, Error> {
     let seq = header.newest_seq.checked_add(1).ok_or_else(|| {
         Error::new(ErrorKind::Usage).with_message("sequence space exhausted; create another pool")
     })?;
@@ -45,11 +67,24 @@ pub(crate) fn plan_append_span(
         frame_len
     };
     let mut drops = Vec::new();
+    let mut record_drop = |drop: DropStep| {
+        if let Some((steps, bytes)) = &mut retirement {
+            if *steps == 0 || drop.len > *bytes {
+                return false;
+            }
+            *steps -= 1;
+            *bytes -= drop.len;
+        }
+        drops.push(drop);
+        true
+    };
     while oldest != 0
         && (free_space(head, tail, ring_size) < required || (wrap && tail < frame_len))
     {
         let (drop, next_tail, next_oldest) = drop_step(storage, header, tail, oldest)?;
-        drops.push(drop);
+        if !record_drop(drop) {
+            return Ok(None);
+        }
         tail = next_tail;
         oldest = next_oldest;
 
@@ -58,7 +93,9 @@ pub(crate) fn plan_append_span(
         if tail != head {
             let (drop, next_tail, next_oldest) = drop_step(storage, header, tail, oldest)?;
             if !drop.is_record {
-                drops.push(drop);
+                if !record_drop(drop) {
+                    return Ok(None);
+                }
                 tail = next_tail;
                 oldest = next_oldest;
             }
@@ -83,14 +120,14 @@ pub(crate) fn plan_append_span(
         newest_seq: seq,
         ..header
     };
-    Ok(AppendPlan {
+    Ok(Some(AppendPlan {
         frame_offset: head,
         frame_len,
         wrap_offset,
         drops,
         next_header,
         seq,
-    })
+    }))
 }
 
 // Equal offsets mean a full ring here. The caller handles empty rings first.

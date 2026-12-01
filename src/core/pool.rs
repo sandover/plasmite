@@ -970,19 +970,57 @@ impl Pool {
         messages: &[(&[u8], u64)],
         durability: Durability,
     ) -> Result<u64, Error> {
+        Ok(self
+            .append_text_records_inner(messages, durability, false)?
+            .expect("unbounded append always publishes or returns an error"))
+    }
+
+    pub(crate) fn try_append_stored(
+        &mut self,
+        body: &[u8],
+        time: u64,
+    ) -> Result<Option<u64>, Error> {
+        if body.len() > text_pool::MAX_INLINE_RECORD_BYTES {
+            return Ok(None);
+        }
+        self.append_text_records_inner(&[(body, time)], Durability::Fast, true)
+    }
+
+    fn append_text_records_inner(
+        &mut self,
+        messages: &[(&[u8], u64)],
+        durability: Durability,
+        bounded: bool,
+    ) -> Result<Option<u64>, Error> {
         let layout = &self.layout;
-        let lock = lock_for_append_borrowed(&self.file, &self.path)?;
+        let lock = if bounded {
+            match self.file.try_lock() {
+                Ok(()) => AppendOperationLock { file: &self.file },
+                Err(std::fs::TryLockError::WouldBlock) => return Ok(None),
+                Err(std::fs::TryLockError::Error(err)) => {
+                    return Err(Error::new(lock_error_kind(&err))
+                        .with_path(&self.path)
+                        .with_source(err));
+                }
+            }
+        } else {
+            lock_for_append_borrowed(&self.file, &self.path)?
+        };
         #[cfg(unix)]
         require_path_identity(self.file_identity, &self.path)?;
         #[cfg(windows)]
         require_current_path(&self.file, &self.path)?;
         #[cfg(windows)]
         let previous = layout.header(&self.mmap)?.newest_seq;
-        self.header = match messages {
-            [(payload, time)] => layout.append(&mut self.mmap, payload, *time),
-            _ => layout.append_many(&mut self.mmap, messages),
+        let header = match messages {
+            [(payload, time)] => layout.append(&mut self.mmap, payload, *time, bounded),
+            _ => layout.append_many(&mut self.mmap, messages).map(Some),
         }
         .map_err(|err| err.with_path(&self.path))?;
+        let Some(header) = header else {
+            return Ok(None);
+        };
+        self.header = header;
         if durability == Durability::Flush {
             // Retirement may touch both sides of the ring. The OS owns
             // flushing semantics; this path promises no power-loss order.
@@ -1010,7 +1048,7 @@ impl Pool {
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
         let _ = notify::post_for_name(&self.notify_name, &mut self.notify_writer);
-        Ok(self.header.newest_seq)
+        Ok(Some(self.header.newest_seq))
     }
 
     pub(crate) fn append_stored(
@@ -1430,6 +1468,83 @@ mod tests {
         let json = crate::api::message_json_from_frame(frame).expect("message JSON");
         serde_json::from_slice::<serde_json::Value>(&json).expect("message")["data"]["value"]
             .clone()
+    }
+
+    #[test]
+    fn bounded_append_declines_a_held_file_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("busy.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(32768)).unwrap();
+        let body = br#"{"meta":{"tags":[]},"data":{"value":"first"}}"#;
+        let before = fs::read(&path).unwrap();
+        let guard = pool.append_lock().unwrap();
+        let (done, finished) = std::sync::mpsc::channel();
+        thread::scope(|scope| {
+            scope.spawn(|| done.send(pool.try_append_prepared_text(body)).unwrap());
+            let attempt = finished.recv_timeout(Duration::from_secs(3));
+            drop(guard);
+            assert_eq!(
+                attempt.expect("bounded append must not wait").unwrap(),
+                None
+            );
+        });
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let receipt = pool.try_append_prepared_text(body).unwrap().unwrap();
+        let frame = pool.get(receipt.seq).unwrap();
+        assert_eq!((receipt.seq, receipt.time), (1, frame.time));
+        assert_eq!(frame_value(&frame), json!("first"));
+    }
+
+    #[test]
+    fn bounded_append_declines_expensive_retirement_before_writing() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("retire.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(48 * 1024)).unwrap();
+        let body = |size| {
+            serde_json::to_vec(&json!({"meta":{"tags":[]},"data":{"value":"x".repeat(size)}}))
+                .unwrap()
+        };
+        let large = body(20 * 1024);
+        let small = body(12 * 1024);
+        assert_eq!(pool.try_append_prepared_text(&large).unwrap(), None);
+        assert_eq!(
+            pool.append_prepared_text(&large, Durability::Fast)
+                .unwrap()
+                .seq,
+            1
+        );
+        let before = fs::read(&path).unwrap();
+        let header = pool.header();
+        assert_eq!(pool.try_append_prepared_text(&small).unwrap(), None);
+        assert_eq!(pool.header(), header);
+        assert_eq!(fs::read(&path).unwrap(), before);
+        let receipt = pool.append_prepared_text(&small, Durability::Fast).unwrap();
+        assert_eq!(receipt.seq, 2);
+        assert_eq!(pool.bounds().unwrap().oldest_seq, Some(2));
+    }
+
+    #[test]
+    fn bounded_append_wraps_and_retires_small_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("wrap.plasmite");
+        let mut pool = Pool::create(path, PoolOptions::new(32768)).unwrap();
+        let body = br#"{"meta":{"tags":[]},"data":{"value":"small"}}"#;
+        let capacity = pool.header().ring_size / text_pool::MIN_RECORD as u64;
+        for seq in 1..=capacity * 2 {
+            assert_eq!(
+                pool.try_append_prepared_text(body).unwrap().unwrap().seq,
+                seq
+            );
+        }
+        let bounds = pool.bounds().unwrap();
+        assert!(bounds.oldest_seq.unwrap() > 1);
+        assert_eq!(bounds.newest_seq, Some(capacity * 2));
+        let wider =
+            serde_json::to_vec(&json!({"meta":{"tags":[]},"data":{"value":"x".repeat(4 * 1024)}}))
+                .unwrap();
+        assert_eq!(pool.try_append_prepared_text(&wider).unwrap(), None);
+        assert_eq!(pool.bounds().unwrap().oldest_seq, bounds.oldest_seq);
+        assert_eq!(pool.bounds().unwrap().newest_seq, bounds.newest_seq);
     }
 
     #[test]
@@ -2283,6 +2398,12 @@ mod tests {
             ErrorKind::NotFound
         );
         let replacement = Pool::create(&path, PoolOptions::new(1024 * 1024)).expect("replace");
+        assert_eq!(
+            old.try_append_prepared_text(br#"{"meta":{"tags":[]},"data":{}}"#)
+                .expect_err("bounded append must reject a stale writer")
+                .kind(),
+            ErrorKind::NotFound
+        );
         assert_eq!(
             append_value(&mut old, "lost", AppendOptions::default())
                 .expect_err("replaced")

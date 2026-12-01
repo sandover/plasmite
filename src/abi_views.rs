@@ -458,36 +458,6 @@ pub extern "C" fn pls_view_select(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pls_internal_pool_feed(
-    pool: *mut pls_pool,
-    kind: u32,
-    input: *const std::ffi::c_void,
-    len: usize,
-    options: *const crate::abi::pls_feed_options,
-    out: *mut *const pls_message_view,
-    err: *mut *mut pls_error,
-) -> i32 {
-    if input.is_null() || out.is_null() || len > isize::MAX as usize {
-        return fail(err, usage());
-    }
-    match kind {
-        1 => pls_pool_feed_json_view(pool, input.cast(), len, options, out, err),
-        3 if len == 0 => pls_pool_feed_view(pool, input.cast(), options, out, err),
-        4 if len == 0 => crate::abi_builder::pls_pool_feed_builder_view(
-            pool,
-            input.cast_mut().cast(),
-            options,
-            out,
-            err,
-        ),
-        _ => fail(
-            err,
-            Error::new(ErrorKind::Usage).with_message("invalid feed input kind or length"),
-        ),
-    }
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn pls_reader_next(
     stream: *mut crate::abi::pls_reader,
     timeout_ms: u64,

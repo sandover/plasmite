@@ -187,6 +187,33 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(seen, list(range(128)))
             self.assertTrue(0 < at_turn[0] < len(seen))
 
+    async def test_large_feed_keeps_captured_input_when_deferred(self):
+        native = await self.pool._get_pool()
+        if not hasattr(native._backend, "try_append_receipt"):
+            self.skipTest("typed inline feed needs the native extension")
+        value = {"text": "a" * 5000}
+        entered = asyncio.Event()
+        release = threading.Event()
+        loop = asyncio.get_running_loop()
+        original = native._finish_fast_feed
+
+        def wait_before_commit(pending):
+            loop.call_soon_threadsafe(entered.set)
+            if not release.wait(3):
+                raise AssertionError("test never released the worker")
+            return original(pending)
+
+        with patch.object(native, "_finish_fast_feed", wait_before_commit):
+            task = asyncio.create_task(self.pool.feed(value))
+            try:
+                await asyncio.wait_for(entered.wait(), 2)
+                value["text"] = "changed"
+            finally:
+                release.set()
+            receipt = await task
+        async with self.pool.fetch(since=receipt.seq) as reader:
+            self.assertEqual((await anext(reader)).field("text"), "a" * 5000)
+
     async def test_retention_gap_survives_cancelled_wait(self):
         async with self.pool.follow() as reader:
             task = asyncio.create_task(reader.next())

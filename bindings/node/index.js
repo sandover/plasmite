@@ -207,6 +207,7 @@ class Pool {
       throw makeNativeUnavailableError();
     }
     this._inner = inner;
+    this._inlineFeeds = 0;
   }
 
   // Keep the historical controls available to the boundary benchmarks.
@@ -233,6 +234,10 @@ class Pool {
   }
 
   async feed(data, options) {
+    if (this._inlineFeeds === 64) {
+      this._inlineFeeds = 0;
+      await yieldToEventLoop();
+    }
     const receipt = await this._appendOwner(data, options, true);
     return { seq: normalizeMessageSeq(receipt.seq), time: receipt.time };
   }
@@ -281,6 +286,9 @@ class Pool {
     } catch (error) {
       target.discard();
       throw error instanceof InputShapeError ? usageError(error.message) : error;
+    }
+    if (receiptOnly) {
+      this._inlineFeeds = pending.seq === undefined ? 0 : this._inlineFeeds + 1;
     }
     try { return await pending; }
     catch (error) { throw wrapNativeError(error); }

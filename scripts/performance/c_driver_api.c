@@ -268,20 +268,14 @@ void close_pool(client_t *client, pool_t *pool) {
     pls_client_free(client);
 }
 
-static int feed_input(pool_t *pool, pls_feed_input_kind_t kind, const void *input, size_t len,
-                      bool flush, uint64_t *seq) {
-    pls_error_t *error = NULL;
-    const pls_message_t *message = NULL;
-    const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = flush};
-    if (pls_pool_feed(pool, kind, input, len, &options, &message, &error))
-        return report_error("writing benchmark message", error);
-    *seq = pls_message_seq(message);
-    pls_message_release(message);
-    return 0;
-}
-
 int feed(pool_t *pool, const char *json, bool flush, uint64_t *seq) {
-    return feed_input(pool, PLS_FEED_JSON, json, strlen(json), flush, seq);
+    pls_error_t *error = NULL;
+    pls_feed_receipt_t receipt = {0};
+    const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = flush};
+    if (pls_pool_feed_json(pool, (const uint8_t *)json, strlen(json), &options, &receipt, &error))
+        return report_error("writing benchmark message", error);
+    *seq = receipt.seq;
+    return 0;
 }
 
 static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t id,
@@ -297,7 +291,13 @@ static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t 
         pls_builder_put(builder, data, (const uint8_t *)"bytes", 5, &bytes, &child, &error)) {
         result = report_error("building benchmark message", error);
     } else {
-        result = feed_input(pool, PLS_FEED_BUILDER, builder, 0, flush, seq);
+        const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = flush};
+        pls_feed_receipt_t receipt = {0};
+        result = pls_internal_pool_feed_builder_receipt(pool, builder, &options, &receipt, &error, false);
+        if (result)
+            result = report_error("writing benchmark message", error);
+        else
+            *seq = receipt.seq;
     }
     pls_builder_free(builder);
     return result;
