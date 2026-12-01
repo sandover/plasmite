@@ -14,6 +14,49 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const WARMUP_ID: u64 = 9_007_199_254_740_991;
 
+#[cfg(unix)]
+fn cpu_time_ns() -> Option<u64> {
+    let mut clock = std::mem::MaybeUninit::uninit();
+    if unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, clock.as_mut_ptr()) } != 0 {
+        return None;
+    }
+    let clock = unsafe { clock.assume_init() };
+    let seconds = u64::try_from(clock.tv_sec).ok()?;
+    let nanos = u64::try_from(clock.tv_nsec).ok()?;
+    Some(seconds * 1_000_000_000 + nanos)
+}
+
+#[cfg(windows)]
+fn cpu_time_ns() -> Option<u64> {
+    use windows_sys::Win32::{
+        Foundation::FILETIME,
+        System::Threading::{GetCurrentProcess, GetProcessTimes},
+    };
+    let mut creation = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    if unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut creation,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return None;
+    }
+    let ticks =
+        |time: FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    Some((ticks(kernel) + ticks(user)) * 100)
+}
+
+fn elapsed_cpu_ns(start: Option<u64>) -> Option<u64> {
+    cpu_time_ns()?.checked_sub(start?)
+}
+
 struct Clock {
     instant: Instant,
     epoch_ns: u64,
@@ -103,13 +146,50 @@ fn writer(
         .map(|value| value.parse::<u64>().expect("burst size"))
         .unwrap_or(1);
     assert!(burst > 0);
-    let (tx, rx) = sync_channel(1024);
     let expected = (count + writers - writer_id - 1) / writers;
     let mut written = Vec::with_capacity(expected as usize);
     let mut schedule = Vec::with_capacity(expected as usize);
     fs::write(ready, "").unwrap();
     let start: u64 = stdin().lines().next().unwrap().unwrap().parse().unwrap();
+    let batched = batch_enabled();
+    let cpu_start = cpu_time_ns();
     std::thread::scope(|scope| {
+        if batched {
+            let Fixture::NativeBytes(bytes) = &fixture else {
+                panic!("batch workload requires native byte fields");
+            };
+            let (batches, pending) = sync_channel(1024 / burst as usize);
+            let schedule_thread = scope.spawn(|| {
+                let ids: Vec<_> = (writer_id..count).step_by(writers as usize).collect();
+                for batch in ids.chunks(burst as usize) {
+                    let due = start + batch[0] * 1_000_000_000 / rate;
+                    clock.wait_for(due);
+                    let queued = clock.now();
+                    let admitted = match batches.try_send(batch.to_vec()) {
+                        Ok(()) => true,
+                        Err(TrySendError::Full(_)) => false,
+                        Err(TrySendError::Disconnected(_)) => panic!("writer exited"),
+                    };
+                    schedule.extend(batch.iter().map(|&id| (id, due, queued, admitted)));
+                }
+                drop(batches);
+            });
+            for batch in pending {
+                let start = clock.now();
+                let receipts = local::feed_batch(&pool, &batch, bytes, flush).unwrap();
+                let committed = clock.now();
+                assert_eq!(receipts.len(), batch.len());
+                written.extend(
+                    batch
+                        .into_iter()
+                        .zip(receipts)
+                        .map(|(id, sequence)| (id, sequence, start, committed)),
+                );
+            }
+            schedule_thread.join().unwrap();
+            return;
+        }
+        let (tx, rx) = sync_channel(1024);
         let schedule_thread = scope.spawn(|| {
             for (sample, id) in (writer_id..count).step_by(writers as usize).enumerate() {
                 let burst_start_id = id - sample as u64 % burst * writers;
@@ -142,10 +222,14 @@ fn writer(
     });
     serde_json::to_writer(
         &mut output,
-        &json!({"scheduled":schedule,"written":written}),
+        &json!({"scheduled":schedule,"written":written,"cpu_ns":elapsed_cpu_ns(cpu_start)}),
     )
     .unwrap();
     output.flush().unwrap();
+}
+
+fn batch_enabled() -> bool {
+    std::env::var_os("PLASMITE_BENCH_BATCH").is_some_and(|value| value == "1")
 }
 
 fn check_payload(data: &Value, expected: &Value) -> Option<u64> {
@@ -173,18 +257,42 @@ fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize, fix
     let mut follow = local::follow(&pool, fixture);
     let mut verified = Vec::with_capacity(expected);
     fs::write(ready, "").unwrap();
-    let result = loop {
-        let (sequence, id) = match local::next(&mut follow, fixture) {
-            Ok(Some(pair)) => pair,
-            Ok(None) => break "reader ended before sentinel".into(),
-            Err(error) => break error,
-        };
-        let Some(id) = id else { break String::new() };
-        if id != WARMUP_ID {
-            verified.push((id, sequence, clock.now()));
+    let cpu_start = cpu_time_ns();
+    let result = if batch_enabled() {
+        let mut batch = local::Batch::new();
+        'read: loop {
+            if let Err(error) = local::next_batch(&mut follow, &mut batch) {
+                break error;
+            }
+            if batch.is_empty() {
+                break "reader ended before sentinel".into();
+            }
+            for message in batch.drain(..) {
+                let (sequence, id) = local::check_message(&message, fixture).unwrap();
+                let Some(id) = id else {
+                    break 'read String::new();
+                };
+                verified.push((id, sequence, clock.now()));
+            }
+        }
+    } else {
+        loop {
+            let (sequence, id) = match local::next(&mut follow, fixture) {
+                Ok(Some(pair)) => pair,
+                Ok(None) => break "reader ended before sentinel".into(),
+                Err(error) => break error,
+            };
+            let Some(id) = id else { break String::new() };
+            if id != WARMUP_ID {
+                verified.push((id, sequence, clock.now()));
+            }
         }
     };
-    serde_json::to_writer(&mut output, &json!({"verified":verified,"error":result})).unwrap();
+    serde_json::to_writer(
+        &mut output,
+        &json!({"verified":verified,"error":result,"cpu_ns":elapsed_cpu_ns(cpu_start)}),
+    )
+    .unwrap();
     output.flush().unwrap();
 }
 

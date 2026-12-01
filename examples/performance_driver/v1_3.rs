@@ -133,3 +133,22 @@ pub fn next(
         _ => Err("reader and fixture disagree".into()),
     }
 }
+
+pub fn feed_batch(
+    _pool: &Pool,
+    _ids: &[u64],
+    _bytes: &[u8],
+    _flush: bool,
+) -> Result<Vec<u64>, String> {
+    Err("1.3 does not support batches".into())
+}
+
+pub type Batch = Vec<()>;
+
+pub fn next_batch(_reader: &mut Reader<'_>, _buffer: &mut Batch) -> Result<usize, String> {
+    Err("1.3 does not support batches".into())
+}
+
+pub fn check_message(_message: &(), _fixture: &Fixture) -> Result<(u64, Option<u64>), String> {
+    Err("1.3 does not support batches".into())
+}

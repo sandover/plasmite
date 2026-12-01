@@ -1,6 +1,6 @@
 use super::Fixture;
 pub use plasmite::Pool;
-use plasmite::{Durability, Reader};
+use plasmite::{Durability, Message, Reader};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Visitor};
 use serde_json::Value;
 use std::fmt;
@@ -71,6 +71,26 @@ pub fn feed_native(pool: &mut Pool, id: u64, bytes: &[u8], flush: bool) -> Resul
     )
 }
 
+pub fn feed_batch(pool: &Pool, ids: &[u64], bytes: &[u8], flush: bool) -> Result<Vec<u64>, String> {
+    let durability = if flush {
+        Durability::Flush
+    } else {
+        Durability::Fast
+    };
+    let payloads: Vec<_> = ids
+        .iter()
+        .map(|&id| BinaryPayload {
+            id,
+            bytes: Bytes(bytes),
+        })
+        .collect();
+    pool.writer()
+        .durability(durability)
+        .feed_many(&payloads)
+        .map(|receipts| receipts.into_iter().map(|receipt| receipt.seq()).collect())
+        .map_err(|error| error.to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BinaryRead<'a> {
@@ -88,27 +108,35 @@ pub fn next(reader: &mut Reader, fixture: &Fixture) -> Result<Option<(u64, Optio
     reader
         .next()
         .transpose()
-        .and_then(|message| {
-            message
-                .map(|message| {
-                    let id = match fixture {
-                        Fixture::Json(expected) => {
-                            crate::check_payload(&message.data::<Value>()?, expected)
-                        }
-                        Fixture::NativeBytes(expected) => {
-                            let data = message.data::<BinaryRead<'_>>()?;
-                            match (data.id, data.bytes, data.end) {
-                                (None, None, Some(true)) => None,
-                                (Some(id), Some(Bytes(bytes)), None) if bytes == expected => {
-                                    Some(id)
-                                }
-                                _ => panic!("invalid native bytes fixture payload"),
-                            }
-                        }
-                    };
-                    Ok((message.seq(), id))
-                })
-                .transpose()
-        })
+        .map_err(|error| error.to_string())?
+        .map(|message| check_message(&message, fixture))
+        .transpose()
+}
+
+pub type Batch = Vec<Message>;
+
+pub fn next_batch(reader: &mut Reader, buffer: &mut Batch) -> Result<usize, String> {
+    reader
+        .recv_many(buffer, 64)
         .map_err(|error| error.to_string())
+}
+
+pub fn check_message(message: &Message, fixture: &Fixture) -> Result<(u64, Option<u64>), String> {
+    let id = match fixture {
+        Fixture::Json(expected) => crate::check_payload(
+            &message.data::<Value>().map_err(|err| err.to_string())?,
+            expected,
+        ),
+        Fixture::NativeBytes(expected) => {
+            let data = message
+                .data::<BinaryRead<'_>>()
+                .map_err(|err| err.to_string())?;
+            match (data.id, data.bytes, data.end) {
+                (None, None, Some(true)) => None,
+                (Some(id), Some(Bytes(bytes)), None) if bytes == expected => Some(id),
+                _ => panic!("invalid native bytes fixture payload"),
+            }
+        }
+    };
+    Ok((message.seq(), id))
 }

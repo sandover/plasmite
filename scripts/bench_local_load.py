@@ -91,6 +91,7 @@ class Build:
     drivers: dict
     pool_format: str
     legacy: bool
+    batch: bool = False
 
     @classmethod
     def from_args(cls, values):
@@ -124,6 +125,7 @@ class Build:
             "cli_version": version,
             "cli_sha256": digest(self.cli),
             "pool_format": self.pool_format,
+            "batch": self.batch,
             "drivers": {language: driver.evidence() for language, driver in self.drivers.items()},
         }
 
@@ -405,6 +407,9 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram
         "missed_committed_deliveries": misses,
         "committed_per_second": len(produced) * 1e9 / duration,
     })
+    cpu_times = [row.get("cpu_ns") for row in (*writers, *readers)]
+    if cpu_times and all(value is not None for value in cpu_times):
+        production_stats["worker_cpu_ns"] = sum(cpu_times)
     return {
         **production_stats,
         "scheduled": expected,
@@ -441,6 +446,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
         fixture = {
             "PLASMITE_BENCH_FIXTURE": workload["fixture"],
             "PLASMITE_BENCH_BURST": str(workload.get("burst", 1)),
+            "PLASMITE_BENCH_BATCH": "1" if build.batch else "0",
         }
         if source := fixture_file(workload["fixture"]):
             key, contents = source
@@ -539,6 +545,8 @@ def main():
     parser.add_argument("--workload", type=Path, default=DEFAULT_WORKLOAD)
     parser.add_argument("--build", nargs=4, metavar=("NAME", "REVISION", "RELEASE_DIR", "FORMAT"),
                         action="append", required=True)
+    parser.add_argument("--batch-build", metavar="NAME", action="append", default=[],
+                        help="exercise batched feeds and reads for this device-hub build")
     parser.add_argument("--python", nargs=3, metavar=("BUILD", "BINDINGS", "SDK_LIB"),
                         action="append", default=[])
     parser.add_argument("--go", nargs=3, metavar=("BUILD", "DRIVER", "SDK_LIB"),
@@ -563,6 +571,16 @@ def main():
     ):
         parser.error("give each build a unique name and a binary or plaintext format")
     attach_drivers(parser, builds, args.python, args.node, {"go": args.go, "c": args.c})
+    if args.batch_build:
+        if (workload["fixture"] != "imu-native-bytes" or args.layout != "single"
+                or not 2 <= workload.get("burst", 1) <= 1024
+                or any(workload[role]["language"] != "rust" or workload[role]["transport"] != "local"
+                       for role in ("writers", "readers"))):
+            parser.error("batch builds require the local Rust device-hub workload")
+        eligible = {build.name for build in builds if not build.legacy and "rust" in build.drivers}
+        if not set(args.batch_build) <= eligible:
+            parser.error("each batch build must name a configured 2.0 Rust driver")
+        builds = [replace(build, batch=build.name in args.batch_build) for build in builds]
     metadata = {build.name: build.evidence() for build in builds}
     required = [(role, workload[role]["language"], workload[role]["transport"])
                 for role in ("writers", "readers")]
