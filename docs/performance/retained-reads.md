@@ -368,6 +368,34 @@ times describe those particular emulated runs.
 python3 scripts/benchmark_catalog.py restore retained-reads windows-log-catch-up /tmp/windows-catch-up
 ```
 
+### Windows ARM64 native
+
+Five paired local trials on the Windows 11 ARM64 VM verified 10,000
+retained 16 KiB logs and the next live record in each trial. Both CLIs
+and the runner were native ARM64. The 2.0 build met the two-second
+drain target. Its median drain took 311 ms longer than 1.3.0.
+
+| Native build and transport | First checked record | Drain history | Next live record |
+| --- | ---: | ---: | ---: |
+| 1.3.0 `04db8c01`, local | 14.6 ms (13.7–22.9) | 765 ms (752–897) | 1.18 ms (1.16–1.88) |
+| 2.0 `55158db1`, local | 17.5 ms (14.1–20.3) | 1,076 ms (877–1,125) | 13.13 ms (12.24–19.18) |
+| 2.0 `55158db1`, HTTPS | 4,156 ms (4,124–4,194) | 5,290 ms (5,274–5,519) | 15.40 ms (11.42–17.36) |
+
+Times are medians with the range across the five trials. The first
+record and drain include CLI startup. The next live record measures
+the same open follow after the reader finishes checking the history.
+These runs used NTFS in VMware Fusion.
+
+The 1.3.0 follower ended before completing the first HTTPS trial.
+Five separate 2.0 HTTPS trials verified all retained and live records.
+The median drain exceeded the two-second target by 3.29 seconds. The
+first checked record took 4.16 seconds, so most of the wait came before
+the first record reached the reader. The cause remains open.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads native-windows-log-catch-up /tmp/windows-arm64-catch-up
+```
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released

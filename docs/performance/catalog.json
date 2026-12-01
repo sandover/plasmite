@@ -1459,6 +1459,12 @@
           "archive": "cli-log-catch-up-windows-2026-11-23.tar.gz",
           "prefix": "windows-retained",
           "sha256": "928e75ac5ef311f610f528f7eddf5e7667b1e73e934f3ee638ab9043bcac1e2b"
+        },
+        {
+          "id": "native-windows-log-catch-up",
+          "archive": "retained-windows-arm64-2026-11-30.tar.gz",
+          "prefix": "retained-windows",
+          "sha256": "367a5f9d40558e1b666ac42c4c92bb52a0403f453191486031a081edf0e01be3"
         }
       ]
     }
