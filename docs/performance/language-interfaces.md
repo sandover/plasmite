@@ -447,6 +447,180 @@ order from the snapshot, where the old path sorted some keys.
 python3 scripts/benchmark_catalog.py restore plain-loops node-udp-feed-round-trip-2026-12-01 OUTPUT
 ```
 
+## Follow-up on measured 2.0 gaps
+
+The following checks compare the optimized `642861d5` build with changes
+that went into `7b7f3fd6`, `d56259ac` and `1e3dd776`. The Mac was an
+M5 Pro. The Debian and Windows ARM64 hosts were VMware Fusion guests on
+that Mac. Each replay checked the sequence and data of every record.
+Times give medians and full observed ranges.
+
+### Feed and replay changes
+
+| Host and operation | Before | After |
+| --- | ---: | ---: |
+| Mac Python, sustained 192 KiB PNG handoff | 3,557 msg/s (3,096–3,637) | 4,674 msg/s (4,124–4,825) |
+| Debian asyncio Python, 2,400 × 16 KiB handoffs | 272.1 ms (221.2–317.5) | 85.4 ms (75.4–100.6) |
+| Debian Node, 2,400 × 16 KiB handoffs | 208.5 ms (201.2–220.1) | 101.2 ms (97.0–104.5) |
+| Debian Go, 14,000 small records | 32.9 ms (31.5–36.2) | 28.4 ms (27.9–29.6) |
+| Debian Go, 2,400 × 16 KiB records | 65.1 ms (62.7–68.2) | 61.9 ms (60.4–64.7) |
+| Mac CLI finite fetch, 2,400 × 16 KiB records | 61.9 ms (54.2–65.6) | 44.4 ms (42.3–46.8) |
+| Debian CLI finite fetch, 2,400 × 16 KiB records on tmpfs | 50.4 ms (49.5–50.8) | 32.0 ms (31.7–55.7) |
+| Debian CLI timed fetch, 4,096 × 16 KiB log records on ext4 | 158.7 ms (145.8–184.6) | 129.5 ms (118.6–168.0) |
+| Windows CLI timed follow, 10,000 × 16 KiB log records | 1,011 ms (968–1,106) | 877 ms (838–1,061) |
+
+The PNG loop exports and checks every byte and sequence. Encoding
+Base64 into the message buffer avoids copying a temporary string. The
+stored data and metadata bytes matched on both builds, and the 32-byte
+control's ranges overlapped. The change affects publishers sending large
+byte fields as fast as a reader can consume them.
+
+Six more rounds on each host included the legacy Python byte API.
+Checked 192 KiB PNG handoffs reached 5,001 messages/s (4,654–5,048)
+on the Mac and 4,087 (3,788–4,248) on Debian. The 1.3 medians were
+6,440 (5,343–6,767) and 5,225 (3,748–5,293), respectively.
+The candidate still delivered about 22% fewer images per second at
+the median on both hosts.
+
+A shallow 16 KiB string fit the bounded inline feed trial in Node and asyncio
+Python. Handing that write off to a worker previously cost more than
+committing it. The tested candidate keeps contended feeds, expensive values
+and expensive retention work off the event loop. Asyncio also yields
+after 64 consecutive inline feeds. The Go binding now formats the checked
+data span when callers ask for JSON, skipping the work of reopening the
+envelope. It keeps exact numbers, last-key-wins inside data and independent
+output bytes.
+
+Six more interleaved Debian rounds included 1.3. Go checked small replay
+in 26.3 ms (25.9–29.3) against 26.1 ms (25.9–26.6) on 1.3.
+Go replayed the larger records in 58.0 ms (56.8–58.9) against
+64.3 ms (61.6–65.0). Node checked 16 KiB handoffs in 108.2 ms
+(98.0–165.7) against 186.3 ms (174.7–223.4) on 1.3. The same
+Node rounds measured 228.1 ms (195.6–248.0) against 281.8 ms
+(230.7–291.2) for small handoffs.
+
+The Mac event-loop check used 1,000 writes per binding and shape. A
+3,000-character string of control bytes fit the inline record limit.
+A 16,384-character string of the same bytes expanded to about 96 KiB
+in JSON and went to a worker on every call. On a 64 KiB pool, both
+bindings deferred 998 of 1,000 writes once each append had to evict
+an old 16 KiB record.
+
+| Mac event-loop check | Node | Asyncio Python |
+| --- | ---: | ---: |
+| 16 KiB ordinary text, median time before yielding | 18 µs | 28 µs |
+| Inline control text, longest observed call | 99 µs | 60 µs |
+| Oversize escaped text, longest observed time before dispatch | 204 µs | 66 µs |
+| Queued callback during 64 consecutive inline feeds, longest observed | 1.15 ms | 0.79 ms |
+
+The longest single Node call was 6.25 ms on the first write of one run.
+The longest after the first call in each shape was 1.10 ms in Node
+and 61 µs in asyncio. The Node probe times the synchronous part of
+`feed()`; the asyncio probe also includes scheduling its task and
+the marker callback. These are observed wall times on one Mac.
+
+The CLI now bounds local finite fetch groups by both bytes and record count.
+The checked 14,000-small-record fetch held at 12.9 ms on Debian and changed
+from 22.3 to 21.2 ms on the Mac. The 2,400-record 1.3 medians were 34.3 ms
+on Debian and 46.8 ms on the Mac. The longer 4,096-record ext4 trial still
+had a 4% gap to the 1.3 median of 124.5 ms (117.1–154.5). It used the
+original workload behind Ergo task 35ODLL. The native stack profile
+remains open.
+
+On Windows the committed writer packs a line and its newline into one
+write, including when only one record is ready. The five matched rounds
+measured 849 ms (789–892) on 1.3. A separate seven-round prototype
+measured 866 ms (834–896) with one write and 1,011 ms (968–1,042)
+with two. The native CLI pipe tests passed on the ARM64 guest.
+
+Sixteen quiet CLI followers on the Windows ARM64 guest used a
+median 0.31% of one CPU (0.10–0.42%) on 2.0 and 2.37%
+(1.82–2.76%) on 1.3. Each build ran four 30-second samples.
+Every reader checked a record before and after the idle interval.
+Two 30-second repeats with the original Rust harness measured
+0.52–0.99% on 2.0 and 1.77–2.50% on 1.3. The earlier Rust
+result above 1% did not recur in those two runs.
+
+### Rust, Node and tags
+
+On Debian, the checked Rust replay of 4,800 × 16 KiB records took
+33.2 ms (32.7–33.5) against 30.3 ms (29.8–30.7) on 1.3. A separate run
+timed the read call and the caller's field checks around each record.
+The read call took 28.1 ms in 2.0 versus 28.9 ms in 1.3. The caller
+phase took 5.1 versus 2.0 ms. In 2.0, that phase includes the first
+`Message::data()` conversion from a checked view to a Serde value.
+The 1.3 read call already returns the Serde value. This puts the observed
+cost in delivering owned JSON to callers of that API. The Debian guest
+blocks unprivileged stack sampling, so these are call timings.
+
+Before the inline feed change, checked small Node handoff on Debian
+already took 199 ms versus 317 ms on 1.3. Small retained reads still
+took 96.2 ms versus 67.8 ms. The Mac check held the build and input fixed
+and removed only the tag check. Across 14,000 unfiltered records that
+reduced 2.0 from 91.6 to 55.2 ms and 1.3 from 74.3 to 70.5 ms.
+The check includes caller-side iteration and comparison. It points to
+the cost of exposing metadata and tags through Node's views.
+
+On the Mac, a scratch per-message tag cache changed checked empty-tag
+replay from 99.7 to 98.6 ms, with overlapping ranges. A second prototype
+used ordinary JavaScript metadata and arrays after first access.
+
+| Checked replay, 14,000 small records unless noted | Current views | Plain metadata prototype |
+| --- | ---: | ---: |
+| Empty tags | 92.8 ms (89.2–98.8) | 72.0 ms (71.0–74.7) |
+| One tag | 107.4 ms (102.7–120.2) | 76.0 ms (75.4–77.4) |
+| Two tags | 124.3 ms (117.0–140.7) | 84.0 ms (77.6–89.4) |
+| Empty tags, 2,400 × 16 KiB | 55.6 ms (52.3–59.4) | 53.0 ms (49.4–57.5) |
+
+The prototype failed an existing test that requires metadata assignment
+to throw, so it did not land. Preserving read-only behavior, detached
+exports and forwarding is part of a binding fix. Keep ordered
+`meta.tags` strings in the format. Agents use multiple independent tags
+to select handoffs, and the browser uses the first tag as a display
+fallback. The browser's `answer:<seq>` convention is local to a pool.
+If an application needs to pair answers across copied transcripts, it can
+put a stable correlation ID in its data. The pool stores the tag list
+once. A tag index would address
+sparse filtered searches, a separate workload. The prior Debian
+sparse scan took 14.8 ms across 65,536 small records at a 0.1% match
+rate. [Sparse-read results](retained-reads.md)
+
+### Capped production scenarios
+
+For the Debian HTTPS catch-up, the VM scope allowed 25% of one CPU and
+512 MiB. Five 10,000-record, 16 KiB runs took 5.11 s (3.81–6.59) with
+the full verifier inside the scope, and 1.40 s (1.38–1.80) with the
+verifier on a separate CPU. The shared verifier used 638 ms of CPU at
+the median. The entire scope can use about 500 ms in two seconds.
+The outside-verifier run measured 140 ms of median server CPU, including
+system time, and 230 ms of CLI CPU. Throughput under the shared quota
+depends on how much work the consumer performs alongside Plasmite.
+
+Four publishers and four readers on the same cap delivered all
+committed records in three rounds each at 2,000, 3,000 and 4,000
+writes/s, without rejects. At 4,000/s the 2.0 scheduled-to-last p99 was
+6.1 ms (0.2–12.4), and feed-to-last was 0.5 ms (0.1–0.5). At
+3,000/s the scheduled p99 was 36.2 ms (34.6–39.8), with median writer
+start already 34.6 ms late. A one-reader control at 4,000/s had a
+0.1 ms median scheduled p99. The earlier 1.3-second tail did not recur.
+The data separate time spent waiting to publish from delivery after
+feed begins.
+
+The existing Windows x64 watcher results put the heavier load at
+100 writes/s beyond the tested operating envelope. The HTTP/1.1
+publisher sustained roughly 56 writes/s and shared HTTP/2 took over
+one second to reach the last watcher at p95. The ARM64 VM does not
+repeat that test host. Ergo JGB6OP tracks the x64 comparison and
+separating publisher, scheduler and delivery costs. [Watcher results](watcher-capacity/README.md)
+
+Eight-reading device batches can hold the first reading for 17.5 ms
+while filling at 400 readings/s per device. The later Windows scenario
+did not repeat the earlier scheduled-send p99 regression. Keep both
+the scheduled and feed-to-read clocks visible. [Device and fan-in results](local-load.md)
+
+Restore the scripts, patch identities and samples with
+`python3 scripts/benchmark_catalog.py restore plain-loops astra-follow-up-2026-12-01 OUTPUT`.
+
 ## Integration checks
 
 The pre-2.0 owned-view checkpoint passed `just check` and
