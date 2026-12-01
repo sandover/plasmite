@@ -143,18 +143,16 @@ async fn read<const LIVE: bool>(
     let permit = if LIVE {
         acquire_tail_permit(&state)?
     } else {
-        state
-            .fetch_semaphore
-            .clone()
-            .try_acquire_owned()
-            .map_err(|_| {
-                Error::new(ErrorKind::Busy)
-                    .with_message(format!(
-                        "the server is at its limit of {FETCH_LIMIT} finite fetches"
-                    ))
-                    .with_hint("Retry after an in-flight fetch completes.")
-            })?
+        acquire_short_permit(&state.fetch_semaphore, || {
+            Error::new(ErrorKind::Busy)
+                .with_message(format!(
+                    "the server is at its limit of {FETCH_LIMIT} finite fetches"
+                ))
+                .with_hint("Retry after an in-flight fetch completes.")
+        })
+        .await?
     };
+    check_grant(grant.as_ref())?;
     let client = state.client.clone();
     let timeout = Duration::from_millis(state.max_tail_timeout_ms);
     // Live reads reserve one slot for bounded ready output and one for the

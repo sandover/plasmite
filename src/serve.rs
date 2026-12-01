@@ -94,6 +94,7 @@ const LIVE_READ_LIMIT: usize = 1536;
 const SHORT_STORAGE_LIMIT: usize = 64;
 const MCP_REQUEST_LIMIT: usize = 64;
 const FETCH_LIMIT: usize = 64;
+const SHORT_REQUEST_WAIT: Duration = Duration::from_secs(2);
 const UDP_SUBSCRIPTION_LIMIT: usize = 64;
 const READ_TIMEOUT_MS: u64 = 30_000;
 
@@ -150,14 +151,15 @@ impl StorageExecutor {
         T: Send + 'static,
         F: FnOnce() -> Result<T, Error> + Send + 'static,
     {
-        let permit = self.permits.clone().try_acquire_owned().map_err(|_| {
+        let permit = acquire_short_permit(&self.permits, || {
             Error::new(ErrorKind::Busy)
                 .with_message(format!(
                     "server storage executor is saturated at its limit of {} concurrent operations",
                     self.capacity
                 ))
                 .with_hint("Retry after an in-flight storage request completes.")
-        })?;
+        })
+        .await?;
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
             operation()
@@ -184,6 +186,16 @@ impl StorageExecutor {
             operation()
         })
         .await
+    }
+}
+
+async fn acquire_short_permit(
+    semaphore: &Arc<Semaphore>,
+    busy: impl FnOnce() -> Error,
+) -> Result<OwnedSemaphorePermit, Error> {
+    match tokio::time::timeout(SHORT_REQUEST_WAIT, semaphore.clone().acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        _ => Err(busy()),
     }
 }
 
@@ -1560,18 +1572,21 @@ async fn mcp_post(
         return json_response(request.response(result, modern));
     }
 
-    let permit = match state.mcp_semaphore.clone().try_acquire_owned() {
+    let permit = match acquire_short_permit(&state.mcp_semaphore, || {
+        Error::new(ErrorKind::Busy)
+            .with_message(format!(
+                "too many concurrent MCP requests at the server limit of {MCP_REQUEST_LIMIT}"
+            ))
+            .with_hint("Retry after an in-flight MCP request completes.")
+    })
+    .await
+    {
         Ok(permit) => permit,
-        Err(_) => {
-            return error_response(
-                Error::new(ErrorKind::Busy)
-                    .with_message(format!(
-                        "too many concurrent MCP requests at the server limit of {MCP_REQUEST_LIMIT}"
-                    ))
-                    .with_hint("Retry after an in-flight MCP request completes."),
-            );
-        }
+        Err(err) => return error_response(err),
     };
+    if let Err(err) = check_grant(grant.as_ref()) {
+        return error_response(err);
+    }
     let dispatch_state = state.clone();
     if let Some(Extension(activity)) = &activity
         && let Some((pool, operation)) = mcp_activity_pool(&payload)
@@ -2993,7 +3008,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn storage_executor_rejects_saturation_without_queueing() {
+    async fn storage_executor_waits_for_a_short_request_slot() {
         let executor = StorageExecutor::new(1);
         let (started_tx, started_rx) = tokio::sync::oneshot::channel();
         let (release_tx, release_rx) = std::sync::mpsc::channel();
@@ -3010,10 +3025,16 @@ mod tests {
             })
         };
         started_rx.await.unwrap();
-        let err = executor.run(|| Ok::<_, Error>(())).await.unwrap_err();
-        assert_eq!(err.kind(), ErrorKind::Busy);
+        let waiting = executor.run(|| Ok::<_, Error>(42));
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            result = &mut waiting => panic!("request finished with every slot occupied: {result:?}"),
+            _ = tokio::task::yield_now() => {}
+        }
         release_tx.send(()).unwrap();
         active.await.unwrap().unwrap();
+        assert_eq!(waiting.await.unwrap(), 42);
     }
 
     #[tokio::test]
