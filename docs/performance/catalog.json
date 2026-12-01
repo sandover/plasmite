@@ -1655,6 +1655,12 @@
           "sha256": "c8a9dcfbe55d376a97483d99a2504cfdb91ee45df0d5591506d65b493509eb5c"
         },
         {
+          "id": "debian-https-beda14c4",
+          "archive": "plasmite-debian-https-beda14c4.tar.gz",
+          "prefix": "debian-https-beda14c4",
+          "sha256": "35b02f7f29190584ea55367f19b88f663276a87733e99830a5ad0cab88783bcf"
+        },
+        {
           "id": "debian-matched-verifier",
           "archive": "plasmite-debian-matched-verifier-2026-12-01.tar.gz",
           "prefix": "debian-matched-verifier",

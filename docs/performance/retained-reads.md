@@ -624,6 +624,30 @@ live record took 2.63 ms on 2.0 versus 0.74 ms on 1.3 at the median.
 For HTTPS it took 2.94 ms versus 5.57 ms. Restore the evidence with
 `python3 scripts/benchmark_catalog.py restore retained-reads debian-matched-verifier PATH`.
 
+### Final candidate on constrained Debian
+
+Five alternating HTTPS trials on `beda14c4` used the same split.
+The server and CLI shared a quarter of guest CPU 2 and 512 MiB. The full
+verifier ran on CPU 3. Each trial checked 10,000 retained 16 KiB records
+and the next live record.
+
+| Build | Drain wall time, median (range) | Server CPU | CLI CPU | Plasmite CPU, combined | Verifier CPU |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1.3.0 | 16.48 s (15.67–22.08) | 3,440 ms | 640 ms | 4,080 ms | 808 ms |
+| `beda14c4` | 1.57 s (1.41–2.03) | 150 ms | 240 ms | 390 ms | 402 ms |
+
+Four candidate trials met two seconds. Its next live record arrived in
+0.83 ms at the median. The candidate's combined CPU time alone takes
+about 1.56 seconds at the quarter-core quota. The verifier's separate CPU
+time shows why a shared-quota test can run much longer. The earlier
+matched 1.3 HTTPS median was 4.96 s. The latest run spent most of the
+1.3 CPU time in its server. Use the observed ranges when comparing these
+sessions.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads debian-https-beda14c4 OUTPUT
+```
+
 ## Current-source cutover recheck
 
 Five rounds checked 10,000 retained records and the next live record per
