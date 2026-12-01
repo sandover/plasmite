@@ -52,7 +52,7 @@ readers continue to see corruption and writers can publish between reads.
 The candidate captures ready unfiltered records under one file lock and
 returns them in order. A read still reports a gap at the first record it
 has yet to copy. A lone ready record returns without waiting for a group.
-The earlier sections below retain the `beda14c4` handoff measurements
+The earlier results below retain the `beda14c4` handoff measurements
 and show what replay cost before the grouped reader.
 
 ### Mac recheck
@@ -99,6 +99,75 @@ profiled run. Use the alternating measurements for throughput.
 ```sh
 python3 scripts/benchmark_catalog.py restore plain-loops mac-retained-1577cfaa OUTPUT
 python3 scripts/benchmark_catalog.py restore plain-loops node-retained-profile-1577cfaa OUTPUT
+```
+
+### Debian recheck
+
+Five alternating rounds on the uncapped Debian 13 ARM64 Fusion VM
+checked 1,148,000 retained records on `1577cfaa` against 1.3.0. The
+guest had four virtual CPUs and used tmpfs. Both C builds used the same
+JSON verifier.
+
+| Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
+| --- | --- | --- | ---: | ---: | ---: |
+| rust | Small | retained | 1,182,707 (1,113,032–1,190,000) | 1,124,433 (1,048,112–1,171,409) | -4.9% |
+| rust | 16 KiB | retained | 147,086 (143,618–149,885) | 138,593 (98,545–142,031) | -5.8% |
+| c | Small | retained | 1,026,514 (838,514–1,041,833) | 1,346,058 (1,291,682–1,380,791) | +31.1% |
+| c | 16 KiB | retained | 71,051 (69,627–72,910) | 79,208 (74,075–79,858) | +11.5% |
+| python | Small | retained | 212,991 (186,843–226,290) | 601,943 (591,875–620,913) | +182.6% |
+| python | 16 KiB | retained | 39,541 (26,745–41,613) | 102,450 (84,391–114,794) | +159.1% |
+| async-python | Small | retained | 214,228 (172,071–217,862) | 532,380 (470,798–548,134) | +148.5% |
+| async-python | 16 KiB | retained | 41,278 (38,008–42,087) | 103,554 (101,351–106,996) | +150.9% |
+| node | Small | retained | 200,072 (180,384–208,924) | 80,011 (69,458–82,794) | -60.0% |
+| node | 16 KiB | retained | 38,433 (37,671–39,829) | 35,516 (33,108–36,273) | -7.6% |
+| go | Small | retained | 522,319 (486,171–548,822) | 328,234 (318,697–332,570) | -37.2% |
+| go | 16 KiB | retained | 38,023 (37,605–39,321) | 28,998 (26,815–29,192) | -23.7% |
+| cli | Small | retained | 558,954 (553,990–594,486) | 1,063,522 (1,056,653–1,084,903) | +90.3% |
+| cli | 16 KiB | retained | 64,909 (62,888–67,439) | 44,814 (33,158–47,502) | -31.0% |
+
+Rust ran within 6% of 1.3 in both shapes, with overlapping ranges for
+small records. Each acquired group still checks the plaintext controls
+and record frames. Go's copies and decoding leave it 37% below the
+small-record reference and 24% below at 16 KiB. The CLI's large-record
+trial, including framing, process startup and output verification, ran
+31% below its reference.
+
+The Node small replay took 175 ms versus 70 ms for 14,000 records. The
+16 KiB rate was 8% lower. The Mac profile above measures the JavaScript
+view and garbage collection costs on the same read path.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops debian-retained-1577cfaa OUTPUT
+```
+
+### Windows recheck
+
+Five alternating rounds on the native Windows ARM64 Fusion VM checked
+902,000 retained records on `1577cfaa` against 1.3.0. Both C builds
+used the same JSON verifier. The Windows timing ran without concurrent
+Debian timing. Mac correctness checks could overlap.
+
+| Language | Shape | 1.3 or sync reference, msg/s | 2.0, msg/s | Change |
+| --- | --- | ---: | ---: | ---: |
+| rust | Small | 181,488 (171,447–186,744) | 538,223 (500,458–547,147) | +196.6% |
+| rust | 16 KiB | 45,509 (45,087–46,402) | 46,105 (45,806–47,146) | +1.3% |
+| c | Small | 177,902 (152,343–181,765) | 590,087 (579,183–595,461) | +231.7% |
+| c | 16 KiB | 29,576 (17,361–30,897) | 33,773 (30,965–35,140) | +14.2% |
+| python | Small | 94,451 (87,846–94,812) | 338,580 (322,685–344,801) | +258.5% |
+| python | 16 KiB | 4,735 (4,689–4,958) | 13,062 (12,078–13,385) | +175.8% |
+| async-python | Small | 91,427 (84,427–95,620) | 332,913 (328,146–338,521) | +264.1% |
+| async-python | 16 KiB | 4,823 (4,154–4,931) | 12,655 (12,162–13,639) | +162.4% |
+| node | Small | — | 47,223 (44,885–49,234) | — |
+| node | 16 KiB | — | 10,414 (9,147–10,617) | — |
+| cli | Small | 69,508 (64,190–70,626) | 409,922 (361,113–426,310) | +489.8% |
+| cli | 16 KiB | 8,629 (7,169–9,033) | 14,635 (14,001–14,963) | +69.6% |
+
+Every comparable median exceeded its 1.3 reference. Rust's large-record
+ranges overlap. The 1.3 package lacks a native Windows ARM64 Node
+loader. Go supports macOS and Linux.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-retained-1577cfaa OUTPUT
 ```
 
 ## Mac ARM64

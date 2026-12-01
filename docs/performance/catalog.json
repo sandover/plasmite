@@ -1452,6 +1452,18 @@
           "sha256": "ccab96797fb72756407207d4bb4a4bb2ab3147cb67e1f8bd9b9a0aba47d8682c"
         },
         {
+          "id": "debian-retained-1577cfaa",
+          "archive": "plasmite-debian-retained-1577cfaa.tar.gz",
+          "prefix": "debian-retained-1577cfaa",
+          "sha256": "9200d86cf5924e781eeb49208135b7e8e14adca367a557a2bf92b2d1e824c8c3"
+        },
+        {
+          "id": "windows-arm64-retained-1577cfaa",
+          "archive": "plasmite-windows-arm64-1577cfaa-retained.tar.gz",
+          "prefix": "windows-arm64-1577cfaa-retained",
+          "sha256": "8e700f3de59cf099d81e8b3512a99a66975984780bc8208e723ff7544736d9cc"
+        },
+        {
           "id": "mac-retained-1577cfaa",
           "archive": "plasmite-plain-loop-mac-retained-1577cfaa.tar.gz",
           "prefix": "plain-loop-mac-retained-1577cfaa",
