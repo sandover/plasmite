@@ -147,3 +147,5 @@ the [769 KiB workload](../../scripts/performance/image-handoff-large.json).
 The
 [CI log catch-up profile](../../scripts/performance/ci-log-catch-up.json) runs in the
 [retained-history harness](retained-reads.md).
+See the [coverage table](local-load.md#release-scenario-coverage) for
+platform and scenario results, including the short native x64 checks.

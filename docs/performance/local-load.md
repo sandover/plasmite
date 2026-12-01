@@ -454,16 +454,30 @@ candidate comparisons remain a separate check.
 
 | Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM, x64 emulated | Native Linux x64 runner | Native Windows x64 runner |
 | --- | --- | --- | --- | --- | --- | --- |
-| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
+| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
 | Device hub | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Missing | Missing |
 | CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Missing | Diagnostic only, [one run per build and transport](retained-reads.md#windows-x64-under-emulation) | Missing | Missing |
-| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Missing |
-| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
+| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) |
+| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |
 
 UDP image handoff at the scenario's payload sizes is unsupported. Tests
 at those sizes use local access or HTTPS. The virtual link checks both
 network transports against one clock. Physical LAN and Raspberry Pi
 measurements have their own backlog work.
+
+### Hosted CLI workload smoke
+
+Native Ubuntu 22.04 x64 and Windows x64 runners each verified all 480
+expected deliveries in 14 one-second trials. Each used one CLI writer
+and one CLI reader. Both checked fan-in payloads, agent diffs and small
+byte fields through local pipes, HTTPS, UDP with local follow, and UDP
+with UDP follow. They also checked 256 KiB images locally and over HTTPS.
+The runner recorded both UDP image cases as unsupported on each host.
+These short runs check delivery and installer behavior. Sustained
+capacity on the native x64 hosts remains unmeasured.
+
+GitHub Actions built the pull request merge revision `29da1f4f` for
+draft head `e1a4f78f`. [Linux x64 job](https://github.com/sandover/plasmite/actions/runs/46548874345/job/142306796761) · [Windows x64 job](https://github.com/sandover/plasmite/actions/runs/46548874345/job/142306796794)
 
 ### Restore the workload traces
 
@@ -478,4 +492,6 @@ python3 scripts/benchmark_catalog.py restore local-rust-load windows-c-smoke /tm
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-codec-instructions /tmp/plasmite-instructions
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-native-image-handoff /tmp/plasmite-mac-images
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-native-image-handoff /tmp/plasmite-debian-images
+python3 scripts/benchmark_catalog.py restore local-rust-load hosted-cli-smoke-linux-x64 /tmp/plasmite-linux-x64-smoke
+python3 scripts/benchmark_catalog.py restore local-rust-load hosted-cli-smoke-windows-x64 /tmp/plasmite-windows-x64-smoke
 ```
