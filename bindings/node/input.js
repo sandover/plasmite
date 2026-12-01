@@ -1,6 +1,8 @@
 // Shared input semantics and private environment-thread writer marshalling.
 const types = require('node:util').types;
 const { valueReference } = require('./views');
+const { PlasmiteError } = require('./errors');
+const { ERROR_KIND_VALUES } = require('./mappings');
 const stringValue = String;
 const apply = Reflect.apply;
 const booleanValue = Boolean.prototype.valueOf;
@@ -73,6 +75,9 @@ function snapshotTags(tags) {
   if (!Array.isArray(tags)) throw new TypeError('tags must be an array of strings');
   return Array.from(tags, tag => {
     if (typeof tag !== 'string' || !tag.isWellFormed()) throw new TypeError('tags must contain well-formed strings');
+    if (tag.length === 0) {
+      throw new PlasmiteError('tags must not contain an empty string', { kind: ERROR_KIND_VALUES.Usage });
+    }
     return tag;
   });
 }
