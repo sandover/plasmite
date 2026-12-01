@@ -1136,6 +1136,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "windows-arm64-beda14c4-scenarios",
+          "archive": "plasmite-windows-arm64-beda14c4-scenarios.tar.gz",
+          "prefix": "windows-arm64-beda14c4-scenarios",
+          "sha256": "6844beb699d4cb64ab2996b599687cd26f991eb41b4d5811ace02adb73e5abf9"
+        },
+        {
           "id": "release-scenario-matrix",
           "archive": "release-scenario-matrix-2026-11-30.tar.gz",
           "prefix": "release-matrix",
