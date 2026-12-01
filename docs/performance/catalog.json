@@ -1417,7 +1417,7 @@
     {
       "id": "plain-loops",
       "description": "Matched checked retained reads and one-at-a-time handoffs through the documented local APIs and CLI.",
-      "labels": ["Rust", "C", "Python", "asyncio", "Node", "Go", "CLI", "1.3.0", "2.0", "macOS", "Debian", "ARM64"],
+      "labels": ["Rust", "C", "Python", "asyncio", "Node", "Go", "CLI", "1.3.0", "2.0", "macOS", "Debian", "Windows", "ARM64"],
       "report": "docs/performance/plain-loops.md",
       "evidence": [],
       "datasets": [
@@ -1432,6 +1432,12 @@
           "archive": "plasmite-plain-loops-debian-93e9eee2.tar.gz",
           "prefix": "plain-loop-debian-93e9eee2",
           "sha256": "620475f46b6d5dabc9ba1d68c77a16173bc88ba978b28af3e59db20ffe91f4d1"
+        },
+        {
+          "id": "windows-arm64-df7feb81",
+          "archive": "plasmite-plain-loops-windows-df7feb81.tar.gz",
+          "prefix": "plain-loop-windows-df7feb81",
+          "sha256": "15291b55be9319858d8c230579a470e8cbcf4b9a522792703791cd67c8de4a75"
         }
       ]
     },

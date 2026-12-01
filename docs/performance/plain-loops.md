@@ -140,6 +140,62 @@ direct receipt and ready-read changes.
 python3 scripts/benchmark_catalog.py restore plain-loops debian-arm64-93e9eee2 OUTPUT
 ```
 
+## Windows ARM64 VM
+
+Five alternating rounds used native ARM64 binaries on a Windows 11 Fusion
+guest and NTFS. The `df7feb81` candidate uses the same product code as the
+Mac and Debian builds. The 1.3 Node package has no Windows ARM64 loader.
+Both releases support the Go binding on macOS and Linux. The table records
+those Windows comparisons as unavailable and includes the native 2.0 Node
+measurements.
+
+| Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
+| --- | --- | --- | ---: | ---: | ---: |
+| rust | Small | retained | 186,974 (182,609–190,059) | 89,052 (85,559–89,436) | -52.4% |
+| rust | Small | handoff | 13,147 (11,286–13,603) | 19,538 (15,684–20,311) | +48.6% |
+| rust | 16 KiB | retained | 37,594 (13,600–45,677) | 33,167 (24,474–34,669) | -11.8% |
+| rust | 16 KiB | handoff | 9,052 (6,591–9,274) | 10,595 (8,809–11,301) | +17.0% |
+| c | Small | retained | 174,843 (163,442–182,216) | 84,004 (78,300–86,257) | -52.0% |
+| c | Small | handoff | 14,884 (13,754–15,356) | 20,570 (18,733–21,563) | +38.2% |
+| c | 16 KiB | retained | 29,326 (20,723–30,266) | 28,667 (25,783–33,195) | -2.2% |
+| c | 16 KiB | handoff | 6,992 (6,560–7,769) | 10,741 (9,356–11,691) | +53.6% |
+| python | Small | retained | 91,918 (62,704–96,747) | 71,867 (62,057–76,378) | -21.8% |
+| python | Small | handoff | 10,772 (9,994–11,925) | 17,084 (15,142–19,627) | +58.6% |
+| python | 16 KiB | retained | 5,115 (4,934–5,607) | 11,782 (9,642–12,894) | +130.4% |
+| python | 16 KiB | handoff | 2,494 (2,448–2,760) | 4,738 (4,041–4,926) | +90.0% |
+| async-python | Small | retained | 91,417 (85,661–96,436) | 11,908 (11,501–12,838) | -87.0% |
+| async-python | Small | handoff | 11,287 (9,942–11,589) | 4,014 (3,668–4,627) | -64.4% |
+| async-python | 16 KiB | retained | 5,122 (5,033–5,796) | 6,265 (5,885–6,721) | +22.3% |
+| async-python | 16 KiB | handoff | 2,504 (2,313–3,103) | 2,775 (2,493–2,939) | +10.8% |
+| node | Small | retained | Unsupported | 35,053 (34,183–36,352) | — |
+| node | Small | handoff | Unsupported | 6,449 (5,520–7,734) | — |
+| node | 16 KiB | retained | Unsupported | 3,524 (2,462–6,703) | — |
+| node | 16 KiB | handoff | Unsupported | 2,755 (2,562–2,930) | — |
+| go | Small | retained | Unsupported | Unsupported | — |
+| go | Small | handoff | Unsupported | Unsupported | — |
+| go | 16 KiB | retained | Unsupported | Unsupported | — |
+| go | 16 KiB | handoff | Unsupported | Unsupported | — |
+| cli | Small | retained | 68,282 (61,828–70,127) | 291,608 (174,977–386,467) | +327.1% |
+| cli | Small | handoff | 588 (561–607) | 63 (63–63) | -89.4% |
+| cli | 16 KiB | retained | 8,392 (8,171–8,623) | 14,681 (12,348–15,971) | +74.9% |
+| cli | 16 KiB | handoff | 558 (553–575) | 63 (62–63) | -88.8% |
+
+The one-message-at-a-time CLI pipe regressed by 89% for both payload sizes.
+Each 300-message run took about 4.8 seconds on this 2.0 build. The 1.3 runs
+took about half a second. The repeat ranges stayed separate. The CLI
+retained-read lane improved for both payloads.
+
+The Rust and C small retained readers also lost about half their median
+throughput. The Python small retained decline overlaps the 1.3 trial
+range. The C and Rust large retained ranges overlap as well. Async
+Python's small handoff spent about 174 µs in read, compared with 13 µs
+in the 1.3 sync reference. These results precede the later ready-read
+change.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-df7feb81 OUTPUT
+```
+
 ## Reproduce
 
 Build release binaries and shared libraries in separate source checkouts.
