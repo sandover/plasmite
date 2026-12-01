@@ -36,6 +36,14 @@ pub struct NotifyHandle {
 }
 
 impl NotifyHandle {
+    fn observed_progress(&self) -> Option<u64> {
+        match self.inner {
+            Source::Progress { observed, .. } => Some(observed),
+            #[cfg(not(any(target_os = "linux", windows)))]
+            Source::Semaphore(_) => None,
+        }
+    }
+
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn uses_progress(&self) -> bool {
         matches!(self.inner, Source::Progress { .. })

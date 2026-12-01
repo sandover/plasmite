@@ -878,8 +878,9 @@ impl TailState {
         if self.upper.is_some_and(|upper| expected > upper) {
             return Ok(TailOutcome::WaitExpired);
         }
+        // Leave room for the message envelope around a 16 KiB payload.
         // Bound checksum, copy and view work on the caller's event loop.
-        const INLINE_BYTES: usize = 16 * 1024;
+        const INLINE_BYTES: usize = 32 * 1024;
         let result = (|| {
             let Some(frame) = self
                 .cursor

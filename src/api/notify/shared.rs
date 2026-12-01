@@ -81,23 +81,41 @@ impl SharedPoolWaiters {
                             return;
                         }
                     }
-                    match notify
+                    let previous_hint = notify
+                        .as_ref()
+                        .and_then(super::NotifyHandle::observed_progress);
+                    let advanced = match notify
                         .as_mut()
                         .map(|handle| handle.wait(Duration::from_secs(1)))
                     {
-                        Some(NotifyWait::Signaled | NotifyWait::TimedOut) => {}
+                        Some(NotifyWait::Signaled) => {
+                            previous_hint.is_some()
+                                && previous_hint
+                                    != notify
+                                        .as_ref()
+                                        .and_then(super::NotifyHandle::observed_progress)
+                        }
+                        Some(NotifyWait::TimedOut) => false,
                         Some(NotifyWait::Unavailable) | None => {
                             notify = None;
                             std::thread::sleep(Duration::from_millis(50));
+                            false
                         }
-                    }
+                    };
                     let mut removed = false;
-                    match worker_pool
-                        .check_current_path()
-                        .and_then(|()| worker_pool.bounds())
-                    {
-                        Ok(bounds) if newest == bounds.newest_seq => continue,
-                        Ok(bounds) => newest = bounds.newest_seq,
+                    match worker_pool.check_current_path().and_then(|()| {
+                        // Readers verify their own position after a wake. A
+                        // native hint can wake them without taking their pool
+                        // lock. Periodic reads still recover missed hints.
+                        if advanced {
+                            Ok(None)
+                        } else {
+                            worker_pool.bounds().map(Some)
+                        }
+                    }) {
+                        Ok(Some(bounds)) if newest == bounds.newest_seq => continue,
+                        Ok(Some(bounds)) => newest = bounds.newest_seq,
+                        Ok(None) => {}
                         Err(error) if error.kind() == ErrorKind::NotFound => removed = true,
                         Err(_) => std::thread::sleep(Duration::from_millis(50)),
                     }
@@ -147,6 +165,33 @@ mod tests {
     use super::*;
     use crate::api::{Feed, PoolOptions};
     use std::sync::mpsc;
+
+    #[test]
+    fn shared_waiter_observes_publication_before_hint() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("quiet-publication");
+        let pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        let waiters = SharedPoolWaiters::default();
+        let (changed, received) = mpsc::channel();
+        let (observer, _subscription) = waiters
+            .subscribe(
+                &pool,
+                || Pool::open(&path).map(Arc::new),
+                move |removed| {
+                    let _ = changed.send(removed);
+                },
+            )
+            .unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "core::text_pool::tests::process_interruption_exposes_only_published_plaintext_records"])
+            .env("PLASMITE_TEXT_INTERRUPT_TEST_POOL", &path)
+            .env("PLASMITE_TEST_INTERRUPT_TEXT_APPEND", "published")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(93));
+        assert!(!received.recv_timeout(Duration::from_secs(4)).unwrap());
+        assert_eq!(observer.bounds().unwrap().newest_seq, Some(1));
+    }
 
     #[test]
     fn opening_one_pool_does_not_delay_a_callback_for_another() {
