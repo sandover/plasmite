@@ -745,7 +745,7 @@ impl<F> Drop for FollowReader<F> {
 }
 
 fn decode_data(body: &[u8]) -> Result<crate::view::MessageView, Error> {
-    use crate::core::cursor::{CANONICAL_TEXT, TEXT_FRAME};
+    use crate::core::cursor::CANONICAL_TEXT;
     use serde_json::value::RawValue;
 
     #[derive(Deserialize)]
@@ -774,12 +774,7 @@ fn decode_data(body: &[u8]) -> Result<crate::view::MessageView, Error> {
     }
     let time = super::message::parse_timestamp_ns(envelope.time).map_err(|_| invalid())?;
     let body = format!(r#"{{"meta":{},"data":{}}}"#, envelope.meta, envelope.data);
-    crate::view::MessageView::from_text_body(
-        body.into_bytes(),
-        envelope.seq,
-        time,
-        TEXT_FRAME | CANONICAL_TEXT,
-    )
+    crate::view::MessageView::from_text_body(body.into_bytes(), envelope.seq, time, CANONICAL_TEXT)
 }
 
 fn admit_message(view: crate::view::MessageView) -> Result<Message, Error> {

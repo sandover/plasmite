@@ -1,7 +1,7 @@
 //! The self-describing text pool file. All positions in the file are byte addresses.
 //! Pool owns locking and wakeups; this module encodes and checks stored bytes.
 
-use crate::core::cursor::{CANONICAL_TEXT, FrameView, ReadResult, TEXT_FRAME};
+use crate::core::cursor::{CANONICAL_TEXT, FrameView, ReadResult};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::pool::{PoolDescription, PoolHeader};
 use serde::{Deserialize, Serialize};
@@ -1007,7 +1007,7 @@ pub(crate) fn read_frame(
         frame: FrameView {
             seq,
             time,
-            flags: TEXT_FRAME | CANONICAL_TEXT,
+            flags: CANONICAL_TEXT,
             payload,
         },
         next_off: (offset + width) % header.ring_size as usize,
@@ -1288,6 +1288,42 @@ mod tests {
         assert_eq!(last.seq, u64::MAX);
         assert_eq!(last.data().unwrap(), &json!({"final": true}));
         assert!(reader.next().is_none());
+    }
+
+    #[test]
+    fn stored_duplicate_envelope_and_meta_fields_are_corrupt() {
+        for body in [
+            &br#"{"meta":{"tags":[]},"data":{},"data":{}}"#[..],
+            br#"{"meta":{"tags":[]},"meta":{"tags":[]},"data":{}}"#,
+            br#"{"meta":{"tags":["other"],"tags":[]},"data":{}}"#,
+            br#"{"meta":{"tags":[]},"data":{},"seq":1}"#,
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("duplicates.plasmite");
+            let mut pool = Pool::create(&path, PoolOptions::new(MIN_FILE)).unwrap();
+            // Publish valid checksums around deliberately invalid JSON fields.
+            pool.append_stored(
+                body,
+                crate::api::AppendOptions::new(0, crate::api::Durability::Fast),
+            )
+            .unwrap();
+            let pool = Pool::open(&path).unwrap();
+            let error = pool
+                .fetch(Read::new())
+                .unwrap()
+                .next()
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Corrupt);
+            let mut reader = pool
+                .follow(Read::since(crate::api::Since::Oldest).tags(["absent"]))
+                .unwrap();
+            let error = reader
+                .next_cli_json(Some(std::time::Duration::ZERO))
+                .err()
+                .unwrap();
+            assert_eq!(error.kind(), ErrorKind::Corrupt);
+        }
     }
 
     #[test]

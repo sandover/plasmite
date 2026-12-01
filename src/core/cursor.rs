@@ -46,7 +46,6 @@ impl FrameView<'_> {
 }
 
 // Marks frames that hold a stored JSON message line.
-pub(crate) const TEXT_FRAME: u32 = 1 << 31;
 pub(crate) use crate::view::text::CANONICAL_TEXT;
 
 impl FrameRef {

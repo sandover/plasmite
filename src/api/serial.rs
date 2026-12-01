@@ -191,7 +191,7 @@ mod tests {
             FrameRef {
                 seq: 1,
                 time: 0,
-                flags: crate::core::cursor::TEXT_FRAME,
+                flags: 0,
                 payload: line.to_vec(),
             }
         }

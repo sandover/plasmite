@@ -33,7 +33,7 @@ impl RemoteRead {
                 Ok(Some(crate::api::FrameRef {
                     seq,
                     time,
-                    flags: crate::core::cursor::TEXT_FRAME | crate::core::cursor::CANONICAL_TEXT,
+                    flags: crate::core::cursor::CANONICAL_TEXT,
                     payload,
                 }))
             }
