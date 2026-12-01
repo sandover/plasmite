@@ -1,5 +1,36 @@
 # HTTP owned views
 
+## Checked JSON forwarding in 2.0
+
+Five alternating Mac ARM64 rounds compared optimized 1.3.0, `b1fc1b2`
+before the change, and `fbdd976b` after it. Each round forwarded and
+verified 2,048 small messages or 512 messages with 16 KiB of text. The
+reader checked every destination sequence, payload and tag. The 2.0 runs
+also checked carried source and the HTTPS destination's verified sender.
+
+| Workflow | 1.3.0 | Before | After |
+| --- | ---: | ---: | ---: |
+| Small JSON, local CLI | 48,751 | 222,915 | 214,604 |
+| Small JSON, HTTPS CLI | 5,731 | 78,229 | 73,301 |
+| Small JSON, local Python | 42,133 | 119,186 | 119,793 |
+| Small JSON, HTTPS Python | Unavailable | 5,580 | 5,591 |
+| 16 KiB text, local CLI | 6,702 | 21,223 | 21,153 |
+| 16 KiB text, HTTPS CLI | 2,014 | 7,184 | 7,953 |
+| 16 KiB text, local Python | 6,957 | 52,975 | 52,367 |
+| 16 KiB text, HTTPS Python | Unavailable | 4,062 | 4,213 |
+
+Rates are median verified messages per second. HTTPS 16 KiB forwarding
+improved by 12% in the CLI and 5% in Python at the median of paired
+changes. The small local CLI result decreased by 4% with overlapping
+ranges. The 1.3 Python local lane forwards the decoded object and tags.
+The 2.0 lane forwards the message view, and the 2.0 HTTPS CLI groups
+feeds into requests. The figures cover the complete forwarding paths.
+
+Restore the driver, hashes, and sample ranges with
+`python3 scripts/benchmark_catalog.py restore http-views checked-forwarding-mac PATH`.
+
+## Historical append study
+
 This historical HTTP append study measured retaining the Lite3 owner. The previous client exported
 that encoding, freed its owner, then copied and validated the same bytes after
 receiving the server's identity. Keeping the owner removes that second acquisition.

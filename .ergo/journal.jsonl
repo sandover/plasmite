@@ -1739,3 +1739,4 @@
 {"version":1,"task_id":"UJIHOZ","kind":"done","at":"2026-12-01T00:04:15.574948Z","text":"Python PNG handoff rose 74% on Debian and 36% on Mac. The catalog records the remaining 1.3 gaps and read profile."}
 {"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-12-01T00:05:57.587969Z","text":"Updated the harness to consume receipts. Local shared HTTP/2 smoke checked 20/20 deliveries and an extra agent call."}
 {"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-12-01T00:09:33.556977Z","text":"Mac release build served 1,032 watchers and checked 3,096 of 3,096 deliveries with each HTTPS connection shape."}
+{"version":1,"task_id":"JR5PLI","kind":"done","at":"2026-12-01T00:10:27.821507Z","text":"Checked forwarding and archived CLI and Python measurements. HTTPS 16 KiB paired throughput rose 12% CLI and 5% API."}
