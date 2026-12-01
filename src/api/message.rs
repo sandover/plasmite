@@ -9,8 +9,9 @@ use crate::api::notify::{NotifyHandle, open_for_pool};
 use crate::core::cursor::{Cursor, CursorResult, FrameRef};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::notify::{NotifyError, WaitOutcome};
-use crate::core::pool::{AppendOptions, Durability, Pool};
+use crate::core::pool::{AppendOptions, Durability, Pool, PoolHeader};
 use serde_json::Value;
+use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -700,6 +701,7 @@ impl Pool {
         };
         Ok(TailState {
             cursor,
+            ahead: VecDeque::new(),
             tags: read.tags,
             cancel: read.cancel,
             #[cfg(any(target_os = "linux", windows))]
@@ -764,7 +766,7 @@ impl HostedRead {
         let outcome = self.state.next_wait_using(
             Some(Duration::ZERO),
             None,
-            |cursor, expected| {
+            |cursor, expected, _| {
                 let Some(left) = remaining.checked_sub(1) else {
                     return Ok(CursorResult::WouldBlock);
                 };
@@ -795,6 +797,7 @@ struct TailReader<'a> {
 // Shared policy, independent of whether the adapter borrows or owns its Pool.
 pub(crate) struct TailState {
     cursor: Cursor,
+    ahead: Ahead,
     tags: Vec<String>,
     cancel: Option<Arc<AtomicBool>>,
     #[cfg(any(target_os = "linux", windows))]
@@ -804,6 +807,40 @@ pub(crate) struct TailState {
     terminated: bool,
     upper: Option<u64>,
     failure: Option<Box<Error>>,
+}
+
+type Ahead = VecDeque<(FrameRef, Cursor)>;
+
+const READ_AHEAD_COUNT: usize = 16;
+const READ_AHEAD_BYTES: usize = 64 * 1024;
+// Bound checksum, copy and view work on the caller's event loop.
+const INLINE_BYTES: usize = 32 * 1024;
+
+fn copy_ahead(
+    ahead: &mut Ahead,
+    pool: &Pool,
+    cursor: &Cursor,
+    header: PoolHeader,
+    first: &FrameRef,
+    last: Option<u64>,
+    max_bytes: usize,
+) {
+    let last = last.unwrap_or(header.newest_seq).min(header.newest_seq);
+    let mut bytes = max_bytes.saturating_sub(first.payload.len());
+    let mut position = first.seq;
+    if position >= last || bytes == 0 {
+        return;
+    }
+    let mut cursor = cursor.clone();
+    while position < last && bytes != 0 && ahead.len() + 1 < READ_AHEAD_COUNT {
+        position += 1;
+        let Ok(Some(frame)) = cursor.next_companion(pool, header, position, bytes) else {
+            // Wait until the caller reaches an uncopied record to report failure.
+            break;
+        };
+        bytes -= frame.payload.len();
+        ahead.push_back((frame, cursor.clone()));
+    }
 }
 
 pub(crate) enum TailOutcome<T> {
@@ -850,12 +887,7 @@ impl TailState {
         wait: Option<Duration>,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<T>, Error> {
-        self.next_wait_using(
-            wait,
-            None,
-            |cursor, expected| cursor.next_snapshot(pool, expected),
-            select,
-        )
+        self.next_local_wait(pool, wait, false, select)
     }
 
     /// An optional local shortcut. The normal read handles scans and retries.
@@ -878,15 +910,35 @@ impl TailState {
         if self.upper.is_some_and(|upper| expected > upper) {
             return Ok(TailOutcome::WaitExpired);
         }
-        // Leave room for the message envelope around a 16 KiB payload.
-        // Bound checksum, copy and view work on the caller's event loop.
-        const INLINE_BYTES: usize = 32 * 1024;
         let result = (|| {
-            let Some(frame) = self
-                .cursor
-                .try_next_snapshot(pool, expected, INLINE_BYTES)?
-            else {
-                return Ok(TailOutcome::WaitExpired);
+            let frame = if let Some((frame, _)) = self.ahead.front() {
+                if frame.payload.len() > INLINE_BYTES {
+                    return Ok(TailOutcome::WaitExpired);
+                }
+                let (frame, cursor) = self.ahead.pop_front().expect("checked ahead");
+                self.cursor = cursor;
+                frame
+            } else {
+                let Some(_lock) = pool.try_read_lock() else {
+                    return Ok(TailOutcome::WaitExpired);
+                };
+                let header = pool.header_locked()?;
+                let Some(frame) =
+                    self.cursor
+                        .try_next_at_header(pool, header, expected, INLINE_BYTES)?
+                else {
+                    return Ok(TailOutcome::WaitExpired);
+                };
+                copy_ahead(
+                    &mut self.ahead,
+                    pool,
+                    &self.cursor,
+                    header,
+                    &frame,
+                    self.upper,
+                    INLINE_BYTES,
+                );
+                frame
             };
             let view = frame.into_view()?;
             self.advance(expected);
@@ -908,13 +960,32 @@ impl TailState {
         wait: Option<Duration>,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<T>, Error> {
+        self.next_local_wait(pool, wait, true, select)
+    }
+
+    fn next_local_wait<T>(
+        &mut self,
+        pool: &Pool,
+        wait: Option<Duration>,
+        check_path: bool,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<TailOutcome<T>, Error> {
+        let upper = self.upper;
+        let unfiltered = self.tags.is_empty();
         self.next_wait_using(
             wait,
             None,
-            |cursor, expected| {
-                // Let the selector use the stored JSON.
-                let item = cursor.next_snapshot(pool, expected)?;
-                if matches!(item, CursorResult::WouldBlock) {
+            |cursor, expected, ahead| {
+                let item = {
+                    let _lock = pool.read_lock()?;
+                    let header = pool.header_locked()?;
+                    let first = cursor.next_owned_at_header(pool, header, expected)?;
+                    if unfiltered && let CursorResult::Message(frame) = &first {
+                        copy_ahead(ahead, pool, cursor, header, frame, upper, READ_AHEAD_BYTES);
+                    }
+                    first
+                };
+                if check_path && matches!(item, CursorResult::WouldBlock) {
                     pool.check_current_path()?;
                 }
                 Ok(item)
@@ -927,7 +998,7 @@ impl TailState {
         &mut self,
         wait: Option<Duration>,
         max_bytes: Option<usize>,
-        acquire: impl FnMut(&mut Cursor, Option<u64>) -> Result<CursorResult, Error>,
+        acquire: impl FnMut(&mut Cursor, Option<u64>, &mut Ahead) -> Result<CursorResult, Error>,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<T>, Error> {
         if let Some(error) = &self.failure {
@@ -951,7 +1022,7 @@ impl TailState {
         &mut self,
         wait: Option<Duration>,
         max_bytes: Option<usize>,
-        mut acquire: impl FnMut(&mut Cursor, Option<u64>) -> Result<CursorResult, Error>,
+        mut acquire: impl FnMut(&mut Cursor, Option<u64>, &mut Ahead) -> Result<CursorResult, Error>,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<T>, Error> {
         // A poll scans available records but never sleeps. Filters and a
@@ -981,7 +1052,22 @@ impl TailState {
             polled = true;
 
             let checkpoint = max_bytes.map(|_| self.cursor.clone());
-            match acquire(&mut self.cursor, self.expected_seq)? {
+            let acquired = if let Some((frame, _)) = self.ahead.front() {
+                let bytes = frame.payload.len();
+                if let Some(limit) = max_bytes
+                    && bytes > limit
+                {
+                    return Err(Error::new(ErrorKind::Usage).with_message(format!(
+                        "next frame needs {bytes} encoded bytes, above batch budget {limit}"
+                    )));
+                }
+                let (frame, cursor) = self.ahead.pop_front().expect("checked ahead");
+                self.cursor = cursor;
+                CursorResult::Message(frame)
+            } else {
+                acquire(&mut self.cursor, self.expected_seq, &mut self.ahead)?
+            };
+            match acquired {
                 CursorResult::Message(frame) => {
                     if self.upper.is_some_and(|upper| frame.seq > upper) {
                         self.terminated = true;
@@ -1082,8 +1168,8 @@ impl TailState {
         let filtered = !self.tags.is_empty();
         self.next_wait_using(
             wait,
-            filtered.then_some(max_bytes),
-            |cursor, expected| {
+            Some(max_bytes),
+            |cursor, expected, _| {
                 if scan_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
                     return Ok(CursorResult::WouldBlock);
                 }
@@ -1098,7 +1184,7 @@ impl TailState {
         )
     }
 
-    /// Explicitly acquire a bounded group; regular next calls never prefetch.
+    /// Return up to the caller's count and byte budgets without waiting for companions.
     pub(crate) fn next_batch_wait<T>(
         &mut self,
         pool: &Pool,
@@ -1109,6 +1195,41 @@ impl TailState {
     ) -> Result<TailOutcome<Vec<T>>, Error> {
         if max_count == 0 || max_bytes == 0 {
             return Err(Error::new(ErrorKind::Usage).with_message("batch bounds must be positive"));
+        }
+        if !self.ahead.is_empty() {
+            let remaining = std::cell::Cell::new(max_bytes);
+            let select_buffered = |frame: FrameRef, tags: &[String]| {
+                let bytes = frame.payload.len();
+                let item = select(frame, tags)?;
+                if item.is_some() {
+                    remaining.set(remaining.get() - bytes);
+                }
+                Ok(item)
+            };
+            let first = match self.next_wait_bounded(pool, wait, max_bytes, select_buffered)? {
+                TailOutcome::Item(item) => item,
+                TailOutcome::WaitExpired => return Ok(TailOutcome::WaitExpired),
+                TailOutcome::Finished => return Ok(TailOutcome::Finished),
+                TailOutcome::Cancelled => return Ok(TailOutcome::Cancelled),
+            };
+            let mut items = vec![first];
+            while items.len() < max_count
+                && self
+                    .ahead
+                    .front()
+                    .is_some_and(|(frame, _)| frame.payload.len() <= remaining.get())
+            {
+                match self.next_wait_bounded(
+                    pool,
+                    Some(Duration::ZERO),
+                    remaining.get(),
+                    select_buffered,
+                ) {
+                    Ok(TailOutcome::Item(item)) => items.push(item),
+                    _ => break,
+                }
+            }
+            return Ok(TailOutcome::Item(items));
         }
         if !self.tags.is_empty() {
             // Filtering happens outside the file lock. Count matching records
@@ -1169,7 +1290,7 @@ impl TailState {
         let first = self.next_wait_using(
             wait,
             None,
-            |cursor, expected| {
+            |cursor, expected, _| {
                 // Filtering may reject the first record. Reuse only companions
                 // acquired by this explicit call, committing one checkpoint at a time.
                 if let Some((frame, checkpoint)) = frames.pop_front() {
@@ -1936,6 +2057,63 @@ mod tests {
             panic!("first record should still be ready");
         };
         assert_eq!(message.seq, 1);
+    }
+
+    #[test]
+    fn low_rate_follow_returns_the_only_ready_record_without_waiting_for_companions() {
+        let directory = tempdir().unwrap();
+        let mut pool =
+            Pool::create(directory.path().join("live"), PoolOptions::new(65536)).unwrap();
+        let mut reader = pool.read_state(Read::new(), true).unwrap();
+        let select = |frame: crate::api::FrameRef, _: &[String]| Ok(Some(frame.seq));
+        for expected in 1..=2 {
+            pool.append_json(
+                &json!({"n": expected}),
+                &[],
+                AppendOptions::new(1, Durability::Fast),
+            )
+            .unwrap();
+            assert!(matches!(
+                reader.next_wait(&pool, Some(Duration::ZERO), select).unwrap(),
+                TailOutcome::Item(seq) if seq == expected
+            ));
+            assert!(reader.ahead.is_empty());
+            assert!(matches!(
+                reader
+                    .next_wait(&pool, Some(Duration::ZERO), select)
+                    .unwrap(),
+                TailOutcome::WaitExpired
+            ));
+        }
+    }
+
+    #[test]
+    fn explicit_batch_can_use_a_copied_prefix_without_crossing_its_budget() {
+        let directory = tempdir().unwrap();
+        let pool = batch_pool(&directory.path().join("mixed.plasmite"));
+        let mut reader = pool.read_state(Read::new(), false).unwrap();
+        let select = |frame: crate::api::FrameRef, _: &[String]| Ok(Some(frame.seq));
+        assert!(matches!(
+            reader.next_wait(&pool, None, select).unwrap(),
+            TailOutcome::Item(1)
+        ));
+        let bytes = reader.ahead[0].0.payload.len();
+        assert_eq!(
+            reader
+                .next_batch_wait(&pool, None, 4, bytes - 1, select)
+                .err()
+                .unwrap()
+                .kind(),
+            ErrorKind::Usage
+        );
+        assert!(matches!(
+            reader.next_batch_wait(&pool, None, 4, bytes, select).unwrap(),
+            TailOutcome::Item(items) if items == [2]
+        ));
+        assert!(matches!(
+            reader.next_batch_wait(&pool, None, 4, usize::MAX, select).unwrap(),
+            TailOutcome::Item(items) if items == [3, 4]
+        ));
     }
 
     #[test]

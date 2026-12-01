@@ -108,6 +108,15 @@ impl Cursor {
         expected: Option<u64>,
     ) -> Result<CursorResult, Error> {
         let header = pool.header_locked()?;
+        self.next_owned_at_header(pool, header, expected)
+    }
+
+    pub(crate) fn next_owned_at_header(
+        &mut self,
+        pool: &Pool,
+        header: PoolHeader,
+        expected: Option<u64>,
+    ) -> Result<CursorResult, Error> {
         self.seek_expected_locked(pool, header, expected)?;
         loop {
             match self.next_view_at_header(pool, header, expected, usize::MAX)? {
@@ -170,16 +179,13 @@ impl Cursor {
     }
 
     /// Try the current position without seeking, retrying or reading a large body.
-    pub(crate) fn try_next_snapshot(
+    pub(crate) fn try_next_at_header(
         &mut self,
         pool: &Pool,
+        header: PoolHeader,
         expected: u64,
         max_bytes: usize,
     ) -> Result<Option<FrameRef>, Error> {
-        let Some(_lock) = pool.try_read_lock() else {
-            return Ok(None);
-        };
-        let header = pool.header_locked()?;
         // A cursor with no position starts at the oldest retained record.
         if !self.started && expected > header.oldest_seq {
             return Ok(None);
@@ -193,6 +199,22 @@ impl Cursor {
             return Ok(Some(frame.into_owned()));
         }
         Ok(None)
+    }
+
+    /// Copy a consecutive companion under the caller's shared lock.
+    pub(crate) fn next_companion(
+        &mut self,
+        pool: &Pool,
+        header: PoolHeader,
+        expected: u64,
+        bytes: usize,
+    ) -> Result<Option<FrameRef>, Error> {
+        match self.next_view_at_header(pool, header, Some(expected), bytes)? {
+            CursorViewResult::Message(frame) if frame.seq == expected => {
+                Ok(Some(frame.into_owned()))
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Fix the search range at opening and release the lock between chunks.

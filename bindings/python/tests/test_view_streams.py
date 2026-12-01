@@ -192,7 +192,7 @@ class ViewStreams(unittest.TestCase):
             with self.assertRaises(StopIteration):
                 stream.next_batch(4, 1000)
 
-    def test_cancel_blocked_read_and_no_hidden_prefetch(self):
+    def test_cancel_blocked_read(self):
         with self.pool.follow(since=1)._reader as stream:
             outcome = []
 
@@ -209,6 +209,8 @@ class ViewStreams(unittest.TestCase):
             reader.join(2)
             self.assertFalse(reader.is_alive())
             self.assertEqual(outcome, ["cancelled"])
+
+    def test_plain_reads_deliver_the_copied_prefix_before_a_gap(self):
         small = self.client.create_pool("overrun", 64 * 1024)
         try:
             for i in range(3):
@@ -219,9 +221,26 @@ class ViewStreams(unittest.TestCase):
                 for i in range(100):
                     small.feed({"index": i, "text": "x" * 1000})
                 self.assertEqual(retained.data["index"], 0)
-                # The iterator did not secretly acquire the old second record.
-                with self.assertRaises(plasmite.PlasmiteError):
+                self.assertEqual(next(stream).seq, 2)
+                self.assertEqual(next(stream).seq, 3)
+                with self.assertRaises(plasmite.RetentionGapError) as raised:
                     next(stream)
+                self.assertEqual(raised.exception.missing, 4)
+                self.assertGreater(raised.exception.next_seq, 4)
+        finally:
+            small.close()
+
+    def test_plain_read_reports_a_gap_when_overwrite_precedes_acquisition(self):
+        small = self.client.create_pool("before-acquisition", 64 * 1024)
+        try:
+            small.feed({"index": 0})
+            with small.follow(since=1)._reader as stream:
+                for i in range(100):
+                    small.feed({"index": i, "text": "x" * 1000})
+                with self.assertRaises(plasmite.RetentionGapError) as raised:
+                    next(stream)
+                self.assertEqual(raised.exception.missing, 1)
+                self.assertGreater(raised.exception.next_seq, 1)
         finally:
             small.close()
 

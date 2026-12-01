@@ -220,7 +220,7 @@ pub extern "C" fn pls_view_stream_next(
         }
         let batch = match &mut *state {
             StreamState::Local { pool, state } if max_count == 1 => {
-                // No allocation for companions on an ordinary pull.
+                // Return one owner directly; the local reader may keep a copied prefix.
                 let outcome = if max_bytes == usize::MAX {
                     state.next_wait(pool, wait, select)?
                 } else {
