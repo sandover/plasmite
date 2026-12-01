@@ -38,11 +38,11 @@ can cost more for another.
 | How quickly can a CI log viewer catch up, then receive live messages? | [Reading retained history](retained-reads.md), including [binding comparisons](retained-reads.md#read-stored-json-through-language-bindings) |
 | What did the 2.0 candidates improve over 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
-| How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) |
+| How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) and [Go reads and forwarding](language-boundary-results/owned-views/go/README.md) |
 | What does HTTP encoding and forwarding cost? | [HTTP views](language-boundary-results/http-views/README.md) |
 | How fast can Python publish over HTTPS? | [Async HTTPS publishing](language-interfaces.md#python-async-publishing-over-https) |
 | How does portable JavaScript compare with JSON? | [Portable views](language-boundary-results/portable-views/README.md) |
-| How do plaintext and binary pools compare? | [Pool formats](pool-formats/README.md), [Cross-language plaintext trials](results/plaintext-cross-language.md) |
+| How do plaintext and binary pools compare? | [Pool formats](pool-formats/README.md), [Cross-language plaintext trials](pool-formats/README.md#earlier-cross-language-plaintext-trials) |
 | How does Plasmite compare with a Python pipe? | [Pipe comparison](pipe-comparison.md) |
 | How many live watchers can a server support? | [Live watcher capacity](watcher-capacity/README.md) |
 
@@ -98,8 +98,15 @@ These reports explain individual costs when changing the implementation:
 Use the workload profiles for measurements of agent teams, CI log catch-up,
 small binary messages, image handoff and device hubs. The
 [performance strategy](strategy.md) names the relevant measurements and links
-each profile. The local-load runner drives new messages through a pool, and
-the retained-read runner checks a saved range and the first live receipt.
+each profile.
+
+| Job | Runner |
+| --- | --- |
+| Check delivery from an independently scheduled producer to live readers | [Local load](../../scripts/bench_local_load.py) |
+| Check a saved range and its transition to the first live message | [Retained reads](../../scripts/bench_retained_reads.py) |
+| Compare the same checked Python work through a pipe and a pool | [Pipe comparison](../../scripts/bench_pipe_comparison.py) |
+| Isolate encoding, memory ownership, or sparse reads in a binding | Use the worker and options in its [focused report](#focused-measurements) |
+
 Use the scenario report to recover the runner and build for an older result.
 
 ### Workload and result format

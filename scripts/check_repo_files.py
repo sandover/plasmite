@@ -20,7 +20,6 @@ ALLOWED_LARGE = {
     ".ergo/journal.jsonl": "the project backlog journal",
     "vendor/yyjson/yyjson.c": "vendored yyjson parser",
     "vendor/yyjson/yyjson.h": "vendored yyjson parser",
-    # Raw 1.0-era results; TAPEZV moves them to the evidence store.
 }
 
 

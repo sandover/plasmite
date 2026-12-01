@@ -70,7 +70,7 @@ outweighs the conversion you would save.
 
 Forwarding an unchanged message avoids materializing its data; changing tags
 rebuilds its envelope, and passing a subtree copies it into a new encoding.
-[Go stream results](language-boundary-results/owned-views/go/streams/README.md)
+[Go stream results](language-boundary-results/owned-views/go/README.md#stream-ownership-and-performance)
 include selected-read gains and material exceptions: full array conversion
 regressed against JSON, and wide whole-message forwarding lost to raw binary.
 [Python results](language-boundary-results/owned-views/python/README.md) separate

@@ -252,7 +252,7 @@
         "2.0",
         "plaintext"
       ],
-      "report": "docs/performance/results/plaintext-cross-language.md",
+      "report": "docs/performance/pool-formats/README.md",
       "evidence": [],
       "datasets": [
         {
@@ -265,7 +265,15 @@
           "id": "earlier-payload-trial",
           "archive": "text-payload-trial-2026-11-21.tar.gz",
           "prefix": "",
-          "sha256": "ce3ac9363143e1dc964fc058cdd0fdaf95a903270752579a257265fecada01b8"
+          "sha256": "ce3ac9363143e1dc964fc058cdd0fdaf95a903270752579a257265fecada01b8",
+          "harnesses": [
+            {
+              "revision": "28b8075de641cf948235671a32acab29a77d63d6",
+              "path": "examples/bench_review_handoff.rs",
+              "archive_path": "examples/bench_review_handoff.rs",
+              "sha256": "5c002ea2f99490d9361cf0e1a6cdd4f61d5d6cd000685fa653002e966c771fbb"
+            }
+          ]
         }
       ]
     },
@@ -341,6 +349,12 @@
           "archive": "plasmite-historical-run-evidence.tar.gz",
           "prefix": "udp",
           "sha256": "b0cf20d0d834290e9ffc26a639401d1b48dce5db1cd6ced26b514ea2fbba354b"
+        },
+        {
+          "id": "run-details",
+          "archive": "plasmite-language-run-details-2026-11-30.tar.gz",
+          "prefix": "udp",
+          "sha256": "75547f3ab9820112ba01a5d29f501cdb33a7ee7856d8be450aebd4d07590ff47"
         }
       ]
     },
@@ -656,6 +670,12 @@
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "node-views",
           "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        },
+        {
+          "id": "run-details",
+          "archive": "plasmite-language-run-details-2026-11-30.tar.gz",
+          "prefix": "node-views",
+          "sha256": "75547f3ab9820112ba01a5d29f501cdb33a7ee7856d8be450aebd4d07590ff47"
         }
       ]
     },
@@ -672,6 +692,14 @@
       "evidence": [
         "docs/performance/language-boundary-results/portable-views/*",
         "docs/performance/language-boundary-results/portable-views/central/*"
+      ],
+      "datasets": [
+        {
+          "id": "run-details",
+          "archive": "plasmite-language-run-details-2026-11-30.tar.gz",
+          "prefix": "portable-views",
+          "sha256": "75547f3ab9820112ba01a5d29f501cdb33a7ee7856d8be450aebd4d07590ff47"
+        }
       ]
     },
     {
@@ -826,6 +854,12 @@
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "owned-views-go",
           "sha256": "6a716cd57f9ea3c241b0192b5b40e8cba6a846a8f34f0f257ab9a0ed131a34d6"
+        },
+        {
+          "id": "run-details",
+          "archive": "plasmite-language-run-details-2026-11-30.tar.gz",
+          "prefix": "owned-views-go",
+          "sha256": "75547f3ab9820112ba01a5d29f501cdb33a7ee7856d8be450aebd4d07590ff47"
         }
       ]
     },
@@ -837,10 +871,18 @@
         "macOS",
         "UDP"
       ],
-      "report": "docs/performance/language-boundary-results/owned-views/go/streams/README.md",
+      "report": "docs/performance/language-boundary-results/owned-views/go/README.md",
       "evidence": [
         "docs/performance/language-boundary-results/owned-views/go/streams/*",
         "docs/performance/language-boundary-results/owned-views/go/streams/central-runs/*"
+      ],
+      "datasets": [
+        {
+          "id": "run-details",
+          "archive": "plasmite-language-run-details-2026-11-30.tar.gz",
+          "prefix": "owned-views-go-streams",
+          "sha256": "75547f3ab9820112ba01a5d29f501cdb33a7ee7856d8be450aebd4d07590ff47"
+        }
       ]
     },
     {

@@ -36,13 +36,13 @@ The harness prepares the same Lite3 bytes for both transports before timing. Eac
 
 This setup measures one machine's listener, storage, client, scheduling, and loopback path together. It does not measure remote HTTPS, a physical network, saturated throughput, durability after a crash, or UDP delivery under sustained overload. The 5 ms pacing limits useful throughput to about 200 messages per second. It also leaves the follower's roughly 50 ms high-percentile timing visible on both paths. A missing UDP copy can come from a socket queue, send pressure, or later delivery behavior; the gap event does not identify where it went.
 
-The host was a `Mac17,9` with 15 logical CPUs, arm64, macOS 26.6.2 (25G83), Rust and Cargo 1.88.0. The source checkout was dirty on `main` at `528e26445f92`; the release binary used in the final run had SHA-256 `0b3f9a71a7a7b1e1faa0c6e9dcaabb058ec028cdcdb3795e0678082605de702e`. [The run log](udp-transport-results/run.log) records the ephemeral listener addresses and workload. The raw CSV has one row per follower per run, including send failures, received and missing counts, gaps, rate, and latency percentiles.
+The host was a `Mac17,9` with 15 logical CPUs, arm64, macOS 26.6.2 (25G83), Rust and Cargo 1.88.0. The source checkout was dirty on `main` at `528e26445f92`; the release binary used in the final run had SHA-256 `0b3f9a71a7a7b1e1faa0c6e9dcaabb058ec028cdcdb3795e0678082605de702e`. [The run log](#archived-evidence) records the ephemeral listener addresses and workload. The raw CSV has one row per follower per run, including send failures, received and missing counts, gaps, rate, and latency percentiles.
 
 ## Socket-size check
 
 The first release build used macOS's default UDP send buffer. This host reports `net.inet.udp.maxdgram: 9216`; every 16 KiB UDP send failed with `EMSGSIZE` even though the protocol allows larger packets. [The pre-fix CSV](#archived-evidence "pre-fix.csv") preserves that discovery. The client and server now set 128 KiB UDP send and receive buffers. The final matrix above uses a rebuilt release binary with that fix.
 
-The [maximum-packet probe](udp-transport-results/max-probe.txt) sent one valid 65,467-byte Lite3 attachment and received the exact bytes through UDP follow. Its 40-byte data header made a 65,507-byte packet, the protocol maximum. The client rejected the next, 65,468-byte attachment before sending. This checks the actual socket path as well as the size guard; it does not guarantee that every host permits the same packet size.
+The [maximum-packet probe](#archived-evidence) sent one valid 65,467-byte Lite3 attachment and received the exact bytes through UDP follow. Its 40-byte data header made a 65,507-byte packet, the protocol maximum. The client rejected the next, 65,468-byte attachment before sending. This checks the actual socket path as well as the size guard; it does not guarantee that every host permits the same packet size.
 
 ## Reproduce
 
@@ -69,6 +69,7 @@ original paths under `docs/performance`.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore udp historical-runs /tmp/plasmite-udp
+python3 scripts/benchmark_catalog.py restore udp run-details /tmp/plasmite-udp
 ```
 
 See the [evidence store guide](README.md) for archive checks and setup.

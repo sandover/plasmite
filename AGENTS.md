@@ -44,7 +44,7 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
-├── performance/README.md                      — Find scenario reports, runnable workloads, and archived instructions
+├── performance/README.md                      — Choose a benchmark runner and restore samples for a scenario
 ├── performance/strategy.md                    — Choose workloads, load levels, platforms, and checks
 ├── performance/catalog.json                   — Find saved results and exact source revisions for historical runs
 ├── performance/local-load.md                  — Compare writer contention, batch receipts, device bursts, and live delivery

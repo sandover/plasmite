@@ -1,6 +1,6 @@
 # Portable checked views
 
-The remote-only Node backend keeps Lite3 as its immutable record and uses the
+This historical remote-only Node backend kept Lite3 as its immutable record and used the
 same Rust/C checker, traversal, JSON formatting and input builder as native
 bindings. Its packaged module has 114,270 bytes (about 44 KiB gzip), no runtime
 imports and no native addon requirement. The existing Proxy implementation
@@ -25,20 +25,20 @@ explicit tags, full/subtree forwarding, malformed-key hook order and empty
 frames. A packed tarball installs and works with no native artifacts.
 The strict Wasm Clippy check and artifact/shared-source verifier pass.
 
-The [operation preflight](native-operations-verified.json) checks portable, native
+The [operation preflight](#archived-evidence) checks portable, native
 and JSON controls on small, 200-field, 64 KiB-string and 4,096-element array fixtures.
 Its timings are null. The native control loads the supplied addon and verifies
 the actual loaded library against the requested hash. A mismatched library fails
 rather than yielding an unattributed comparison.
 
-The [startup preflight](native-startup-verified.json) uses a fresh Node process.
+The [startup preflight](#archived-evidence) uses a fresh Node process.
 Its null timing fields verify the cold path without supplying a performance
 claim. Portable timing comes from the central pass using the commands below;
 the preflights do not supply throughput or latency results.
 
 ## Central results
 
-The [raw operation runs](central/operations.json), [fresh-process startup runs](central/startup.json) and [retention diagnostic](central/retention.json) come from the centralized fixed-artifact pass on macOS arm64, Node 26.13.0. The [summary](central/summary.json) reports medians from seven repeats, with ranges and CPU costs for every operation lane. Every result check passed; the native control verified its loaded library hash.
+The [raw operation, fresh-process startup and retention runs](#archived-evidence) come from the centralized fixed-artifact pass on macOS arm64, Node 26.13.0. The [summary](central/summary.json) reports medians from seven repeats, with ranges and CPU costs for every operation lane. Every result check passed; the native control verified its loaded library hash.
 
 Portable views provide the requested semantics without an addon. They do not offer a general speed gain over JSON. Sparse access avoids materializing a native tree, but acquisition still copies and checks the complete encoded buffer. Full copies and array scans cross the Wasm boundary repeatedly or format and parse the requested data.
 
@@ -57,18 +57,16 @@ Portable encoded production costs 2.52 / 111.67 / 12.32 / 228.17 microseconds fo
 
 Fresh-process portable require, first decode and first sparse access cost 0.613, 0.980 and 0.183 milliseconds respectively (separate medians). Native require, first decode and first sparse cost 1.942, 0.114 and 0.023 milliseconds. Process startup stays outside those measurements. The module adds 114,270 bytes, or 45,132 gzip bytes; no download latency is inferred from size.
 
-The central retention run confirms one child retains 66,076 backing bytes and releases them after collection. Fifty more acquisitions return live owner count and backing bytes to zero. Linear memory grows from 1,507,328 to 4,521,984 bytes and retains that allocation for reuse.
-
 These runs identify historical Wasm SHA `96de040ab05a975eb2168e4777562edbe25c229ca1574303e11b50f799d5f6eb` and adapter SHA `3e0f1c9e82275f3f0df0d6e5e40a70d5876722324009ee792113731d41a1017f`; the existing source archive matches them. The native baseline library SHA is `6a08cb2f48220adfbc3894d5108c097cd7ed60eb8300636f4a4f163f8b9280cc`. Later package rebuilds may update shared-source manifests; these raw runs continue to describe this measured checkpoint.
 
 ## Retention
 
-The [explicit-GC diagnostic](central/retention.json) has null performance timings.
+The [explicit-GC diagnostic](#archived-evidence) has null performance timings.
 A selected child keeps one 66,076-byte backing snapshot after its parent wrapper
 goes away. Dropping that child releases the owner: owner count and retained
 backing bytes both reach zero. Fifty more acquisitions then release their owners
-too. Linear memory stays at its high-water allocation and reuses freed space;
-it does not shrink when an owner disappears.
+too. Linear memory grows from 1,507,328 to 4,521,984 bytes and reuses freed
+space. It keeps that allocation when an owner disappears.
 
 `backingBytes` counts live owner payload capacities. It excludes object metadata,
 duplicate maps, allocator overhead, workspaces and JavaScript wrappers. Linear
@@ -115,3 +113,12 @@ it does not promise a browser bundle or native local storage without an addon.
 
 Historical source snapshots and full build logs stay outside Git. This report
 keeps the scripts, summaries and readable results.
+
+## Archived evidence
+
+Restore the operation, startup and retention runs and the verification
+preflights. The archive keeps the original paths under `docs/performance`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore portable-views run-details /tmp/plasmite-portable-views
+```

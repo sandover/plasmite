@@ -23,5 +23,6 @@ Each library has its own guide: [Rust](../README-crate.md), [Python](../bindings
 - [Building](building.md), [testing](record/testing.md) and [releasing](record/releasing.md): how to build, check and ship it.
 - [Specifications](../spec/README.md): exact behavior. The [2.0 contract](../spec/v2/SPEC.md) covers the CLI, libraries, HTTP, UDP and MCP.
 - [Validation reports](validation/README.md): dated checks on physical hardware, virtual machines and hosted CI, with the limits of each.
+- [Performance evidence](performance/README.md#reuse-a-result) explains how to choose a matching run and restore its samples.
 
 The Ergo backlog in `.ergo/` tracks unfinished work. Git history keeps superseded proposals and investigations.

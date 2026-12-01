@@ -143,11 +143,12 @@ measures the complete producer/consumer process and excludes the UDP server CPU.
 
 ## Archived evidence
 
-Restore the saved raw samples into an empty directory. The archive
-preserves the original paths under `docs/performance`.
+Restore the historical samples and the ABI and dispatch diagnostic logs.
+The archives keep their original paths under `docs/performance`.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore node-views historical-samples /tmp/plasmite-node-views
+python3 scripts/benchmark_catalog.py restore node-views run-details /tmp/plasmite-node-views
 ```
 
 See the [evidence store guide](../../README.md) for archive checks and setup.
