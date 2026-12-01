@@ -18,14 +18,41 @@ Longer trials and native x64 capacity measurements remain open.
 Restore the samples, runner and exact build hashes with
 `python3 scripts/benchmark_catalog.py restore watchers candidate-mac-92715c6 PATH`.
 
+## Longer Mac checks with one stalled follower
+
+Four 12-second runs on the same `92715c6` release build opened 1,032
+watchers across ten pools and stalled one extra follower. The server
+committed all 2,880 scheduled writes. The readers checked all 148,608
+expected deliveries, and every short request succeeded.
+
+| Connections | Writes/s | Last receipt p95 | Fetch p95, idle to loaded | MCP info p95, idle to loaded |
+| --- | ---: | ---: | ---: | ---: |
+| Shared HTTP/2 | 20 | 10.60 ms | 2.06 to 7.44 ms | 2.26 to 1.54 ms |
+| Separate HTTP/1.1 | 20 | 13.58 ms | 2.36 to 6.57 ms | 2.48 to 2.19 ms |
+| Shared HTTP/2 | 100 | 6.29 ms | 1.80 to 3.32 ms | 1.71 to 2.56 ms |
+| Separate HTTP/1.1 | 100 | 7.50 ms | 2.42 to 5.64 ms | 2.07 to 5.58 ms |
+
+Fetch exceeded twice its idle p95 in three runs. MCP info also crossed
+that threshold in the separate-connection run at 100 writes/s. Feed p95
+stayed within the threshold throughout. Each row is a single trial with
+30 samples per short request type in each condition. The trials show
+delivery at the tested rates. Repeated trials and native Linux and
+Windows x64 checks remain necessary to judge the latency target.
+
+Idle watchers used 29 threads and 44 descriptors with shared connections,
+and 51 to 53 threads and 1,055 descriptors with separate connections.
+Idle CPU over the three-second samples ranged from 0.31% to 0.42% of
+one core. Restore the raw runs with
+`python3 scripts/benchmark_catalog.py restore watchers candidate-mac-sustained PATH`.
+
+## HTTPS mixed load
+
 The shared-wait implementation served 1,000 Model Context Protocol (MCP) Events
 streams, 16 HTTP followers and 16 MCP follow calls across ten pools. The release
 build delivered every tagged message to every matching reader in the mixed
 trials below. The longer HTTP/1.1 repeats met the short-request target on
 macOS. The HTTP/2 write-rate trials found cases where short requests exceeded
 twice their idle latency.
-
-## HTTPS mixed load
 
 Each row uses 20 writes per second, 1 KiB of text per message, and one HTTP
 follower that stopped reading while the other readers received their messages.
