@@ -101,6 +101,13 @@ impl Owned {
     pub(super) fn new(pointer: *const Owner) -> Self {
         Self(pointer, None)
     }
+
+    pub(super) fn receipt(&self) -> super::pls_feed_receipt_t {
+        super::pls_feed_receipt_t {
+            seq: unsafe { pls_message_seq(self.0) },
+            time: unsafe { pls_message_time(self.0) },
+        }
+    }
 }
 // The view ABI allows immutable reads on independently retained owners.
 unsafe impl Send for Owned {}

@@ -233,7 +233,7 @@ class Pool {
   }
 
   async feed(data, options) {
-    const receipt = await this._appendOwner(data, options);
+    const receipt = await this._appendOwner(data, options, true);
     return { seq: normalizeMessageSeq(receipt.seq), time: receipt.time };
   }
 
@@ -258,14 +258,14 @@ class Pool {
     } catch (error) { throw wrapNativeError(error); }
   }
 
-  async _appendOwner(data, { tags, durability = Durability.Fast, format } = {}) {
+  async _appendOwner(data, { tags, durability = Durability.Fast, format } = {}, receiptOnly = false) {
     const bytes = checkedFeedBytes(data, format);
     const message = messageReference(data);
     if (message && tags !== undefined) {
       throw usageError("cannot supply tags when forwarding a message");
     }
     let target;
-    try { target = this._inner.prepareAppend(nativeDurability(durability)); }
+    try { target = this._inner.prepareAppend(nativeDurability(durability), receiptOnly); }
     catch (error) { throw wrapNativeError(error); }
     // Keep the target alive when input hooks close the Pool.
     let pending;

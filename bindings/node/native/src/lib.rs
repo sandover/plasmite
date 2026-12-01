@@ -594,13 +594,18 @@ impl Pool {
         &self,
         env: Env,
         durability: Durability,
+        receipt_only: Option<bool>,
     ) -> Result<input::NativeAppendTarget> {
         let handle = self
             .handle
             .as_ref()
             .cloned()
             .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?;
-        Ok(input::NativeAppendTarget::new(handle, durability as u32))
+        Ok(input::NativeAppendTarget::new(
+            handle,
+            durability as u32,
+            receipt_only.unwrap_or(false),
+        ))
     }
 
     #[napi]

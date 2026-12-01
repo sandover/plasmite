@@ -87,7 +87,7 @@ export declare class Client {
   close(): void
 }
 export declare class Pool {
-  prepareAppend(durability: Durability): NativeAppendTarget
+  prepareAppend(durability: Durability, receiptOnly?: boolean | undefined | null): NativeAppendTarget
   infoJson(): Buffer
   setDescription(description: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>

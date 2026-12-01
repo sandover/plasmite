@@ -112,6 +112,13 @@ unsafe extern "C" {
         arg3: *mut *const views::Owner,
         arg4: *mut *mut pls_error_t,
     ) -> i32;
+    fn pls_internal_pool_feed_builder_receipt(
+        pool: *mut pls_pool_t,
+        builder: *mut Builder,
+        options: *const pls_feed_options_t,
+        out: *mut pls_feed_receipt_t,
+        error: *mut *mut pls_error_t,
+    ) -> i32;
     fn pls_builder_free(arg0: *mut Builder);
     #[link_name = "pls_internal_pool_feed_view"]
     fn pls_pool_feed_view(
@@ -210,6 +217,7 @@ fn byte_span(env: Env, value: Raw) -> Result<(*const u8, usize)> {
 pub struct NativeAppendTarget {
     handle: Option<Arc<PoolHandle>>,
     durability: u32,
+    receipt_only: bool,
     capture: Option<Capture>,
 }
 const CAPTURE_END: u32 = 9;
@@ -244,10 +252,11 @@ impl Capture {
     }
 }
 impl NativeAppendTarget {
-    pub(super) fn new(handle: Arc<PoolHandle>, durability: u32) -> Self {
+    pub(super) fn new(handle: Arc<PoolHandle>, durability: u32, receipt_only: bool) -> Self {
         Self {
             handle: Some(handle),
             durability,
+            receipt_only,
             capture: None,
         }
     }
@@ -464,6 +473,7 @@ impl NativeAppendTarget {
             handle,
             input: AppendInput::Encoded(capture.builder),
             durability: self.durability,
+            receipt_only: self.receipt_only,
         }))
     }
     #[napi]
@@ -483,6 +493,7 @@ impl NativeAppendTarget {
                 tags,
             },
             durability: self.durability,
+            receipt_only: self.receipt_only,
         }))
     }
     #[napi]
@@ -501,6 +512,7 @@ impl NativeAppendTarget {
             handle,
             input: AppendInput::Json { bytes, tags },
             durability: self.durability,
+            receipt_only: self.receipt_only,
         }))
     }
     #[napi]
@@ -514,6 +526,7 @@ impl NativeAppendTarget {
             handle,
             input: AppendInput::Forwarded(Some(source.retained())),
             durability: self.durability,
+            receipt_only: self.receipt_only,
         }))
     }
 }
@@ -535,10 +548,11 @@ pub struct AppendTask {
     handle: Arc<PoolHandle>,
     input: AppendInput,
     durability: u32,
+    receipt_only: bool,
 }
 impl Task for AppendTask {
-    type Output = GetViewOutput;
-    type JsValue = views::NativeView;
+    type Output = (GetViewOutput, Option<FeedReceipt>);
+    type JsValue = Either<views::NativeView, FeedReceipt>;
     fn compute(&mut self) -> Result<Self::Output> {
         let lock = || {
             self.handle
@@ -548,24 +562,38 @@ impl Task for AppendTask {
         };
         let mut owner = ptr::null();
         let mut error = ptr::null_mut();
+        let mut receipt = pls_feed_receipt_t::default();
         let feed_options = pls_feed_options_t {
             struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
             durability: self.durability,
             tags: ptr::null(),
             tags_len: 0,
         };
+        let mut commit = |builder: &OwnedBuilder,
+                          owner: &mut *const views::Owner,
+                          error: &mut *mut pls_error_t| unsafe {
+            if self.receipt_only {
+                pls_internal_pool_feed_builder_receipt(
+                    self.handle.ptr,
+                    builder.pointer,
+                    &feed_options,
+                    &mut receipt,
+                    error,
+                )
+            } else {
+                (builder.api.commit)(
+                    self.handle.ptr,
+                    builder.pointer,
+                    &feed_options,
+                    owner,
+                    error,
+                )
+            }
+        };
         let rc = match &self.input {
             AppendInput::Encoded(builder) => {
                 let _operation = lock()?;
-                unsafe {
-                    (builder.api.commit)(
-                        self.handle.ptr,
-                        builder.pointer,
-                        &feed_options,
-                        &mut owner,
-                        &mut error,
-                    )
-                }
+                commit(builder, &mut owner, &mut error)
             }
             AppendInput::CopyRoot {
                 source: Some(source),
@@ -605,15 +633,7 @@ impl Task for AppendTask {
                     };
                     if rc == 0 {
                         let _operation = lock()?;
-                        rc = unsafe {
-                            (api.commit)(
-                                self.handle.ptr,
-                                builder.pointer,
-                                &feed_options,
-                                &mut owner,
-                                &mut error,
-                            )
-                        };
+                        rc = commit(&builder, &mut owner, &mut error);
                     }
                 }
                 rc
@@ -631,14 +651,25 @@ impl Task for AppendTask {
                 };
                 let _operation = lock()?;
                 unsafe {
-                    (api().json)(
-                        self.handle.ptr,
-                        bytes.as_ptr(),
-                        bytes.len(),
-                        &options,
-                        &mut owner,
-                        &mut error,
-                    )
+                    if self.receipt_only {
+                        pls_pool_feed_json_receipt(
+                            self.handle.ptr,
+                            bytes.as_ptr(),
+                            bytes.len(),
+                            &options,
+                            &mut receipt,
+                            &mut error,
+                        )
+                    } else {
+                        (api().json)(
+                            self.handle.ptr,
+                            bytes.as_ptr(),
+                            bytes.len(),
+                            &options,
+                            &mut owner,
+                            &mut error,
+                        )
+                    }
                 }
             }
             AppendInput::Forwarded(Some(source)) => {
@@ -657,8 +688,12 @@ impl Task for AppendTask {
                 return Err(Error::from_reason("append job already finished"));
             }
         };
-        Ok(GetViewOutput {
-            owner: if rc != 0 {
+        if rc == 0 && self.receipt_only && !owner.is_null() {
+            receipt = views::Owned::new(owner).receipt();
+            owner = ptr::null();
+        }
+        let view = GetViewOutput {
+            owner: if owner.is_null() || rc != 0 {
                 None
             } else {
                 Some(match &self.input {
@@ -667,10 +702,14 @@ impl Task for AppendTask {
                 })
             },
             error: error as usize,
-        })
+        };
+        Ok((view, (rc == 0 && self.receipt_only).then(|| receipt.into())))
     }
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Self::JsValue> {
-        resolve_owned_view(env, output)
+        match output {
+            (_, Some(receipt)) => Ok(Either::B(receipt)),
+            (view, None) => resolve_owned_view(env, view).map(Either::A),
+        }
     }
     fn finally(&mut self, env: Env) -> Result<()> {
         let source = match &mut self.input {
