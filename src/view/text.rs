@@ -62,6 +62,7 @@ pub(super) struct StoredMetadata {
 }
 
 fn begin_text_body(meta: &StoredMetadata, data_len: usize) -> Result<Vec<u8>, Error> {
+    super::validate_tags(meta.tags.iter().map(String::as_str))?;
     let mut body = Vec::with_capacity(data_len + 64);
     body.extend_from_slice(br#"{"meta":"#);
     serde_json::to_writer(&mut body, meta).map_err(|_| corrupt())?;
@@ -96,6 +97,7 @@ pub(super) struct TextSnapshot {
     pub(super) json_data: Range<usize>,
     pub(super) native_json: bool,
     pub(super) v8_safe: bool,
+    pub(super) has_empty_tag: bool,
     pub(super) parsed: ParsedJson,
     pub(super) meta: usize,
     pub(super) types: usize,
@@ -212,6 +214,7 @@ impl TextSnapshot {
             json_data,
             native_json,
             v8_safe: native_bytes.is_empty() && v8_safe,
+            has_empty_tag: meta.tags.iter().any(String::is_empty),
             parsed,
             meta: meta_offset,
             types,
@@ -366,6 +369,7 @@ impl MessageView {
         }
         let raw_data = message.data.get().as_bytes();
         crate::api::feed_numbers::check_feed_integers(raw_data)?;
+        super::validate_tags(message.meta.tags.iter().map(String::as_str))?;
         message.meta.sender = None;
         if let Some(source) = &message.meta.source {
             super::validate_source(source)?;

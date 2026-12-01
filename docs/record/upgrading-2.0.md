@@ -15,7 +15,7 @@ plasmite --dir ./new pool info events
 
 Check that the export succeeds before importing. Size the new pool to hold the full export with room for record framing. Forwarding keeps data and tags and assigns new sequence numbers and write times. Compare the imported history with the export before switching applications to the new directory. Start readers without their old checkpoints.
 
-If the export contains a bare JSON integer outside the signed 64-bit range, the 2.0 import stops at that message and leaves the earlier messages in the new pool. Correct the export and retry into a fresh pool to avoid copying earlier messages twice.
+If the export contains a bare JSON integer outside the signed 64-bit range or an empty-string tag, the 2.0 import stops at that message and leaves the earlier messages in the new pool. Correct the export and retry into a fresh pool to avoid copying earlier messages twice.
 
 This procedure passed a manual check with Plasmite 1.3.0 and a Plasmite 2.0.0 development build.
 

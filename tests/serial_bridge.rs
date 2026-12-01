@@ -70,16 +70,22 @@ fn serial_bridge_accepts_1khz_readings_and_sends_only_new_commands() {
             port.write_all(&bad).unwrap();
             port.write_all(&device_frame(br#"{"data":{"id":-9223372036854775809}}"#))
                 .unwrap();
+            port.write_all(&device_frame(br#"{"data":{},"tags":[""]}"#))
+                .unwrap();
         }
         port.write_all(&encoded).unwrap();
     }
+    port.write_all(&device_frame(
+        br#"{"data":{"end":true},"tags":["site","imu","site"]}"#,
+    ))
+    .unwrap();
     let deadline = Instant::now() + Duration::from_secs(5);
-    while readings.bounds().unwrap().newest_seq != Some(1000) && Instant::now() < deadline {
+    while readings.bounds().unwrap().newest_seq != Some(1001) && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(5));
     }
-    assert_eq!(readings.bounds().unwrap().newest_seq, Some(1000));
-    let read = readings.fetch(plasmite::api::Read::new()).unwrap();
-    for (tick, reading) in read.enumerate() {
+    assert_eq!(readings.bounds().unwrap().newest_seq, Some(1001));
+    let mut read = readings.fetch(plasmite::api::Read::new()).unwrap();
+    for (tick, reading) in read.by_ref().take(1000).enumerate() {
         let reading = reading.unwrap();
         assert_eq!(reading.tags().unwrap(), ["imu"]);
         assert_eq!(reading.source(), Some("imu-port"));
@@ -87,6 +93,9 @@ fn serial_bridge_accepts_1khz_readings_and_sends_only_new_commands() {
         assert_eq!(&raw[..8], &(tick as u64).to_be_bytes());
         assert_eq!(&raw[8..], &[42; 8]);
     }
+    let last = read.next().unwrap().unwrap();
+    assert_eq!(last.tags().unwrap(), ["site", "imu", "site", "imu"]);
+    assert_eq!(last.data().unwrap()["end"], true);
     let mut descriptor = libc::pollfd {
         fd: port.as_raw_fd(),
         events: libc::POLLIN,
@@ -105,7 +114,7 @@ fn serial_bridge_accepts_1khz_readings_and_sends_only_new_commands() {
     assert!(
         reported
             .iter()
-            .any(|line| line.contains("readings=1000, discarded=2, commands=2, oversized=1")),
+            .any(|line| line.contains("readings=1001, discarded=3, commands=2, oversized=1")),
         "{reported:?}"
     );
     assert!(

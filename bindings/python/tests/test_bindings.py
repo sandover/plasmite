@@ -513,7 +513,11 @@ class BindingTests(unittest.TestCase):
             with client.open("events", create=True) as pool:
                 check_error(cases["pools"]["existing"], lambda: client.create_pool("events"))
                 check_error(cases["pools"]["non_object_feed"], lambda: pool.feed([]))
+                invalid = cases["invalid_tags"]
+                check_error(invalid["error"], lambda: pool.feed(invalid["data"], tags=invalid["tags"]))
                 seed(pool, cases["seed"])
+                with pool.fetch(since=1) as reader:
+                    self.assertEqual(next(reader).tags, cases["seed"][0]["tags"])
                 for single, reads in [(False, cases["fetch"]), (True, cases["single_fetch"])]:
                     for case in reads:
                         with self.subTest(case=case["name"]):

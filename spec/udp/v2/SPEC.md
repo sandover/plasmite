@@ -23,6 +23,8 @@ its separator.
   self-declared name of 1 to 64 UTF-8 bytes without control characters.
   `meta` accepts only `types` and `source`, so the receiver rejects
   `sender`, `tags` (which go at the top level), and any other key under `meta`.
+  The receiver preserves tag order and duplicates. An empty string in the tag
+  array invalidates the body.
 - A body whose first byte is zero carries opaque bytes after that byte. The hub
   stores them as `data.bytes`, with `"/data/bytes":"bytes/base64"` in
   `meta.types`. An empty byte field is valid. The body carries no tags.

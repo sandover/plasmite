@@ -579,6 +579,7 @@ fn one_server_appends_mixed_formats_and_keeps_receiving_after_bad_datagrams() ->
         b"json\0{\"data\":[]}".to_vec(),
         b"json\0{\"data\":{},\"tags\":\"wrong\"}".to_vec(),
         b"json\0{\"data\":{},\"tags\":[\"good\",7]}".to_vec(),
+        b"json\0{\"data\":{},\"tags\":[\"\"]}".to_vec(),
         b"json\0{\"data\":{},\"data\":{}}".to_vec(),
         b"json\0{\"data\":{},\"tags\":[],\"tags\":[]}".to_vec(),
         b"json\0{\"data\":{},\"other\":true}".to_vec(),

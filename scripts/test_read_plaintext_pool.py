@@ -154,6 +154,17 @@ class PlaintextReaderTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stderr)
             verify_plasmite(path, result.stdout)
 
+    def test_recovery_keeps_duplicate_tags_and_order(self):
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work) / "tags.plasmite"
+            body = BODY.replace(b'["sample"]', b'["sample","west","sample"]')
+            pool(path, bodies=(BODY, body))
+            result = extract(path)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            self.assertEqual(rows[-1]["message"]["meta"]["tags"], ["sample", "west", "sample"])
+            verify_plasmite(path, result.stdout)
+
     def test_preserves_identity_and_exact_body_across_a_large_wrap(self):
         self.assertEqual(checksum(b"123456789"), "e3069283")
         with tempfile.TemporaryDirectory() as work:

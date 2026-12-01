@@ -120,6 +120,11 @@ int main(int argc, char **argv) {
     const pls_text_t tags[] = {
         {(const uint8_t *)"gfx", 3},
         {(const uint8_t *)"scope:sharedCanvas", 18},
+        {(const uint8_t *)"gfx", 3},
+    };
+    const pls_text_t reversed[] = {
+        {(const uint8_t *)"scope:sharedCanvas", 18},
+        {(const uint8_t *)"gfx", 3},
     };
     pls_read_options_t read = {0};
     read.struct_size = sizeof(read) - 1;
@@ -130,15 +135,21 @@ int main(int argc, char **argv) {
     CHECK(stream == NULL, "rejected read leaves output untouched");
 
     read.struct_size = sizeof(read);
-    read.tags = tags;
+    read.tags = reversed;
     read.tags_len = 2;
     CHECK(pls_pool_follow(pool, &read, &stream, &err) == 0,
           "open v2 follow before feeding");
     pls_feed_options_t feed = {0};
     feed.struct_size = sizeof(feed);
-    feed.tags = tags;
-    feed.tags_len = 2;
     const uint8_t scalar[] = "true";
+    const pls_text_t empty_tag = {(const uint8_t *)"", 0};
+    feed.tags = &empty_tag;
+    feed.tags_len = 1;
+    require_usage_error(
+        pls_pool_feed_json(pool, json, sizeof(json) - 1, &feed, &receipt, &err),
+        &err, "feed rejects empty tags");
+    feed.tags = tags;
+    feed.tags_len = 3;
     require_usage_error(
         pls_pool_feed_json(pool, scalar, sizeof(scalar) - 1, &feed, &receipt, &err),
         &err, "feed rejects non-object");
@@ -162,6 +173,12 @@ int main(int argc, char **argv) {
                         "null message output");
     CHECK(pls_reader_next(stream, UINT64_MAX, &owned, &err) == PLS_READ_MESSAGE &&
           pls_message_seq(owned) == 2, "v2 fetch applies tags");
+    const char expected_tags[] = "[\"gfx\",\"scope:sharedCanvas\",\"gfx\"]";
+    CHECK(pls_value_to_json(pls_message_tags(owned), &message, &err) == 0 &&
+          message.len == sizeof(expected_tags) - 1 &&
+          memcmp(message.data, expected_tags, message.len) == 0,
+          "tags keep order and duplicates");
+    pls_buf_free(&message);
     const uint64_t last_time = pls_message_time(owned);
     pls_message_release(owned);
     owned = NULL;

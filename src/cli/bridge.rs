@@ -69,6 +69,9 @@ mod native {
         if options.max_frame == 0 {
             return Err(usage("--max-frame must be positive"));
         }
+        if options.tags.iter().any(String::is_empty) {
+            return Err(usage("tags must not contain an empty string"));
+        }
         let endpoint = serial_path(&options.endpoint)?;
         let mut readings = local_pool(&options.into, context)?;
         let commands = local_pool(&options.commands, context)?;

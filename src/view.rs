@@ -65,6 +65,9 @@ impl MessageView {
     }
     /// Preserve the original data, tags and source while assigning the destination sender.
     pub(crate) fn for_feed(&self, sender: Option<&str>) -> Result<Self, Error> {
+        if self.text_snapshot().has_empty_tag {
+            return Err(empty_tag());
+        }
         let meta = self.root().get_key(c"meta").ok_or_else(corrupt)?;
         let source = meta
             .get_key(c"source")
@@ -227,6 +230,17 @@ impl MessageView {
         node
     }
 }
+fn empty_tag() -> Error {
+    Error::new(ErrorKind::Usage).with_message("tags must not contain an empty string")
+}
+
+pub(crate) fn validate_tags<'a>(tags: impl IntoIterator<Item = &'a str>) -> Result<(), Error> {
+    if tags.into_iter().any(str::is_empty) {
+        return Err(empty_tag());
+    }
+    Ok(())
+}
+
 pub(crate) fn validate_source(source: &str) -> Result<(), Error> {
     if !(1..=64).contains(&source.len()) {
         return Err(Error::new(ErrorKind::Usage).with_message(format!(

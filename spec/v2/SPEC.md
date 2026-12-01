@@ -49,7 +49,9 @@ Plasmite operations use these error kinds across interfaces: `Usage`, `NotFound`
 | `since=TIME` | Start at the first retained record, in sequence order, whose stored time is at or after TIME. Later records follow in sequence order, including records with earlier times after a clock step. If no retained record qualifies, start after the last sequence present at opening. |
 | `last=N` | Start N records back from the last record present at opening. Zero starts at the next unwritten sequence. |
 
-A read accepts at most one of `since`, `after`, and `last`. More than one produces `Usage`. A duration resolves once, relative to the opening time. `last` counts records before the tag filter. A record passes the tag filter when it carries every requested tag exactly.
+A read accepts at most one of `since`, `after`, and `last`. More than one produces `Usage`. A duration resolves once, relative to the opening time. `last` counts records before the tag filter.
+
+Every stored message contains a `meta.tags` array, even when it is empty. Plasmite preserves the writer's order and stores duplicate tags as written. A record passes a filter when it carries every requested tag exactly, regardless of order or duplicates. Every write path rejects the empty string as a tag with `Usage`. For UDP datagrams and serial frames, the receiver discards and counts the rejected input.
 
 A time start searches the retained range present at opening. A shorter retained history still works because the pool can only search records it has. If retention overtakes the scan, the read reports a `RetentionGap` at the first sequence the scan still needed. After the scan finds a start, the usual loss detection applies.
 

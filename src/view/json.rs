@@ -183,8 +183,10 @@ impl MessageView {
         durability: Option<&str>,
     ) -> Result<(), Error> {
         let types = self.json_byte_types()?;
+        let tags = self.tags()?;
+        super::validate_tags(tags.iter().copied())?;
         let fields = FeedFields {
-            tags: self.tags()?,
+            tags,
             source: self.source().or(source),
             meta: (!types.is_empty()).then_some(FeedMetadata { types }),
             durability,

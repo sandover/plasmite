@@ -110,12 +110,10 @@ pub(super) fn encode_feed(view: &MessageView) -> Result<Vec<u8>, Error> {
         types: view.json_byte_types()?,
         source: view.source().map(str::to_owned),
     };
-    serde_json::to_vec(&Body {
-        data,
-        tags: view.tags()?,
-        meta,
-    })
-    .map_err(|error| invalid_feed().with_source(error))
+    let tags = view.tags()?;
+    crate::view::validate_tags(tags.iter().copied())?;
+    serde_json::to_vec(&Body { data, tags, meta })
+        .map_err(|error| invalid_feed().with_source(error))
 }
 
 #[cfg(test)]

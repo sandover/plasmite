@@ -1228,7 +1228,9 @@ async function checkReadCases(pool) {
       try {
         const sequences = [];
         for await (const message of reader) {
-          sequences.push(Number(message.seq));
+          const seq = Number(message.seq);
+          if (seq === 1) assert.deepEqual([...message.meta.tags], conformance.seed[0].tags);
+          sequences.push(seq);
           if (single) break;
         }
         assert.deepEqual(sequences, entry.expect, entry.name);
@@ -1251,6 +1253,8 @@ test("2.0 shared conformance covers retained history, snapshots, and gaps", asyn
     await assert.rejects(client.openPool("missing"), err => err.kind === ErrorKind[conformance.pools.missing]);
     assert.throws(() => client.createPool("events"), err => err.kind === ErrorKind[conformance.pools.existing]);
     await assert.rejects(pool.feed([]), err => err.kind === ErrorKind[conformance.pools.non_object_feed]);
+    const invalid = conformance.invalid_tags;
+    await assert.rejects(pool.feed(invalid.data, { tags: invalid.tags }), { kind: ErrorKind[invalid.error] });
     await conformanceFeed(pool, conformance.seed);
     await checkReadCases(pool);
   });
@@ -1341,6 +1345,8 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
   assert.match((await portableOpen.info()).name, /history(?:\.plasmite)?$/);
   await assert.rejects(client.createPool("history"), { kind: ErrorKind[conformance.pools.existing] });
   await assert.rejects(history.feed([]), { kind: ErrorKind[conformance.pools.non_object_feed] });
+  const invalid = conformance.invalid_tags;
+  await assert.rejects(history.feed(invalid.data, { tags: invalid.tags }), { kind: ErrorKind[invalid.error] });
   const changing = await client.createPool("timed-read");
   {
     await using active = await changing.follow();

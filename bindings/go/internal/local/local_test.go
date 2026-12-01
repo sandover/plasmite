@@ -465,7 +465,11 @@ func TestSharedV2ReadCases(t *testing.T) {
 		AfterOpen []seed `json:"after_open"`
 	}
 	var cases struct {
-		Seed     []seed
+		Seed        []seed
+		InvalidTags struct {
+			seed
+			Error string
+		} `json:"invalid_tags"`
 		Fetch    []scenario
 		Single   []scenario `json:"single_fetch"`
 		Follow   []scenario
@@ -498,6 +502,11 @@ func TestSharedV2ReadCases(t *testing.T) {
 					}
 				}
 				write(cases.Seed)
+				_, feedErr := pool.Feed(cases.InvalidTags.Data, cases.InvalidTags.Tags)
+				var kind *Error
+				if !errors.As(feedErr, &kind) || kind.Kind != ErrorUsage || cases.InvalidTags.Error != "Usage" {
+					t.Fatalf("wanted %s, got %v", cases.InvalidTags.Error, feedErr)
+				}
 				options := []api.ReadOption{Tags(example.Tags...)}
 				if len(example.Since) != 0 {
 					var sequence uint64
@@ -537,6 +546,9 @@ func TestSharedV2ReadCases(t *testing.T) {
 					got, err := reader.Next(ctx)
 					if err != nil || got.Seq() != want {
 						t.Fatalf("wanted sequence %d, got %v and %v", want, got, err)
+					}
+					if want == 1 && !reflect.DeepEqual(got.Tags(), cases.Seed[0].Tags) {
+						t.Fatalf("wanted tags %v, got %v", cases.Seed[0].Tags, got.Tags())
 					}
 				}
 				if !group.live && (!group.single || len(example.Expect) == 0) {

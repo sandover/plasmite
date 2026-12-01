@@ -38,6 +38,8 @@ Checks use CRC32C with the reflected Castagnoli polynomial `82f63b78` and an ini
 
 Each message line has `seq`, `time`, `meta` and `data`, in that order. The CLI, HTTP and UDP return that same line. The timestamp uses RFC 3339 in UTC with nine fractional digits. `data` holds an object. `meta.tags` contains the tags, and `meta.sender` can carry an authenticated sender. The optional `meta.source` identifies the writer’s declared label. `meta.types` stores a JSON Pointer from `/data` to each native byte value with the marker `bytes/base64`. Only marked strings represent bytes. The disk body preserves signed 64-bit integers, finite binary64 numbers, and negative zero. Each envelope and metadata field appears at most once. If an object inside `data` repeats a key, the last value wins. A reader rejects invalid UTF-8, lone surrogate escapes, and NUL in object keys. Feeding a message into another pool gives it a fresh destination sequence and time, with the original data and tags.
 
+Every stored message has a `meta.tags` array. It preserves tag order and duplicates, and it is empty when unset. Writers reject empty-string tags with `Usage`. Tag filters match every requested string exactly, regardless of order or duplicates.
+
 Feed adapters reject bare integer tokens outside the signed 64-bit range and report the original token and its JSON Pointer. A fraction or exponent denotes a finite binary64 number. Writers can use strings for larger integers.
 
 ## Recover without reusing sequence numbers

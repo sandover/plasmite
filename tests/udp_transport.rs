@@ -147,15 +147,17 @@ fn frame(stream: &mut UdpFollow) -> Result<plasmite::api::Message, Box<dyn std::
 fn send_live_follow_retains_original_attachment_and_real_identity() -> TestResult {
     let server = Server::start(true, 64)?;
     let udp = server.udp()?;
-    let mut stream = udp.follow(Read::new())?;
+    let mut stream = udp.follow(Read::new().tags(["site", "test"]))?;
+    let invalid = udp.feed(&json!({}), plasmite::api::Feed::new().tags([""]));
+    assert_eq!(invalid.unwrap_err().kind(), ErrorKind::Usage);
     udp.feed(
         &json!({"sample":42}),
-        plasmite::api::Feed::new().tags(["test"]),
+        plasmite::api::Feed::new().tags(["test", "site", "test"]),
     )?;
     let received = frame(&mut stream)?;
     assert_eq!(received.seq, 1);
     assert!(received.time > 0);
-    assert_eq!(received.tags()?, ["test"]);
+    assert_eq!(received.tags()?, ["test", "site", "test"]);
     assert_eq!(*received.data()?, json!({"sample":42}));
     let stored = server
         .local()

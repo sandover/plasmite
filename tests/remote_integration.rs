@@ -167,12 +167,26 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
             .unwrap()
             .contains("-9223372036854775809 at /data/a~1b/0")
     );
+    let single = agent
+        .post(&format!("{}/pools/batched/feed", server.remote_url))
+        .set("Authorization", &format!("Bearer {}", key.secret_hex()))
+        .set("Content-Type", "application/json")
+        .send_string(r#"{"data":{},"tags":[""]}"#);
+    let batch_with_empty =
+        batch().send_string(r#"{"messages":[{"data":{"ok":true}},{"data":{},"tags":[""]}]}"#);
+    for rejected in [single, batch_with_empty] {
+        let Err(ureq::Error::Status(400, response)) = rejected else {
+            panic!("expected an empty tag error");
+        };
+        let error: Value = response.into_json()?;
+        assert_eq!(error["error"]["kind"], "Usage");
+    }
     let remote = server
         .client()?
         .open_pool(&PoolRef::name("batched"), false)?;
     assert!(remote.fetch(ReadOptions::new())?.next_message()?.is_none());
 
-    let at_limit = r#"{"messages":[{"data":{"native":"AP8="},"tags":["test"],"source":"cam","meta":{"types":{"/data/native":"bytes/base64"}}},{"data":{"n":9223372036854775807}}],"durability":"flush"}"#;
+    let at_limit = r#"{"messages":[{"data":{"native":"AP8="},"tags":["test","site","test"],"source":"cam","meta":{"types":{"/data/native":"bytes/base64"}}},{"data":{"n":9223372036854775807}}],"durability":"flush"}"#;
     let reply: Value = batch()
         .send_string(&format!("{at_limit:256}"))?
         .into_json()?;
@@ -186,11 +200,15 @@ fn batch_feeds_over_https_publish_together_and_return_receipts() -> TestResult<(
     let second: Value = serde_json::from_str(&read.next_json_line()?.ok_or("missing second")?)?;
     assert!(read.next_json_line()?.is_none());
     assert_eq!(first["meta"]["sender"], "integration-test");
+    assert_eq!(first["meta"]["tags"], json!(["test", "site", "test"]));
     assert_eq!(first["meta"]["source"], "cam");
     assert_eq!(first["meta"]["types"]["/data/native"], "bytes/base64");
     assert_eq!(first["time"], receipts[0]["time"]);
     assert_eq!(second["time"], receipts[1]["time"]);
     assert_eq!(second["data"]["n"], i64::MAX);
+    let mut filtered = remote.fetch(ReadOptions::new().tags(["site", "test"]))?;
+    assert_eq!(filtered.next_message()?.unwrap().seq, 1);
+    assert!(filtered.next_message()?.is_none());
 
     let original = r#"{"z":1e+20, "native":"AP8=","a":1}"#;
     let incoming = format!(

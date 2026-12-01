@@ -45,6 +45,7 @@ fn failed_pool_allocation_reports_io_and_removes_the_partial_file() {
 #[derive(Deserialize)]
 struct Cases {
     seed: Vec<Seed>,
+    invalid_tags: InvalidTags,
     fetch: Vec<ReadCase>,
     single_fetch: Vec<ReadCase>,
     follow: Vec<ReadCase>,
@@ -58,6 +59,13 @@ struct Cases {
 struct Seed {
     data: Value,
     tags: Vec<String>,
+}
+
+#[derive(Deserialize)]
+struct InvalidTags {
+    #[serde(flatten)]
+    feed: Seed,
+    error: String,
 }
 
 #[derive(Deserialize)]
@@ -165,6 +173,36 @@ fn cli_fetch_contract() {
     let cases = cases();
     let dir = tempfile::tempdir().expect("conformance directory");
     seed_cli(dir.path(), &cases.seed);
+    let rejected = cmd()
+        .arg("--dir")
+        .arg(dir.path())
+        .args(["feed", "events", &cases.invalid_tags.feed.data.to_string()])
+        .args(
+            cases
+                .invalid_tags
+                .feed
+                .tags
+                .iter()
+                .flat_map(|tag| ["--tag", tag.as_str()]),
+        )
+        .output()
+        .expect("reject empty tag");
+    assert!(!rejected.status.success());
+    assert_eq!(
+        parse_json_lines(&rejected.stderr)[0]["error"]["kind"],
+        cases.invalid_tags.error
+    );
+    let first = cmd()
+        .arg("--dir")
+        .arg(dir.path())
+        .args(["fetch", "events", "1"])
+        .output()
+        .unwrap();
+    assert!(first.status.success());
+    assert_eq!(
+        parse_json_lines(&first.stdout)[0]["meta"]["tags"],
+        serde_json::json!(cases.seed[0].tags)
+    );
     for case in &cases.fetch {
         check_cli_fetch(dir.path(), case, false);
     }
@@ -306,7 +344,16 @@ fn rust_read_contract() {
     let path = dir.path().join("events.plasmite");
     let mut writer = Pool::create(&path, PoolOptions::new(65536)).expect("create pool");
     seed_rust(&mut writer, &cases.seed);
+    let rejected = writer
+        .feed(
+            &cases.invalid_tags.feed.data,
+            Feed::new().tags(cases.invalid_tags.feed.tags),
+        )
+        .unwrap_err();
+    assert_eq!(format!("{:?}", rejected.kind()), cases.invalid_tags.error);
     let reader = Pool::open(&path).expect("open pool");
+    let first = reader.fetch(Read::new()).unwrap().next().unwrap().unwrap();
+    assert_eq!(first.tags().unwrap(), cases.seed[0].tags);
     for (case, single) in cases
         .fetch
         .iter()

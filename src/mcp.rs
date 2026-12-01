@@ -2856,7 +2856,7 @@ mod tests {
     fn plasmite_feed_and_fetch_preserve_tag_whitespace() {
         let tmp = tempfile::tempdir().expect("tmp");
         let handler = PlasmiteMcpHandler::new(tmp.path());
-        for tag in ["sensor A ", "sensor A", " ", ""] {
+        for tag in ["sensor A ", "sensor A", " "] {
             let fed = handler.tool_feed(&map_args(json!({
                 "pool": "events", "data": {}, "create": true, "tags": [tag]
             })));
@@ -2868,7 +2868,7 @@ mod tests {
                 "feed must not echo the message"
             );
         }
-        for (seq, tag) in [(1, "sensor A "), (2, "sensor A"), (3, " "), (4, "")] {
+        for (seq, tag) in [(1, "sensor A "), (2, "sensor A"), (3, " ")] {
             let fetched = handler.tool_read(
                 &map_args(json!({
                     "pool": "events", "tags": [tag]
@@ -2880,8 +2880,30 @@ mod tests {
             assert_eq!(result["messages"].as_array().unwrap().len(), 1);
             assert_eq!(result["messages"][0]["seq"], seq);
             assert_eq!(result["messages"][0]["meta"]["tags"], json!([tag]));
-            assert_eq!(result["next_seq"], 5);
+            assert_eq!(result["next_seq"], 4);
         }
+        let bad = handler.tool_feed(&map_args(json!({
+            "pool": "events", "data": {}, "tags": [""]
+        })));
+        assert!(bad.is_error);
+        assert_eq!(bad.structured().unwrap()["error_kind"], "Usage");
+        let fed = handler.tool_feed(&map_args(json!({
+            "pool": "events", "data": {}, "tags": ["sensor A ", " ", "sensor A "]
+        })));
+        assert_eq!(fed.structured().unwrap()["seq"], 4);
+        let fetched = handler.tool_read(
+            &map_args(json!({
+                "pool": "events", "tags": [" ", "sensor A "]
+            })),
+            false,
+        );
+        assert!(!fetched.is_error);
+        let result = fetched.structured().unwrap();
+        assert_eq!(result["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(
+            result["messages"][0]["meta"]["tags"],
+            json!(["sensor A ", " ", "sensor A "])
+        );
     }
 
     #[test]
