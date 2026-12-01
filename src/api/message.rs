@@ -1007,6 +1007,17 @@ impl TailState {
         max_bytes: usize,
         select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
     ) -> Result<TailOutcome<T>, Error> {
+        self.next_wait_bounded_until(pool, wait, max_bytes, None, select)
+    }
+
+    fn next_wait_bounded_until<T>(
+        &mut self,
+        pool: &Pool,
+        wait: Option<Duration>,
+        max_bytes: usize,
+        scan_deadline: Option<Instant>,
+        select: impl Fn(FrameRef, &[String]) -> Result<Option<T>, Error>,
+    ) -> Result<TailOutcome<T>, Error> {
         if max_bytes == 0 {
             return Err(Error::new(ErrorKind::Usage).with_message("byte bound must be positive"));
         }
@@ -1017,6 +1028,9 @@ impl TailState {
             wait,
             filtered.then_some(max_bytes),
             |cursor, expected| {
+                if scan_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+                    return Ok(CursorResult::WouldBlock);
+                }
                 let _lock = pool.read_lock()?;
                 if filtered {
                     cursor.next_owned_locked(pool, expected)
@@ -1061,6 +1075,15 @@ impl TailState {
                 TailOutcome::Cancelled => return Ok(TailOutcome::Cancelled),
             };
             let mut items = vec![first];
+            // Live batches should return a ready prefix without waiting for
+            // another match or scanning an arbitrarily long retained suffix.
+            let scan_deadline = self.upper.is_none().then(|| {
+                let budget = Duration::from_millis(2);
+                let left = wait.filter(|wait| !wait.is_zero()).map_or(budget, |wait| {
+                    budget.min(wait.saturating_sub(start.elapsed()))
+                });
+                Instant::now() + left
+            });
             while items.len() < max_count && remaining.get() != 0 {
                 let wait = if let Some(budget) = finite_wait {
                     let remaining = budget.saturating_sub(start.elapsed());
@@ -1071,7 +1094,13 @@ impl TailState {
                 } else {
                     Duration::ZERO
                 };
-                match self.next_wait_bounded(pool, Some(wait), remaining.get(), select) {
+                match self.next_wait_bounded_until(
+                    pool,
+                    Some(wait),
+                    remaining.get(),
+                    scan_deadline,
+                    select,
+                ) {
                     Ok(TailOutcome::Item(item)) => items.push(item),
                     _ => break, // A later call reports any saved error.
                 }
@@ -1742,6 +1771,36 @@ mod tests {
             panic!("expected the remaining match")
         };
         assert_eq!(second.iter().map(|view| view.seq).collect::<Vec<_>>(), [6]);
+    }
+
+    #[test]
+    fn filtered_live_batch_returns_a_ready_prefix_before_scanning_the_suffix() {
+        let directory = tempdir().unwrap();
+        let pool = batch_pool(&directory.path().join("batch.plasmite"));
+        let mut state = pool
+            .read_state(Read::since(Since::Seq(1)).tags(["rare"]), true)
+            .unwrap();
+        let select = |frame: crate::api::FrameRef, _: &[String]| {
+            if frame.seq == 2 {
+                std::thread::sleep(Duration::from_millis(20));
+                Ok(None)
+            } else {
+                Ok(Some(frame.seq))
+            }
+        };
+        let TailOutcome::Item(first) = state
+            .next_batch_wait(&pool, Some(Duration::ZERO), 4, usize::MAX, select)
+            .unwrap()
+        else {
+            panic!("ready prefix");
+        };
+        assert_eq!(first, [1]);
+        assert!(matches!(
+            state
+                .next_wait(&pool, Some(Duration::ZERO), select)
+                .unwrap(),
+            TailOutcome::Item(3)
+        ));
     }
 
     #[test]
