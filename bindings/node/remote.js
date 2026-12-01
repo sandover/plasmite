@@ -213,7 +213,6 @@ class RemotePool {
     if (forwarded && tags !== undefined) {
       throw remoteError({ kind: "Usage", message: "cannot supply tags when forwarding a message" }, 400);
     }
-    const backend = require("./portable");
     let policy;
     try { policy = mapDurability(durability); }
     catch (err) { throw remoteError({ kind: "Usage", message: err.message }, 400); }
@@ -230,11 +229,12 @@ class RemotePool {
         }
         body = JSON.stringify({ tags: snapshotTags(tags), durability: policy, source: this.#source }).slice(0, -1)
           + ',"data":' + json + '}';
+      } else if (forwarded) {
+        const { meta, data: payload } = data.toJSON();
+        body = JSON.stringify({ data: payload, tags: meta.tags, source: meta.source, meta: { types: meta.types }, durability: policy });
       } else {
-        const prepared = forwarded ? undefined : backend.prepareAppend(data, tags);
-        try {
-          body = JSON.stringify(feedEnvelope(prepared?.message ?? data, forwarded ? undefined : this.#source, policy));
-        } finally { prepared?.discard(); }
+        const json = require("./portable").encodeFeed(data, tags, this.#source);
+        body = json.slice(0, -1) + ',"durability":' + JSON.stringify(policy) + '}';
       }
     } catch (err) {
       if (format !== "json" && !(err instanceof InputShapeError)) throw err;
@@ -283,11 +283,6 @@ class RemotePool {
   }
 
   async [Symbol.asyncDispose]() {}
-}
-
-function feedEnvelope(message, source, durability) {
-  const { meta, data } = message.toJSON();
-  return { data, tags: meta.tags, source: meta.source ?? source, meta: { types: meta.types }, durability };
 }
 
 async function openV2Reader(pool, live, options = {}) {

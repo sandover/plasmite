@@ -114,12 +114,21 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.equal(json.data.maximum, 9223372036854775807n);
   assert.deepEqual(json.meta.tags, ['exact']);
   await using labeled = await client.openPool('views', { source: 'sensor + 東京' });
-  const labeledValue = await feedAndRead(labeled, { value: 1 });
+  let reads = 0;
+  const labeledValue = await feedAndRead(labeled, {
+    get value() { reads++; return 1; },
+  }, { durability: 'flush' });
+  assert.equal(reads, 1);
+  assert.equal(labeledValue.data.value, 1);
   assert.equal(labeledValue.meta.source, 'sensor + 東京');
   assert.equal((await feedAndRead(labeled, Buffer.from('{"value":2}'), { format: 'json' })).meta.source, 'sensor + 東京');
   assert.equal((await feedAndRead(pool, labeledValue)).meta.source, 'sensor + 東京');
   assert.equal((await feedAndRead(labeled, first)).meta.source, undefined);
   await assert.rejects(labeled.feed(Buffer.from(first.json), { format: 'binary' }), { kind: ErrorKind.Usage });
+  const beforeInvalid = (await labeled.info()).bounds.newest;
+  await assert.rejects(labeled.feed({ n: -9223372036854775809n }),
+    err => err.kind === ErrorKind.Usage && err.message.includes('-9223372036854775809 at /data/n'));
+  assert.equal((await labeled.info()).bounds.newest, beforeInvalid);
   await assert.rejects(labeled.feedMany([{ n: 0 }, { n: -9223372036854775809n }]),
     err => err.kind === ErrorKind.Usage && err.message.includes('-9223372036854775809 at /data/n'));
   const quiet = await labeled.follow();
