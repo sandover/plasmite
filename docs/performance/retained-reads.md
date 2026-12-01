@@ -644,8 +644,15 @@ matched 1.3 HTTPS median was 4.96 s. The latest run spent most of the
 1.3 CPU time in its server. Use the observed ranges when comparing these
 sessions.
 
+The supplemental exact-candidate runs checked another 120,000 retained
+records and 12 live messages with the full verifier on a separate CPU.
+On capped Debian, local drain was 1.38 → 0.46 s. Uncapped local was
+368 → 407 ms and HTTPS was 454 → 460 ms. Every sample in these three
+cases met two seconds.
+
 ```sh
 python3 scripts/benchmark_catalog.py restore retained-reads debian-https-beda14c4 OUTPUT
+python3 scripts/benchmark_catalog.py restore retained-reads debian-replay-recheck-beda14c4 OUTPUT
 ```
 
 ## Current-source cutover recheck

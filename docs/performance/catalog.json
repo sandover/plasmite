@@ -1136,6 +1136,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "mac-arm64-beda14c4-scenarios",
+          "archive": "plasmite-mac-arm64-beda14c4-scenarios.tar.gz",
+          "prefix": "mac-arm64-beda14c4-scenarios",
+          "sha256": "b851eaf4960d90d56116a9bee7f36c870b576b32c459123c0d1099c81bd42a58"
+        },
+        {
           "id": "windows-arm64-beda14c4-scenarios",
           "archive": "plasmite-windows-arm64-beda14c4-scenarios.tar.gz",
           "prefix": "windows-arm64-beda14c4-scenarios",
@@ -1665,6 +1671,12 @@
           "archive": "constrained-debian-https-2026-12-01.tar.gz",
           "prefix": "constrained-debian-https",
           "sha256": "c8a9dcfbe55d376a97483d99a2504cfdb91ee45df0d5591506d65b493509eb5c"
+        },
+        {
+          "id": "debian-replay-recheck-beda14c4",
+          "archive": "plasmite-debian-replay-recheck-beda14c4.tar.gz",
+          "prefix": "debian-replay-recheck-beda14c4",
+          "sha256": "b6e3cc7b4a7e5947b692089a2882652b3f5c7f8675f8a7c4c172a249df8cc730"
         },
         {
           "id": "debian-https-beda14c4",
