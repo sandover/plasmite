@@ -37,10 +37,9 @@ plaintext pools with the earlier record layout.
 | Constrained Debian ARM64 VM, 2.0 candidate | 0.70–0.79 ms | 2.11–5.31 ms |
 
 The Debian trials used a 25% CPU quota and 512 MiB memory limit. The
-proposed device target uses feed start, while the scheduled-arrival column
-also includes delays in the generator and writer queue. These trials did
-not record CPU consumption or exercise a physical device link. Repeat the
-test with the final layout and batch API to check the release target.
+scheduled-arrival column includes delays in the generator and writer queue.
+CPU use and physical device links remain unmeasured. Repeat the test with
+the final layout and batch API to see where the hub starts to fall behind.
 
 The [catalog](catalog.json) has `device-hub-mac`, `device-hub-debian` and
 `device-hub-reproducer` under `local-rust-load`. The trial headers identify the
@@ -417,19 +416,45 @@ A separate MSVC smoke verified a 1.3 CLI writer feeding a C reader and a
 2.0 C pair exchanging complete native 256 KiB byte fields. Both tests
 used x64 executables under Windows ARM64 emulation.
 
-### Available coverage
+### Native image handoff on the Mac
 
-| Path | Checked | Remaining |
-| --- | --- | --- |
-| Five local APIs | Four workloads on Mac ARM64, plus native byte fields on both 2.0 builds | Full binding sweeps on Debian and Windows |
-| CLI transport matrix | Mac, Debian ARM64 and Windows x64 emulation | Native Linux x64 and Windows x64 hosted runs |
-| CLI log catch-up | Local and loopback HTTPS on Mac, Debian and Windows under emulation | Matched current native Windows timing |
-| Virtual link and constrained host | Mac-to-Debian HTTPS and UDP, and local fan-in in the limited Debian guest | Physical LAN and Raspberry Pi work |
-| Codec instructions | Historical Lite3 counts on Debian ARM64 | First hosted run of the current JSON probe |
+In five paired trials per size on an Apple M5 Pro with APFS, two local
+Rust processes exchanged native byte fields. The reader checked the
+sequence and every image byte. Both builds delivered all 300 images at
+192 KiB and all 50 at 769 KiB. The queues rejected zero images.
 
-The Mac CLI archive also contains the short workflow smoke run on Binary
-2.0 `cbbb020b`, which checked 480 deliveries. The hosted workflow runs
-the workload with plaintext pools on native Linux and Windows x64.
+| Image and offered rate | 1.3.0 p99 | 2.0 candidate p99 |
+| --- | ---: | ---: |
+| 192 KiB at 30 images/s | 54.8 ms (53.9–55.8) | 2.1 ms (1.9–2.2) |
+| 769 KiB at 5 images/s | 53.6 ms (53.2–57.6) | 5.8 ms (5.4–6.2) |
+
+Times run from the start of feed to the end of the reader's check. The
+table shows the median trial p99 and its range. The runs used release
+builds of 1.3.0 `04db8c01` and 2.0 `e1a4f78f`. Each trial had two
+seconds of offered writes. Repeat on Debian and Windows and measure
+memory and retention there and on the Mac before judging the full
+scenario.
+
+### Release scenario coverage
+
+This table covers the evidence available for the [release scenarios](strategy.md#release-scenarios-and-targets).
+“Measured on the target” means the test ran the named workload on that
+host. “Diagnostic only” covers shorter checks and proxy workloads. Each
+linked report identifies its builds and conditions. Final
+candidate comparisons remain a separate check.
+
+| Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM, x64 emulated | Native Linux x64 runner | Native Windows x64 runner |
+| --- | --- | --- | --- | --- | --- | --- |
+| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
+| Device hub | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Missing | Missing |
+| CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Missing | Diagnostic only, [one run per build and transport](retained-reads.md#windows-x64-under-emulation) | Missing | Missing |
+| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-the-mac) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Missing |
+| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
+
+UDP image handoff at the scenario's payload sizes is unsupported. Tests
+at those sizes use local access or HTTPS. The virtual link checks both
+network transports against one clock. Physical LAN and Raspberry Pi
+measurements have their own backlog work.
 
 ### Restore the workload traces
 
@@ -442,4 +467,5 @@ python3 scripts/benchmark_catalog.py restore local-rust-load mac-debian-virtual-
 python3 scripts/benchmark_catalog.py restore local-rust-load windows-live-cli /tmp/plasmite-windows-cli
 python3 scripts/benchmark_catalog.py restore local-rust-load windows-c-smoke /tmp/plasmite-windows-c
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-codec-instructions /tmp/plasmite-instructions
+python3 scripts/benchmark_catalog.py restore local-rust-load mac-native-image-handoff /tmp/plasmite-mac-images
 ```

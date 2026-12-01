@@ -1258,6 +1258,12 @@
           "sha256": "4f0174cd47b247b113ddc4fbb80ec3934f10d8d248619e734871f49516d7d53b"
         },
         {
+          "id": "mac-native-image-handoff",
+          "archive": "image-handoff-mac-2026-11-30.tar.gz",
+          "prefix": "matched",
+          "sha256": "de6d0750993ec5a229aeabd902d4e4d9fc3998814b960a33f362c2c7d9800e5e"
+        },
+        {
           "id": "model-holdouts",
           "archive": "benchmark-model-holdouts-2026-11-23.tar.gz",
           "prefix": "benchmark-model",
