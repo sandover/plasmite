@@ -1473,6 +1473,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-metadata-compatibility-2026-12-01",
+          "archive": "plasmite-node-metadata-compatibility-2026-12-01.tar.gz",
+          "prefix": "node-metadata-compatibility-2026-12-01",
+          "sha256": "8447ad1699ac244ec695d0e44a833fae46d3da8edbf43034a22e30666f5b5ded"
+        },
+        {
           "id": "astra-follow-up-2026-12-01",
           "archive": "plasmite-astra-follow-up-2026-12-01.tar.gz",
           "prefix": "astra-follow-up-2026-12-01",

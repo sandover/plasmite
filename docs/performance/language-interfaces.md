@@ -585,6 +585,23 @@ sparse filtered searches, a separate workload. The prior Debian
 sparse scan took 14.8 ms across 65,536 small records at a 0.1% match
 rate. [Sparse-read results](retained-reads.md)
 
+#### Node metadata compatibility recheck
+
+Keep the current views in 2.0. Frozen objects silently ignore assignments in non-strict JavaScript, while Plasmite's existing test requires a throw. A compatible prototype materialized metadata in one native call and used shared mutation guards. It passed 61 focused tests on each host, including mutation, serialization and forwarding checks.
+
+Eight alternating pairs used Node 24 on an M5 Pro Mac and a Debian 13 ARM64 Fusion VM. Both variants used the same optimized Rust library from `581e8378`. Each run checked the sequence, payload and tags of every message. Times are medians and full observed ranges in milliseconds.
+
+| Checked replay | Mac control | Mac guarded prototype | Debian control | Debian guarded prototype |
+| --- | ---: | ---: | ---: | ---: |
+| 14,000 small records, empty tags | 92.9 (89.6–119.8) | 88.3 (81.9–108.4) | 105.6 (96.0–114.3) | 95.7 (91.7–105.5) |
+| 14,000 small records, one tag | 104.6 (102.5–109.3) | 88.1 (86.5–93.7) | 116.8 (110.2–126.0) | 96.8 (94.1–103.6) |
+| 14,000 small records, two tags | 117.7 (115.1–128.6) | 90.6 (89.2–97.2) | 130.1 (128.0–152.9) | 100.8 (94.6–105.4) |
+| 2,400 × 16 KiB, empty tags | 50.2 (47.3–65.9) | 46.6 (46.3–49.7) | 55.3 (51.9–79.1) | 57.1 (51.1–66.6) |
+
+A separate direct-object run took about 73 ms on both hosts for the small empty-tag lane. Creating guarded objects and preserving references for serialization and forwarding gave up most of that gain. In six paired Mac runs, retaining 14,000 checked two-tag messages increased the median JS heap delta from 13.23 to 14.39 MiB, about 87 bytes per message. Empty-tag heap use fell from 13.10 to 11.97 MiB. The measured gains and memory cost leave the prototype out of 2.0.
+
+Restore the matched results, test logs and reproducible variants with `python3 scripts/benchmark_catalog.py restore plain-loops node-metadata-compatibility-2026-12-01 OUTPUT`.
+
 ### Capped production scenarios
 
 For the Debian HTTPS catch-up, the VM scope allowed 25% of one CPU and
