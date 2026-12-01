@@ -54,7 +54,7 @@ Between steps, check for messages tagged `instruction`.
 You can watch the action in a terminal:
 
 ```console
-$ pls follow project
+$ uvx plasmite follow project
 12:16:02  #1  claude-code  task  {"from":"lead","text":"Fix the login redirect. auth takes the code, tests takes the tests."}
 12:31:47  #2  claude-code  handoff  {"from":"auth","text":"Redirect fixed on branch fix-login"}
 12:40:15  #3  claude-code  handoff  {"from":"tests","text":"Login tests pass on fix-login"}
@@ -139,14 +139,14 @@ Rust, Go and C use the same names in their own style. Python also has an asyncio
 
 The libraries expose binary fields as native bytes. In JSON, those fields use Base64 and carry a type marker in `meta.types`.
 
-For remote pools (see [Serving guide](docs/record/serving.md)):
+To share a pool, replace `pools.example.net` with the hostname readers will use. Use the same HTTPS address on both machines. [Serving guide](docs/record/serving.md)
 
-- `pls serve` shares pools over HTTPS
-- `pls access invite` creates a key
-- `pls access connect https://host:9743` saves the connection on the reader's machine and prompts for the key
-- `pls follow https://host:9743/channel` reads a remote pool like a local one
+- On the server, run `pls pool create channel`, then `pls serve https://pools.example.net:9743`.
+- In another server terminal, run `pls access invite laptop` and share the key privately.
+- On the reader's machine, run `pls access connect https://pools.example.net:9743` and paste the key at the prompt.
+- Run `pls follow https://pools.example.net:9743/channel` to wait for messages.
 
-Because each pool is plain text, `grep` and `jq` work on it. Plasmite is pipe-friendly: `pls follow a | pls feed b` copies messages between pools, tags and all.
+The pool file is plain text, so you can inspect it with `grep` or `jq`. Use `pls fetch a` for the retained messages in sequence order. To forward new messages as they arrive, run `pls follow a | pls feed b --create`. To copy retained history into a fresh pool, see the [replay recipe](docs/cookbook.md#save-history-to-a-file-and-replay-it).
 
 ## Guarantees and limits
 
@@ -176,7 +176,7 @@ The [performance reports](docs/performance/README.md) cover Linux and Windows, H
 ## Install
 
 ```bash
-brew install sandover/tap/plasmite     # macOS and Linux: CLI and C SDK
+brew install sandover/tap/plasmite     # macOS and x86_64 Linux: CLI and C SDK
 uv tool install plasmite               # CLI through Python
 uv add plasmite                        # Python library
 npm install plasmite                   # Node library (Node.js 24 or newer)
@@ -184,7 +184,7 @@ cargo add plasmite                     # Rust library
 go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0   # Go: links against the SDK from Homebrew
 ```
 
-Python and Node packages bundle the CLI and native library for macOS, and for Linux and Windows on x86_64; [GitHub Releases](https://github.com/sandover/plasmite/releases) has the rest, including the ARM previews.
+See the [install matrix](docs/record/distribution.md#install-matrix) for bundled packages, SDK archives, and preview builds.
 
 Upgrading from 1.x? See the [2.0 upgrade guide](docs/record/upgrading-2.0.md).
 

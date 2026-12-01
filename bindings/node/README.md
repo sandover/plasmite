@@ -146,10 +146,13 @@ if (message !== null) {
 
 ## Pool descriptions
 
-Give a pool a short description and an example so readers can choose it and see what to write.
+Give a pool a short description and an example so readers can choose it and see what to write. Save this as a separate file, such as `describe.mjs`.
 
 ```js
-const sensors = client.createPool("sensors", {
+import { Client } from "plasmite";
+
+using client = new Client("./data");
+await using sensors = client.createPool("upstairs-sensors", {
   about: "Kitchen temperature readings",
   example: { temp_c: 21.4 },
 });

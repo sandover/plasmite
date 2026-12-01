@@ -268,7 +268,7 @@ Bind the HTTPS listener to the tailnet interface only:
 plasmite --dir ./shared serve https://node.tail123.ts.net:9743 --remote-bind 100.101.102.103:9743
 ```
 
-Invite and connect recipients as in [Share your first pool](#share-your-first-pool), using the tailnet address. For IPv6, bind an address such as `[fd7a:115c:a1e0::abcd]:9743`. Tailnet rules must allow the port; they add no per-pool permissions, and recipients still need an access key. Generated certificates work for native clients; browsers and MCP clients still need [browser setup](#open-pools-in-a-browser).
+Invite and connect recipients using the tailnet address. For IPv6, bind an address such as `[fd7a:115c:a1e0::abcd]:9743`. The tailnet must allow the port, and recipients still need a named access key for the pool directory. Native clients can use the generated certificate. Browser access needs browser trust, and MCP also needs trust in the client itself. [Invite recipients](#share-your-first-pool) · [Browser trust](#open-pools-in-a-browser) · [MCP trust](#connect-an-ai-client)
 
 If you cannot bind the tailnet interface, a [raw TCP Serve forwarder](https://tailscale.com/docs/reference/tailscale-cli/serve) keeps Plasmite's TLS intact:
 

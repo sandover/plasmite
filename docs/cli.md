@@ -87,13 +87,13 @@ By default `feed` returns once the message is in the pool. `--durability flush` 
 make 2>&1 | plasmite feed builds --input-format lines
 ```
 
-**Forwarding.** An object with exactly `seq`, `time`, `meta` and `data` counts as a message when `meta` is an object with `tags`. `feed` keeps its data, tags and source. The destination assigns a new sequence and time and supplies any sender name. That makes copying a pool one pipe:
+**Forwarding.** An object with exactly `seq`, `time`, `meta` and `data` counts as a message when `meta` is an object with `tags`. `feed` keeps its data, tags and source. The destination assigns a new sequence and time and supplies any sender name. This pipe forwards new messages as they arrive:
 
 ```bash
 plasmite follow events | plasmite feed archive
 ```
 
-A forwarded message brings its own tags, so adding `--tag` fails.
+A forwarded message brings its own tags, so adding `--tag` fails. To copy retained history, use the [sized replay recipe](cookbook.md#save-history-to-a-file-and-replay-it).
 
 **Other inputs.** `feed` also detects marked YAML documents on stdin. `--input-format` names one format when detection isn't what you want: `json`, `yaml` or `lines`.
 
@@ -137,7 +137,7 @@ and the [upgrade guide](record/upgrading-2.0.md#open-a-new-pool-for-20).
 
 ## Pool references
 
-A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--format`, `--color`) go before or after the command. Run `plasmite` with no command to list your pools.
+A pool name such as `events` lives in `~/.plasmite/pools`, or in the directory you pass with `--dir`. A path such as `./data/events.plasmite` names a file directly. Global options (`--dir`, `--source`, `--format`, `--color`) go before or after the command. Run `plasmite` with no command to list your pools.
 
 Use `--dir` to choose a platform-specific location for named pools. On Linux, pass
 `"${XDG_DATA_HOME:-$HOME/.local/share}/plasmite/pools"`. On macOS, pass

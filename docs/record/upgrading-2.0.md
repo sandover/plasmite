@@ -7,13 +7,22 @@ Plasmite 2.0 creates plaintext pools. Upgrade HTTP clients and servers together,
 Stop writes to the old pool, then export its retained history with Plasmite 1.3. In this example, `plasmite-1.3` is a saved copy of the 1.3 executable and `plasmite` is 2.0. Use separate directories so the old pool stays available for recovery.
 
 ```sh
-plasmite-1.3 --dir ./old follow events --no-follow --format json > events.jsonl
-plasmite --dir ./new pool create events --size 64M
-plasmite --dir ./new feed events < events.jsonl
-plasmite --dir ./new pool info events
+(
+  set -e
+  plasmite-1.3 --dir ./old follow events --no-follow --format json > events.jsonl
+  plasmite --dir ./new pool create events --size 64M  # Choose a size for your export.
+  plasmite --dir ./new feed events < events.jsonl
+  plasmite --dir ./new fetch events > imported.jsonl
+  test "$(wc -l < events.jsonl)" -eq "$(wc -l < imported.jsonl)" || {
+    printf '%s\n' 'Import retained fewer messages than the export. Keep events.jsonl.' >&2
+    exit 1
+  }
+)
 ```
 
 Check that the export succeeds before importing. Size the new pool to hold the full export with room for record framing. Forwarding keeps data and tags and assigns new sequence numbers and write times. Compare the imported history with the export before switching applications to the new directory. Start readers without their old checkpoints.
+
+Keep 1.3, the stopped original pool, and the export until you finish verifying the upgrade. To roll back, stop the 2.0 writers before pointing the old applications at the original directory. If 2.0 accepted new writes after the switch, save its retained history separately and reconcile those writes in your application before resuming operation. The original pool contains the history from before the switch.
 
 If the export contains a bare JSON integer outside the signed 64-bit range or an empty-string tag, the 2.0 import stops at that message and leaves the earlier messages in the new pool. Correct the export and retry into a fresh pool to avoid copying earlier messages twice.
 

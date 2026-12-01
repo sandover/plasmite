@@ -34,7 +34,11 @@ with Client("./data") as client, client.open("sensors", create=True) as pool:
 To describe what a pool carries, pass `about=` and `example=` to `create_pool`.
 
 ```python
-with client.create_pool("sensors", about="Kitchen readings", example={"temp_c": 21.4}) as pool:
+from plasmite import Client
+
+with Client("./data") as client, client.create_pool(
+    "described-sensors", about="Kitchen readings", example={"temp_c": 21.4}
+) as pool:
     print(pool.info()["about"])
     pool.set_description(about="Kitchen and pantry readings")
 ```

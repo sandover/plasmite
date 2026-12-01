@@ -12,6 +12,12 @@ This crate is the Rust library and the `plasmite` CLI. Python, Node, Go and C li
 
 ## Quick start
 
+In a Rust project, add the crate and the JSON library used by the example.
+
+```bash
+cargo add plasmite serde_json
+```
+
 See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ```rust
@@ -84,6 +90,7 @@ For an existing UDP pool, open a reference such as `udp://127.0.0.1:9701/events`
 `cargo install plasmite` installs the `plasmite` CLI and its short alias `pls`:
 
 ```bash
+plasmite pool create builds                              # terminal 1: first run
 plasmite follow builds                                   # terminal 1: waits
 plasmite feed builds '{"step": "test", "status": "ok"}'  # terminal 2
 ```

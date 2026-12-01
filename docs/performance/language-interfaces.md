@@ -83,7 +83,7 @@ encoding/decoding and retained construction proof.
 Lite3 can occupy more bytes than compact JSON. HTTP readers report terminal
 errors, and UDP readers deliver messages in arrival order, including duplicates
 and late packets. The library guides cover number types, copying, and cleanup.
-[Rust](../../README-crate.md#keep-decode-or-forward-a-message) · [Python](../../bindings/python/README.md#message-data-and-forwarding) · [JavaScript](../../bindings/node/README.md#messages) · [Go](../../bindings/go/README.md#message-bytes-and-forwarding)
+[Rust](../../README-crate.md#feed-and-forward) · [Python](../../bindings/python/README.md#message-data-and-forwarding) · [JavaScript](../../bindings/node/README.md#messages) · [Go](../../bindings/go/README.md#feed-and-forward)
 
 ## Earlier 2.0 candidate measurements
 

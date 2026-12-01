@@ -73,8 +73,8 @@ has a separate [smoke test](testing.md#windows).
 | Homebrew (macOS and x86_64 Linux) | `brew install sandover/tap/plasmite` | Yes | Yes (system SDK) | `official` | Installs the CLI, SDK and shell completions for Bash, Zsh and Fish. |
 | crates.io (Rust) | `cargo install plasmite` | Yes | No | `official` | Builds from source into Cargo's bin directory. |
 | crates.io (Rust) | `cargo add plasmite` | No | Yes (Rust crate) | `official` | Standard Rust dependency. |
-| PyPI (Python) | `uv tool install plasmite` | Yes | Yes (Python bindings) | `official` (macOS x64/arm64; Linux/Windows x64) | Wheels bundle the native library and CLI. |
-| npm (Node) | `npm i -g plasmite` | Yes | Yes (Node bindings) | `official` (macOS x64/arm64; Linux/Windows x64) | Bundles the add-on, native library and CLI. |
+| PyPI (Python) | `uv tool install plasmite` for the CLI | Yes | `uv add plasmite` in your project | `official` (macOS x64/arm64; Linux/Windows x64) | Wheels bundle the native library and CLI. |
+| npm (Node) | `npm i -g plasmite` for the CLI | Yes | `npm install plasmite` in your project | `official` (macOS x64/arm64; Linux/Windows x64) | Bundles the add-on, native library and CLI. |
 | Go module | `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` | No | Yes (Go bindings) | `official` (macOS/Linux) | Install the 2.x SDK through Homebrew or an SDK archive for cgo. Import pure contracts from `github.com/sandover/plasmite/bindings/go/v2/api` to build without cgo. |
 | GitHub release archive | Download from releases | Yes | Yes (SDK layout) | `official` (macOS, Linux x86_64) | Contains `bin/`, `lib/`, `include/` and `lib/pkgconfig/`. |
 | GitHub release archive (Linux ARM64) | Download `plasmite_<version>_linux_arm64.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |

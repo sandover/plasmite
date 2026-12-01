@@ -110,12 +110,22 @@ snapshot before applying more updates.
 ## Save history to a file and replay it
 
 ```bash
-plasmite fetch events --since 1h > incident.jsonl
-plasmite feed replay --create < incident.jsonl
-plasmite fetch replay --tag error
+(
+  set -e
+  size=$(plasmite --format json pool info events | jq -er '.file_size')
+  plasmite fetch events --since 1h > incident.jsonl
+  plasmite pool create replay --size "$size"
+  plasmite feed replay < incident.jsonl
+  plasmite fetch replay > replayed.jsonl
+  test "$(wc -l < incident.jsonl)" -eq "$(wc -l < replayed.jsonl)" || {
+    printf '%s\n' 'Replay retained fewer messages than the export. Keep incident.jsonl.' >&2
+    exit 1
+  }
+  plasmite fetch replay --tag error
+)
 ```
 
-Saved messages keep their data, tags and declared source. The destination pool gives each one a new sequence and time.
+The recipe gives the fresh local destination the same capacity as the source and checks its retained count before you use it. Keep the export until you verify the replay. Saved messages keep their data, tags and declared source. The destination pool gives each one a new sequence and time.
 
 ## Chat between two terminals
 
@@ -174,11 +184,13 @@ plasmite --source imu-port bridge serial:///dev/ttyACM0 --into readings --comman
 plasmite follow readings
 ```
 
-Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Set `--baud` to one of `9600`, `19200`, `38400`, `57600`, `115200`, `230400` or `460800`. Change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. [Serial frame contract](../spec/udp/v2/SPEC.md#serial-frames)
+Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Set `--baud` to one of `9600`, `19200`, `38400`, `57600`, `115200`, `230400` or `460800`. Change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. Each start listens for commands written after startup. Check the device state before resending a command interrupted by a disconnect. [Serial frame contract](../spec/udp/v2/SPEC.md#serial-frames)
 
 ## Run a collector at boot
 
-On a Raspberry Pi or other Linux sensor host, let systemd start your collector and restart it if it fails. Save `/etc/systemd/system/sensor-collector.service`:
+On a Raspberry Pi or other Linux sensor host, let systemd start your collector and restart it if it fails. First create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite --dir /home/sensors/.plasmite/pools feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's.
+
+Save `/etc/systemd/system/sensor-collector.service`:
 
 ```ini
 [Unit]
@@ -199,7 +211,7 @@ sudo systemctl enable --now sensor-collector.service
 journalctl -u sensor-collector.service -n 20
 ```
 
-Create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite --dir /home/sensors/.plasmite/pools feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's. A restarted process may have to resend a reading whose write was interrupted. If duplicates matter, give each reading an application ID and check retained history for that ID before resending. To serve the pools at boot too, use [the server installer](record/serving.md#start-a-server-at-boot).
+A restarted process may have to resend a reading whose write was interrupted. If duplicates matter, give each reading an application ID and check retained history for that ID before resending. To serve the pools at boot too, use [the server installer](record/serving.md#start-a-server-at-boot).
 
 ## Record TouchOSC messages
 

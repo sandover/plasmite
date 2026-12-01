@@ -231,6 +231,7 @@ assert_line_count_at_least captured.jsonl 3 "Capture command output"
 assert_contains captured.jsonl '"line":"warning: unused variable"' "Capture command output"
 
 # Let several programs write to one pool
+plasmite pool create events --size 4M >/dev/null
 plasmite feed events --create --tag deploy '{"service": "api", "sha": "f4e5d6c"}' >/dev/null
 plasmite feed events --tag error '{"service": "api", "msg": "latency spike"}' >/dev/null
 plasmite feed events --tag metric '{"service": "web", "rps": 1420}' >/dev/null
@@ -262,10 +263,20 @@ resume_once >resume2.jsonl
 [[ "$(cat sensors.last)" -eq $((first_last + 2)) ]] || fail "Resume after a restart: checkpoint did not advance"
 
 # Save history to a file and replay it
+# The export exceeds the default destination capacity.
+jq -nc 'range(30) | {sample: ., text: ("x" * 42000)}' | plasmite feed events >/dev/null
+size=$(plasmite --format json pool info events | jq -er '.file_size')
 plasmite fetch events --since 1h > incident.jsonl
-plasmite feed replay --create < incident.jsonl >/dev/null
-plasmite fetch replay --tag error >replayed.jsonl
-assert_contains replayed.jsonl '"msg":"latency spike"' "Save history to a file and replay it"
+plasmite pool create replay --size "$size" >/dev/null
+plasmite feed replay < incident.jsonl >/dev/null
+plasmite fetch replay > replayed.jsonl
+test "$(wc -l < incident.jsonl)" -eq "$(wc -l < replayed.jsonl)" ||
+  fail "Save history to a file and replay it: incomplete replay"
+diff -q <(jq -cS '{data, tags: .meta.tags, source: .meta.source}' incident.jsonl) \
+  <(jq -cS '{data, tags: .meta.tags, source: .meta.source}' replayed.jsonl) >/dev/null ||
+  fail "Save history to a file and replay it: replay content differs"
+plasmite fetch replay --tag error >replayed-errors.jsonl
+assert_contains replayed-errors.jsonl '"msg":"latency spike"' "Save history to a file and replay it"
 
 # Chat between two terminals
 printf '{"from": "ana", "text": "hi"}\n' | plasmite duplex chat --create --last 20 | head -1 >chat.jsonl
