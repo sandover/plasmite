@@ -26,10 +26,11 @@ same.
 
 1.3's local readers use its bounded stream or tail. 2.0 uses the ordinary
 single-message iterator or next call. Async Python has no 1.3.0 equivalent.
-The 1.3 sync row gives a reference for 2.0 asyncio. Brandon accepted the
-measured Mac and Debian Node small-record single-read gap on December 1.
-Keep it visible alongside the final-candidate result.
-[Accepted Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
+The 1.3 sync row gives a reference for 2.0 asyncio. On December 1, 2026,
+Brandon said, “i accept that node perf for now. we may come back to it
+later” about the Mac and Debian single-read measurements in the Node
+report. The plain-loop results below use a separate verifier and measure
+the documented loop. [Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
 
 ## Mac ARM64
 
@@ -69,9 +70,8 @@ change marks a lower 2.0 median. Async Python uses the 1.3 sync reference.
 | cli | 16 KiB | retained | 55,633 (54,320–57,530) | 44,324 (43,714–44,516) | -20.3% |
 | cli | 16 KiB | handoff | 769 (765–777) | 371 (365–380) | -51.7% |
 
-The ordinary Node loop uses `message.data`. The small retained lane
-exercises the accepted path with full fixture comparison. The large
-retained lane is a separate measured gap. Node handoff medians overlap for
+The ordinary Node loop uses `message.data`. Both retained lanes compare the
+full fixture and have their own measured gaps. Node handoff medians overlap for
 small JSON and improve for the larger fixture. Its small handoff averaged
 22.58 µs in feed and 4.54 µs in read on 1.3, compared with 16.30 µs and
 4.59 µs on 2.0. These are medians of per-run mean call times.
@@ -140,11 +140,13 @@ direct receipt and ready-read changes.
 python3 scripts/benchmark_catalog.py restore plain-loops debian-arm64-93e9eee2 OUTPUT
 ```
 
-## Windows ARM64 VM
+## Windows ARM64 investigation
 
 Five alternating rounds used native ARM64 binaries on a Windows 11 Fusion
-guest and NTFS. The `df7feb81` candidate uses the same product code as the
-Mac and Debian builds. The 1.3 Node package has no Windows ARM64 loader.
+guest and NTFS before the final candidate. The `df7feb81` run identified
+the CLI receipt delay and used an earlier C verifier. The native Windows
+comparison for the release is part of EWJOWM. The 1.3 Node package has no
+Windows ARM64 loader.
 Both releases support the Go binding on macOS and Linux. The table records
 those Windows comparisons as unavailable and includes the native 2.0 Node
 measurements.
