@@ -1,5 +1,31 @@
 # Node views and input performance
 
+## Small records through the 2.0 Node reader
+
+Five interleaved rounds on native ARM64 macOS and Debian compared optimized
+1.3.0 and `fbdd976b` builds using Node 24. Each round checked the sequence
+and two application fields for all 14,000 small messages. The handoff lane
+also checked every feed receipt. The retained lane seeded the pool before
+timing and measured only the reads and checks.
+
+| Workflow | 1.3.0 | 2.0 |
+| --- | ---: | ---: |
+| macOS handoff | 39,745 (38,014–40,155) | 30,079 (28,665–30,918) |
+| macOS retained read | 238,345 (233,295–241,883) | 65,262 (65,134–66,090) |
+| Debian handoff | 70,574 (68,455–71,703) | 10,616 (10,468–10,808) |
+| Debian retained read | 270,271 (256,299–279,105) | 23,556 (23,400–24,034) |
+
+Rates are median messages per second with the measured range. The 1.3
+reader reads synchronously and parses the JSON envelope. The 2.0 reader
+awaits each record and reads the same fields through its view. In a
+separate instrumented Debian run, the 2.0 reader spent 621 of 648 ms
+awaiting 14,000 single-record reads. Its V8 profile spent about two-thirds
+of its time idle. Grouping the same checks with `readMany({ max: 64 })`
+took 57 ms in that diagnostic run. The 1.3 synchronous check took 62 ms.
+
+Restore the result files, drivers, and profiles with
+`python3 scripts/benchmark_catalog.py restore node-views node-read-handoff-mac-debian PATH`.
+
 Natural property access uses Proxy wrappers over immutable Lite3. Reading a
 selected field avoids constructing unused JavaScript objects. Arrays support
 iteration; explicit native conversion builds ordinary containers. A child
