@@ -67,6 +67,11 @@ test('native views retain exact values and independent snapshot lifetime', async
   pool.close();
   client.close();
   assert.equal(metrics.power, 42);
+  const meta = second.meta;
+  assert.equal(second.meta, meta);
+  assert.equal(Object.getOwnPropertyDescriptor(meta, 'tags').value, meta.tags);
+  assert.deepEqual([...meta.tags], []);
+  assert.throws(() => { meta.tags = ['changed']; }, TypeError);
   assert.equal(second.data.samples.at(-1).value, 2);
   assert.equal(toJson(first.data), json);
   native.metrics.power = 1;

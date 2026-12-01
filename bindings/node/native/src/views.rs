@@ -154,6 +154,21 @@ impl NativeView {
         let allocation = self.owner.1.as_ref().unwrap_or(&self.owner).clone();
         Owned(pointer, Some(allocation))
     }
+    fn lookup_key(&self, env: Env, parent: ValueRef, key: &str) -> Result<JsUnknown> {
+        let mut out = ValueRef {
+            owner: ptr::null(),
+            offset: 0,
+        };
+        let mut err = ptr::null_mut();
+        if unsafe { pls_value_get(parent, key.as_ptr(), key.len(), &mut out, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
+        }
+        if out.owner.is_null() {
+            Ok(env.get_undefined()?.into_unknown())
+        } else {
+            self.descriptor(env, out)
+        }
+    }
     fn read(&self, env: Env, node: u32) -> Result<Value> {
         let mut value = Value::default();
         let mut err = ptr::null_mut();
@@ -292,6 +307,10 @@ impl NativeView {
     pub fn root(&self, env: Env) -> Result<JsUnknown> {
         self.descriptor(env, unsafe { pls_view_root(self.owner.0) })
     }
+    #[napi]
+    pub fn metadata(&self, env: Env) -> Result<JsUnknown> {
+        self.lookup_key(env, unsafe { pls_view_root(self.owner.0) }, "meta")
+    }
     #[napi(getter)]
     pub fn seq(&self) -> BigInt {
         BigInt::from(unsafe { pls_message_seq(self.owner.0) })
@@ -302,28 +321,7 @@ impl NativeView {
     }
     #[napi]
     pub fn lookup(&self, env: Env, node: u32, key: String) -> Result<JsUnknown> {
-        let mut out = ValueRef {
-            owner: ptr::null(),
-            offset: 0,
-        };
-        let mut err = ptr::null_mut();
-        if unsafe {
-            pls_value_get(
-                self.reference(node),
-                key.as_ptr(),
-                key.len(),
-                &mut out,
-                &mut err,
-            )
-        } != 0
-        {
-            return Err(take_error(env, err)?);
-        }
-        if out.owner.is_null() {
-            Ok(env.get_undefined()?.into_unknown())
-        } else {
-            self.descriptor(env, out)
-        }
+        self.lookup_key(env, self.reference(node), &key)
     }
     #[napi]
     pub fn has(&self, env: Env, node: u32, key: String) -> Result<bool> {

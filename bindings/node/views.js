@@ -134,7 +134,9 @@ const messageProperties = {
     enumerable: true,
     get() {
       const ref = messages.get(this);
-      return ref.meta ??= ref.createView(ref.lookupRoot("meta"));
+      return ref.meta ??= ref.createView(
+        ref.backend.metadata ? ref.backend.metadata() : ref.lookupRoot("meta"),
+      );
     },
   },
 };
@@ -233,6 +235,7 @@ class NativeBackend {
   constructor(owner) { this.owner = owner; }
   dataNode() { return this.owner.dataNode(); }
   root() { return this.owner.root(); }
+  metadata() { return this.owner.metadata(); }
   lookup(node, key) { return this.owner.lookup(node, key); }
   at(node, index) { return this.owner.at(node, index); }
   has(node, key) { return this.owner.has(node, key); }
