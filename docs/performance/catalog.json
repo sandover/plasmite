@@ -1446,6 +1446,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-retained-profile-1577cfaa",
+          "archive": "plasmite-node-retained-profile-1577cfaa.tar.gz",
+          "prefix": "node-retained-profile-1577cfaa",
+          "sha256": "ccab96797fb72756407207d4bb4a4bb2ab3147cb67e1f8bd9b9a0aba47d8682c"
+        },
+        {
           "id": "mac-retained-1577cfaa",
           "archive": "plasmite-plain-loop-mac-retained-1577cfaa.tar.gz",
           "prefix": "plain-loop-mac-retained-1577cfaa",
@@ -1554,6 +1560,12 @@
       "report": "docs/performance/local-load.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "cli-bulk-pipe-gszgnd",
+          "archive": "plasmite-cli-bulk-pipe-gszgnd.tar.gz",
+          "prefix": "cli-bulk-pipe-gszgnd",
+          "sha256": "840a50d454e0b63617dafbce452cca2529de626a435b3537106716370823f4b0"
+        },
         {
           "id": "mac-debian",
           "archive": "plasmite-local-batches-2026-11-30.tar.gz",

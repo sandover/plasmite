@@ -94,7 +94,38 @@ python3 scripts/benchmark_catalog.py restore release-2.0-decision release-scenar
 
 ## Local batches and piped feeds
 
-Local batches raised burst throughput in every measured Rust workload on the Apple silicon Mac and Debian ARM64 VM. Piped feeds gained throughput on the Mac. On Debian, a burst of 1 KiB lines sped up and a burst of small objects ran about 8% slower than the unbatched 2.0 control. An isolated piped message took about 3.1 ms on the Mac and 2.5 ms on Debian to commit and return its receipt.
+### Bulk pipes after the timer removal
+
+The receipt-delay fix had reduced bulk HTTPS batches. In the first
+matched 25,000-record trials, throughput on Mac fell from 104,987/s in
+the pre-timer 2.0 build to 40,520/s. Debian fell from 116,271/s to
+48,498/s. The corresponding 1.3 rates were 5,131/s and 6,795/s. The
+consumer could drain the eight-record queue before it reached the
+32-record batch limit.
+
+The producer now has room for a full batch of small records. It waits
+for the consumer to take a large record before it prepares another.
+The consumer commits when the ready queue empties. Five new alternating
+rounds per build checked the throughput and every stored record.
+
+| Host and transport | Pre-timer 2.0, records/s | Timer removed | Full small-record queue |
+| --- | ---: | ---: | ---: |
+| Mac local | 340,984 | 334,471 | 632,131 |
+| Mac HTTPS | 85,297 | 32,331 | 87,541 |
+| Debian local | 151,339 | 216,683 | 387,286 |
+| Debian HTTPS | 94,368 | 44,195 | 151,765 |
+
+The paired series checked 3 million records in total. Both hosts also
+returned receipts while stdin stayed open, accepted a 256 KiB record
+and stopped on early stdout closure.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-batches cli-bulk-pipe-gszgnd OUTPUT
+```
+
+### Earlier local batch measurements
+
+Local batches raised burst throughput in every measured Rust workload on the Apple silicon Mac and Debian ARM64 VM. Piped feeds gained throughput on the Mac. On Debian, a burst of 1 KiB lines sped up and a burst of small objects ran about 8% slower than the unbatched 2.0 control. With the old collection timer, an isolated piped message took about 3.1 ms on the Mac and 2.5 ms on Debian to commit and return its receipt.
 
 ### Rust API bursts
 

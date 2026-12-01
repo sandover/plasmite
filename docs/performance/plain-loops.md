@@ -89,8 +89,16 @@ data on demand and crosses a Promise per iterator step. The larger Node
 replay ranges overlap, and its median is 9% higher. The small-record
 result is separate from the earlier Node comparison Brandon approved.
 
+The V8 profiles each checked 130,000 small messages. They sampled about
+0.63 s inside the read call on either build. On 2.0, they also sampled
+about 0.90 s in JavaScript view creation and traversal. Garbage
+collection took 0.21 s of sampled time versus 0.02 s on 1.3. This
+accounts for most of the remaining elapsed-time difference in that
+profiled run. Use the alternating measurements for throughput.
+
 ```sh
 python3 scripts/benchmark_catalog.py restore plain-loops mac-retained-1577cfaa OUTPUT
+python3 scripts/benchmark_catalog.py restore plain-loops node-retained-profile-1577cfaa OUTPUT
 ```
 
 ## Mac ARM64
