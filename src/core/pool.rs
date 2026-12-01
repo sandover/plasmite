@@ -650,14 +650,7 @@ impl Pool {
 
     /// Fail if the path no longer names this opened pool instance.
     pub fn check_current_path(&self) -> Result<(), Error> {
-        #[cfg(unix)]
-        {
-            require_path_identity(self.file_identity, &self.path)
-        }
-        #[cfg(not(unix))]
-        {
-            require_current_path(&self.file, &self.path)
-        }
+        require_current_path(&self.file, &self.path)
     }
 
     /// An opaque native file identity for detecting replacement of an opened pool.
