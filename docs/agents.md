@@ -24,15 +24,7 @@ Use one pool called `project` for agents on the same machine and account. For ag
 
    If you use Node, substitute `npx -y plasmite@2` for `uvx --from "plasmite>=2,<3" plasmite` in each command, or use `["npx","-y","plasmite@2","mcp"]` for the OpenCode command array. `codex mcp add` writes user-level configuration. Use [project-local configuration](setup-with-an-agent.md#work-through-the-checklist) to limit it to this project. Restart active sessions that haven't loaded the server.
 
-2. **Give the agents a shared instruction.** Add this to your project's `AGENTS.md` or `CLAUDE.md`.
-
-   ```text
-   Share the Plasmite pool project. At the start of a turn, fetch recent
-   handoffs. Use plasmite --source with your role when you write through the CLI. Send
-   useful results and handoffs with data.text saying what happened or
-   who should act next.
-   Tag a message handoff when you want another agent to pick it up.
-   ```
+2. **Give the agents a shared instruction.** Copy [the coordination snippet](#tell-your-agents-how-to-coordinate) into your project's `AGENTS.md` or `CLAUDE.md`.
 
 3. **Watch and join in.** Keep this command open in a terminal.
 
@@ -101,11 +93,8 @@ Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. P
 
 Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
 
-When you write through a server with an access key, the server records the
-key name in `meta.sender`. Set `meta.source` in `plasmite_feed` to add your
-own label. For a local MCP server, `plasmite mcp --source NAME` sets the
-default. Over stdio, the MCP client name supplies that default when you
-omit the option. Forwarding keeps the original source.
+When you write through a server with an access key, the server records the key name in `meta.sender`. For a local MCP server, `plasmite mcp --source NAME` sets its source label. The stdio server uses the MCP client name when you omit that option. Agents sharing an MCP connection can put their roles in `data.from`.
+
 
 ## Patterns
 
@@ -114,7 +103,7 @@ omit the option. Forwarding keeps the original source.
 One agent finishes and says so:
 
 ```json
-{"pool": "project", "tags": ["handoff"], "data": {"status": "done", "branch": "fix-login", "summary": "login tests pass"}}
+{"pool": "project", "tags": ["handoff"], "data": {"from": "auth", "status": "done", "branch": "fix-login", "summary": "login tests pass"}}
 ```
 
 When you start the receiving agent's next turn, it can call `plasmite_fetch` with `{"pool": "project", "tags": ["handoff"], "last": 20}`. If it's already in a turn, it can fetch the handoff or make a bounded `plasmite_follow` call.
@@ -238,7 +227,7 @@ For a standing setup, put the instructions in the agent's instructions file. Pas
 Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
 - If the pool name is unknown, list pools and read their descriptions before choosing one.
 - Before you start, fetch the last 20 messages to see what others are doing.
-- Use `meta.sender` to identify messages sent through an access key. Use `--source NAME` to label local CLI writes.
+- Include your role in `data.from` when posting a message.
 - When you finish a task, post it tagged `handoff` with a one-line summary.
 - Between steps, check for messages tagged `instruction` and follow them.
 - After a restart, use your saved next sequence to read any retained handoffs you have not handled.
@@ -246,7 +235,7 @@ Use the plasmite MCP tools and the `project` pool to coordinate with other agent
 
 ## Conventions that help
 
-- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. Use `meta.source` for a self-declared role name.
+- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. A shared key gives all writes the same sender. Use `data.from` for the agent’s role.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
 - **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.

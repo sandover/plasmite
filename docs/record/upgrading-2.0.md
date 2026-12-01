@@ -6,12 +6,23 @@ and commands below. This guide covers 1.0 through 1.3.
 
 ## Open a new pool for 2.0
 
-Read any retained messages you need with Plasmite 1.3. Then create a new
-pool for 2.0 and point your applications at it. If you open a 1.x file
-with 2.0, it identifies the old format and leaves the bytes intact. Pool
-lists show a warning beside each 1.x file.
-Start a fresh read on the new pool because its sequence and file identity
-belong to that pool.
+Stop writes to the old pool, then export its retained history with Plasmite 1.3. In this example, `plasmite-1.3` is a saved copy of the 1.3 executable and `plasmite` is 2.0. Use separate directories so the old pool stays available for recovery.
+
+```sh
+plasmite-1.3 --dir ./old follow events --no-follow --format json > events.jsonl
+plasmite --dir ./new pool create events --size 64M
+plasmite --dir ./new feed events < events.jsonl
+plasmite --dir ./new pool info events
+```
+
+Check that the export succeeds before importing. Size the new pool to hold the full export with room for record framing. Forwarding keeps data and tags and assigns new sequence numbers and write times. Compare the imported history with the export before switching applications to the new directory. Start readers without their old checkpoints.
+
+Plasmite 2.0 identifies 1.x files and leaves their bytes intact. Pool listings show a warning beside each old file.
+
+## Remove environment overrides
+
+- Remove `PLASMITE_ACCESS_HOME` and run `plasmite access connect` for each server under the account that uses it. Plasmite stores connections in its platform directory. Follow the repair command in the error if that directory has unsafe permissions. [Saved connections](serving.md#protect-server-and-client-state)
+- Remove `PLASMITE_LIB_DIR` from Python application environments. Install the matching Python wheel with its bundled library or make the versioned library available through the system linker for a source installation. [Python and native libraries](distribution.md#native-library-versions)
 
 ## Commands
 
@@ -109,20 +120,6 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 | `TailOptions::gap_policy` | Removed; reads always report `RetentionGap` |
 | `create_pool` returns `PoolInfo` | `create_pool` returns a pool handle |
 | `Message.time` (RFC 3339 `String`) | `message.time()` (`SystemTime` at nanosecond precision) |
-
-**Earlier 2.0 development builds**
-
-| Former operation | Use in 2.0 |
-| --- | --- |
-| Python `feed_json`, JavaScript `feedJson` | `feed` with explicit JSON input |
-| Python/Rust `feed_lite3`, JavaScript `feedLite3` | Convert the document to JSON before feeding it, or place the original bytes in a byte field. |
-| `feed_view` / `feedView`, including JSON-to-view forms | `feed` with a message or the matching explicit input |
-| Numeric receipt forms of any feed | Read sequence and time from the receipt |
-| `follow_view` / `followView` and `fetch_view` / `fetchView` | `follow` and `fetch` return immutable messages |
-| `follow_lite3` / `followLite3` and `fetch_lite3` / `fetchLite3` | `follow` and `fetch`, then read the message’s JSON envelope |
-| Python `next_batch` | Use `reader.get_many(max=N, timeout=seconds)`. |
-| Python or JavaScript view data and conversion helpers | Read `message.data` for the full object and `message.field(name)` for one field. Use `message.json` for the JSON envelope. |
-| Rust `MessageView` reads | `message.data::<T>()` decodes into a Rust type. Use `message.json()` for the JSON envelope. |
 
 Python, Go and the Node add-on check the native library's major version when they load it. The library names are `libplasmite.so.2` on Linux, `libplasmite.2.dylib` on macOS and `plasmite2.dll` on Windows.
 

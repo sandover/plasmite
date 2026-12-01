@@ -140,6 +140,17 @@ plasmite feed udp://127.0.0.1:9701/sensors --tag sensor '{"temp_c": 21.4}'      
 
 The default listener accepts only local traffic at `127.0.0.1:9701`. A successful send confirms the operating system accepted the datagram. Readings can disappear, duplicate or arrive out of order. Anyone who can reach a listener with `--udp-follow` can read and write. Use UDP on a trusted network for frequent readings, where the next reading makes up for a lost one. See the [UDP serving guide](record/serving.md#send-and-read-over-udp) for addresses and size limits.
 
+### Send JSON without Plasmite on the device
+
+Start the collector above. From another terminal, send the pool name, one zero byte, and a JSON object containing `data`.
+
+```sh
+printf 'sensors\0{"data":{"temp_c":21.4},"tags":["sensor"]}' | nc -u -w1 127.0.0.1 9701
+plasmite fetch sensors --last 1
+```
+
+Use the collector's address and port when sending from another machine. For device code, send the same bytes in one UDP datagram. [Wire format](../spec/udp/v2/SPEC.md#feed-messages)
+
 ### Send raw bytes without Plasmite on the device
 
 The datagram contains the pool name, a zero separator, a zero byte that marks the body as raw bytes, and the payload. This sends the two bytes `0x15 0x04` to `sensors`. The message carries a byte field at `data.bytes`. In JSON output, that field appears as a Base64 string with the marker `"/data/bytes": "bytes/base64"` in `meta.types`.
@@ -163,7 +174,7 @@ plasmite --source imu-port bridge serial:///dev/ttyACM0 --into readings --comman
 plasmite follow readings
 ```
 
-Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Change the rate with `--baud` and change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. See the [serial frame contract](../spec/udp/v2/SPEC.md#serial-frames).
+Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Set `--baud` to one of `9600`, `19200`, `38400`, `57600`, `115200`, `230400` or `460800`. Change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. [Serial frame contract](../spec/udp/v2/SPEC.md#serial-frames)
 
 ## Run a collector at boot
 

@@ -159,27 +159,7 @@ The positional `SERVER` URL names the HTTPS origin recipients use: scheme, hostn
 
 `--bind` moves the local listener, which must stay on loopback. `--remote-bind` takes a numeric IP and port (bracket an IPv6 address) and overrides the URL's port, for example to bind one interface or to sit behind a proxy that uses a different backend port.
 
-The HTTPS listener accepts up to 2,048 connections, including connections that have yet to authenticate. An HTTP/1.1 event stream occupies a connection for its lifetime. Its agent can use a second connection to fetch a message while the stream stays open. HTTP/2 can carry both requests on one connection.
-
-- The server closes a TLS handshake after 5 seconds, waits at most 10 seconds for HTTP/1.1 headers, and times out a request body after 30 seconds without data.
-- It pings HTTP/2 clients every 15 seconds and closes connections that fail to answer within 10 seconds. Idle connections that answer still count toward the limit.
-- Each HTTP listener admits up to 1,536 live reads across HTTP follows, MCP follow calls and MCP event streams. Live reads share one waiter per watched pool file. Each listener separately allows 64 finite fetches, 64 ordinary MCP calls and 64 short storage operations at a time.
-- A finite fetch, ordinary MCP call or short storage operation waits up to two seconds for its own slot before returning `Busy`. Live reads return `Busy` as soon as their slots fill.
-- A read has 30 seconds to open, a finite fetch has 30 seconds per response, and an HTTP follow ends if its output stalls for 30 seconds.
-- The OAuth authorization page allows 30 requests per minute per TCP source address. Each source can hold 32 pending approvals, with up to 8 for the same client. A reverse proxy shares one source address among its clients.
-
-On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
-
-With 1,032 live reads across ten pools and one stalled follower, all three
-test hosts sustained 20 writes/s and met the p95 targets of 50 ms for
-short calls and 100 ms to the last matching watcher. The Mac also met
-both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1
-connections. The Linux x64 guest did so with shared HTTP/2. The Windows
-x64 guest fell behind at 100 writes/s. See the full results for the
-tested message size, resource use and connection mix.
-[Watcher capacity results](../performance/watcher-capacity/README.md)
-
-Put an Internet-facing server behind a proxy or firewall that also limits connection rates.
+Put an Internet-facing server behind a proxy or firewall that also limits connection rates. See [HTTP limits and capacity](#http-limits-and-capacity) for sizing.
 
 ### Start a server at boot
 
@@ -319,15 +299,9 @@ plasmite --dir ./shared serve --udp
 plasmite feed udp://127.0.0.1:9701/sensors '{"temp_c": 21.4}'
 ```
 
-Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to bind another numeric address. Each datagram carries one feed and must fit in 65,507 bytes, including the pool name. A device can send JSON or raw bytes. The hub stores raw bytes in `data.bytes`. See the [device wire protocol](../../spec/udp/v2/SPEC.md#feed-messages) and the [raw byte sender example](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device).
+Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to accept traffic from other machines. The listener checks no credentials. Bind it on a trusted network and limit which devices can reach it. Use HTTPS when you need authentication or a receipt confirming the server stored a message.
 
-Device JSON puts tags at the top level. Use `meta.source` for a
-device's own label and `meta.types` for byte fields. The listener
-discards datagrams with other metadata keys, including `meta.sender`.
-
-The listener can feed every pool in the directory, including pools created later, and it checks no credentials. A non-loopback bind gives that access to every sender that can reach it, so bind one only on a network whose rules limit senders. Use HTTPS when a sender needs authentication or confirmation that the server stored its message.
-
-`--udp-follow` also lets clients `fetch`, `follow` and `duplex` over `udp://HOST:PORT/POOL`, and implies `--udp`. Any client that reaches the socket can then read every pool. Plasmite first checks that the client receives replies at its address, which stops spoofed requests from aiming large replies at a victim. Readers receive messages in arrival order, including late messages and duplicates, and a `fetch` can end with messages still in flight. A feed can fit on the wire and grow past the limit as a JSON reply. The server counts that message as an oversized skip. The UDP listener admits up to 64 subscriptions independently of the HTTP listeners. A slow follower never holds up input. See the [device wire protocol](../../spec/udp/v2/SPEC.md#subscription-lifecycle).
+Devices can send [JSON](../cookbook.md#send-json-without-plasmite-on-the-device) or [raw bytes](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device). To read over UDP too, start the server with `--udp-follow` and use `udp://HOST:PORT/POOL` with `fetch`, `follow` or `duplex`. Anyone who can reach that listener can read every pool it serves. [UDP limits](#udp-limits)
 
 An installed server keeps its UDP settings through restarts and updates. Enable input with `serve install --udp` and reads with `serve install --udp-follow`. `serve install --no-udp-follow` withdraws reads and keeps input; `serve install --no-udp` removes both.
 
@@ -361,3 +335,32 @@ The report answers three questions: did this OS account save credentials, can it
 ## Reference
 
 Run `plasmite serve --help` and `plasmite access --help` for every option. See the [CLI guide](../cli.md) for pool addresses and output, and the [contract](../../spec/v2/SPEC.md) for [HTTP](../../spec/v2/SPEC.md#http) and [MCP](../../spec/v2/SPEC.md#mcp) behavior.
+
+
+### HTTP limits and capacity
+
+The HTTPS listener accepts up to 2,048 connections, including connections that have yet to authenticate. An HTTP/1.1 event stream occupies a connection for its lifetime. Its agent can use a second connection to fetch a message while the stream stays open. HTTP/2 can carry both requests on one connection.
+
+- The server closes a TLS handshake after 5 seconds, waits at most 10 seconds for HTTP/1.1 headers, and times out a request body after 30 seconds without data.
+- It pings HTTP/2 clients every 15 seconds and closes connections that fail to answer within 10 seconds. Idle connections that answer still count toward the limit.
+- Each HTTP listener admits up to 1,536 live reads across HTTP follows, MCP follow calls and MCP event streams. Live reads share one waiter per watched pool file. Each listener separately allows 64 finite fetches, 64 ordinary MCP calls and 64 short storage operations at a time.
+- A finite fetch, ordinary MCP call or short storage operation waits up to two seconds for its own slot before returning `Busy`. Live reads return `Busy` as soon as their slots fill.
+- A read has 30 seconds to open, a finite fetch has 30 seconds per response, and an HTTP follow ends if its output stalls for 30 seconds.
+- The OAuth authorization page allows 30 requests per minute per TCP source address. Each source can hold 32 pending approvals, with up to 8 for the same client. A reverse proxy shares one source address among its clients.
+
+On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
+
+With 1,032 live reads across ten pools and one stalled follower, all three
+test hosts sustained 20 writes/s and met the p95 targets of 50 ms for
+short calls and 100 ms to the last matching watcher. The Mac also met
+both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1
+connections. The Linux x64 guest did so with shared HTTP/2. The Windows
+x64 guest fell behind at 100 writes/s. See the full results for the
+tested message size, resource use and connection mix.
+[Watcher capacity results](../performance/watcher-capacity/README.md)
+
+### UDP limits
+
+Each datagram carries one feed and must fit in 65,507 bytes, including the pool name. The hub stores raw bytes in `data.bytes`. Device JSON carries tags at the top level. Use `meta.source` for the device’s label and `meta.types` for marked byte fields. The listener discards datagrams with any other metadata key, including `meta.sender`.
+
+UDP readers receive messages in arrival order, including late messages and duplicates. A fetch can finish with messages still in flight. A feed can fit on the wire and grow past the limit as a JSON reply. The server counts it as an oversized skip. The UDP listener checks that a client can receive replies before starting a subscription, admits up to 64 subscriptions independently of HTTP, and keeps slow followers from holding up input. [Device wire protocol](../../spec/udp/v2/SPEC.md#subscription-lifecycle)

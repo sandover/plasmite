@@ -5,6 +5,8 @@ The [1.3 UDP input contract](https://github.com/sandover/plasmite/blob/v1.3.0/sp
 and [1.3 UDP follow contract](https://github.com/sandover/plasmite/blob/v1.3.0/spec/udp/v1/SPEC.md)
 preserve the earlier behavior.
 
+To send a reading before writing device code, start with the [sensor cookbook](../../../docs/cookbook.md#collect-sensor-readings-over-udp). This specification describes the bytes a device sends and how the hub handles them.
+
 ## Feed messages
 
 A UDP feed datagram starts with a UTF-8 pool name, then a zero byte, then the
