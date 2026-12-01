@@ -1894,3 +1894,7 @@
 {"version":1,"task_id":"K43B3X","kind":"result","at":"2026-12-01T22:28:26.363249Z","text":"Full local release gate passed on 6531482e, including both UDP recipes, bindings, SDK and wheel smoke checks."}
 {"version":1,"task_id":"K43B3X","kind":"done","at":"2026-12-01T22:28:26.39217Z","text":"Verified the final implementation commit on macOS ARM64."}
 {"version":1,"task_id":"KL3GBM","kind":"result","at":"2026-12-01T23:32:13.466326Z","text":"Docs and help candidate 82739442 passed the local release gate, audit, and Mac-to-Debian HTTPS setup."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-12-01T23:43:54.944801Z","text":"e9246a9a requires native Linux ARM64 SDK, wheel, and npm tests on Ubuntu 22.04 ARM64 with glibc 2.35."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-12-01T23:43:54.972959Z","text":"e9246a9a requires Windows ARM64 SDK, wheel, and npm tests and verifies the SDK archive before promotion."}
+{"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-12-01T23:43:54.998469Z","text":"Local macOS release gate and audit passed for e9246a9a. The integrated ARM64 matrix awaits a tagged build."}
+{"version":1,"task_id":"KL3GBM","kind":"result","at":"2026-12-01T23:43:55.023617Z","text":"Official Linux and Windows ARM64 delivery is wired for 2.0. Release and publication remain pending."}
