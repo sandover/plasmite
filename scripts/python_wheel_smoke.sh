@@ -107,7 +107,7 @@ sdist_file="$(ls -1 "$WORKDIR"/sdist/*.tar.gz)"
 cp "$sdist_file" "$ROOT/bindings/python/dist/"
 
 for variant in "${variants[@]}"; do
-  build_options=()
+  build_options=(--wheel)
   case "$variant" in
     abi3) build_python="$abi3_python"; expected_backend=native ;;
     cp310) build_python=3.10; expected_backend=native ;;
@@ -118,7 +118,7 @@ for variant in "${variants[@]}"; do
       ;;
   esac
   wheel_dir="$WORKDIR/wheels-$variant"
-  PLASMITE_SDK_DIR="$SDK_DIR" uv build --wheel --python "$build_python" \
+  PLASMITE_SDK_DIR="$SDK_DIR" uv build --python "$build_python" \
     "${build_options[@]}" --out-dir "$wheel_dir" "$sdist_file"
   wheel_file="$(ls -1 "$wheel_dir"/*.whl)"
   if [[ -n "${PLASMITE_MANYLINUX_PLATFORM:-}" ]]; then

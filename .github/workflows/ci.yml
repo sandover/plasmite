@@ -360,6 +360,7 @@ jobs:
 
   linux-arm64-package-candidates:
     needs: [arm-sdk-smoke]
+    if: ${{ !cancelled() && needs.arm-sdk-smoke.result == 'success' }}
     uses: ./.github/workflows/linux-arm64-package-candidates.yml
     with:
       source_sha: ${{ github.sha }}
