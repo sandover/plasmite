@@ -417,6 +417,36 @@ getter had overlapping ranges in every workload.
 python3 scripts/benchmark_catalog.py restore plain-loops node-astra-hot-paths-2026-12-01 OUTPUT
 ```
 
+## Node UDP feed and readback
+
+Twelve balanced pairs on a physical ARM64 Mac with Node 24.22.2 compared
+`0befa49c` and `1785eb4` against the same loopback hub. Each trial sent one
+datagram and waited for the corresponding local read before sending again.
+The loop checked the stored sequence, payload, tags, and forwarded source
+on all 79,200 timed deliveries.
+
+| Workload | Messages per trial | Before, ms | Direct snapshots, ms |
+| --- | ---: | ---: | ---: |
+| Small object | 1,200 | 132.7 (130.0–158.8) | 116.6 (113.7–124.9) |
+| 256-field object | 800 | 475.9 (460.5–491.0) | 212.8 (203.9–237.1) |
+| 16 KiB text object | 500 | 100.1 (96.1–105.4) | 81.8 (78.6–90.7) |
+| Forward an existing 256-field message | 800 | 382.6 (380.0–400.9) | 153.2 (151.7–155.5) |
+
+For wide objects, median send time fell from 412 to 95 µs. The
+median of per-trial p95s from feed through verified readback fell
+from 634 to 277 µs. New objects cross into the add-on as checked
+snapshots. Forwarding an existing native message reuses its view.
+Both go through the same device encoder.
+
+Captured packets kept the same framing, fields, exact number tokens
+and byte markers. The empty object and explicit JSON cases matched
+byte for byte. Typed and forwarded objects kept their data property
+order from the snapshot, where the old path sorted some keys.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-udp-feed-round-trip-2026-12-01 OUTPUT
+```
+
 ## Integration checks
 
 The pre-2.0 owned-view checkpoint passed `just check` and

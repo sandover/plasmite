@@ -1473,6 +1473,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-udp-feed-round-trip-2026-12-01",
+          "archive": "plasmite-node-udp-feed-round-trip-2026-12-01.tar.gz",
+          "prefix": "node-udp-feed-round-trip-2026-12-01",
+          "sha256": "16982ceaf6bc8d43fee0d8d642e7774e7a61e50061ab39150903318b3a73beed"
+        },
+        {
           "id": "node-astra-hot-paths-2026-12-01",
           "archive": "plasmite-node-astra-hot-paths-2026-12-01.tar.gz",
           "prefix": "node-astra-hot-paths-2026-12-01",
