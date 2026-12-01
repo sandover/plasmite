@@ -122,7 +122,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 		if tags != nil {
 			return invalidArgument("cannot supply tags when forwarding a message")
 		}
-		return p.forwardJSON(input, opts...)
+		return p.forwardMessage(input, opts...)
 	case api.JSON:
 		payload = input
 		if len(opts) > 0 {
@@ -160,7 +160,7 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 	return nil
 }
 
-func (p *Pool) forwardJSON(input *api.Message, opts ...api.FeedOption) error {
+func (p *Pool) forwardMessage(input *api.Message, opts ...api.FeedOption) error {
 	if p == nil {
 		return closedError("UDP pool")
 	}
@@ -170,18 +170,19 @@ func (p *Pool) forwardJSON(input *api.Message, opts ...api.FeedOption) error {
 	if api.ApplyFeedOptions(opts...).Durability != api.DurabilityFast {
 		return invalidArgument("UDP feed supports fast durability only")
 	}
-	payload, err := input.JSON()
+	owner, err := local.OpenMessageOwner(input)
 	if err != nil {
 		return err
 	}
+	view := (*C.pls_message_t)(owner)
+	defer C.pls_message_release(view)
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ptr == nil {
 		return closedError("UDP pool")
 	}
 	var nativeErr *C.pls_error_t
-	if C.pls_internal_udp_pool_forward_json(p.ptr, (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(payload))),
-		C.size_t(len(payload)), &nativeErr) != 0 {
+	if C.pls_internal_udp_pool_feed_view(p.ptr, view, &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
 	return nil

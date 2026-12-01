@@ -26,6 +26,7 @@ from typing import Any, Iterator
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 import plasmite
+from plasmite import _views
 from plasmite import (
     AlreadyExistsError,
     Client,
@@ -698,7 +699,13 @@ class BindingTests(unittest.TestCase):
 
         with self._new_client() as local_client:
             with local_client.create_pool("udp-sdk", TEST_POOL_SIZE_BYTES) as local_pool:
-                original = get_message(local_pool, local_pool.feed({"origin": "lite3", "value": 7}, ["source"]).seq)
+                receipt = local_pool.feed({"origin": "stored", "value": 7, "bytes": b"\x00\xff"}, ["source"])
+                message = json.loads(get_message(local_pool, receipt.seq).json)
+                message["meta"].update(source="original-device", sender="authenticated-writer")
+                body = json.dumps({"meta": message["meta"], "data": message["data"]},
+                                  separators=(",", ":")).encode()
+                original = Message(_views.from_snapshot(body, receipt.seq, receipt.time))
+                self.assertEqual(original.sender, "authenticated-writer")
                 with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as held:
                     held.bind(("127.0.0.1", 0))
                     port = held.getsockname()[1]
@@ -754,8 +761,15 @@ class BindingTests(unittest.TestCase):
                                 forwarded_message = follow.next(wait=5)
                                 self.assertEqual(forwarded_message.data, original.data)
                                 self.assertEqual(forwarded_message.tags, ["source"])
+                                self.assertEqual(forwarded_message.source, "original-device")
+                                self.assertIsNone(forwarded_message.sender)
                                 stored_forwarded = get_message(local_pool, forwarded_message.seq)
                                 self.assertEqual(stored_forwarded.data, original.data)
+
+                                large_body = b'{"meta":{"tags":[]},"data":{"text":"' + b"x" * 65507 + b'"}}'
+                                large_message = Message(_views.from_snapshot(large_body, 1, 0))
+                                with self.assertRaisesRegex(plasmite.UsageError, "encoded UDP append datagram"):
+                                    udp_pool.feed(large_message)
 
                                 for number in ["9223372036854775808", "-9223372036854775809"]:
                                     with self.assertRaisesRegex(plasmite.UsageError, f"{number} at /data/id"):

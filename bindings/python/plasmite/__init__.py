@@ -491,8 +491,10 @@ _LIB.pls_internal_udp_pool_feed_device.argtypes = [
     POINTER(pls_udp_pool_t), c_char_p, c_size_t, POINTER(POINTER(pls_error_t)),
 ]
 _LIB.pls_internal_udp_pool_feed_device.restype = c_int
-_LIB.pls_internal_udp_pool_forward_json.argtypes = _LIB.pls_internal_udp_pool_feed_device.argtypes
-_LIB.pls_internal_udp_pool_forward_json.restype = c_int
+_LIB.pls_internal_udp_pool_feed_view.argtypes = [
+    POINTER(pls_udp_pool_t), c_void_p, POINTER(POINTER(pls_error_t)),
+]
+_LIB.pls_internal_udp_pool_feed_view.restype = c_int
 _LIB.pls_udp_follow_next_view.argtypes = [
     POINTER(pls_udp_follow_t), c_uint64, POINTER(pls_udp_event_t),
     POINTER(c_void_p), POINTER(POINTER(pls_error_t)),
@@ -1270,10 +1272,11 @@ class UdpPool:
             format = None
         value = _feed_input(value, format, tags)
         if isinstance(value, Message):
-            payload = value.json.encode("utf-8")
+            view = value._view
+            owner = view._owner_address
             error = POINTER(pls_error_t)()
             _require_open(self._ptr, "UDP pool")
-            if _LIB.pls_internal_udp_pool_forward_json(self._ptr, payload, len(payload), byref(error)) != 0:
+            if _LIB.pls_internal_udp_pool_feed_view(self._ptr, owner, byref(error)) != 0:
                 raise _take_error(error)
             return
         payload = value if format == "json" else json.dumps(value).encode("utf-8")

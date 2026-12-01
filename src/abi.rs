@@ -1531,23 +1531,6 @@ pub extern "C" fn pls_internal_udp_pool_feed_view(
 }
 
 #[unsafe(no_mangle)]
-pub extern "C" fn pls_internal_udp_pool_forward_json(
-    pool: *mut pls_udp_pool,
-    bytes: *const u8,
-    len: usize,
-    error: *mut *mut pls_error,
-) -> i32 {
-    let result = (|| {
-        let pool = unsafe { pool.as_ref() }
-            .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
-        let bytes = unsafe { feed_input_bytes(bytes, len, "JSON message") }?;
-        let view = crate::abi::batches::prepare_json_message(bytes, None)?;
-        pool.pool.feed_prepared(&view, Durability::Fast)
-    })();
-    result.map_or_else(|err| fail(error, err), |()| 0)
-}
-
-#[unsafe(no_mangle)]
 pub extern "C" fn pls_udp_pool_follow(
     pool: *mut pls_udp_pool,
     options: *const pls_read_options,

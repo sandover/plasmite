@@ -78,7 +78,9 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 		t.Fatalf("create test pool: %v", err)
 	}
 	t.Cleanup(localPool.Close)
-	original, err := localPool.Feed(map[string]any{"origin": "stored", "value": 7}, []string{"source"})
+	original, err := localPool.Feed(map[string]any{
+		"origin": "stored", "value": 7, "bytes": []byte{0, 255},
+	}, []string{"source"})
 	if err != nil {
 		t.Fatalf("append original message: %v", err)
 	}
@@ -191,6 +193,10 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 	}
 	if !reflect.DeepEqual(data, originalData) || !reflect.DeepEqual(forwarded.Tags(), original.Tags()) {
 		t.Fatal("forwarded record differs from source")
+	}
+	exported, err := forwarded.JSON()
+	if err != nil || !bytes.Contains(exported, []byte(`"/data/bytes":"bytes/base64"`)) {
+		t.Fatalf("forwarded record lost its byte type: %s, %v", exported, err)
 	}
 	follow.Close()
 	if !bytes.Equal(storedJSON.Data(), fromJSON.Data()) {
