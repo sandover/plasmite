@@ -47,6 +47,52 @@ buffer. It still compares all identity bytes and checks the stored
 checksum. It still checks both control records under the same lock, so
 readers continue to see corruption and writers can publish between reads.
 
+## Retained reads with grouped acquisition
+
+The candidate captures ready unfiltered records under one file lock and
+returns them in order. A read still reports a gap at the first record it
+has yet to copy. A lone ready record returns without waiting for a group.
+The earlier sections below retain the `beda14c4` handoff measurements
+and show what replay cost before the grouped reader.
+
+### Mac recheck
+
+Five alternating rounds on `1577cfaa` checked 1,148,000 retained records
+across the seven surfaces. Both C versions use the same JSON verifier.
+
+| Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
+| --- | --- | --- | ---: | ---: | ---: |
+| rust | Small | retained | 837,406 (728,906–847,567) | 1,035,580 (973,659–1,069,434) | +23.7% |
+| rust | 16 KiB | retained | 128,256 (122,292–132,840) | 126,026 (122,043–131,434) | -1.7% |
+| c | Small | retained | 716,479 (701,895–733,023) | 1,236,858 (1,188,354–1,255,943) | +72.6% |
+| c | 16 KiB | retained | 65,205 (63,957–66,289) | 97,205 (95,450–98,320) | +49.1% |
+| python | Small | retained | 190,631 (179,700–193,264) | 588,984 (555,249–607,089) | +209.0% |
+| python | 16 KiB | retained | 37,773 (36,949–38,080) | 103,540 (102,477–105,823) | +174.1% |
+| async-python | Small | retained | 190,513 (176,610–193,406) | 479,345 (470,497–490,445) | +151.6% |
+| async-python | 16 KiB | retained | 37,002 (36,023–38,435) | 95,798 (94,856–96,588) | +158.9% |
+| node | Small | retained | 198,905 (195,307–200,994) | 96,289 (87,699–100,777) | -51.6% |
+| node | 16 KiB | retained | 37,845 (35,284–39,163) | 41,305 (37,612–42,541) | +9.1% |
+| go | Small | retained | 405,454 (402,059–411,962) | 289,951 (285,881–298,171) | -28.5% |
+| go | 16 KiB | retained | 35,904 (35,385–36,436) | 27,493 (24,805–28,116) | -23.4% |
+| cli | Small | retained | 377,557 (373,471–384,947) | 710,603 (680,841–721,490) | +88.2% |
+| cli | 16 KiB | retained | 55,235 (53,988–59,678) | 44,502 (39,894–45,437) | -19.4% |
+
+Rust's small replay now reaches 1.04 million messages/s and C reaches
+1.24 million/s. The Rust 16 KiB ranges overlap. Go still copies and
+decodes the native snapshot, and its small and large replay rates are
+29% and 23% lower. Large CLI records still pay the stored framing
+checks, process startup and verification in the pipe.
+
+The Node loop took about 145 ms versus 70 ms for 14,000 small records.
+It still constructs a JavaScript view for every native snapshot, decodes
+data on demand and crosses a Promise per iterator step. The larger Node
+replay ranges overlap, and its median is 9% higher. The small-record
+result is separate from the earlier Node comparison Brandon approved.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops mac-retained-1577cfaa OUTPUT
+```
+
 ## Mac ARM64
 
 Five alternating rounds on a physical Apple M5 Pro used macOS 27.2.1 and
