@@ -63,14 +63,14 @@ export declare class NativeAppendTarget {
 export declare class NativeView {
   encodedBytes(): Buffer
   dataNode(): number
-  root(): unknown
+  metadata(): object
   get seq(): bigint
   get time(): bigint
   lookup(node: number, key: string): unknown
   has(node: number, key: string): boolean
   at(node: number, index: number): unknown
   keys(node: number): Array<string>
-  materialize(node: number, parse: (...args: any[]) => any): unknown
+  materialize(node: number | undefined | null, parse: (...args: any[]) => any): unknown
   json(node: number): string
   byteLength(): number
   retainedBytes(): number
@@ -110,7 +110,7 @@ export declare class UdpClient {
   close(): void
 }
 export declare class UdpPool {
-  forwardJson(body: Buffer): void
+  feedView(view: NativeView): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): void
   follow(startKind: number, startValue: number | bigint, live: boolean, tags: Array<string>): Promise<UdpFollow>
   close(): void
