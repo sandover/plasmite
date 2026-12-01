@@ -43,6 +43,10 @@ A release is complete only with fresh install and runtime evidence from every of
 
 `post-release-smoke.yml` runs the registry and Homebrew checks. Its npm, PyPI and crates.io checks retry during registry propagation. Use an ARM64 Python interpreter for the Windows ARM64 check so it selects the native wheel. Run the separate Go delivery smoke after publishing the Go tag. Build-time package checks do not replace public-delivery checks.
 
+## Run CI and build packages without publishing
+
+Dispatch `ci.yml` on the candidate branch to run the full CI suite, including the jobs that pull requests normally select by changed paths. Dispatch `release.yml` with the full `source_sha` and leave `tag` blank to build and smoke-test every release package for that commit. Each build runner creates its version tag in its own checkout. GitHub receives only the workflow artifacts. The dry run omits the metadata that the publish workflow requires.
+
 ## Versioning policy
 
 Plasmite follows semantic versioning as one product. The CLI, Rust crate, Python and Node packages, Go module and C library release together. A change that breaks documented behavior of any of them needs a new major version. Keeping one version means users never have to work out which binding matches which CLI.

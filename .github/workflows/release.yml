@@ -6,8 +6,10 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Tag to build artifacts for (format: vX.Y.Z)."
-        required: true
+        description: "Remote Git tag to build (vX.Y.Z). Leave blank for a dry run."
+        type: string
+      source_sha:
+        description: "Full commit SHA for a build-only dry run. Leave the tag blank."
         type: string
 
 permissions:
@@ -20,8 +22,8 @@ jobs:
   release-context:
     runs-on: ubuntu-latest
     outputs:
-      tag: ${{ steps.ctx.outputs.tag }}
-      version: ${{ steps.ctx.outputs.version }}
+      tag: ${{ steps.targets.outputs.tag }}
+      version: ${{ steps.targets.outputs.version }}
       source_sha: ${{ steps.ctx.outputs.source_sha }}
       matrix: ${{ steps.targets.outputs.matrix }}
     steps:
@@ -32,8 +34,18 @@ jobs:
         shell: bash
         env:
           RELEASE_TAG_INPUT: ${{ inputs.tag }}
+          DRY_RUN_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
+
+          if [[ -n "$DRY_RUN_SHA" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$RELEASE_TAG_INPUT" || ! "$DRY_RUN_SHA" =~ ^[a-f0-9]{40}$ ]]; then
+              echo "error: a dry run requires a full commit SHA and a blank tag." >&2
+              exit 1
+            fi
+            echo "source_sha=$DRY_RUN_SHA" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
 
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
             tag="$RELEASE_TAG_INPUT"
@@ -47,10 +59,8 @@ jobs:
             exit 1
           fi
 
-          version="${tag#v}"
           {
             echo "tag=$tag"
-            echo "version=$version"
             echo "source_sha=$source_sha"
           } >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
@@ -64,16 +74,28 @@ jobs:
       - id: targets
         name: Validate and render release targets
         shell: bash
+        env:
+          RESOLVED_TAG: ${{ steps.ctx.outputs.tag }}
         run: |
           set -euo pipefail
+          tag="$RESOLVED_TAG"
+          if [[ -z "$tag" ]]; then
+            tag="v$(awk -F '"' '/^version = / {print $2; exit}' Cargo.toml)"
+          fi
+          ./scripts/validate_release_tag.sh "$tag"
           ./scripts/validate_release_targets.sh
           matrix="$(./scripts/render_release_matrix.sh)"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "matrix=$matrix"
+          } >> "$GITHUB_OUTPUT"
       - name: Record release metadata
+        if: inputs.source_sha == ''
         shell: bash
         env:
-          RELEASE_TAG: ${{ steps.ctx.outputs.tag }}
-          RELEASE_VERSION: ${{ steps.ctx.outputs.version }}
+          RELEASE_TAG: ${{ steps.targets.outputs.tag }}
+          RELEASE_VERSION: ${{ steps.targets.outputs.version }}
           RELEASE_SOURCE_SHA: ${{ steps.ctx.outputs.source_sha }}
         run: |
           set -euo pipefail
@@ -88,6 +110,7 @@ jobs:
             '{tag:$tag,version:$version,source_sha:$source_sha,source_ref:$source_ref,source_run_id:$source_run_id,source_workflow:$source_workflow}' \
             > .scratch/release-metadata/metadata.json
       - name: Require green ci.yml for release SHA
+        if: inputs.source_sha == ''
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -125,6 +148,7 @@ jobs:
 
           echo "ci gate passed: $success_url"
       - uses: actions/upload-artifact@v4
+        if: inputs.source_sha == ''
         with:
           name: release-metadata
           path: .scratch/release-metadata/metadata.json
@@ -149,10 +173,15 @@ jobs:
         env:
           RELEASE_TAG: ${{ needs.release-context.outputs.tag }}
           RELEASE_SOURCE_SHA: ${{ needs.release-context.outputs.source_sha }}
+          DRY_RUN_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
-          git fetch --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
           test "$(git rev-parse HEAD)" = "$RELEASE_SOURCE_SHA"
+          if [[ -n "$DRY_RUN_SHA" ]]; then
+            git -c tag.gpgSign=false tag "$RELEASE_TAG" "$RELEASE_SOURCE_SHA"
+          else
+            git fetch --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE_TAG}"
+          fi
           test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$RELEASE_SOURCE_SHA"
       - uses: dtolnay/rust-toolchain@stable
         with:

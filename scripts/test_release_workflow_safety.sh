@@ -115,6 +115,13 @@ assert 'git fetch --no-tags origin "refs/tags/${RELEASE_TAG}:refs/tags/${RELEASE
 assert 'test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$RELEASE_SOURCE_SHA"' in release
 assert release.index("Restore and verify release tag for build identity") < release.index("Build native artifacts once")
 
+assert "DRY_RUN_SHA: ${{ inputs.source_sha }}" in release
+assert '[[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$RELEASE_TAG_INPUT" || ! "$DRY_RUN_SHA" =~ ^[a-f0-9]{40}$ ]]' in release
+assert 'git -c tag.gpgSign=false tag "$RELEASE_TAG" "$RELEASE_SOURCE_SHA"' in release
+assert "if: inputs.source_sha == ''\n        with:\n          name: release-metadata" in release
+assert "name: Require green ci.yml for release SHA\n        if: inputs.source_sha == ''" in release
+assert "contents: read" in release
+
 assert "RELEASE_BUILD_RUN_ID_INPUT: ${{ inputs.build_run_id }}" in publish
 assert "RELEASE_TAG_INPUT: ${{ inputs.release_tag }}" in publish
 assert 'requested_build_run_id="${{ inputs.build_run_id }}"' not in publish

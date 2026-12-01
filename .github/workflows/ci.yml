@@ -164,7 +164,7 @@ jobs:
               - '.github/workflows/ci.yml'
 
   check:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -185,7 +185,10 @@ jobs:
 
   dist-smoke:
     needs: [pr-paths]
-    if: github.event_name == 'pull_request' && needs.pr-paths.outputs.packaging == 'true'
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'workflow_dispatch'
+          || (github.event_name == 'pull_request' && needs.pr-paths.outputs.packaging == 'true')) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -364,7 +367,10 @@ jobs:
 
   boundary-contracts:
     needs: [pr-paths]
-    if: github.event_name == 'pull_request' && needs.pr-paths.outputs.boundary == 'true'
+    if: >-
+      ${{ !cancelled()
+      && (github.event_name == 'workflow_dispatch'
+          || (github.event_name == 'pull_request' && needs.pr-paths.outputs.boundary == 'true')) }}
     runs-on: ubuntu-latest
     env:
       GOCACHE: ${{ github.workspace }}/.cache/go-build
@@ -399,8 +405,9 @@ jobs:
   windows-arm64-package-candidates:
     needs: [pr-paths]
     if: >-
-      github.event_name != 'schedule'
-      && (github.event_name != 'pull_request' || needs.pr-paths.outputs.windows == 'true')
+      ${{ !cancelled()
+      && github.event_name != 'schedule'
+      && (github.event_name != 'pull_request' || needs.pr-paths.outputs.windows == 'true') }}
     uses: ./.github/workflows/windows-arm64-package-candidates.yml
     with:
       source_sha: ${{ github.sha }}
