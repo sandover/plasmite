@@ -20,8 +20,7 @@ bundled CLI from empty caches and repeated the checks from their caches.
 The Node 24 binding suite passed 144 tests with one skip after a test fix
 that waits for a scheduled write to finish before opening the next reader.
 
-This test used glibc 2.41. The package candidate workflow on Ubuntu 22.04
-still needs to establish the glibc 2.35 compatibility claim.
+This VM test used glibc 2.41.
 
 The 2.0 draft candidate at `4f977fc6` also passed the hosted Linux ARM64
 package workflow. Its Ubuntu 22.04 ARM64 runner used the matching SDK,
