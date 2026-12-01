@@ -1473,6 +1473,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-astra-hot-paths-2026-12-01",
+          "archive": "plasmite-node-astra-hot-paths-2026-12-01.tar.gz",
+          "prefix": "node-astra-hot-paths-2026-12-01",
+          "sha256": "5752f3f1c29dc2e37485281529b796a4535a58b644c34d8fe9d03f66e82b25a1"
+        },
+        {
           "id": "node-direct-metadata-2026-12-01",
           "archive": "plasmite-node-direct-metadata-2026-12-01.tar.gz",
           "prefix": "node-direct-metadata-2026-12-01",

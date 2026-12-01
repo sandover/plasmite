@@ -377,6 +377,46 @@ data check took about 5% less time locally. The Go HTTPS ranges overlap.
 python3 scripts/benchmark_catalog.py restore debian-binding-round-trips shared-paths-3338b523 OUTPUT
 ```
 
+## Node single feeds and ready reads on macOS
+
+On a physical ARM64 Mac with Node 24.22.2, `be9adbb1` and `63e0aede`
+used the same optimized core library and server. The HTTPS worker made
+30 warm-up writes, then timed every feed through its receipt. A finite
+fetch checked the stored sequences, times, payloads, tags, source and
+authenticated sender. Both versions used the same HTTPS listener,
+certificate and access key in twelve balanced pairs.
+
+| HTTPS single feeds | Records | Before, ms | After, ms |
+| --- | ---: | ---: | ---: |
+| Small, through receipt | 400 | 113.0 (108.2–149.5) | 102.5 (97.9–115.9) |
+| Small, including readback | 400 | 123.8 (118.4–161.5) | 112.8 (108.7–125.8) |
+| 256 fields, through receipt | 200 | 145.0 (142.4–149.1) | 78.3 (76.7–83.6) |
+| 256 fields, including readback | 200 | 186.0 (182.0–189.9) | 121.1 (119.8–125.2) |
+
+The wide feed uses the existing checked batch encoder to write a
+request directly. The earlier single-feed path built a temporary
+message and walked it to serialize the request. The small-feed
+ranges overlap.
+
+| Local checked replay | Records | Before, ms | After, ms |
+| --- | ---: | ---: | ---: |
+| One-item batches, small | 14,000 | 206.1 (201.6–217.8) | 91.5 (89.1–101.6) |
+| Iterator, small without tags | 14,000 | 97.4 (89.1–115.3) | 90.6 (88.8–100.5) |
+| Iterator, small with one tag | 14,000 | 106.8 (103.2–115.9) | 95.4 (93.8–100.6) |
+| Iterator, 16 KiB without tags | 2,400 | 51.9 (48.3–63.3) | 49.7 (48.7–59.7) |
+
+A batch of one now uses the single-read probe. In a separate run that
+held the file lock, the event loop stayed responsive and the read
+returned the correct record after release. Twelve balanced pairs
+measured ready one-item batches. Eight balanced rounds measured
+ordinary iterators. The singleton iterator change accounted for most
+of the improvement in the tagged case. The isolated one-call data
+getter had overlapping ranges in every workload.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-astra-hot-paths-2026-12-01 OUTPUT
+```
+
 ## Integration checks
 
 The pre-2.0 owned-view checkpoint passed `just check` and

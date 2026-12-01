@@ -269,6 +269,9 @@ and tags views when a caller visits them.
 python3 scripts/benchmark_catalog.py restore plain-loops node-direct-metadata-2026-12-01 OUTPUT
 ```
 
+The [single-feed and ready-read follow-up](language-interfaces.md#node-single-feeds-and-ready-reads-on-macos)
+measures the one-call payload getter, singleton tag reads, and one-item batches.
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader
