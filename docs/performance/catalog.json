@@ -1422,6 +1422,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "mac-arm64-beda14c4",
+          "archive": "plasmite-plain-loop-mac-beda14c4.tar.gz",
+          "prefix": "plain-loop-mac-beda14c4",
+          "sha256": "1167aedfb770bde38f5d23f524179a26ac7b4694dffc40d90a7177996d4a0609"
+        },
+        {
           "id": "mac-arm64-93e9eee2",
           "archive": "plasmite-plain-loops-mac-93e9eee2.tar.gz",
           "prefix": "plain-loop-mac-93e9eee2",

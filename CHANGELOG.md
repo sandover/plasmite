@@ -38,7 +38,7 @@ Local writers wake waiting readers on Linux, Windows and macOS 14.4 or newer. In
 
 The server shares waits across HTTP follows, MCP event streams and UDP followers. In the mixed HTTPS benchmark at 20 writes per second, **1,000 event streams and 32 other live readers** across ten pools received every matching message, even with another HTTP follower stalled. Short-request latency exceeded the target in some runs. [Server capacity results](docs/performance/watcher-capacity/README.md)
 
-#### Faster publishing and catch-up
+#### Publishing and replay
 
 In the matched five-language comparison, all five interfaces published more small events per second, handled more structured records and caught up faster on retained history. The tables show median messages per second and peak memory from **1.3.0 and an earlier 2.0 development build**, before the libraries adopted the final single-message API.
 
@@ -65,6 +65,14 @@ Peak memory stayed within about 1 MiB for Rust, C and Go and rose 1–4 MiB for 
 Later tests of the single-message API found that Rust's selected-field reads, typed decoding and whole-message forwarding held steady or improved on the tested workloads. Reading only raw bytes or decoding the entire object took longer than in the earlier 2.0 API. The [language performance report](docs/performance/language-interfaces.md#single-message-api) records those trade-offs and the focused Python, Go and Node results.
 
 The CLI also reads YAML input faster. In seven paired tests on Apple Silicon, it fed about **1.7× as many small YAML messages per second** and **2.7× as many nested YAML messages per second** as the previous parser. Small JSON throughput stayed within 1%.
+
+#### Performance differences when upgrading from 1.3
+
+- **Applications replaying local history on macOS.** The plain Node loop that reads `message.data` took 170 ms instead of 74 ms for 14,000 small records. Its 16 KiB replay rate was 8% lower. Small-record replay throughput was 25% lower in Rust and 41% lower in Go. Go's 16 KiB replay was 23% lower. Native readers check the plaintext control records and frame on each acquisition. Node also creates a JavaScript view for each message, and Go copies and decodes the snapshot. [Matched plain-loop results](docs/performance/plain-loops.md#mac-arm64)
+- **Local log replay on Windows.** Replaying 10,000 retained 16 KiB records took 1.06 s instead of 0.85 s in the cutover check. Sixteen quiet local readers used 1.15–1.56% of one CPU core. [Cutover checks](docs/performance/2.0-decision.md#results-against-130)
+- **Log replay and busy fan-in under a shared CPU quota.** A Debian VM limited to one-quarter of a CPU took 5.19 s to replay 10,000 logs over HTTPS when Plasmite and the verifier shared that quota. With the verifier on a separate CPU, playback took 1.41 s. With four readers and 4,000 attempts/s under the same cap, p99 rose from 24 ms to 1.3 s and about 2% of attempts were rejected. Every committed write arrived. [Cutover checks](docs/performance/2.0-decision.md#misses-and-recommended-responses)
+- **Windows device writers with send deadlines.** At 1,600 readings/s, grouping eight readings cut feed-to-read p99 by 3.5 ms and raised p99 from scheduled send by 7.2 ms. The batch trades time before commit for less work per reading. [Device trials](docs/performance/local-load.md#device-hub-with-batched-reads-and-writes)
+- **Applications that store large images.** Checked Python PNG handoff throughput under saturation fell 43–45% on Debian and macOS in the cutover comparison. The plaintext encoding also holds about 25% fewer images in a pool of the same size. [Image comparison](docs/performance/2.0-decision.md#misses-and-recommended-responses)
 
 #### Reliability and upgrade checks
 

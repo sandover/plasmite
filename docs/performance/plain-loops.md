@@ -32,70 +32,98 @@ later” about the Mac and Debian single-read measurements in the Node
 report. The plain-loop results below use a separate verifier and measure
 the documented loop. [Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
 
+## Where retained Rust reads spend time
+
+On the Mac, the decoded Rust loop read 130,000 small messages 48 times
+per build and checked their contents, sequence and tags on every pass.
+The 1.3.0 loop took 8.30 s and `150ea583` took 12.13 s. A four-second
+sample of each process showed frequent file-lock calls on both builds.
+The plaintext reader also decoded both on-disk control records for each
+acquisition and formatted each record's timestamp and sequence again to
+verify the stored line. These are shared costs for native readers.
+
+The candidate now formats the expected line prefix in a fixed stack
+buffer. It still compares all identity bytes and checks the stored
+checksum. It still checks both control records under the same lock, so
+readers continue to see corruption and writers can publish between reads.
+
 ## Mac ARM64
 
-Five alternating rounds per build on a physical Apple M5 Pro used macOS
-27.2.1 and APFS. The comparison uses 1.3.0 and 2.0 product revision
-`93e9eee2`. Rates give the median and the full measured range. A negative
-change marks a lower 2.0 median. Async Python uses the 1.3 sync reference.
+Five alternating rounds on a physical Apple M5 Pro used macOS 27.2.1 and
+APFS. The comparison uses 1.3.0 and candidate `beda14c4`. The 280 measured
+trials checked 2,138,000 messages. Both C workers use the same yyjson
+verifier on their public JSON output. Rates give the median and full
+measured range. Async Python uses the 1.3 synchronous reference.
 
 | Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
 | --- | --- | --- | ---: | ---: | ---: |
-| rust | Small | retained | 819,318 (782,584–845,151) | 558,269 (519,370–573,629) | -31.9% |
-| rust | Small | handoff | 54,279 (53,106–57,449) | 168,675 (162,331–171,434) | +210.8% |
-| rust | 16 KiB | retained | 124,635 (114,612–134,262) | 111,234 (106,224–118,214) | -10.8% |
-| rust | 16 KiB | handoff | 26,423 (24,494–27,214) | 37,256 (26,454–40,028) | +41.0% |
-| c | Small | retained | 740,623 (670,081–744,958) | 660,876 (593,497–676,198) | -10.8% |
-| c | Small | handoff | 53,055 (51,299–55,855) | 187,421 (174,153–190,697) | +253.3% |
-| c | 16 KiB | retained | 65,028 (64,886–66,983) | 136,480 (131,839–137,119) | +109.9% |
-| c | 16 KiB | handoff | 18,159 (17,625–18,207) | 51,498 (49,329–51,984) | +183.6% |
-| python | Small | retained | 194,275 (190,635–195,307) | 395,257 (380,257–402,482) | +103.5% |
-| python | Small | handoff | 34,318 (32,659–34,799) | 128,016 (126,316–128,797) | +273.0% |
-| python | 16 KiB | retained | 37,584 (35,734–39,349) | 98,488 (93,171–102,049) | +162.0% |
-| python | 16 KiB | handoff | 10,410 (9,726–10,463) | 39,590 (35,324–39,975) | +280.3% |
-| async-python | Small | retained | 185,391 (183,601–190,128) | 19,347 (18,928–19,820) | -89.6% |
-| async-python | Small | handoff | 33,801 (33,267–34,579) | 12,454 (11,981–12,651) | -63.2% |
-| async-python | 16 KiB | retained | 37,902 (37,174–38,492) | 15,860 (14,831–16,345) | -58.2% |
-| async-python | 16 KiB | handoff | 10,465 (10,210–10,623) | 10,044 (10,013–10,608) | -4.0% |
-| node | Small | retained | 217,263 (213,796–220,138) | 104,291 (93,023–106,451) | -52.0% |
-| node | Small | handoff | 36,399 (25,199–37,938) | 36,475 (27,934–37,938) | +0.2% |
-| node | 16 KiB | retained | 34,978 (32,118–38,185) | 29,535 (29,091–30,514) | -15.6% |
-| node | 16 KiB | handoff | 11,459 (11,430–12,152) | 14,418 (13,582–14,624) | +25.8% |
-| go | Small | retained | 385,816 (351,399–404,367) | 227,883 (216,426–230,196) | -40.9% |
-| go | Small | handoff | 42,403 (40,274–43,877) | 96,105 (85,933–97,620) | +126.6% |
-| go | 16 KiB | handoff | 10,237 (9,896–10,358) | 17,316 (16,907–17,433) | +69.2% |
-| go | 16 KiB | retained | 35,006 (34,007–35,448) | 26,522 (24,743–26,885) | -24.2% |
-| cli | Small | retained | 369,893 (356,680–380,090) | 729,589 (591,937–736,516) | +97.2% |
-| cli | Small | handoff | 787 (781–792) | 384 (383–386) | -51.2% |
-| cli | 16 KiB | retained | 55,633 (54,320–57,530) | 44,324 (43,714–44,516) | -20.3% |
-| cli | 16 KiB | handoff | 769 (765–777) | 371 (365–380) | -51.7% |
+| rust | Small | retained | 827,010 (768,172–838,838) | 619,815 (614,647–623,521) | -25.1% |
+| rust | Small | handoff | 47,186 (45,776–52,092) | 145,861 (139,977–170,092) | +209.1% |
+| rust | 16 KiB | retained | 109,925 (94,710–127,546) | 103,949 (84,341–104,817) | -5.4% |
+| rust | 16 KiB | handoff | 21,804 (20,260–21,874) | 32,586 (32,159–34,076) | +49.4% |
+| c | Small | retained | 619,853 (572,855–664,294) | 605,327 (522,388–625,140) | -2.3% |
+| c | Small | handoff | 47,092 (43,658–48,791) | 174,374 (156,593–188,296) | +270.3% |
+| c | 16 KiB | retained | 62,924 (61,854–64,022) | 87,614 (86,718–91,057) | +39.2% |
+| c | 16 KiB | handoff | 16,874 (15,709–17,127) | 38,745 (34,902–40,078) | +129.6% |
+| python | Small | retained | 174,680 (151,563–186,820) | 382,290 (364,188–387,404) | +118.9% |
+| python | Small | handoff | 27,342 (26,032–27,490) | 110,619 (102,572–120,621) | +304.6% |
+| python | 16 KiB | retained | 30,737 (28,122–33,738) | 86,307 (75,528–90,404) | +180.8% |
+| python | 16 KiB | handoff | 9,689 (9,152–10,091) | 38,672 (35,997–39,352) | +299.1% |
+| async-python | Small | retained | 184,370 (176,127–192,196) | 358,256 (319,465–363,281) | +94.3% |
+| async-python | Small | handoff | 32,793 (32,433–32,942) | 60,415 (55,695–61,834) | +84.2% |
+| async-python | 16 KiB | retained | 36,530 (35,671–37,521) | 93,150 (68,923–95,848) | +155.0% |
+| async-python | 16 KiB | handoff | 9,938 (9,347–10,187) | 15,029 (13,834–15,426) | +51.2% |
+| node | Small | retained | 190,050 (163,560–193,952) | 82,546 (81,393–82,882) | -56.6% |
+| node | Small | handoff | 35,717 (35,269–36,229) | 50,329 (48,481–51,056) | +40.9% |
+| node | 16 KiB | retained | 35,729 (35,143–37,562) | 33,040 (29,482–37,677) | -7.5% |
+| node | 16 KiB | handoff | 10,884 (10,238–10,960) | 16,583 (16,200–16,839) | +52.4% |
+| go | Small | retained | 403,458 (398,831–404,212) | 236,268 (233,135–239,192) | -41.4% |
+| go | Small | handoff | 45,121 (44,418–45,395) | 108,419 (101,442–108,584) | +140.3% |
+| go | 16 KiB | retained | 35,751 (33,822–36,581) | 27,594 (27,422–27,894) | -22.8% |
+| go | 16 KiB | handoff | 10,706 (10,648–10,767) | 19,803 (18,761–19,852) | +85.0% |
+| cli | Small | retained | 382,474 (380,362–386,306) | 723,257 (717,740–731,785) | +89.1% |
+| cli | Small | handoff | 786 (782–788) | 34,501 (30,136–37,751) | +4287.8% |
+| cli | 16 KiB | retained | 48,997 (30,168–58,742) | 34,589 (26,757–47,310) | -29.4% |
+| cli | 16 KiB | handoff | 779 (745–786) | 9,585 (7,806–10,536) | +1130.8% |
 
-The ordinary Node loop uses `message.data`. Both retained lanes compare the
-full fixture and have their own measured gaps. Node handoff medians overlap for
-small JSON and improve for the larger fixture. Its small handoff averaged
-22.58 µs in feed and 4.54 µs in read on 1.3, compared with 16.30 µs and
-4.59 µs on 2.0. These are medians of per-run mean call times.
+The small Rust replay is 25% below 1.3, compared with the earlier 32% gap.
+Replaying each message still takes a lock, decodes the current control
+records, and checks the frame. The corrected C small replay is within
+measured variation. Go copies each snapshot and then decodes it on the
+Go side, on top of the shared framing checks. The small Go test takes
+59 ms per 14,000 records versus 35 ms on 1.3. The 16 KiB Go replay takes
+87 ms versus 67 ms. In the CLI 16 KiB read, the two ranges overlap.
+That lane includes process startup, framed reads and a separate Python
+verifier.
 
-The 2.0 asyncio small handoff averaged 9.28 µs in feed and 69.17 µs in
-read. The sync 1.3 reference averaged 23.82 µs and 5.46 µs, respectively.
-The current small async gap is concentrated in the read. The timed
-CLI handoff waits for the receipt from each piped message. That isolated
-write pattern encounters the collection interval described in the
-[batch measurements](local-load.md#local-batches-and-piped-feeds).
+Node's ordinary small replay took 170 ms versus 74 ms for 14,000 records.
+The iterator creates a JavaScript message view for each checked frame.
+The earlier Node profile also sampled view creation, garbage collection
+and async reader code. It could not assign exact shares to native and
+JavaScript work. Both handoff shapes improved. The median small trial
+spent 133 ms feeding and 58 ms reading, versus 315 ms and 70 ms on 1.3.
+The bounded inline local feed avoids dispatching the usual small write to
+libuv. Large or contended work can still use the worker.
 
-Restore the checked rows, exact working copies of the harness and pinned
-artifact hashes with the catalog.
+Async Python beats the 1.3 synchronous reference in all four Mac lanes.
+The small handoff spent 159 ms feeding and 54 ms reading, versus 345 ms
+and 79 ms on 1.3. The CLI now publishes a partial batch as soon as the
+input queue empties. The small receipt-wait trial improved from 786 to
+34,501 messages/s.
+
+Restore the checked rows, harness and shared-core profile with the catalog.
+The earlier Mac runs remain available under `mac-arm64-93e9eee2`.
 
 ```sh
-python3 scripts/benchmark_catalog.py restore plain-loops mac-arm64-93e9eee2 OUTPUT
+python3 scripts/benchmark_catalog.py restore plain-loops mac-arm64-beda14c4 OUTPUT
 ```
 
 ## Debian ARM64 VM
 
 Five alternating rounds used native ARM64 builds in the Debian 13 Fusion
-guest with four virtual CPUs and pools on `/tmp` tmpfs. The candidate
-matches the Mac product revision. Rates give the median and full measured
-range.
+guest with four virtual CPUs and pools on `/tmp` tmpfs. These earlier
+trials use `93e9eee2` and the original C verifier. Rates give the median
+and full measured range.
 
 | Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
 | --- | --- | --- | ---: | ---: | ---: |
