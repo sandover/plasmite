@@ -309,6 +309,30 @@ done
 plasmite follow "udp://127.0.0.1:${udp_port}/sensors" --last 1 --one >udp.jsonl
 assert_contains udp.jsonl '"tags":["sensor"]' "Collect sensor readings over UDP"
 
+# Run the JSON datagram recipes from the README and cookbook with the test port.
+command -v nc >/dev/null || fail "the UDP recipes require nc"
+printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 127.0.0.1 "${udp_port}"
+for _ in $(seq 1 60); do
+  plasmite fetch sensors --last 1 >udp-readme.jsonl
+  if jq -e '.seq == 2 and .meta.tags == [] and .data == {"temp_c": 21.4}' udp-readme.jsonl >/dev/null; then
+    udp_readme_stored=true
+    break
+  fi
+  sleep 0.05
+done
+[[ "${udp_readme_stored:-false}" == true ]] || fail "README JSON datagram was not stored"
+
+printf 'sensors\0{"data":{"temp_c":21.4},"tags":["sensor"]}' | nc -u -w1 127.0.0.1 "${udp_port}"
+for _ in $(seq 1 60); do
+  plasmite fetch sensors --last 1 >udp-cookbook.jsonl
+  if jq -e '.seq == 3 and .meta.tags == ["sensor"] and .data == {"temp_c": 21.4}' udp-cookbook.jsonl >/dev/null; then
+    udp_cookbook_stored=true
+    break
+  fi
+  sleep 0.05
+done
+[[ "${udp_cookbook_stored:-false}" == true ]] || fail "cookbook JSON datagram was not stored"
+
 # Send raw bytes without Plasmite on the device
 python3 - "${udp_port}" <<'PY'
 import socket
