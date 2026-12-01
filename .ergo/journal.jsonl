@@ -1752,3 +1752,4 @@
 {"version":1,"task_id":"EWJOWM","kind":"result","at":"2026-12-01T03:13:15.747982Z","text":"Matched device runs verified all readings; 2.0 batching reduced feed-to-read p99 and worker CPU on each host."}
 {"version":1,"task_id":"35ODLL","kind":"result","at":"2026-12-01T03:14:16.011063Z","text":"On Debian, a 1 MiB stdout pipe reduced 2.0 median drain 14% versus 64 KiB. A 6% gap to 1.3 remained at 1 MiB."}
 {"version":1,"task_id":"WEANQO","kind":"block","at":"2026-12-01T03:17:07.183472Z","text":"Elevated SSH lifecycle passed. The signed-in Windows console had a standard token, so the hidden probe stopped before install. The remaining disposable desktop install and uninstall need visible administrator approval."}
+{"version":1,"task_id":"7FTIHM","kind":"result","at":"2026-12-01T03:28:35.691342Z","text":"Windows raw timestamps expose clock skew. Delivery counts and CPU are valid; retiming latency with a common clock."}

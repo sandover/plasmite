@@ -62,16 +62,17 @@ arrival schedule.
 | Debian ARM64 VM | 4,000 | 5.64 / 0.91 / 0.52 ms | 0.96 / 0.98 / 0.45 s |
 | Limited Debian ARM64 VM | 1,600 | 5.75 / 0.93 / 0.61 ms | 0.37 / 0.40 / 0.22 s |
 | Limited Debian ARM64 VM | 4,000 | 5.43 / 0.95 / 0.57 ms | 0.93 / 1.01 / 0.46 s |
-| Native Windows 11 ARM64 VM | 1,600 | 48.32 / 3.56 / 1.00 ms | 2.22 / 1.73 / 0.69 s |
-| Native Windows 11 ARM64 VM | 4,000 | 50.41 / 1.89 / 0.34 ms | 3.42 / 2.89 / 1.36 s |
+| Native Windows 11 ARM64 VM | 1,600 | Rerun pending | 2.22 / 1.73 / 0.69 s |
+| Native Windows 11 ARM64 VM | 4,000 | Rerun pending | 3.42 / 2.89 / 1.36 s |
 
 Each row gives the median of three five-second trials per path. Hub
 latency starts when the writer calls feed and ends when the reader
 has checked the reading. Worker CPU sums the four writer processes
 and one reader. The limited Debian group had one-quarter CPU and
-512 MiB. The archive includes every trial and the spread. At 1,600/s,
-one Windows batch trial reached 17.81 ms at p99 from feed, while the
-other two were 0.35 ms and 1.00 ms.
+512 MiB. The archive includes every trial and the spread. On Windows,
+some worker timestamps put the reader before the writer. The Windows
+delivery counts and process CPU remain valid. The latency rerun will
+use a common clock for all workers.
 
 The hub workload starts with a complete burst. A device that samples
 uniformly would hold the first reading for 17.5 ms at 400 readings/s
