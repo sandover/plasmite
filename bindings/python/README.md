@@ -169,8 +169,10 @@ from plasmite import aio
 async def main():
     async with aio.open("handoffs", create=True) as pool:
         async with pool.follow(tags=["handoff"]) as reader:
-            message = await reader.get(timeout=5)
-            if message is not None:
+            await pool.feed({"status": "ready"}, tags=["handoff"])
+            print((await anext(reader)).data)
+        async with pool.fetch(last=10, tags=["handoff"]) as reader:
+            async for message in reader:
                 print(message.data)
 
 

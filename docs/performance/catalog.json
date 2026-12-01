@@ -705,6 +705,12 @@
           "sha256": "98914fc053eab0b20b0de0164ca2a51b95372baf9a014163044a7e06c45c3419"
         },
         {
+          "id": "node-feed-receipt-probe-debian",
+          "archive": "plasmite-node-feed-receipt-probe-2026-12-01.tar.gz",
+          "prefix": "node-feed-receipt-probe",
+          "sha256": "5ba6b76e25c4a77cafc34e3f3cd07d96611914e9c3efd7133d1a905bdf8dd02e"
+        },
+        {
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "node-views",
@@ -1009,6 +1015,14 @@
       "report": "bindings/python/benchmarks/asyncio.md",
       "evidence": [
         "bindings/python/benchmarks/async_*"
+      ],
+      "datasets": [
+        {
+          "id": "ready-reads-mac-debian",
+          "archive": "plasmite-async-python-ready-2026-12-01.tar.gz",
+          "prefix": "async-python-ready-reads",
+          "sha256": "1ad35523e0255254c00405544dae02234b42eb9e269417429fda593ca51c7db9"
+        }
       ]
     },
     {
@@ -1397,6 +1411,27 @@
           "archive": "benchmark-model-holdouts-2026-11-23.tar.gz",
           "prefix": "benchmark-model",
           "sha256": "7e9a946d7f955159c3e28411198e75e7deff9c0cf2930daef79b2b69050f4245"
+        }
+      ]
+    },
+    {
+      "id": "plain-loops",
+      "description": "Matched checked retained reads and one-at-a-time handoffs through the documented local APIs and CLI.",
+      "labels": ["Rust", "C", "Python", "asyncio", "Node", "Go", "CLI", "1.3.0", "2.0", "macOS", "Debian", "ARM64"],
+      "report": "docs/performance/plain-loops.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac-arm64-93e9eee2",
+          "archive": "plasmite-plain-loops-mac-93e9eee2.tar.gz",
+          "prefix": "plain-loop-mac-93e9eee2",
+          "sha256": "e27ffc27b722dc22f327810cf5817136dca9bbe4790b5a87bae93d96ad9120ea"
+        },
+        {
+          "id": "debian-arm64-93e9eee2",
+          "archive": "plasmite-plain-loops-debian-93e9eee2.tar.gz",
+          "prefix": "plain-loop-debian-93e9eee2",
+          "sha256": "620475f46b6d5dabc9ba1d68c77a16173bc88ba978b28af3e59db20ffe91f4d1"
         }
       ]
     },

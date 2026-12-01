@@ -1,5 +1,28 @@
 # Python asyncio benchmarks
 
+## Checked ready reads and live handoffs
+
+Five alternating runs checked 14,000 small JSON messages per lane on each
+host. Retained reads start from a prefilled pool. The handoff feeds one
+record and immediately reads it back from a live reader. Both 2.0 packages
+use the same optimized native library. Only the Python ready-read path
+changes. The synchronous 1.3 loop is a reference for asyncio.
+
+| Host and lane | 1.3 sync | 2.0 asyncio before | 2.0 asyncio with ready reads |
+| --- | ---: | ---: | ---: |
+| Mac ARM64 retained | 74 ms | 792 ms | 43 ms |
+| Mac ARM64 handoff | 444 ms | 1,203 ms | 635 ms |
+| Debian ARM64 VM retained | 62 ms | 698 ms | 32 ms |
+| Debian ARM64 VM handoff | 235 ms | 1,254 ms | 204 ms |
+
+On Mac, the new handoff spends 145 ms in feed and 459 ms in the live read
+at the median. The 1.3 reference spends 359 ms in feed and 82 ms in its
+read. Local asyncio feed already runs inline for fast durability. The
+remaining Mac slowdown is in accessing the just-written record.
+
+Restore the samples, drivers and run details with
+`python3 scripts/benchmark_catalog.py restore python-asyncio ready-reads-mac-debian PATH`.
+
 ## Native wait probe
 
 On macOS 27.2.1 (ARM64) with Python 3.14.10, the probe used the local debug library from the working tree at `94dd55a`. One thread blocked on the same native pool notification the server uses. The probe used the server’s one-second recovery interval, checking the pool once after a timeout. It received all 100 writes per reader through native signals, with no deliveries handled by recovery. Idle CPU measures process time over five quiet seconds as a share of one core. Receipt p95 runs from the start of a feed to the last reader receiving its sequence.

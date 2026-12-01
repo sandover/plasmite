@@ -123,6 +123,14 @@ It includes input capture, append, worker dispatch and promise completion.
 These timings alone cannot split those costs. Restore the checked samples
 and driver with `python3 scripts/benchmark_catalog.py restore node-views node-feed-attribution-mac-debian PATH`.
 
+A separate Debian control ran the same typed receipt append on the worker
+and inline. The median for 14,000 checked feed-and-read operations was
+738 ms with the worker, 145 ms inline and 213 ms on 1.3. The feed phase
+took 602 ms with the worker and 67 ms inline. The inline probe used an
+uncontended pool and allowed blocking work. Restore the probe and its
+five alternating rounds with
+`python3 scripts/benchmark_catalog.py restore node-views node-feed-receipt-probe-debian PATH`.
+
 ## Reproduce
 
 The runnable harnesses live in
