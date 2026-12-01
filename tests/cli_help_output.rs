@@ -18,6 +18,7 @@ fn top_level_help_orients_and_routes_readers() {
     assert!(stdout.contains("/blob/main/docs/cookbook.md"));
     assert!(stdout.contains("pool create NAME... [--size SIZE]"));
     assert!(stdout.contains("access list|status|disconnect"));
+    assert!(stdout.contains("--source <NAME>"));
     assert!(stdout.contains("serve install|start|stop|restart|uninstall|logs|status"));
     assert!(stdout.find("Messages:").unwrap() < stdout.find("Pools:").unwrap());
     assert!(stdout.find("Pools:").unwrap() < stdout.find("Sharing:").unwrap());
@@ -29,6 +30,7 @@ fn top_level_help_orients_and_routes_readers() {
         "fetch",
         "follow",
         "duplex",
+        "bridge",
         "doctor",
         "version",
         "completion",
@@ -51,7 +53,9 @@ fn short_root_help_fits_one_screen() {
         stdout.lines().count() <= 35,
         "short help grew past one screen"
     );
-    for command in ["feed", "fetch", "follow", "pool", "serve", "access", "mcp"] {
+    for command in [
+        "feed", "fetch", "follow", "pool", "serve", "access", "mcp", "bridge",
+    ] {
         assert!(
             stdout
                 .lines()
@@ -68,6 +72,7 @@ fn every_public_command_has_usable_help() {
         (&["--help"], "plasmite <COMMAND> [OPTIONS]"),
         (&["pool", "--help"], "plasmite pool"),
         (&["pool", "create", "--help"], "plasmite pool create"),
+        (&["pool", "describe", "--help"], "plasmite pool describe"),
         (&["pool", "info", "--help"], "plasmite pool info"),
         (&["pool", "delete", "--help"], "plasmite pool delete"),
         (&["pool", "list", "--help"], "plasmite pool list"),
@@ -94,10 +99,12 @@ fn every_public_command_has_usable_help() {
         ),
         (&["access", "keys", "--help"], "plasmite access keys"),
         (&["access", "revoke", "--help"], "plasmite access revoke"),
+        (&["access", "untrust", "--help"], "plasmite access untrust"),
         (&["mcp", "--help"], "plasmite mcp"),
         (&["fetch", "--help"], "plasmite fetch"),
         (&["follow", "--help"], "plasmite follow"),
         (&["duplex", "--help"], "plasmite duplex"),
+        (&["bridge", "--help"], "plasmite bridge"),
         (&["doctor", "--help"], "plasmite doctor"),
         (&["version", "--help"], "plasmite version"),
         (&["completion", "--help"], "plasmite completion"),

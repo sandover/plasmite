@@ -37,13 +37,14 @@ Sharing:
   serve    Share pools over HTTPS
   access   Invite people and save connections
   mcp      Connect an AI agent
+  bridge   Connect a serial device (macOS and Linux)
 
 Examples:
   plasmite feed chat --create '{"msg": "hello"}'
   plasmite follow chat
   plasmite fetch chat --last 10
 
-Options: --dir <DIR>, -o/--format <FORMAT>, --color <WHEN>
+Options: --dir <DIR>, -o/--format <FORMAT>, --color <WHEN>, --source <NAME>
 Run plasmite <command> -h for details, or plasmite --help for everything.
 Docs: https://github.com/sandover/plasmite
 "#,
@@ -80,6 +81,7 @@ Sharing:
   access list|status|disconnect       Manage saved connections
   access untrust SHA256               Remove trust for one certificate
   mcp                                 Connect an AI agent over stdin and stdout
+  bridge SERIAL_URL                   Connect a serial device (macOS and Linux)
 
 Other:
   completion SHELL                    Print shell completion code
@@ -100,6 +102,7 @@ Output:
 
 Options:
   --dir <DIR>          Pool directory (default ~/.plasmite/pools)
+  --source <NAME>      Label new messages with a declared source
   -o, --format <FMT>   compact, pretty, json or yaml
   --color <WHEN>       auto, always or never; NO_COLOR is honored
   -h, --help           Short help; --help prints this full version
@@ -258,7 +261,7 @@ INPUT AND OUTPUT
         )]
         input: InputMode,
     },
-    #[command(about = "Move device readings and commands over a serial link")]
+    #[command(about = "Move device readings and commands over a serial link on macOS or Linux")]
     Bridge {
         #[arg(
             value_name = "SERIAL_URL",
@@ -299,7 +302,7 @@ Run `plasmite access invite <name>` in another terminal to create a key."#,
   $ plasmite --dir ./pools access invite laptop
 
 CONSTRAINTS
-  - Request body, follow timeout, and follow stream limits must be positive
+  - --max-body-bytes must be positive
   - The local admin listener stays on loopback; remote clients use HTTPS
   - Installed servers start at boot
   - --udp-follow enables unauthenticated, unencrypted UDP reads and implies UDP input
