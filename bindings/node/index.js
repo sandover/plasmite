@@ -409,8 +409,10 @@ class Reader {
     if (!Number.isInteger(max) || max < 1 || max > 0xffffffff) {
       throw usageError("batch size must be a positive 32-bit integer");
     }
-    const { done, value } = await this._next(timeoutMs, max);
-    return done ? [] : value ?? null;
+    const { done, value } = await this._next(timeoutMs, max === 1 ? undefined : max);
+    if (done) return [];
+    if (value === undefined) return null;
+    return max === 1 ? [value] : value;
   }
 
   async _next(timeoutMs, count) {

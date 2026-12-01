@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Worker } = require('node:worker_threads');
-const { Client } = require('../index');
+const { Client, ErrorKind } = require('../index');
 const { field } = require('../advanced');
 
 async function fixture(run) {
@@ -169,6 +169,28 @@ test('a stream reuses one completion resource across worker reads', async () => 
       assert.equal((await stream.nextJsonWait(0)).status, 2);
       assert.equal(resources, 1);
     } finally { hook.disable(); stream.close(); }
+  });
+});
+
+test('one-item batches preserve waits and end-of-stream results', async () => {
+  await fixture(async pool => {
+    const controller = new AbortController();
+    const live = await pool.follow({ signal: controller.signal });
+    try {
+      assert.equal(await live.readMany({ max: 1, timeoutMs: 5 }), null);
+      const pending = live.readMany({ max: 1 });
+      await assert.rejects(live.readMany({ max: 1 }), { kind: ErrorKind.Busy });
+      await pool.feed({ value: 7 });
+      assert.deepEqual((await within(pending, 500)).map(message => message.data), [{ value: 7 }]);
+      const cancelled = live.readMany({ max: 1 });
+      controller.abort();
+      assert.deepEqual(await within(cancelled, 500), []);
+    } finally { live.close(); }
+    const finite = await pool.fetch();
+    try {
+      assert.deepEqual((await finite.readMany({ max: 1 })).map(message => message.data), [{ value: 7 }]);
+      assert.deepEqual(await finite.readMany({ max: 1 }), []);
+    } finally { finite.close(); }
   });
 });
 
