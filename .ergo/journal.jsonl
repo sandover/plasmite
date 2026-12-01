@@ -1737,3 +1737,4 @@
 {"version":1,"task_id":"4TI7Y6","kind":"done","at":"2026-12-01T00:03:57.106052Z","text":"CLI, HTTPS and MCP read stored JSON in groups. Linux gather writes cut 16 KiB drain time 9%; pipe and corruption checks passed."}
 {"version":1,"task_id":"35ODLL","kind":"result","at":"2026-12-01T00:03:57.133615Z","text":"Linux gather writes improved median from 163.0 to 147.9 ms. 1.3 reached 123.4 ms. Native profile remains."}
 {"version":1,"task_id":"UJIHOZ","kind":"done","at":"2026-12-01T00:04:15.574948Z","text":"Python PNG handoff rose 74% on Debian and 36% on Mac. The catalog records the remaining 1.3 gaps and read profile."}
+{"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-12-01T00:05:57.587969Z","text":"Updated the harness to consume receipts. Local shared HTTP/2 smoke checked 20/20 deliveries and an extra agent call."}

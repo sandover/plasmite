@@ -138,7 +138,10 @@ async def feed(server, session, pool, body, tag):
         json={"data": body, "tags": [tag], "durability": "fast"},
     )
     response.raise_for_status()
-    return int(response.json()["message"]["seq"])
+    receipt = response.json()
+    if server.pool_route == "/v2/pools":
+        receipt = receipt["message"]
+    return int(receipt["seq"])
 
 
 def error_label(error):
