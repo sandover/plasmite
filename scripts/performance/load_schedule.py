@@ -11,11 +11,15 @@ import time
 
 class Clock:
     def __init__(self):
-        self.monotonic = time.perf_counter_ns()
-        self.epoch = time.time_ns()
+        # The CLI runner and workers use the same monotonic clock on one host.
+        # Other drivers still exchange timestamps anchored to wall time.
+        self.offset = 0
+        if os.environ.get("PLASMITE_BENCH_CLOCK") != "monotonic":
+            monotonic = time.perf_counter_ns()
+            self.offset = time.time_ns() - monotonic
 
     def now(self):
-        return self.epoch + time.perf_counter_ns() - self.monotonic
+        return self.offset + time.perf_counter_ns()
 
     def wait_for(self, due):
         while delay := due - self.now():

@@ -3,11 +3,13 @@
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from bench_live_matrix import SCENARIOS, workload_set
-from bench_local_load import fixture_file, summarize, udp_supports_fixture, validate
+from bench_local_load import fixture_file, summarize, udp_supports_fixture, validate, workload_clock
 from bench_retained_reads import load_workload
 from performance.cli_driver import receipt_sequence
+from performance.load_schedule import Clock
 
 
 class WorkloadFormat(unittest.TestCase):
@@ -45,6 +47,37 @@ class WorkloadFormat(unittest.TestCase):
 
 
 class DeliveryAccounting(unittest.TestCase):
+    def test_only_all_cli_workloads_share_the_monotonic_clock(self):
+        workload = {role: {"language": "cli"} for role in ("writers", "readers")}
+        self.assertEqual(workload_clock(workload), "monotonic")
+        workload["readers"]["language"] = "rust"
+        self.assertEqual(workload_clock(workload), "wall-clock-anchored")
+
+    def test_windows_rust_monotonic_is_explicit_and_requires_two_rust_roles(self):
+        workload = {role: {"language": "rust"} for role in ("writers", "readers")}
+        with patch("sys.platform", "win32"):
+            self.assertEqual(workload_clock(workload), "wall-clock-anchored")
+            self.assertEqual(workload_clock(workload, windows_rust_monotonic=True), "windows-qpc")
+            workload["readers"]["language"] = "cli"
+            with self.assertRaisesRegex(ValueError, "two Rust roles"):
+                workload_clock(workload, windows_rust_monotonic=True)
+
+    def test_monotonic_cli_clock_avoids_wall_time(self):
+        with (
+            patch.dict("os.environ", {"PLASMITE_BENCH_CLOCK": "monotonic"}),
+            patch("time.perf_counter_ns", return_value=42),
+            patch("time.time_ns", side_effect=AssertionError("wall time")),
+        ):
+            self.assertEqual(Clock().now(), 42)
+
+    def test_other_workloads_keep_the_existing_wall_time_anchor(self):
+        with (
+            patch.dict("os.environ", {"PLASMITE_BENCH_CLOCK": "wall-clock-anchored"}),
+            patch("time.perf_counter_ns", side_effect=[42, 44]),
+            patch("time.time_ns", return_value=100),
+        ):
+            self.assertEqual(Clock().now(), 102)
+
     def test_current_cli_receipt_has_a_sequence_and_time(self):
         payload = {"id": 3, "reading": 21}
         receipt = {"seq": 2, "time": "2026-11-30T00:00:00.000000000Z"}

@@ -432,7 +432,31 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram
     }
 
 
-def measure(build, workload, writer_count, reader_count, rate, layout):
+def workload_clock(workload, windows_rust_monotonic=False):
+    languages = {workload[role]["language"] for role in ("writers", "readers")}
+    if windows_rust_monotonic:
+        if sys.platform != "win32" or languages != {"rust"}:
+            raise ValueError("the Windows monotonic clock requires Windows and two Rust roles")
+        return "windows-qpc"
+    if languages == {"cli"}:
+        return "monotonic"
+    return "wall-clock-anchored"
+
+
+def check_windows_rust_clock(driver):
+    # Sample between two Python reads to check both the driver capability
+    # and the clock epoch before giving any writer its first deadline.
+    before = time.perf_counter_ns()
+    stamp = int(subprocess.check_output(
+        [*driver.command, "--sample-windows-qpc"],
+        stderr=subprocess.PIPE, text=True, timeout=10,
+    ))
+    after = time.perf_counter_ns()
+    if not before <= stamp <= after:
+        raise ValueError("Rust and Python monotonic clock samples do not agree")
+
+
+def measure(build, workload, writer_count, reader_count, rate, layout, clock):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
@@ -447,6 +471,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
             "PLASMITE_BENCH_FIXTURE": workload["fixture"],
             "PLASMITE_BENCH_BURST": str(workload.get("burst", 1)),
             "PLASMITE_BENCH_BATCH": "1" if build.batch else "0",
+            "PLASMITE_BENCH_CLOCK": clock,
         }
         if source := fixture_file(workload["fixture"]):
             key, contents = source
@@ -510,7 +535,8 @@ def measure(build, workload, writer_count, reader_count, rate, layout):
                                             f"{name}-r{index}", pool_rate * seconds, target=reader_target,
                                             stop_by_pipe=datagram_read))
         await_ready([*writers, *readers])
-        epoch_ns = time.time_ns() + 40_000_000
+        now_ns = time.time_ns if clock == "wall-clock-anchored" else time.perf_counter_ns
+        epoch_ns = now_ns() + 40_000_000
         deadline = time.monotonic() + seconds + 30
         for writer in writers:
             writer.start(epoch_ns)
@@ -547,6 +573,8 @@ def main():
                         action="append", required=True)
     parser.add_argument("--batch-build", metavar="NAME", action="append", default=[],
                         help="exercise batched feeds and reads for this device-hub build")
+    parser.add_argument("--windows-rust-monotonic", action="store_true",
+                        help="use the shared Windows performance counter for a Rust-only workload")
     parser.add_argument("--python", nargs=3, metavar=("BUILD", "BINDINGS", "SDK_LIB"),
                         action="append", default=[])
     parser.add_argument("--go", nargs=3, metavar=("BUILD", "DRIVER", "SDK_LIB"),
@@ -565,6 +593,10 @@ def main():
         parser.error("--repeat must be positive")
     workload = json.loads(args.workload.read_text())
     validate(workload)
+    try:
+        clock = workload_clock(workload, args.windows_rust_monotonic)
+    except ValueError as error:
+        parser.error(str(error))
     builds = [Build.from_args(values) for values in args.build]
     if len({build.name for build in builds}) != len(builds) or any(
         build.pool_format not in {"binary", "plaintext"} for build in builds
@@ -581,6 +613,12 @@ def main():
         if not set(args.batch_build) <= eligible:
             parser.error("each batch build must name a configured 2.0 Rust driver")
         builds = [replace(build, batch=build.name in args.batch_build) for build in builds]
+    if clock == "windows-qpc":
+        for build in builds:
+            try:
+                check_windows_rust_clock(build.drivers["rust"])
+            except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+                parser.error(f"{build.name} cannot use the Windows monotonic clock: {error}")
     metadata = {build.name: build.evidence() for build in builds}
     required = [(role, workload[role]["language"], workload[role]["transport"])
                 for role in ("writers", "readers")]
@@ -595,7 +633,8 @@ def main():
     with gzip.open(args.output, "xt", encoding="utf-8") as output:
         output.write(json.dumps({"version": 1, "workload": workload, "builds": metadata,
                                  "fixture_content": fixture_evidence, "machine": platform.machine(), "os": platform.platform(),
-                                 "host": args.host, "runner_python": platform.python_version()}) + "\n")
+                                 "host": args.host, "runner_python": platform.python_version(),
+                                 "clock": clock}) + "\n")
         for repeat in range(args.repeat):
             random.Random(repeat).shuffle(scenarios)
             for writers, readers, rate in scenarios:
@@ -624,10 +663,10 @@ def main():
                                   "languages": unsupported_fixtures}
                     else:
                         result = {"status": "measured",
-                                  **measure(build, workload, writers, readers, rate, args.layout)}
+                                  **measure(build, workload, writers, readers, rate, args.layout, clock)}
                     sample = {"build": build.name, "repeat": repeat, "writers": writers,
                               "readers_per_pool": readers, "offered_per_second": rate,
-                              "layout": args.layout, **result}
+                              "layout": args.layout, "clock": clock, **result}
                     output.write(json.dumps(sample, separators=(",", ":")) + "\n")
                     output.flush()
                     print(build.name, writers, readers, rate, repeat,

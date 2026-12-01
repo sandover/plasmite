@@ -57,23 +57,50 @@ fn elapsed_cpu_ns(start: Option<u64>) -> Option<u64> {
     cpu_time_ns()?.checked_sub(start?)
 }
 
-struct Clock {
-    instant: Instant,
-    epoch_ns: u64,
+enum Clock {
+    WallTime {
+        instant: Instant,
+        epoch_ns: u64,
+    },
+    #[cfg(windows)]
+    WindowsQpc {
+        frequency: u64,
+    },
 }
 
 impl Clock {
     fn new() -> Self {
+        #[cfg(windows)]
+        if std::env::var("PLASMITE_BENCH_CLOCK").as_deref() == Ok("windows-qpc") {
+            return Self::windows_qpc();
+        }
         let instant = Instant::now();
         let epoch_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos() as u64;
-        Self { instant, epoch_ns }
+        Self::WallTime { instant, epoch_ns }
     }
 
     fn now(&self) -> u64 {
-        self.epoch_ns + self.instant.elapsed().as_nanos() as u64
+        match self {
+            Self::WallTime { instant, epoch_ns } => *epoch_ns + instant.elapsed().as_nanos() as u64,
+            #[cfg(windows)]
+            Self::WindowsQpc { frequency } => {
+                let mut count = 0;
+                assert!(unsafe { QueryPerformanceCounter(&mut count) } != 0 && count >= 0);
+                (count as u128 * 1_000_000_000 / u128::from(*frequency)) as u64
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    fn windows_qpc() -> Self {
+        let mut frequency = 0;
+        assert!(unsafe { QueryPerformanceFrequency(&mut frequency) } != 0 && frequency > 0);
+        Self::WindowsQpc {
+            frequency: frequency as u64,
+        }
     }
 
     fn wait_for(&self, due: u64) {
@@ -85,6 +112,13 @@ impl Clock {
             }
         }
     }
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn QueryPerformanceCounter(count: *mut i64) -> i32;
+    fn QueryPerformanceFrequency(frequency: *mut i64) -> i32;
 }
 
 struct WriterSchedule {
@@ -298,6 +332,11 @@ fn reader(pool: Pool, ready: &Path, mut output: impl Write, expected: usize, fix
 
 fn main() {
     let args: Vec<_> = std::env::args().collect();
+    #[cfg(windows)]
+    if args.get(1).is_some_and(|arg| arg == "--sample-windows-qpc") {
+        println!("{}", Clock::windows_qpc().now());
+        return;
+    }
     let mut pool = local::open(&args[2]).unwrap();
     if args[1] == "finish" {
         local::feed(&mut pool, &json!({"end":true}), false).unwrap();

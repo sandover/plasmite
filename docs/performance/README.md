@@ -200,10 +200,12 @@ follows. Its `pools` field holds the summary. `write_events` lists scheduled
 `[id, sequence, started, returned]` writes. The time of return is the first
 point when the producer can observe the stored result. `read_events` lists
 each reader's verified `[id, sequence, checked]` tuples and any read error.
-Time fields use same-host nanoseconds. Each worker anchors its monotonic
-clock to the system clock once. The pilot records enqueue lateness alongside
-writer start lateness and queue rejections so the report can separate
-scheduler delay from a writer's backlog when the control supports it.
+Time fields use same-host nanoseconds. When both roles use the CLI, all
+workers share the runner's monotonic clock. Use `--windows-rust-monotonic`
+when both roles use Rust on Windows. It checks both drivers against the runner's performance counter
+before scheduling work. Other driver pairs anchor their own monotonic
+clocks to wall time. Results name the clock and keep enqueue lateness,
+writer lateness and queue rejections separate.
 
 Use `--layout neighbor` to add a low-rate second pool and
 `--layout split` to split the offered writes across independent pools.
