@@ -177,7 +177,13 @@ Wall time in microseconds per message, shown as median and range. The final colu
 
 Rust's selected-field and typed-decode controls also ran at both sizes. Their ranges overlapped, with medians within 6% of the earlier API. For Python, CPU time followed wall time. The median paired wall-time increase was 6.8% for small messages and 1.0% for wide messages.
 
-For Rust, run the same `bench_view_streams` lane pairs above with `small 30000` and `wide 5000`. For Python, run [message_surface.py](../../bindings/python/benchmarks/message_surface.py) with `--operation relay --repeats 1`, choosing each revision's native Python package through `PYTHONPATH` and its versioned release library through `PLASMITE_LIB_DIR`. Alternate which revision runs first in each pair.
+For Rust, run the same `bench_view_streams` lane pairs above with `small 30000`
+and `wide 5000`. For Python, use `bindings/python/benchmarks/message_surface.py`
+from `b92a4174` with `--operation relay --repeats 1`. Run that script against
+the two historical builds. It checks the data in the message each build
+returns during setup. Set `PYTHONPATH` to each build's native Python package and
+`PLASMITE_LIB_DIR` to its versioned release library directory. Alternate
+which revision runs first in each pair.
 
 ### Indexed starts and HTTP streaming
 

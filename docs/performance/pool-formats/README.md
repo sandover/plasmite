@@ -285,14 +285,8 @@ every message on all three platforms.
 
 The [benchmark catalog](../catalog.json) lists each saved Mac, Debian and
 Windows dataset, including the constrained Debian runs. The raw samples
-include source revisions and library hashes.
-
-```sh
-python3 scripts/benchmark_catalog.py show pool-formats
-python3 scripts/benchmark_catalog.py restore pool-formats mac /tmp/plasmite-saved-mac
-python3 scripts/benchmark_catalog.py restore release-2.0-decision debian /tmp/plasmite-format-runner
-python3 /tmp/plasmite-format-runner/summary.py /tmp/plasmite-saved-mac
-```
+include source revisions and library hashes. [Reproduce](#reproduce)
+explains how to restore an existing dataset or repeat a run.
 
 ## Remove the extra scan on byte handoffs
 
