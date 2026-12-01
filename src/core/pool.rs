@@ -349,6 +349,10 @@ impl PoolPathGuard {
     pub fn check_current_path(&self) -> Result<(), Error> {
         require_current_path(&self.file, &self.path)
     }
+
+    pub(crate) fn reopen(&self) -> Result<Pool, Error> {
+        Pool::open_file(&self.path, Some(&self.file))
+    }
 }
 
 impl Pool {
@@ -680,6 +684,18 @@ impl Pool {
             path: self.path,
             file: self.file,
         }
+    }
+
+    pub(crate) fn clone_path_guard(&self) -> Result<PoolPathGuard, Error> {
+        let file = self.file.try_clone().map_err(|err| {
+            Error::new(map_io_error_kind(&err))
+                .with_path(&self.path)
+                .with_source(err)
+        })?;
+        Ok(PoolPathGuard {
+            path: self.path.clone(),
+            file,
+        })
     }
 
     pub fn bounds(&self) -> Result<Bounds, Error> {

@@ -137,6 +137,7 @@ test("an old pool handle cannot open a reader on its replacement", { skip: proce
       await replacement.feed({ name: "replacement" });
       for (const open of [pool.follow, pool.fetch]) {
         await assert.rejects(open.call(pool), { kind: ErrorKind.NotFound });
+        await assert.rejects(open.call(pool, { since: "1h" }), { kind: ErrorKind.NotFound });
       }
       const reader = await replacement.fetch();
       try {
@@ -375,6 +376,9 @@ test("a time start seeks retained history on a worker", async () => {
     // this same handle. A short open may queue, and still returns a reader.
     const timeSeeks = Array.from({ length: 4 }, () => pool.fetch({ since: at(target.time) }));
     await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pool.info().bounds.newest, target.seq);
+    pool.setDescription({ about: "Updated during retained time seeks" });
+    assert.equal(pool.info().about, "Updated during retained time seeks");
     const retained = pool.fetch({ since: target.seq });
     const concurrent = await Promise.all([...timeSeeks, retained]);
     try {

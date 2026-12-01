@@ -12,13 +12,15 @@
 
 use crate::abi_remote::{PoolHandle, RemoteFrames};
 use crate::api::internal::UdpPoolTransport;
-use crate::api::{Feed, LocalClient, PoolOptions, PoolRef, Read, Since, TailOutcome, TailState};
+use crate::api::{
+    Feed, LocalClient, PoolOptions, PoolRef, Read, RemotePool, Since, TailOutcome, TailState,
+};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::notify::CancelSignal;
-use crate::core::pool::{Durability, Pool};
+use crate::core::pool::{Durability, Pool, PoolPathGuard};
 #[cfg(test)]
 use serde_json::Value;
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_void};
 use std::os::raw::c_char;
 use std::path::PathBuf;
 use std::ptr;
@@ -1238,37 +1240,36 @@ fn parse_read(options: *const pls_read_options) -> Result<Read, Error> {
     Ok(read.tags(unsafe { batches::tag_spans(options.tags, options.tags_len) }?))
 }
 
-fn read_state(
-    handle: *mut pls_pool,
-    options: *const pls_read_options,
+fn local_read_state(
+    pool: Pool,
+    options: Read,
     live: bool,
-    error: *mut *mut pls_error,
-) -> Result<(StreamState, Arc<CancelSignal>), i32> {
-    let handle = borrow_pool(handle, error)?;
-    let cancel = Arc::new(CancelSignal::default());
-    let options = parse_read(options).map_err(|err| fail(error, err))?;
-    let state = (|| match &handle.pool {
-        PoolHandle::Local(source) => {
-            let pool = Arc::new(source.reopen()?);
-            #[cfg(not(any(target_os = "linux", windows)))]
-            let options = options.cancel(cancel.flag());
-            let state = pool.read_state(options, live)?;
-            #[cfg(any(target_os = "linux", windows))]
-            let state = state.with_cancel_signal(cancel.clone());
-            Ok(StreamState::Local { pool, state })
-        }
-        PoolHandle::Remote(pool) => {
-            let options = options.cancel(cancel.flag());
-            let reader = if live {
-                pool.follow(options)?
-            } else {
-                pool.fetch(options)?
-            };
-            RemoteFrames::start(reader, cancel.flag()).map(StreamState::Remote)
-        }
-    })()
-    .map_err(|err| fail(error, err))?;
-    Ok((state, cancel))
+    cancel: &Arc<CancelSignal>,
+) -> Result<StreamState, Error> {
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let options = options.cancel(cancel.flag());
+    let state = pool.read_state(options, live)?;
+    #[cfg(any(target_os = "linux", windows))]
+    let state = state.with_cancel_signal(cancel.clone());
+    Ok(StreamState::Local {
+        pool: Arc::new(pool),
+        state,
+    })
+}
+
+fn remote_read_state(
+    pool: &RemotePool,
+    options: Read,
+    live: bool,
+    cancel: &CancelSignal,
+) -> Result<StreamState, Error> {
+    let options = options.cancel(cancel.flag());
+    let reader = if live {
+        pool.follow(options)?
+    } else {
+        pool.fetch(options)?
+    };
+    RemoteFrames::start(reader, cancel.flag()).map(StreamState::Remote)
 }
 
 fn open_text(
@@ -1278,14 +1279,33 @@ fn open_text(
     out: *mut *mut pls_reader,
     error: *mut *mut pls_error,
 ) -> i32 {
+    open_text_with(out, error, |cancel| {
+        let pool = borrow_pool(pool, error)?;
+        let options = parse_read(options).map_err(|err| fail(error, err))?;
+        let state = match &pool.pool {
+            PoolHandle::Local(source) => source
+                .reopen()
+                .and_then(|pool| local_read_state(pool, options, live, cancel)),
+            PoolHandle::Remote(pool) => remote_read_state(pool, options, live, cancel),
+        };
+        state.map_err(|err| fail(error, err))
+    })
+}
+
+fn open_text_with(
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
+    start: impl FnOnce(&Arc<CancelSignal>) -> Result<StreamState, i32>,
+) -> i32 {
     if out.is_null() {
         return fail(
             error,
             Error::new(ErrorKind::Usage).with_message("out_stream is null"),
         );
     }
-    let (state, cancel) = match read_state(pool, options, live, error) {
-        Ok(values) => values,
+    let cancel = Arc::new(CancelSignal::default());
+    let state = match start(&cancel) {
+        Ok(state) => state,
         Err(code) => return code,
     };
     let stream = Box::new(pls_reader {
@@ -1297,6 +1317,82 @@ fn open_text(
         *out = Box::into_raw(stream);
     }
     0
+}
+
+enum DetachedReadSource {
+    Local(PoolPathGuard),
+    Remote(RemotePool),
+}
+
+#[repr(C)]
+pub struct pls_detached_read_source {
+    context: *mut c_void,
+    open: unsafe extern "C" fn(
+        *mut c_void,
+        *const pls_read_options,
+        bool,
+        *mut *mut pls_reader,
+        *mut *mut pls_error,
+    ) -> i32,
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+// Capture only the original file identity or remote reference. The caller can
+// release its pool handle lock before the file open, time seek or HTTPS request.
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_pool_capture_read_source(
+    pool: *mut pls_pool,
+    out: *mut pls_detached_read_source,
+    error: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() {
+        return fail(error, Error::new(ErrorKind::Usage));
+    }
+    let pool = match borrow_pool(pool, error) {
+        Ok(pool) => pool,
+        Err(code) => return code,
+    };
+    let source = match &pool.pool {
+        PoolHandle::Local(pool) => pool.clone_path_guard().map(DetachedReadSource::Local),
+        PoolHandle::Remote(pool) => Ok(DetachedReadSource::Remote(pool.clone())),
+    };
+    match source {
+        Ok(source) => {
+            unsafe {
+                out.write(pls_detached_read_source {
+                    context: Box::into_raw(Box::new(source)).cast(),
+                    open: open_detached_read,
+                    release: release_detached_read,
+                });
+            }
+            0
+        }
+        Err(err) => fail(error, err),
+    }
+}
+
+unsafe extern "C" fn open_detached_read(
+    context: *mut c_void,
+    options: *const pls_read_options,
+    live: bool,
+    out: *mut *mut pls_reader,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let source = unsafe { &*context.cast::<DetachedReadSource>() };
+    open_text_with(out, error, |cancel| {
+        let options = parse_read(options).map_err(|err| fail(error, err))?;
+        let state = match source {
+            DetachedReadSource::Local(path) => path
+                .reopen()
+                .and_then(|pool| local_read_state(pool, options, live, cancel)),
+            DetachedReadSource::Remote(pool) => remote_read_state(pool, options, live, cancel),
+        };
+        state.map_err(|err| fail(error, err))
+    })
+}
+
+unsafe extern "C" fn release_detached_read(context: *mut c_void) {
+    drop(unsafe { Box::from_raw(context.cast::<DetachedReadSource>()) });
 }
 
 #[unsafe(no_mangle)]

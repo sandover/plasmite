@@ -11,7 +11,8 @@ use libc::{c_char, c_int};
 use napi::bindgen_prelude::{AsyncTask, BigInt, Buffer, Either, Status};
 use napi::{Env, Error, Result, Task};
 use napi_derive::napi;
-use std::ffi::{CStr, CString};
+use std::ffi::{CStr, CString, c_void};
+use std::mem::MaybeUninit;
 use std::ptr;
 use std::sync::Arc;
 mod completion;
@@ -33,6 +34,28 @@ struct pls_pool_t {
 #[repr(C)]
 struct pls_reader_t {
     _private: [u8; 0],
+}
+
+#[repr(C)]
+struct DetachedReadSource {
+    context: *mut c_void,
+    open: unsafe extern "C" fn(
+        *mut c_void,
+        *const pls_read_options_t,
+        bool,
+        *mut *mut pls_reader_t,
+        *mut *mut pls_error_t,
+    ) -> c_int,
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+// The native source owns a file identity guard or a cloned remote reference.
+unsafe impl Send for DetachedReadSource {}
+
+impl Drop for DetachedReadSource {
+    fn drop(&mut self) {
+        unsafe { (self.release)(self.context) }
+    }
 }
 
 #[repr(C)]
@@ -240,6 +263,11 @@ unsafe extern "C" {
         options: *const pls_read_options_t,
         out: *mut *mut pls_reader_t,
         err: *mut *mut pls_error_t,
+    ) -> c_int;
+    fn pls_internal_pool_capture_read_source(
+        pool: *mut pls_pool_t,
+        out: *mut DetachedReadSource,
+        error: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_pool_free(pool: *mut pls_pool_t);
 
@@ -671,8 +699,9 @@ impl Pool {
             .handle
             .as_ref()
             .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?;
-        let task = OpenReaderTask {
+        let mut task = OpenReaderTask {
             handle: handle.clone(),
+            detached: None,
             finite,
             kind,
             value: to_u64(Either::B(value), "read start")?,
@@ -681,12 +710,26 @@ impl Pool {
         };
         // A timestamp or duration may require scanning retained history.
         if matches!(kind, 3 | 4) {
+            match handle.operation.try_lock() {
+                Ok(operation) => {
+                    let source = task.capture();
+                    drop(operation);
+                    task.detached = Some(match source {
+                        Ok(source) => source,
+                        Err(error) => return Err(error.into_error(env)?),
+                    });
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {}
+                Err(std::sync::TryLockError::Poisoned(_)) => {
+                    return Err(Error::from_reason("pool operation lock poisoned"));
+                }
+            }
             return Ok(Either::B(AsyncTask::new(task)));
         }
         if !task.view {
             // The private raw JSON controls still return a stream synchronously.
             let _operation = self.operation(env)?;
-            return resolve_reader(env, task.open()).map(Either::A);
+            return resolve_reader(env, task.open(None)).map(Either::A);
         }
         // A read open can wait for another operation on a worker instead of
         // reporting Busy or blocking the JavaScript thread on this mutex.
@@ -699,7 +742,7 @@ impl Pool {
                 return Err(Error::from_reason("pool operation lock poisoned"));
             }
         };
-        resolve_reader(env, task.open()).map(Either::A)
+        resolve_reader(env, task.open(None)).map(Either::A)
     }
 
     #[napi]
@@ -977,6 +1020,7 @@ struct StreamState {
 }
 pub struct OpenReaderTask {
     handle: Arc<PoolHandle>,
+    detached: Option<DetachedReadSource>,
     finite: bool,
     kind: u32,
     value: u64,
@@ -985,7 +1029,22 @@ pub struct OpenReaderTask {
 }
 
 impl OpenReaderTask {
-    fn open(&self) -> std::result::Result<Stream, FeedFailure> {
+    fn capture(&self) -> std::result::Result<DetachedReadSource, FeedFailure> {
+        let mut source = MaybeUninit::uninit();
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            pls_internal_pool_capture_read_source(self.handle.ptr, source.as_mut_ptr(), &mut error)
+        };
+        if status != 0 {
+            return Err(FeedFailure(error as usize));
+        }
+        Ok(unsafe { source.assume_init() })
+    }
+
+    fn open(
+        &self,
+        source: Option<&DetachedReadSource>,
+    ) -> std::result::Result<Stream, FeedFailure> {
         let tags = text_spans(&self.tags);
         let options = pls_read_options_t {
             struct_size: std::mem::size_of::<pls_read_options_t>() as u32,
@@ -996,12 +1055,19 @@ impl OpenReaderTask {
         };
         let mut out = ptr::null_mut();
         let mut error = ptr::null_mut();
-        let open = if self.finite {
-            pls_pool_fetch
-        } else {
-            pls_pool_follow
+        let status = unsafe {
+            if let Some(source) = source {
+                (source.open)(source.context, &options, !self.finite, &mut out, &mut error)
+            } else {
+                let open = if self.finite {
+                    pls_pool_fetch
+                } else {
+                    pls_pool_follow
+                };
+                open(self.handle.ptr, &options, &mut out, &mut error)
+            }
         };
-        if unsafe { open(self.handle.ptr, &options, &mut out, &mut error) } != 0 {
+        if status != 0 {
             return Err(FeedFailure(error as usize));
         }
         let pointer = if self.view {
@@ -1020,12 +1086,21 @@ impl Task for OpenReaderTask {
     type JsValue = Stream;
 
     fn compute(&mut self) -> Result<Self::Output> {
-        let _operation = self
-            .handle
-            .operation
-            .lock()
-            .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
-        Ok(self.open())
+        let source = match self.detached.take() {
+            Some(source) => source,
+            None => {
+                let _operation = self
+                    .handle
+                    .operation
+                    .lock()
+                    .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
+                match self.capture() {
+                    Ok(source) => source,
+                    Err(error) => return Ok(Err(error)),
+                }
+            }
+        };
+        Ok(self.open(Some(&source)))
     }
 
     fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Stream> {

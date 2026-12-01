@@ -124,6 +124,7 @@ followed by Go's private exports and header-only wrappers.
 | `pls_internal_builder_finish` | Python extension and ctypes fallback | Makes a checked view from a populated native builder without writing to a pool. |
 | `pls_internal_local_async_read` | Async Python | Opens a local reader and, for follow, subscribes to the shared pool change signal. |
 | `pls_internal_message_native_json` | Python extension and fallback, native Node | Borrows stored JSON for full runtime decoding when byte fields and other types allow it. |
+| `pls_internal_pool_capture_read_source` | Native Node | Keeps the original file identity or remote reference alive so a worker can open a reader and seek without holding the pool handle lock. |
 | `pls_internal_pool_feed_builder_receipt` | Python extension, native Node, C benchmark | Commits typed input and returns a receipt. A bounded attempt can defer with the builder intact for the worker. |
 | `pls_internal_pool_feed_builder_view` | Native Node, Python extension and fallback | Commits a builder and returns an owner, or makes a standalone owner when called with no pool. |
 | `pls_internal_pool_feed_json` | Native Node and Go JSON-result paths | Feeds JSON and serializes the full committed message into a buffer. |
