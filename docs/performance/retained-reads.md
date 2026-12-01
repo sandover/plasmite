@@ -63,7 +63,7 @@ with `python3 scripts/benchmark_catalog.py restore retained-reads cli-pipe-size-
 
 Three separate resource probes per build checked the same 4,096
 records. The 2.0 CLI used about 40 ms of CPU versus 90 ms on 1.3.
-It wrote 128 groups instead of 4,096 individual records. It also
+The write count fell from 4,096 individual records to 128 groups. The 2.0 CLI
 recorded 13,065 minor page faults and 4,151 voluntary context switches
 at the median, compared with 1,371 and 2,393 on 1.3. Reads incurred
 zero major page faults. Together with the pipe-size result, these
@@ -391,6 +391,42 @@ one workload on two hosts.
 python3 scripts/benchmark_catalog.py restore retained-reads https-read-ahead-mac-debian /tmp/https-read-ahead
 ```
 
+### Current Mac and Debian release builds
+
+Each row reflects five paired trials of the 10,000-record workload.
+The reader checked each 16 KiB record and the next live record. These
+are the unconstrained APFS and ext4 runs. Times show trial medians
+and ranges.
+
+| Host and transport | 1.3.0 history drain | 2.0 history drain | Next live, 1.3 → 2.0 |
+| --- | ---: | ---: | ---: |
+| Mac, local | 321.5 ms (319.8–327.1) | 361.0 ms (353.8–367.9) | 1.51 → 3.43 ms |
+| Mac, HTTPS | 595.1 ms (592.5–770.8) | 402.8 ms (399.3–404.0) | 58.38 → 3.87 ms |
+| Debian ARM64 VM, local | 294.1 ms (288.8–313.2) | 331.5 ms (323.4–340.7) | 1.39 → 2.58 ms |
+| Debian ARM64 VM, HTTPS | 407.0 ms (384.0–483.0) | 343.0 ms (331.8–351.1) | 40.93 → 3.31 ms |
+
+All four rows met two seconds. Local median drain increased by about
+12% on the Mac and 13% on Debian. Over HTTPS, it fell by 32% and 16%.
+The baseline used `04db8c01`. The candidate used `960ee2ff` on Mac
+and `e1a4f78f` on Debian.
+
+Warm CLI starts timed `plasmite --version` separately from opening
+a pool or connection. Each figure is a median of nine starts.
+
+| Host | Warm process startup, 1.3 → 2.0 |
+| --- | ---: |
+| Apple M5 Pro | 3.35 → 2.71 ms |
+| Debian ARM64 VM | 0.35 → 0.36 ms |
+| Limited Debian ARM64 VM | 0.89 → 1.07 ms |
+| Native Windows ARM64 VM | 12.20 → 11.43 ms |
+
+The release scenario matrix also has the checked traces, exact builds,
+and startup samples.
+
+```sh
+python3 scripts/benchmark_catalog.py restore release-2.0-decision release-scenario-matrix /tmp/release-history
+```
+
 ### Debian ARM64 with limited CPU and memory
 
 The Debian guest ran both CLIs, the Python verifier, and the HTTPS
@@ -447,11 +483,17 @@ record and drain include CLI startup. The next live record measures
 the same open follow after the reader finishes checking the history.
 These runs used NTFS in VMware Fusion.
 
-The 1.3.0 follower ended before completing the first HTTPS trial.
-Five separate 2.0 HTTPS trials verified all retained and live records.
-The median drain exceeded the two-second target by 3.29 seconds. The
-first checked record took 4.16 seconds, so most of the wait came before
-the first record reached the reader. The cause remains open.
+Neither 1.3.0 HTTPS attempt completed a verified trial. The first
+follower ended early. A second attempt with a longer follow timeout
+reached the test harness deadline. Five separate 2.0 HTTPS trials
+verified all retained and live records. The median drain exceeded the
+two-second target by 3.29 seconds.
+
+The first checked record took 4.16 seconds. Three 2.0 trials requested
+only 128 records from the same 10,000-record history. They still took
+4.16 seconds to reach the first record and 4.18 seconds to finish the
+range at the median. Most of the Windows wait comes before the first
+record arrives. The cause remains open.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore retained-reads native-windows-log-catch-up /tmp/windows-arm64-catch-up

@@ -62,31 +62,34 @@ arrival schedule.
 | Debian ARM64 VM | 4,000 | 5.64 / 0.91 / 0.52 ms | 0.96 / 0.98 / 0.45 s |
 | Limited Debian ARM64 VM | 1,600 | 5.75 / 0.93 / 0.61 ms | 0.37 / 0.40 / 0.22 s |
 | Limited Debian ARM64 VM | 4,000 | 5.43 / 0.95 / 0.57 ms | 0.93 / 1.01 / 0.46 s |
-| Native Windows 11 ARM64 VM | 1,600 | Rerun pending | 2.22 / 1.73 / 0.69 s |
-| Native Windows 11 ARM64 VM | 4,000 | Rerun pending | 3.42 / 2.89 / 1.36 s |
+| Native Windows 11 ARM64 VM | 1,600 | 49.55 / 5.41 / 1.91 ms | 1.64 / 1.66 / 0.59 s |
+| Native Windows 11 ARM64 VM | 4,000 | 52.19 / 3.80 / 1.57 ms | 3.63 / 2.88 / 1.20 s |
 
 Each row gives the median of three five-second trials per path. Hub
 latency starts when the writer calls feed and ends when the reader
 has checked the reading. Worker CPU sums the four writer processes
 and one reader. The limited Debian group had one-quarter CPU and
-512 MiB. The archive includes every trial and the spread. On Windows,
-some worker timestamps put the reader before the writer. The Windows
-delivery counts and process CPU remain valid. The latency rerun will
-use a common clock for all workers.
+512 MiB. The Windows rerun used a shared monotonic clock across all
+workers. At 1,600/s, median p99 from scheduled burst arrival was
+9.94 ms for single feeds and 17.12 ms for batched feeds. This clock
+includes the time before feed begins. The archive includes each trial
+and spread.
 
 The hub workload starts with a complete burst. A device that samples
 uniformly would hold the first reading for 17.5 ms at 400 readings/s
 per writer, or 7 ms at 1,000 readings/s per writer. Those seven sample
 intervals are separate from hub delivery. The tests used local pools
-on APFS, ext4, and NTFS. They did not time a physical device link.
+on APFS, ext4, and NTFS. Physical link timing remains open.
 
 The paired releases used 1.3.0 `04db8c01` and 2.0 `960ee2ff` on Mac,
 `e1a4f78f` on Debian and `55158db1` on native Windows. Their 2.0
-product code is identical for this Rust path. The archive contains
-the executable hashes, workload, and benchmark driver from `8e5fe3a2`.
+product code is identical for this Rust path. The sample headers give
+the executable hashes and workload. The Mac and Debian drivers came
+from `8e5fe3a2`. The Windows results use the clock fix in `dbe8126f`.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore local-rust-load device-hub-batched /tmp/device-hub
+python3 scripts/benchmark_catalog.py restore release-2.0-decision release-scenario-matrix /tmp/device-hub-windows-rerun
 ```
 
 ## Local batches and piped feeds
@@ -383,6 +386,75 @@ deliveries. The archive includes the workload, runner and build hashes.
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-agent-team-cli /tmp/agent-team-evidence
 ```
 
+### Matched agent-team workloads on the 2.0 candidate
+
+Sixteen readers checked every 16 KiB diff from a writer offering five
+diffs per second. Local and HTTPS each ran three paired ten-second
+trials per host. Their clocks start at the scheduled arrival. The
+separate 2.0 MCP trials time feed to the last checked read. They use
+the current MCP follow contract. All three paths check full data and
+sequence.
+
+| Host | Local p99, 1.3 → 2.0 | HTTPS p99, 1.3 → 2.0 | 2.0 MCP p99 |
+| --- | ---: | ---: | ---: |
+| Apple M5 Pro | 70.06 → 11.03 ms | 70.30 → 17.24 ms | 16.86 ms |
+| Debian ARM64 VM | 56.17 → 3.78 ms | 57.11 → 9.43 ms | 26.47 ms |
+| Limited Debian ARM64 VM | 61.75 → 5.64 ms | 62.36 → 56.23 ms | 74.56 ms |
+| Native Windows ARM64 VM | 56.11 → 11.38 ms | 63.88 → 54.52 ms | 55.38 ms |
+
+| Host | Sixteen quiet local readers, 1.3 → 2.0 | Server with sixteen quiet MCP readers, 2.0 |
+| --- | ---: | ---: |
+| Apple M5 Pro | 0.58% → 0.11% | 0.15% |
+| Debian ARM64 VM | 2.80% → 0.09% | 0.17% |
+| Limited Debian ARM64 VM | 3.05% → 0.12% | 0.09% |
+| Native Windows ARM64 VM, 12 s | 0.91% → 1.56% | 0.00–0.31% |
+| Native Windows ARM64 VM, 30 s | 1.82% → 1.15% | |
+
+CPU figures are percentages of one core. The local sample sums all
+sixteen Rust readers. The MCP sample measures server CPU over 35 seconds
+with the calls open. Windows local readers exceeded the one-percent
+target in both 2.0 samples.
+
+### Matched four-writer fan-in
+
+Four local Rust writers shared one pool. The runner varied the number
+of readers and checked the full JSON body and sequence at all readers.
+The table gives median trial p99 from scheduled arrival to the last
+reader across three paired trials.
+
+| Host | Readers | 1,000 writes/s, 1.3 → 2.0 | 4,000 writes/s, 1.3 → 2.0 |
+| --- | ---: | ---: | ---: |
+| Apple M5 Pro | 1 | 58.79 → 2.00 ms | 58.11 → 0.51 ms |
+| Apple M5 Pro | 4 | 60.03 → 2.03 ms | 59.27 → 0.54 ms |
+| Debian ARM64 VM | 1 | 5.44 → 0.46 ms | 5.11 → 0.15 ms |
+| Debian ARM64 VM | 4 | 32.48 → 0.56 ms | 15.35 → 0.14 ms |
+| Limited Debian ARM64 VM | 1 | 5.44 → 0.51 ms | 5.12 → 0.16 ms |
+| Limited Debian ARM64 VM | 4 | 39.58 → 1.17 ms | 24.43 → 1,304.53 ms |
+| Native Windows ARM64 VM | 1 | 50.75 → 1.72 ms | 50.64 → 0.93 ms |
+| Native Windows ARM64 VM | 4 | 51.34 → 1.96 ms | 50.94 → 1.28 ms |
+
+At 1,000 writes/s, every 2.0 reader received every scheduled record
+and p99 stayed within 10 ms. With a quarter CPU, four readers at
+4,000 writes/s reached the limit sooner. The 2.0 writer queues rejected
+945 of 48,000 attempts across three trials. The 1.3 queues admitted
+them all. Both releases delivered every committed message.
+
+The Mac also ran two shorter four-reader stress trials per build at each
+of 16,000 and 64,000 offered writes/s. Both releases delivered all
+scheduled records at 16,000/s. At 64,000/s, the 2.0 writer queues rejected
+5,541–6,733 of 128,000 scheduled writes per trial, down from 28,301–29,226
+on 1.3. All readers received every committed record. The 2.0 p99 rose
+to 77.91–79.96 ms, so 64,000/s exceeded useful capacity for that test.
+
+These matched agent-team and fan-in trials used 1.3.0 `04db8c01`
+and the 2.0 product code from `960ee2ff` on Mac, `e1a4f78f` on
+Debian, and `55158db1` on Windows. The archive records the executable
+hashes, case settings, and clock for each run.
+
+```sh
+python3 scripts/benchmark_catalog.py restore release-2.0-decision release-scenario-matrix /tmp/release-scenario-matrix
+```
+
 ## Reproduce and inspect the Rust sweep
 
 See the [runner instructions](README.md#shared-workloads). The evidence
@@ -489,8 +561,24 @@ one core and 512 MiB of memory. Starting the clock at scheduled arrival
 also counts time waiting to start a write. With that clock, the limited
 Debian 769 KiB workload reached a median trial p99 of 14.8 ms in 2.0
 versus 12.0 ms in 1.3.0. One normal Debian 192 KiB trial reached
-73.4 ms in 2.0, with the delay before feed began. Memory use and
-retention remain open.
+73.4 ms in 2.0, with the delay before feed began.
+
+The storage companion ran the same paced producer and reader and
+sampled their combined resident memory every 25 ms. Each process
+counts the pages it maps, including shared pool pages. The runner then
+filled the 64 MiB pool through wraparound and counted retained images
+from the sequence bounds.
+
+| Host | 192 KiB peak RSS, 1.3 → 2.0 | 769 KiB peak RSS, 1.3 → 2.0 |
+| --- | ---: | ---: |
+| Apple M5 Pro | 31.11 → 40.23 MiB | 32.44 → 37.78 MiB |
+| Debian ARM64 VM | 29.02 → 37.91 MiB | 30.68 → 28.85 MiB |
+| Limited Debian ARM64 VM | 29.02 → 38.12 MiB | 32.48 → 28.85 MiB |
+| Native Windows ARM64 VM | 34.66 → 50.15 MiB | 28.17 → 39.71 MiB |
+
+Each host kept 335 images at 192 KiB on 1.3 and 251 on 2.0.
+At 769 KiB, it kept 83 on 1.3 and 62 on 2.0. The 2.0 pool gives
+up about a quarter of its image history at the same file size.
 
 ### Release scenario coverage
 
@@ -502,11 +590,11 @@ candidate comparisons remain a separate check.
 
 | Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM | Native Linux x64 runner | Native Windows x64 runner |
 | --- | --- | --- | --- | --- | --- | --- |
-| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
+| Agent team | Measured on the target, [agent-team runs](#matched-agent-team-workloads-on-the-20-candidate) | Measured on the target, [agent-team runs](#matched-agent-team-workloads-on-the-20-candidate) | Measured on the target, [agent-team runs](#matched-agent-team-workloads-on-the-20-candidate) | Measured on the target, [native ARM64](#matched-agent-team-workloads-on-the-20-candidate) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
 | Device hub | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [native ARM64](#device-hub-with-batched-reads-and-writes) | Missing | Missing |
 | CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Measured on the target, [local and HTTPS](retained-reads.md#debian-arm64-with-limited-cpu-and-memory) | Measured on the target, [native local and 2.0 HTTPS](retained-reads.md#windows-arm64-native) | Missing | Missing |
 | Image handoff | Measured on the target, [192 and 769 KiB images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native ARM64](#native-image-handoff) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) |
-| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |
+| Fan-in | Measured on the target, [four local writers](#matched-four-writer-fan-in) | Measured on the target, [four local writers](#matched-four-writer-fan-in) | Measured on the target, [four local writers](#matched-four-writer-fan-in) | Measured on the target, [native ARM64](#matched-four-writer-fan-in) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |
 
 UDP image handoff at the scenario's payload sizes is unsupported. Tests
 at those sizes use local access or HTTPS. The virtual link checks both
