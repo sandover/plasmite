@@ -87,7 +87,7 @@ All ordinary calls succeeded with the streams open. With the stalled reader,
 feed, finite fetch, and MCP info p95 stayed below twice their idle times in
 the macOS and Debian rows. Finite fetch p95 exceeded twice idle in both
 Windows emulation trials. MCP info p95 also exceeded twice idle on Windows
-shared HTTP/2. Native Linux and Windows x64 capacity checks remain open.
+shared HTTP/2. The native x64 comparison below uses the current candidate.
 
 In [the first short macOS HTTP/1.1 trial](#archived-evidence "macos-h1-mixed-quick.json"),
 MCP info p95 rose from 8.29 to 31.37 ms. The two repeats used 40 samples per
@@ -284,23 +284,80 @@ heartbeat. Use the same
 payload sizes and rates for each build. Alternate before-and-after runs and
 compare the spread before drawing conclusions.
 
-## Compare native Linux and Windows x64
+## Native Linux and Windows x64 checks
 
-The [native x64 workflow](../../../.github/workflows/watcher-capacity.yml)
-builds the pull request's head and the pinned baseline independently on
-hosted Ubuntu and Windows x64. It repeats the single-reader and mixed-load
-checks with both connection shapes. The fixed-count check exercises the
-old admission limit at 64 and 65 Events streams and measures the candidate
-at 64, 256 and 1,000. The mixed checks use 63 watchers for the shared
-baseline and 1,032 for the full candidate load, with one extra follower
-stalled. A longer idle sample for each full-load connection shape spans an
-Events heartbeat.
+Native x64 guests running Ubuntu 22.04 and Windows Server 2022 each
+completed 60 trials with baseline `234cc5b` and candidate `960ee2ff`.
+On each host the candidate's eight full-load trials admitted 1,032
+watchers, stalled one extra follower, committed all 5,760 scheduled
+writes and delivered all 297,216 matching receipts. All short calls
+succeeded, including the extra agent call with streams open. At each
+tested rate and connection shape, at least one short-call p95 exceeded
+twice idle. [Hosted CI evidence](https://github.com/sandover/plasmite/actions/runs/46565707986)
 
-Each artifact contains the exact build IDs and hashes, harness sources,
-ordered commands and one report per finished trial. A separate log keeps
-fixture failures visible. The workflow preserves finished reports if the
-measurement step times out. Reproduce the same checks on a native x64 host
-with the pinned release executables.
+| Host and connections | Offered writes/s | Achieved writes/s | Last receipt p95 | Slowest short-call p95 under load |
+| --- | ---: | ---: | ---: | ---: |
+| Linux, shared HTTP/2 | 20 | 20.08 | 12.24–13.80 ms | 5.17–5.33 ms |
+| Linux, separate HTTP/1.1 | 20 | 20.08 | 22.56–24.63 ms | 17.56–18.28 ms |
+| Linux, shared HTTP/2 | 100 | 100.04–100.05 | 13.28–13.69 ms | 18.01–18.63 ms |
+| Linux, separate HTTP/1.1 | 100 | 90.26–91.82 | 55.59–55.66 ms | 32.49–34.66 ms |
+| Windows, shared HTTP/2 | 20 | 20.07–20.08 | 20.39–20.90 ms | 15.27–19.35 ms |
+| Windows, separate HTTP/1.1 | 20 | 20.07–20.08 | 29.67–30.35 ms | 26.55–27.35 ms |
+| Windows, shared HTTP/2 | 100 | 98.90–99.63 | 1.12–1.23 s | 44.66–51.93 ms |
+| Windows, separate HTTP/1.1 | 100 | 55.71–56.25 | 263.46–264.61 ms | 210.23–211.83 ms |
+
+Each row spans two trials. The slowest short-call value is the highest
+of that trial's feed, fetch and MCP info p95 values. At 100 writes/s,
+Windows shared HTTP/2 sent near the offered rate. The p95 to reach the
+last reader exceeded one second. The Windows separate-connection publisher took 21.3 to
+21.5 seconds to commit a schedule intended for 12 seconds.
+
+Both hosts admitted the candidate's fixed counts through 1,000 Events
+streams across one or ten pools. The baseline rejected the 65th Events
+stream on both hosts and connection shapes. Its shared slots also blocked
+finite fetches. In two Windows baseline trials with 63 mixed watchers and
+one stalled follower, a renewing MCP follow received `Busy` and missed
+deliveries. The candidate's loaded results at 63 watchers preserve the
+comparison at the baseline's admission range.
+
+The full-load 32-second samples span an Events heartbeat. Idle CPU on
+Linux was 0.59% of one core on shared HTTP/2 and 0.47% on separate HTTP/1.1.
+Windows measured 0.00% at the sampler's resolution and 0.10%, respectively.
+In those samples Linux held 44 or 1,054 descriptors, and Windows held 293
+or 1,335 handles. See the raw counts for the resource costs at each level.
+
+### A single reader
+
+Every single-reader trial delivered all 40 expected messages. Separate
+HTTP/1.1 p95 rose beyond the measured repeat spread on both native hosts.
+
+| Host and reader | Baseline delivery p95 | Candidate delivery p95 |
+| --- | ---: | ---: |
+| Linux Events stream | 2.12–2.21 ms | 2.74–2.81 ms |
+| Linux HTTP follower | 1.72–1.85 ms | 2.72–2.84 ms |
+| Windows Events stream | 3.49–3.95 ms | 5.12–5.15 ms |
+| Windows HTTP follower | 2.84–3.46 ms | 4.99–5.32 ms |
+
+The idle and loaded feed control ranges overlap for the overall
+single-reader comparisons on each host. The delivery clock spans the
+feed request through receipt of the message. The candidate wakes an
+async watcher and schedules a bounded storage read after the shared
+waiter signals. That handoff could account for some of the difference.
+Shared HTTP/2 improved Linux single-reader delivery from 22.56–31.95 ms to
+1.93–2.15 ms. On Windows it moved from 2.11–2.27 ms to 2.55–2.69 ms.
+
+### Reproduce the native x64 comparison
+
+Restore the exact build metadata, harness sources, case logs and results.
+The archive also carries the hosted workflow from Git revision
+`960ee2ff1e6e452dde8e15aeec3fe4b92d6b6ca0` at
+`.github/workflows/watcher-capacity.yml`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore watchers native-x64-960ee2ff PATH
+```
+
+Run the matrix on a native x64 host with both pinned release builds.
 
 ```sh
 python3 -B docs/performance/watcher-capacity/run_matrix.py \

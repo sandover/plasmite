@@ -394,6 +394,14 @@
           "sha256": "e132482984bffb1ac6cacec72114dfff86f2fe969ceb45067c804172703020a0"
         },
         {
+          "id": "native-x64-960ee2ff",
+          "archive": "plasmite-watcher-native-x64-960ee2ff.tar.gz",
+          "prefix": "watcher-native-46565707986",
+          "sha256": "e1aa7ace0628699cf9656811c06be5731c0540863ecbd319eae394948223dd51",
+          "workflow_revision": "960ee2ff1e6e452dde8e15aeec3fe4b92d6b6ca0",
+          "workflow_path": ".github/workflows/watcher-capacity.yml"
+        },
+        {
           "id": "historical-runs",
           "archive": "plasmite-historical-run-evidence.tar.gz",
           "prefix": "watchers",
