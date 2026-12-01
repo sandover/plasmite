@@ -1788,3 +1788,23 @@
 {"version":1,"task_id":"M7L5IT","kind":"claim","at":"2026-12-01T17:27:46.703119Z","agent":"codex"}
 {"version":1,"task_id":"UKW5WX","kind":"result","at":"2026-12-01T17:30:18.142738Z","agent":"codex","text":"Moved timestamp and duration seeks to a worker. The Node suite passed, including a 16,385-record scan and abort."}
 {"version":1,"task_id":"UKW5WX","kind":"done","at":"2026-12-01T17:30:18.173696Z","agent":"codex","text":"Ready local reads and asynchronous time starts are implemented and tested. The measured replay gap has approval."}
+{"version":1,"task_id":"RU22L5","kind":"created","at":"2026-12-01T17:37:12.176357Z"}
+{"version":1,"task_id":"SF7OD4","kind":"created","at":"2026-12-01T17:37:12.21586Z"}
+{"version":1,"task_id":"PIJLD3","kind":"created","at":"2026-12-01T17:37:12.245592Z"}
+{"version":1,"task_id":"JGB6OP","kind":"created","at":"2026-12-01T17:37:12.275955Z"}
+{"version":1,"task_id":"PB6BSW","kind":"created","at":"2026-12-01T17:37:12.31328Z"}
+{"version":1,"task_id":"5UK6FG","kind":"created","at":"2026-12-01T17:37:12.348898Z"}
+{"version":1,"task_id":"RU22L5","kind":"claim","at":"2026-12-01T17:37:12.618593Z","agent":"codex"}
+{"version":1,"task_id":"SF7OD4","kind":"claim","at":"2026-12-01T17:37:12.648095Z","agent":"codex"}
+{"version":1,"task_id":"PIJLD3","kind":"claim","at":"2026-12-01T17:37:12.675103Z","agent":"codex"}
+{"version":1,"task_id":"5UK6FG","kind":"claim","at":"2026-12-01T17:37:12.703189Z","agent":"codex"}
+{"version":1,"task_id":"V62ZWS","kind":"result","at":"2026-12-01T17:37:12.729929Z","text":"Brandon approved current admission caps and absolute p95 targets: 50 ms short calls and 100 ms last-watcher delivery."}
+{"version":1,"task_id":"PAV7OI","kind":"result","at":"2026-12-01T17:37:12.753732Z","text":"Brandon accepted the measured plaintext performance trade-offs for 2.0. EWJOWM still owns the candidate measurements."}
+{"version":1,"task_id":"PAV7OI","kind":"done","at":"2026-12-01T17:38:41.764537Z","text":"Brandon accepted the measured plaintext trade-offs. The memo and architecture record the decision; candidate evidence stays with EWJOWM."}
+{"version":1,"task_id":"M7L5IT","kind":"done","at":"2026-12-01T17:39:23.265025Z","agent":"codex","text":"Brandon reviewed the binding map. It now inventories all Go private exports and cgo wrappers."}
+{"version":1,"task_id":"F6YW3J","kind":"done","at":"2026-12-01T17:39:23.302703Z","text":"Sequenced the approved Go and Node receipt changes ahead of candidate checks. Portable HTTP review is after 2.0."}
+{"version":1,"task_id":"V62ZWS","kind":"done","at":"2026-12-01T17:39:23.330728Z","text":"Brandon accepted the current caps and absolute p95 targets. The operating envelope and native-host results are documented."}
+{"version":1,"task_id":"PIJLD3","kind":"done","at":"2026-12-01T17:41:34.536833Z","agent":"codex","text":"Finite fetch, MCP and short storage slots wait up to two seconds. Queue release, Busy and class isolation checks passed."}
+{"version":1,"task_id":"5UK6FG","kind":"done","at":"2026-12-01T17:42:03.14081Z","agent":"codex","text":"Checked all 4,096 UDP deliveries at the default 64 slots, Busy for the 65th, and delivery after replacing a subscriber."}
+{"version":1,"task_id":"RU22L5","kind":"done","at":"2026-12-01T17:42:17.849839Z","agent":"codex","text":"Node uses the existing builder receipt and public JSON receipt. Node tests and both package smoke checks passed."}
+{"version":1,"task_id":"SF7OD4","kind":"done","at":"2026-12-01T17:44:34.837073Z","agent":"codex","text":"Go descriptor receipts share the builder commit. Public JSON uses the C receipt; native Go, HTTPS and UDP tests passed."}
