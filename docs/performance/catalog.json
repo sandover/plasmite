@@ -672,7 +672,8 @@
       "labels": [
         "JavaScript",
         "Node",
-        "macOS"
+        "macOS",
+        "Debian"
       ],
       "report": "docs/performance/language-boundary-results/node-views/README.md",
       "evidence": [
@@ -684,6 +685,12 @@
           "archive": "plasmite-node-read-handoff-2026-11-30.tar.gz",
           "prefix": "node-read-handoff",
           "sha256": "4bd395297691d731183799f8c535e7e2228cdabdf2cab86d8ec86bbf603fd014"
+        },
+        {
+          "id": "node-retained-inline-debian",
+          "archive": "plasmite-node-retained-inline-2026-12-01.tar.gz",
+          "prefix": "node-retained-inline",
+          "sha256": "acbb169a9823b288a7300e5468edaec3072dd7a85b415ce37e44acd99df603e9"
         },
         {
           "id": "historical-samples",

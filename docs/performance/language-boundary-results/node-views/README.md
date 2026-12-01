@@ -26,17 +26,47 @@ took 57 ms in that diagnostic run. The 1.3 synchronous check took 62 ms.
 Restore the result files, drivers, and profiles with
 `python3 scripts/benchmark_catalog.py restore node-views node-read-handoff-mac-debian PATH`.
 
-Natural property access uses Proxy wrappers over immutable Lite3. Reading a
-selected field avoids constructing unused JavaScript objects. Arrays support
-iteration; explicit native conversion builds ordinary containers. A child
-retains its entire message. See the [Node SDK](../../../../bindings/node/README.md)
-for the public interface.
+Node views let callers read a selected field without constructing unused
+JavaScript objects. Natural property access uses Proxy wrappers, and explicit
+native conversion builds ordinary containers. A child retains its entire
+message. See the [Node SDK](../../../../bindings/node/README.md) for the public
+interface. The earlier experiments below used Lite3.
 
 Native streams keep parked reads off Node's shared filesystem and DNS worker
 pool. This improves delivery to a rare active reader among many idle readers,
 while private workers and per-handle waits consume threads and memory. Tiny
 message views and full conversion can cost more than JSON; the comparisons
 below retain those limits.
+
+### Isolating the thread handoff on Debian
+
+Node 2.0 sends each single read to a worker, even when the record is already
+in the pool. The worker checks for a ready record and posts its result back to
+Node's event loop. To measure the cost, a scratch addon built from
+`fda3670e` ran the same native read and produced the same message view inline.
+The inline test also skipped the promise and async iterator bookkeeping.
+
+Five alternating rounds on the ARM64 Debian 13 Fusion VM with Node v24.22.3
+checked the sequence and two fields in each of 14,000 retained messages.
+Each round seeded a fresh pool before timing. The VM ran without the Pi-like
+CPU limit.
+
+| Read path | Calls | Median ms (range) |
+| --- | ---: | ---: |
+| 1.3 synchronous read and JSON parse | 14,000 | 54.7 (53.3–56.2) |
+| 2.0 async single read | 14,000 | 638.1 (608.2–701.6) |
+| 2.0 inline probe | 14,000 | 61.8 (60.1–81.7) |
+| 2.0 async batch, up to 64 records | 219 | 58.4 (57.0–61.4) |
+
+The inline probe removed about 99% of the extra wall time over 1.3 in this
+workload. A separate test held the pool file lock for 150 ms in another
+process. The inline zero-timeout read still blocked for 150 ms. The timeout
+limits the wait for a new message. The worker also protects the event loop
+from lock waits and long scans. A production fast path needs a small work
+limit and must hand off immediately if it can't take the lock.
+
+Restore the scripts, raw samples and artifact hashes with
+`python3 scripts/benchmark_catalog.py restore node-views node-retained-inline-debian PATH`.
 
 ## Reproduce
 
