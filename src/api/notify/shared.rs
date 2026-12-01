@@ -70,6 +70,7 @@ impl SharedPoolWaiters {
             .name("plasmite-pool-wait".into())
             .spawn(move || {
                 let mut newest = newest;
+                let mut notified_hint = None;
                 let mut notify = notify;
                 loop {
                     {
@@ -84,24 +85,23 @@ impl SharedPoolWaiters {
                     let previous_hint = notify
                         .as_ref()
                         .and_then(super::NotifyHandle::observed_progress);
-                    let advanced = match notify
+                    let wait = match notify
                         .as_mut()
                         .map(|handle| handle.wait(Duration::from_secs(1)))
                     {
-                        Some(NotifyWait::Signaled) => {
-                            previous_hint.is_some()
-                                && previous_hint
-                                    != notify
-                                        .as_ref()
-                                        .and_then(super::NotifyHandle::observed_progress)
-                        }
-                        Some(NotifyWait::TimedOut) => false,
+                        Some(wait @ (NotifyWait::Signaled | NotifyWait::TimedOut)) => wait,
                         Some(NotifyWait::Unavailable) | None => {
                             notify = None;
                             std::thread::sleep(Duration::from_millis(50));
-                            false
+                            NotifyWait::Unavailable
                         }
                     };
+                    let hint = notify
+                        .as_ref()
+                        .and_then(super::NotifyHandle::observed_progress);
+                    let advanced = wait == NotifyWait::Signaled
+                        && previous_hint.is_some()
+                        && hint != previous_hint;
                     let mut removed = false;
                     match worker_pool.check_current_path().and_then(|()| {
                         // Readers verify their own position after a wake. A
@@ -113,9 +113,21 @@ impl SharedPoolWaiters {
                             worker_pool.bounds().map(Some)
                         }
                     }) {
-                        Ok(Some(bounds)) if newest == bounds.newest_seq => continue,
-                        Ok(Some(bounds)) => newest = bounds.newest_seq,
-                        Ok(None) => {}
+                        Ok(Some(bounds)) => {
+                            // Compare the full sequence to the 48-bit hint
+                            // without truncating it. A recovered publication
+                            // with no corresponding wake still needs a callback.
+                            let already_notified = bounds.newest_seq.is_some()
+                                && bounds.newest_seq == notified_hint
+                                && bounds.newest_seq == hint;
+                            let unchanged = newest == bounds.newest_seq;
+                            newest = bounds.newest_seq;
+                            notified_hint = None;
+                            if unchanged || already_notified {
+                                continue;
+                            }
+                        }
+                        Ok(None) => notified_hint = hint,
                         Err(error) if error.kind() == ErrorKind::NotFound => removed = true,
                         Err(_) => std::thread::sleep(Duration::from_millis(50)),
                     }
@@ -165,6 +177,34 @@ mod tests {
     use super::*;
     use crate::api::{Feed, PoolOptions};
     use std::sync::mpsc;
+
+    #[test]
+    fn quiet_recovery_poll_does_not_repeat_a_progress_callback() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("no-repeat");
+        let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        let waiters = SharedPoolWaiters::default();
+        let (changed, received) = mpsc::channel();
+        let (_, _subscription) = waiters
+            .subscribe(
+                &pool,
+                || Pool::open(&path).map(Arc::new),
+                move |removed| {
+                    let _ = changed.send(removed);
+                },
+            )
+            .unwrap();
+        pool.feed(&serde_json::json!({"n": 1}), Feed::new())
+            .unwrap();
+        assert!(!received.recv_timeout(Duration::from_secs(2)).unwrap());
+        assert_eq!(
+            received.recv_timeout(Duration::from_millis(1500)),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        pool.feed(&serde_json::json!({"n": 2}), Feed::new())
+            .unwrap();
+        assert!(!received.recv_timeout(Duration::from_secs(2)).unwrap());
+    }
 
     #[test]
     fn shared_waiter_observes_publication_before_hint() {
