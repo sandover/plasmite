@@ -1103,6 +1103,12 @@
           "sha256": "63334f7e6d04ca76768182cd7bf550ff2c1e6e04b6e6950645a625ca27e7b363"
         },
         {
+          "id": "cutover-recheck",
+          "archive": "cutover-recheck-2026-12-01.tar.gz",
+          "prefix": "cutover-recheck",
+          "sha256": "73e83ed0c1e73d39c41b9df08e39109858580e071c2e6a894fd2b6c7c8d6c41e"
+        },
+        {
           "id": "mac-cli",
           "archive": "2.0-decision-2026-11-22.tar.gz",
           "prefix": "mac-cli",

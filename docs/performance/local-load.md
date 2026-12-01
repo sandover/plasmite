@@ -415,6 +415,20 @@ sixteen Rust readers. The MCP sample measures server CPU over 35 seconds
 with the calls open. Windows local readers exceeded the one-percent
 target in both 2.0 samples.
 
+The cutover recheck repeated CLI HTTPS with the current product source.
+Each trial verified all 800 deliveries. Times are median trial p99 from
+scheduled send, with observed ranges, in milliseconds.
+
+| Host | 1.3.0 `04db8c01` | Current 2.0 source |
+| --- | ---: | ---: |
+| Mac ARM64 | 61.70 (61.20–61.93) | 11.03 (10.91–11.53) |
+| Debian ARM64 VM | 54.34 (54.22–54.50) | 5.01 (4.88–12.34) |
+| Limited Debian ARM64 VM | 66.22 (55.60–70.03) | 51.32 (49.27–51.63) |
+| Native Windows ARM64 VM | 68.46 (65.84–82.68) | 47.30 (45.16–65.78) |
+
+Mac and Windows used `5bfcc4ce`. Debian used `8a31038`, with identical product
+source and Cargo inputs. [Cutover scenario archive](catalog.json)
+
 ### Matched four-writer fan-in
 
 Four local Rust writers shared one pool. The runner varied the number

@@ -607,6 +607,35 @@ The source retains the reduced-copy comparison's product code.
 python3 scripts/benchmark_catalog.py restore retained-reads constrained-debian-https-cpu /tmp/constrained-debian-https
 ```
 
+## Current-source cutover recheck
+
+Five rounds checked 10,000 retained records and the next live record per
+build and case. Mac and Windows used `5bfcc4ce`. Debian used `8a31038`,
+which has identical product source and Cargo inputs. The comparison used
+1.3.0 `04db8c01`. Times are drain medians and observed ranges in milliseconds.
+
+| Host and transport | 1.3.0 | Current 2.0 source |
+| --- | ---: | ---: |
+| Mac ARM64, local | 347 (343–366) | 354 (348–388) |
+| Mac ARM64, HTTPS | 537 (513–574) | 363 (359–372) |
+| Debian ARM64 VM, local | 312 (303–325) | 321 (315–329) |
+| Debian ARM64 VM, HTTPS | 524 (467–541) | 412 (321–442) |
+| Limited Debian ARM64 VM, local, shared verifier | 2,495 (2,386–2,512) | 1,893 (1,800–2,287) |
+| Native Windows ARM64 VM, local | 849 (830–922) | 1,064 (977–1,243) |
+| Native Windows ARM64 VM, HTTPS `localhost` | Comparison open | 1,512 (1,487–1,714) |
+
+On limited Debian, four of five latest local 2.0 runs met two seconds.
+The earlier run's verifier alone used about
+4.24 seconds of quota time. See the separate HTTPS profiling run for the
+same product source and both verifier placements. The Windows HTTPS
+trials use the concurrently started publisher. Its startup overlaps the
+read and affects the next live measurement. The warm-publisher check above
+reports steady-state delivery.
+
+```sh
+python3 scripts/benchmark_catalog.py restore release-2.0-decision cutover-recheck /tmp/plasmite-cutover-recheck
+```
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released
