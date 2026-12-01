@@ -421,6 +421,42 @@ fn udp_default_capacity_accepts_sixty_four_subscriptions() -> TestResult {
             .contains("limit of 64 subscriptions")
     );
 
+    // One device sends small readings at 400/s. All 64 subscribers must
+    // receive the sequence and data of every reading on loopback.
+    let started = Instant::now();
+    for sample in 1..=64 {
+        let scheduled = started + Duration::from_micros((sample - 1) * 2_500);
+        thread::sleep(scheduled.saturating_duration_since(Instant::now()));
+        pool.feed(
+            &json!({"sample": sample, "imu": [21, 11, -7]}),
+            Default::default(),
+        )?;
+    }
+    for subscription in &mut active {
+        for sample in 1..=64 {
+            let message = frame(subscription)?;
+            assert_eq!(message.seq, sample);
+            assert_eq!(
+                message.data()?,
+                &json!({"sample": sample, "imu": [21, 11, -7]})
+            );
+        }
+    }
+
+    active.pop().unwrap().close();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut replacement = loop {
+        match pool.follow(Read::new()) {
+            Ok(stream) => break stream,
+            Err(err) if err.kind() == ErrorKind::Busy && Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(err) => return Err(err.into()),
+        }
+    };
+    pool.feed(&json!({"sample": 65}), Default::default())?;
+    assert_eq!(frame(&mut replacement)?.seq, 65);
+    replacement.close();
     for mut subscription in active {
         subscription.close();
     }

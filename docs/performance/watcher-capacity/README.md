@@ -34,6 +34,16 @@ The HTTPS listener admits up to 2,048 connections on hosts with enough
 descriptors. Each HTTP listener has 1,536 live-read slots and three
 separate 64-slot limits for shorter work. [Serving limits](../../record/serving.md)
 
+### UDP subscription spot check
+
+The Mac loopback capacity test used the default listener settings. It
+opened 64 live subscriptions, then received `Busy` for the 65th. One
+device offered 64 small JSON readings at 400/s. The test checked all
+4,096 deliveries for sequence and payload. After one reader closed, a
+replacement subscribed and received reading 65. Run
+`cargo test --test udp_transport udp_default_capacity_accepts_sixty_four_subscriptions`
+to repeat this short workload.
+
 ## Short Mac check on the release candidate
 
 The optimized `92715c6` build admitted 1,000 MCP Events streams, 16 HTTP
