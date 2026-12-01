@@ -308,13 +308,15 @@ done
 [[ "${udp_stored:-false}" == true ]] || fail "Collect sensor readings over UDP: reading was not stored"
 plasmite follow "udp://127.0.0.1:${udp_port}/sensors" --last 1 --one >udp.jsonl
 assert_contains udp.jsonl '"tags":["sensor"]' "Collect sensor readings over UDP"
+sensor_seq="$(jq -er '.seq' udp.jsonl)"
 
 # Run the JSON datagram recipes from the README and cookbook with the test port.
 command -v nc >/dev/null || fail "the UDP recipes require nc"
 printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 127.0.0.1 "${udp_port}"
 for _ in $(seq 1 60); do
   plasmite fetch sensors --last 1 >udp-readme.jsonl
-  if jq -e '.seq == 2 and .meta.tags == [] and .data == {"temp_c": 21.4}' udp-readme.jsonl >/dev/null; then
+  if jq -e --argjson seq "$((sensor_seq + 1))" \
+    '.seq == $seq and .meta.tags == [] and .data == {"temp_c": 21.4}' udp-readme.jsonl >/dev/null; then
     udp_readme_stored=true
     break
   fi
@@ -325,7 +327,8 @@ done
 printf 'sensors\0{"data":{"temp_c":21.4},"tags":["sensor"]}' | nc -u -w1 127.0.0.1 "${udp_port}"
 for _ in $(seq 1 60); do
   plasmite fetch sensors --last 1 >udp-cookbook.jsonl
-  if jq -e '.seq == 3 and .meta.tags == ["sensor"] and .data == {"temp_c": 21.4}' udp-cookbook.jsonl >/dev/null; then
+  if jq -e --argjson seq "$((sensor_seq + 2))" \
+    '.seq == $seq and .meta.tags == ["sensor"] and .data == {"temp_c": 21.4}' udp-cookbook.jsonl >/dev/null; then
     udp_cookbook_stored=true
     break
   fi
