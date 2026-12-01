@@ -10,177 +10,196 @@
 
 **Easy interprocess communication for programs, people, and agents.**
 
-What would make it pleasant and predictable for programs (and agents) to communicate?
+Plasmite connects programs, agents and devices through *pools*. A pool is a named ring buffer of numbered JSON messages stored in a file on disk, and any number of processes can write to it and read from it at once. Pools outlive their readers and writers, so they are an ideal message channel for AI agents. A server lets you span machines with HTTPS, UDP, or MCP access; for local IPC, no server is needed.
 
-- Programs and agents come and go... so **message channels should outlast them**
-- Machines crash... so **channels should live on disk**
-- Disks are finite... so **channels should have a bounded size**
-- Brokers bring complexity and ceremony... so **local messaging shouldn't need one**
-- People need to see what's happening... so **messages should be plain JSON**
-- Schemas are great... but **schemas should be optional**
+**Plasmite principles**
 
-So, there's **Plasmite**.
+- Programs and agents come and go, so **message channels should outlast them**.
+- Machines crash, so **channels should live on disk**.
+- Disks are finite, so **channels should have a bounded size**.
+- Brokers bring complexity and ceremony, so **local messaging shouldn't require one**.
+- People need to see what's happening, so **messages should be plain JSON**.
+- Schemas are great, but **schemas should be optional**.
 
-Participants (shell, Rust, C, Python, Go, JS and MCP clients) send JSON messages into a channel called a *pool*. A pool is a ring buffer on disk: it keeps the most recent messages and overwrites the oldest when it fills. Three basic verbs do most of the work:
+![Four live pools in the Plasmite browser map, with message previews](docs/images/ui/pool-map.gif)
 
-- `feed` sends a message
-- `fetch` reads what's already in the pool, then stops
-- `follow` waits for new messages (like `tail -f`)
+## Coordinate a team of agents
 
-#### Local message passing
+A pool, as an ordered stream of messages, is a natural medium for AI agent coordination. It's high-performance (100k+ messages/s), low-overhead (0.1% of a core to wait), inspectable by humans, and at bottom it's just an mmap'ed text file. Scripts, CI jobs and other programs can all post to the same pool, and pools are watchable from a terminal or a browser.
 
-Read down: each row happens after the one above.
+### Setup
 
-| | Alice in Terminal 1 | Alice in Terminal 2 |
-|---|---|---|
-| 1 | **Creates a message pool**<br>`pls pool create channel` | |
-| 2 | | **Starts watching**<br>`pls follow channel` |
-| 3 | **Sends a message**<br>`pls feed channel '{"msg":"hello world"}'` | **Sees it**<br>`14:02:11  #1  {"msg":"hello world"}` |
-
-The message stays in the pool, so a later reader can fetch it with `pls fetch channel --last 1`. To pick up after a restart, save the sequence of the last message you handled. If you saved sequence 42, run `pls follow channel --after 42`. See the [restart recipe](docs/cookbook.md#resume-after-a-restart). The [API examples](docs/record/vocabulary.md) show the same workflow in each language.
-
-#### Remote message passing
-
-Remote pools take the same commands as local ones.
-
-| | Alice in Terminal 1 | Alice in Terminal 2 | Bob (another machine) |
-|---|---|---|---|
-| 4 | **Starts the server** in the background<br>`pls serve https://alice.local:9743 &` | | |
-| 5 | **Invites Bob**, then sends him the address and key<br>`pls access invite Bob` | | |
-| 6 | | | **Connects, pastes in the key, and then watches**<br>`pls access connect https://alice.local:9743`<br>`pls follow https://alice.local:9743/channel` |
-| 7 | **Sends**<br>`pls feed channel '{"msg":"hi all"}'` | **Sees it**<br>`14:03:05  #2  {"msg":"hi all"}` | **Sees it**<br>`14:03:05  #2  {"msg":"hi all"}` |
-
-Bob can also browse the pools at `https://alice.local:9743` once his browser trusts Alice's certificate. See the [serving guide](docs/record/serving.md).
-
-#### Agents
-
-Connect an agent team in three steps. [Commands for Claude Code, Codex and OpenCode](docs/agents.md#connect-a-team)
-
-1. Register Plasmite as an MCP server in each client with `uvx` or `npx`.
-2. Give each agent the same pool name and a short coordination block in `AGENTS.md` or `CLAUDE.md`.
-3. Watch the conversation with `follow` or open the pool in your browser with `serve`.
-
-Give your coding agent this line to set up Plasmite and watch its progress in the browser:
+To set Plasmite up for your project, tell your agent:
 
 > Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
 
-The guide starts with a cached runner such as `uvx --from "plasmite>=2,<3" plasmite` or `npx -y plasmite@2`. [Run without installing](docs/record/distribution.md#run-without-installing)
-
-#### Fire-and-forget over UDP
-
-On a trusted network, Alice's server can also take UDP datagrams. A UDP sender fires off a message and moves on, where HTTP waits for the server to confirm the write. That suits sensors and other chatty senders that can live with an occasional lost message.
+Or register the MCP server in your harness yourself. (`uvx` runs plasmite without an install.)
 
 ```bash
-kill %1 && pls serve https://alice.local:9743 --udp=0.0.0.0:9701 &   # Alice restarts her server with UDP on
-pls feed udp://alice.local:9701/channel '{"temp_c": 21.4}'              # Bob
+uvx plasmite pool create project
+claude mcp add --transport stdio plasmite -- uvx plasmite mcp
+codex mcp add plasmite -- uvx plasmite mcp
 ```
 
-## How it works
+### Usage
 
-A pool is a plaintext `.plasmite` file in `~/.plasmite/pools/` by default. Multiple programs can feed and follow the same pool.
+Tell your agent something like:
 
-Every message has four fields:
+```markdown
+Coordinate through the plasmite pool `project`. Put your role in `data.from` when posting.
+Fetch recent messages before you start. When you finish a task, post a `handoff` with a one-line summary.
+Between steps, check for messages tagged `instruction`.
+```
 
-- `seq`: message index, counting up from 1
-- `time`: when the pool stored it
-- `meta`: tags, a source you can name with `--source`, and the sender name the server records for access-key writes
-- `data`: your JSON object
+You can watch the action in a terminal:
 
-`fetch` and `follow` can start wherever:
+```console
+$ pls follow project
+12:16:02  #1  claude-code  task  {"from":"lead","text":"Fix the login redirect. auth takes the code, tests takes the tests."}
+12:31:47  #2  claude-code  handoff  {"from":"auth","text":"Redirect fixed on branch fix-login"}
+12:40:15  #3  claude-code  handoff  {"from":"tests","text":"Login tests pass on fix-login"}
+```
+
+[Plasmite for agents](docs/agents.md) covers handoffs, asking and waiting for an answer, and more patterns.
+
+## Connect sensors and small devices
+
+Devices can join pools in two ways.
+
+### Send without Plasmite on the device
+
+A microcontroller or sensor can send readings without Plasmite installed. Send a UDP datagram, or a frame over a USB serial line or UART, to a Plasmite host, which stores it as a message.
 
 ```bash
-pls fetch channel --last 5         # the last 5 messages, then stop
-pls follow channel --since 10m     # the last 10 minutes, then keep waiting
+pls pool create sensors
+pls serve --udp                                                        # terminal 1: UDP port 9701 and authenticated HTTPS port 9743
+printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 127.0.0.1 9701   # terminal 2: what a device sends
+pls follow sensors --since oldest                                      # prints a line like 12:30:55  #1  {"temp_c":21.4}, then waits
 ```
 
-Each local or HTTPS feed returns a receipt with the assigned sequence and
-time. Libraries also offer [batch feeds and reads](spec/v2/SPEC.md#binding-names-and-representations).
+UDP has no authentication and can drop datagrams, so use it on a trusted network. Serial devices connect through `pls bridge`. The [wire protocol](spec/udp/v2/SPEC.md) specifies both formats for writing a device-side sender.
 
-**Pipes just work.** Pipe `fetch` or `follow` into `feed` to copy messages between pools, tags and all. `jq` and similar tools work great.
+### Run Plasmite on the device
 
-## When to use Plasmite
+A Linux board such as a Raspberry Pi can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 and 32-bit ARMv7 have preview builds.
 
-Use Plasmite when programs or agents need to share small, structured messages
-and catch up after a restart. A pool keeps recent messages in a fixed-size
-file. Programs on the same machine open the file directly, and programs on
-other machines connect through a Plasmite server. The [cookbook](docs/cookbook.md)
-shows agent handoffs, CI gates, sensor feeds, and replay.
+The [cookbook](docs/cookbook.md#collect-sensor-readings-over-udp) has recipes for sensors, serial links and running a collector at boot.
+
+## Using pools
+
+Each pool is a plaintext file, `~/.plasmite/pools/NAME.plasmite` by default, with size fixed at creation time. Writers append under a file lock, overwriting the oldest messages when the pool is full. Readers don't mutate the pool at all. Readers get awakened by the OS, so idle readers cost almost nothing.
+
+Messages have these fields:
+
+- `seq` (position, counting up from 1)
+- `time` (when the pool wrote the message)
+- `meta` (optional text tags, plus provenance)
+- `data` (JSON payload)
+
+There are 3 basic verbs:
+
+- `feed` adds a message and returns its sequence number and time;
+- `fetch` reads what the pool already holds, then stops;
+- `follow` waits for new messages, like `tail -f`.
+
+```bash
+pls pool create channel
+pls follow channel                              # terminal 1: waits
+pls feed channel '{"msg":"hello world"}'        # terminal 2: terminal 1 prints it
+pls fetch channel --last 1                      # later: still there
+```
+
+(`pls` is short for `plasmite`.)
+
+The APIs and the CLI all use the same verbs. Python:
+
+```python
+import plasmite
+
+with plasmite.open("jobs", create=True) as pool:
+    with pool.follow(tags=["ci"]) as live:
+        pool.feed({"task": "build", "status": "done"}, tags=["ci"])
+        print(next(live).data)  # {'task': 'build', 'status': 'done'}
+```
+
+Node:
+
+```js
+import { openPool } from "plasmite";
+
+const pool = await openPool("jobs", { create: true });
+const live = await pool.follow({ tags: ["ci"] });
+await pool.feed({ task: "build", status: "done" }, { tags: ["ci"] });
+console.log((await live.next()).value.data);  // { task: 'build', status: 'done' }
+await live.return();
+pool.close();
+```
+
+Rust, Go and C use the same names in their own style. Python also has an asyncio API. [Library guides](#learn-more)
+
+The libraries expose binary fields as native bytes. In JSON, those fields use Base64 and carry a type marker in `meta.types`.
+
+For remote pools (see [Serving guide](docs/record/serving.md)):
+
+- `pls serve` shares pools over HTTPS
+- `pls access invite` creates a key
+- `pls access connect https://host:9743` saves the connection on the reader's machine and prompts for the key
+- `pls follow https://host:9743/channel` reads a remote pool like a local one
+
+Because each pool is plain text, `grep` and `jq` work on it. Plasmite is pipe-friendly: `pls follow a | pls feed b` copies messages between pools, tags and all.
+
+## Guarantees and limits
+
+- **Order.** The pool assigns each message a sequence number. Local and HTTPS readers see messages in that order. UDP readers see datagrams in arrival order.
+- **Retention gaps.** A local or HTTPS read reports when the pool overwrites unread messages. It gives the first missing sequence and where to continue. UDP can lose datagrams silently.
+- **Committed writes.** A successful local or HTTPS feed returns once the message is in the pool. Choose flush durability to wait for the storage flush before the receipt. A UDP send only confirms that the operating system accepted the datagram.
+- **Stable for 2.x.** The file format, wire protocols and APIs follow semantic versioning, and a [written specification](spec/v2/SPEC.md) defines them. Crash and damaged-file tests cover the format on macOS, Linux and Windows. Two independent readers, written from the spec alone, read the same pools Plasmite does.
+
+Plasmite suits recent, shared history: coordination, telemetry, logs, handoffs. Plasmite is *not* intended for:
+
+- **Keeping everything forever:** a pool has a fixed size. Copy the messages you need to keep into a database or file.
+- **Exactly-once work queues:** readers don't acknowledge or claim messages. Each reader keeps its own position.
+- **Large files:** a message can hold up to 256 MiB, but big media belongs in files, with a pool message pointing to it.
+- **Brokers across data centers:** Plasmite serves pools from one host. It doesn't replicate or partition them.
 
 ## Performance
 
-Fast, small and quiet. Measured through the local APIs on an Apple M5 Pro Mac, with a 2.0 development build and medians of seven runs:
+Measured on an Apple M5 Mac:
 
-| Language | Publish small messages (msg/s) | Peak memory while publishing |
-|---|---:|---:|
-| Rust | 404,900 | 17 MiB |
-| C | 309,200 | 18 MiB |
-| Go | 213,800 | 28 MiB |
-| Python | 90,600 | 40 MiB |
-| JavaScript (Node) | 84,800 | 67 MiB |
+- **Reading history:** Rust and C read retained messages at over a million a second.
+- **Handoffs:** feeding a small message and reading it back runs at over 100,000 a second in Rust, C, Python and Go, and about 50,000 in Node.
+- **Delivery:** at 250 messages a second, a message reached a waiting reader in 0.13 ms at p95.
+- **Waiting:** a reader waiting on a quiet pool uses under 0.1% of one CPU core.
 
-Delivery is quick: at 250 messages per second with 1 KiB payloads, a message reached **one reader in 0.13 ms** and **four readers in 0.19 ms** (median p95), and every reader got every message. A reader waiting on a quiet pool uses **under 0.1% of one CPU core**.
-
-See the [live-stream measurements](docs/performance/language-boundary-results/wakeups/README.md#live-stream-with-one-and-four-readers) and the [full 2.0 benchmarks](CHANGELOG.md#faster-publishing-and-catch-up), including replay.
+The [performance reports](docs/performance/README.md) cover Linux and Windows, HTTPS, UDP and MCP.
 
 ## Install
 
-### macOS and Linux (Homebrew)
-
 ```bash
-brew install sandover/tap/plasmite
+brew install sandover/tap/plasmite     # macOS and Linux: CLI and C SDK
+uv tool install plasmite               # CLI through Python
+uv add plasmite                        # Python library
+npm install plasmite                   # Node library (Node.js 24 or newer)
+cargo add plasmite                     # Rust library
+go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0   # Go: links against the SDK from Homebrew
 ```
 
-Installs the CLI (`plasmite` + `pls`) and the full SDK (`libplasmite`, C header, pkg-config). Go links against this SDK, so install it first if you use Go.
-
-### Python
-
-```bash
-uv tool install plasmite   # CLI
-uv add plasmite            # library, in a uv project
-```
-
-Wheels for macOS, Linux x86_64 and Windows x86_64 bundle the CLI and native library.
-
-### Node
-
-```bash
-npm i -g plasmite          # CLI
-npm i plasmite             # library
-```
-
-Needs Node.js 24 or newer, on macOS, Linux x86_64 or Windows x86_64.
-
-### Rust
-
-```bash
-cargo install plasmite     # CLI
-cargo add plasmite         # library
-```
-
-### Go
-
-```bash
-go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
-```
-
-### Everything else
-
-[GitHub Releases](https://github.com/sandover/plasmite/releases) has archives of the CLI and SDK for macOS and Linux, including preview builds for Linux ARM and Raspberry Pi. See the [distribution guide](docs/record/distribution.md) for every platform.
+Python and Node packages bundle the CLI and native library for macOS, and for Linux and Windows on x86_64; [GitHub Releases](https://github.com/sandover/plasmite/releases) has the rest, including the ARM previews.
 
 Upgrading from 1.x? See the [2.0 upgrade guide](docs/record/upgrading-2.0.md).
 
 ## Learn more
 
-`pls --help` lists every command; `pls COMMAND --help` lists its options.
+`pls --help` lists every command, and `pls COMMAND --help` lists its options.
 
-- [Cookbook](docs/cookbook.md): task-by-task recipes.
-- [Plasmite for agents](docs/agents.md): connecting agents, handoffs and instructions to paste into `AGENTS.md`.
-- [Performance reports](docs/performance/README.md): local, HTTP, UDP and MCP measurements.
-- [CLI guide](docs/cli.md): pool references, input and output formats, exit codes.
+- [Plasmite for agents](docs/agents.md): connecting clients, handoff patterns and instructions for `AGENTS.md`.
+- [Cookbook](docs/cookbook.md): recipes for CI gates, logs, sensors, replay and more.
 - Libraries: [Rust](README-crate.md), [Python](bindings/python/README.md), [Node](bindings/node/README.md), [Go](bindings/go/README.md), [C](include/plasmite.h).
-- [Serving guide](docs/record/serving.md): HTTPS, access keys, browsers, MCP, UDP, running at boot.
-- [Specification](spec/v2/SPEC.md): the exact contract for the CLI, libraries, HTTP, UDP, and MCP.
-- [Changelog](CHANGELOG.md). Contributors: see `AGENTS.md` and the [release process](docs/record/releasing.md).
+- [Serving guide](docs/record/serving.md): HTTPS, access keys, browsers, MCP, UDP and starting at boot.
+- [CLI guide](docs/cli.md): pool references, input and output formats, exit codes.
+- [Specification](spec/v2/SPEC.md) and [device wire protocol](spec/udp/v2/SPEC.md): the exact contracts.
+- [Performance reports](docs/performance/README.md) and the [changelog](CHANGELOG.md).
+- Contributors: see `AGENTS.md` and the [release process](docs/record/releasing.md).
 
 Inspired by Oblong Industries' [Plasma](https://github.com/plasma-hamper/plasma).
 
