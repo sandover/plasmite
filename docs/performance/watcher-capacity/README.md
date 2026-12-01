@@ -1,5 +1,12 @@
 # Live watcher capacity
 
+For the release agent-team scenario, use `measure.py --agent-team DIFF_FILE`
+with the 16 KiB UTF-8 fixture from the shared workload. Sixteen concurrent
+MCP follow calls check the full data and sequence of every message at
+five writes per second. The result includes server idle CPU and p99 time
+from feed to the last reader. Use `--idle-seconds 35` to sample quiet
+readers across several follow renewals.
+
 ## Short Mac check on the release candidate
 
 The optimized `92715c6` build admitted 1,000 MCP Events streams, 16 HTTP

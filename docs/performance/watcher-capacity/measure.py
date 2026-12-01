@@ -10,6 +10,7 @@ import asyncio
 from collections import Counter, defaultdict
 from contextlib import AsyncExitStack, contextmanager
 from dataclasses import dataclass, replace
+import hashlib
 import json
 import math
 import os
@@ -33,6 +34,7 @@ from http2_transport import Http2Transport
 
 VERSION = "2026-07-28"
 WATCH_TAG = "watch"
+AGENT_DIFF_BYTES = 16 * 1024
 
 
 @dataclass(frozen=True)
@@ -173,14 +175,15 @@ async def idle_sample(process, seconds):
     return after
 
 
-def p95(values):
-    return round(sorted(values)[math.ceil(len(values) * .95) - 1], 3) if values else None
+def percentile(values, fraction):
+    return round(sorted(values)[math.ceil(len(values) * fraction) - 1], 3) if values else None
 
 
 @dataclass
 class Delivery:
     sent: float
     expected: int
+    data: dict | None = None
     count: int = 0
     latest_ms: float = 0
 
@@ -191,12 +194,14 @@ class Deliveries:
         self.followers = Counter()
         self.errors = Counter()
 
-    def receive(self, pool, seq, previous):
+    def receive(self, pool, seq, previous, data=None):
         item = self.messages.get((pool, seq))
         if seq <= previous:
             self.errors["duplicate_or_out_of_order"] += 1
         elif not item or not item.expected:
             self.errors["unexpected_message"] += 1
+        elif item.data is not None and (data != item.data or type(data["id"]) is not int):
+            self.errors["changed_data"] += 1
         else:
             item.count += 1
             item.latest_ms = (time.perf_counter() - item.sent) * 1000
@@ -209,7 +214,8 @@ class Deliveries:
             "expected_deliveries": sum(item.expected for item in matched),
             "received_deliveries": sum(item.count for item in matched),
             "incomplete_messages": len(matched) - len(complete),
-            "last_receipt_p95_ms": p95(complete),
+            "last_receipt_p95_ms": percentile(complete, .95),
+            "last_receipt_p99_ms": percentile(complete, .99),
             "errors": dict(self.errors),
         }
 
@@ -302,7 +308,7 @@ async def mcp_follow(server, session, pool, delivery, started):
             payload = result["structuredContent"]
             for row in payload["messages"]:
                 seq = int(row["seq"])
-                delivery.receive(pool, seq, previous)
+                delivery.receive(pool, seq, previous, row.get("data"))
                 previous = seq
             if payload.get("next_seq") is not None:
                 previous = max(previous, int(payload["next_seq"]) - 1)
@@ -336,7 +342,7 @@ async def timed_controls(server, session, pool, count, pause=0):
                 errors[f"{name}: {error_label(error)}"] += 1
             else:
                 samples[name].append((time.perf_counter() - start) * 1000)
-    return {"p95_ms": {name: p95(values) for name, values in samples.items()},
+    return {"p95_ms": {name: percentile(values, .95) for name, values in samples.items()},
             "successful": {name: len(values) for name, values in samples.items()},
             "errors": dict(errors)}
 
@@ -345,7 +351,7 @@ async def publish(server, session, pools, delivery, args, rate):
     start = time.perf_counter()
     sequences = {pool: 1 for pool in pools}
     expected = math.ceil(rate * args.seconds)
-    payload = {"text": "x" * args.payload_bytes}
+    ordinary_data = {"text": "x" * args.payload_bytes}
     failures = Counter()
     posted = 0
     for index in range(expected):
@@ -354,11 +360,15 @@ async def publish(server, session, pools, delivery, args, rate):
             await asyncio.sleep(delay)
         pool = pools[index % len(pools)]
         seq = sequences[pool] + 1
-        matched = seq % 2 == 0
-        item = Delivery(time.perf_counter(), delivery.followers[pool] if matched else 0)
+        agent_data = None
+        if args.agent_diff is not None:
+            agent_data = {"id": index, "path": "service/checks.py", "diff": args.agent_diff}
+        matched = agent_data is not None or seq % 2 == 0
+        item = Delivery(time.perf_counter(), delivery.followers[pool] if matched else 0, agent_data)
         delivery.messages[(pool, seq)] = item
         try:
-            actual = await feed(server, session, pool, payload, WATCH_TAG if matched else "skip")
+            actual = await feed(server, session, pool, agent_data or ordinary_data,
+                                WATCH_TAG if matched else "skip")
         except httpx.HTTPError as error:
             failures[error_label(error)] += 1
             del delivery.messages[(pool, seq)]
@@ -526,7 +536,10 @@ def parse_args():
     parser.add_argument("--ca-file", type=Path)
     parser.add_argument("--http-key-file", type=Path)
     parser.add_argument("--mcp-token-file", type=Path)
-    parser.add_argument("--events", type=int, required=True)
+    readers = parser.add_mutually_exclusive_group(required=True)
+    readers.add_argument("--events", type=int)
+    readers.add_argument("--agent-team", type=Path, metavar="DIFF_FILE",
+                         help="send a 16 KiB UTF-8 diff five times per second to 16 MCP followers")
     parser.add_argument("--http-follows", type=int, default=0)
     parser.add_argument("--mcp-follows", type=int, default=0)
     parser.add_argument("--pools", type=int, default=1)
@@ -545,6 +558,17 @@ def parse_args():
     parser.add_argument("--revision", required=True, help="source revision of the tested release build")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    args.agent_diff = None
+    if args.agent_team is not None:
+        try:
+            raw = args.agent_team.read_bytes()
+            args.agent_diff = raw.decode("utf-8")
+        except (OSError, UnicodeError) as error:
+            parser.error(f"could not read the agent-team diff: {error}")
+        if len(raw) != AGENT_DIFF_BYTES:
+            parser.error(f"the agent-team diff must be {AGENT_DIFF_BYTES} bytes")
+        args.events, args.http_follows, args.mcp_follows = 0, 0, 16
+        args.pools, args.payload_bytes, args.rates = 1, AGENT_DIFF_BYTES, [5]
     if args.url and (not args.url.startswith("https://") or not all(
         (args.pid, args.ca_file, args.http_key_file, args.mcp_token_file)
     )):
@@ -586,6 +610,8 @@ def main():
         },
         "trials": [],
     }
+    if args.agent_diff is not None:
+        result["workload"]["agent_diff_sha256"] = hashlib.sha256(args.agent_diff.encode()).hexdigest()
     # Save each finished trial so a later interruption preserves earlier data.
     for _ in range(args.repeats):
         for rate in args.rates:
