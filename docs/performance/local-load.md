@@ -45,6 +45,49 @@ The [catalog](catalog.json) has `device-hub-mac`, `device-hub-debian` and
 `device-hub-reproducer` under `local-rust-load`. The trial headers identify the
 exact artifacts and workload. The reproducer includes the measured drivers.
 
+## Device hub with batched reads and writes
+
+The reader verified all 1,008,000 scheduled readings across four host
+settings. No queues rejected readings. Each trial had four writers, one
+reader, and bursts of eight 16-byte readings. Each batch feed committed
+eight individual records together, and the reader used the batch API to
+check their sequence and bytes. Both single-feed paths used the same
+arrival schedule.
+
+| Host | Readings/s | Hub p99, 1.3 / 2.0 single / 2.0 batch | Worker CPU, 1.3 / 2.0 single / 2.0 batch |
+| --- | ---: | ---: | ---: |
+| Apple M5 Pro | 1,600 | 57.33 / 0.59 / 0.42 ms | 0.69 / 0.45 / 0.19 s |
+| Apple M5 Pro | 4,000 | 56.80 / 0.62 / 0.37 ms | 1.60 / 1.01 / 0.42 s |
+| Debian ARM64 VM | 1,600 | 5.52 / 0.98 / 0.60 ms | 0.37 / 0.40 / 0.21 s |
+| Debian ARM64 VM | 4,000 | 5.64 / 0.91 / 0.52 ms | 0.96 / 0.98 / 0.45 s |
+| Limited Debian ARM64 VM | 1,600 | 5.75 / 0.93 / 0.61 ms | 0.37 / 0.40 / 0.22 s |
+| Limited Debian ARM64 VM | 4,000 | 5.43 / 0.95 / 0.57 ms | 0.93 / 1.01 / 0.46 s |
+| Native Windows 11 ARM64 VM | 1,600 | 48.32 / 3.56 / 1.00 ms | 2.22 / 1.73 / 0.69 s |
+| Native Windows 11 ARM64 VM | 4,000 | 50.41 / 1.89 / 0.34 ms | 3.42 / 2.89 / 1.36 s |
+
+Each row gives the median of three five-second trials per path. Hub
+latency starts when the writer calls feed and ends when the reader
+has checked the reading. Worker CPU sums the four writer processes
+and one reader. The limited Debian group had one-quarter CPU and
+512 MiB. The archive includes every trial and the spread. At 1,600/s,
+one Windows batch trial reached 17.81 ms at p99 from feed, while the
+other two were 0.35 ms and 1.00 ms.
+
+The hub workload starts with a complete burst. A device that samples
+uniformly would hold the first reading for 17.5 ms at 400 readings/s
+per writer, or 7 ms at 1,000 readings/s per writer. Those seven sample
+intervals are separate from hub delivery. The tests used local pools
+on APFS, ext4, and NTFS. They did not time a physical device link.
+
+The paired releases used 1.3.0 `04db8c01` and 2.0 `960ee2ff` on Mac,
+`e1a4f78f` on Debian and `55158db1` on native Windows. Their 2.0
+product code is identical for this Rust path. The archive contains
+the executable hashes, workload, and benchmark driver from `8e5fe3a2`.
+
+```sh
+python3 scripts/benchmark_catalog.py restore local-rust-load device-hub-batched /tmp/device-hub
+```
+
 ## Local batches and piped feeds
 
 Local batches raised burst throughput in every measured Rust workload on the Apple silicon Mac and Debian ARM64 VM. Piped feeds gained throughput on the Mac. On Debian, a burst of 1 KiB lines sped up and a burst of small objects ran about 8% slower than the unbatched 2.0 control. An isolated piped message took about 3.1 ms on the Mac and 2.5 ms on Debian to commit and return its receipt.
@@ -459,7 +502,7 @@ candidate comparisons remain a separate check.
 | Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM | Native Linux x64 runner | Native Windows x64 runner |
 | --- | --- | --- | --- | --- | --- | --- |
 | Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
-| Device hub | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Missing | Missing |
+| Device hub | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [matched device readings](#device-hub-with-batched-reads-and-writes) | Measured on the target, [native ARM64](#device-hub-with-batched-reads-and-writes) | Missing | Missing |
 | CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Measured on the target, [local and HTTPS](retained-reads.md#debian-arm64-with-limited-cpu-and-memory) | Measured on the target, [native local and 2.0 HTTPS](retained-reads.md#windows-arm64-native) | Missing | Missing |
 | Image handoff | Measured on the target, [192 and 769 KiB images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native ARM64](#native-image-handoff) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) |
 | Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |

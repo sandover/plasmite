@@ -1192,6 +1192,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "device-hub-batched",
+          "archive": "device-hub-batched-2026-11-30.tar.gz",
+          "prefix": "evidence",
+          "sha256": "18b36131d2c4cf655024bd2fdfb0f1a9b7eb0096a49e16c11ca2599666234364"
+        },
+        {
           "id": "device-hub-mac",
           "archive": "plasmite-device-hub-baseline-2026-11-30.tar.gz",
           "prefix": "mac",
