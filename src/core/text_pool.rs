@@ -6,6 +6,7 @@ use crate::core::error::{Error, ErrorKind};
 use crate::core::pool::{PoolDescription, PoolHeader};
 use serde::{Deserialize, Serialize};
 use std::fmt::Write as _;
+use std::io::Write as _;
 #[cfg(not(target_os = "linux"))]
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
@@ -449,7 +450,7 @@ fn sequence_exhausted() -> Error {
 struct PreparedRecord<'a> {
     seq: u64,
     time: u64,
-    identity: String,
+    identity: LinePrefix,
     body: &'a [u8],
     width: usize,
 }
@@ -460,7 +461,7 @@ impl<'a> PreparedRecord<'a> {
         let body = body
             .strip_prefix(b"{")
             .ok_or_else(|| corrupt("invalid message body"))?;
-        let length = identity.len() + body.len();
+        let length = identity.as_bytes().len() + body.len();
         let width = frame_len(length).ok_or_else(|| {
             Error::new(ErrorKind::Usage).with_message(format!(
                 "message line uses {length} bytes and the limit is {MAX_PAYLOAD_ABS} bytes"
@@ -476,7 +477,7 @@ impl<'a> PreparedRecord<'a> {
     }
 
     fn len(&self) -> usize {
-        self.identity.len() + self.body.len()
+        self.identity.as_bytes().len() + self.body.len()
     }
 
     fn write(&self, record: &mut [u8]) {
@@ -859,17 +860,35 @@ pub(crate) fn frame_len(payload: usize) -> Option<usize> {
     )
 }
 
-pub(crate) fn line_prefix(seq: u64, time: u64) -> Result<String, Error> {
-    Ok(format!(
-        r#"{{"seq":{seq},"time":"{}","#,
-        crate::api::format_ts(time)?
-    ))
+pub(crate) struct LinePrefix {
+    // Twenty sequence digits and a thirty-byte timestamp, plus the JSON syntax.
+    bytes: [u8; 68],
+    len: usize,
+}
+
+impl LinePrefix {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
+        &self.bytes[..self.len]
+    }
+}
+
+pub(crate) fn line_prefix(seq: u64, time: u64) -> Result<LinePrefix, Error> {
+    let mut bytes = [0; 68];
+    let mut output = bytes.as_mut_slice();
+    write!(output, r#"{{"seq":{seq},"time":""#).expect("sequence fits in line prefix");
+    crate::api::write_ts(time, &mut output)?;
+    output
+        .write_all(b"\",")
+        .expect("suffix fits in line prefix");
+    let len = 68 - output.len();
+    Ok(LinePrefix { bytes, len })
 }
 
 pub(crate) fn record_len_for_body(body: &[u8], seq: u64, time: u64) -> Option<usize> {
     frame_len(
         line_prefix(seq, time)
             .ok()?
+            .as_bytes()
             .len()
             .checked_add(body.len().checked_sub(1)?)?,
     )
@@ -1316,12 +1335,19 @@ mod tests {
     }
 
     #[test]
-    fn stored_duplicate_envelope_and_meta_fields_are_corrupt() {
-        for body in [
-            &br#"{"meta":{"tags":[]},"data":{},"data":{}}"#[..],
-            br#"{"meta":{"tags":[]},"meta":{"tags":[]},"data":{}}"#,
-            br#"{"meta":{"tags":["other"],"tags":[]},"data":{}}"#,
-            br#"{"meta":{"tags":[]},"data":{},"seq":1}"#,
+    fn repeated_stored_envelope_or_metadata_fields_are_corrupt() {
+        for (field, body) in [
+            ("data", &br#"{"meta":{"tags":[]},"data":{},"data":{}}"#[..]),
+            (
+                "meta",
+                &br#"{"meta":{"tags":[]},"meta":{"tags":[]},"data":{}}"#[..],
+            ),
+            (
+                "meta.tags",
+                &br#"{"meta":{"tags":["other"],"tags":[]},"data":{}}"#[..],
+            ),
+            // Storage prepends the committed sequence when it writes the line.
+            ("seq", &br#"{"meta":{"tags":[]},"data":{},"seq":1}"#[..]),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("duplicates.plasmite");
@@ -1339,7 +1365,7 @@ mod tests {
                 .next()
                 .unwrap()
                 .unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::Corrupt);
+            assert_eq!(error.kind(), ErrorKind::Corrupt, "{field}");
             let mut reader = pool
                 .follow(Read::since(crate::api::Since::Oldest).tags(["absent"]))
                 .unwrap();
@@ -1347,7 +1373,7 @@ mod tests {
                 .next_cli_json(Some(std::time::Duration::ZERO))
                 .err()
                 .unwrap();
-            assert_eq!(error.kind(), ErrorKind::Corrupt);
+            assert_eq!(error.kind(), ErrorKind::Corrupt, "{field}");
         }
     }
 

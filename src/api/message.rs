@@ -1599,6 +1599,12 @@ pub(crate) fn now_ns() -> Result<u64, Error> {
 }
 
 pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
+    let mut bytes = Vec::with_capacity(30);
+    write_ts(timestamp_ns, &mut bytes)?;
+    Ok(String::from_utf8(bytes).expect("ISO 8601 contains only ASCII"))
+}
+
+pub(crate) fn write_ts(timestamp_ns: u64, output: &mut impl std::io::Write) -> Result<(), Error> {
     use time::format_description::well_known::Iso8601;
     let ts =
         time::OffsetDateTime::from_unix_timestamp_nanos(timestamp_ns as i128).map_err(|err| {
@@ -1606,11 +1612,12 @@ pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
                 .with_message("invalid timestamp")
                 .with_source(err)
         })?;
-    ts.format(&Iso8601::DEFAULT).map_err(|err| {
+    ts.format_into(output, &Iso8601::DEFAULT).map_err(|err| {
         Error::new(ErrorKind::Internal)
             .with_message("timestamp format failed")
             .with_source(err)
-    })
+    })?;
+    Ok(())
 }
 
 #[cfg(test)]
