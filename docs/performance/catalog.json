@@ -388,6 +388,12 @@
           "sha256": "5b8bd35300adc93e4530bb25564603e9abd91b99fc912ab55e15b8a7c750a610"
         },
         {
+          "id": "candidate-mac-sustained-repeat",
+          "archive": "plasmite-watcher-mac-repeat-92715c6.tar.gz",
+          "prefix": "watcher-mac-repeat-191237",
+          "sha256": "e132482984bffb1ac6cacec72114dfff86f2fe969ceb45067c804172703020a0"
+        },
+        {
           "id": "historical-runs",
           "archive": "plasmite-historical-run-evidence.tar.gz",
           "prefix": "watchers",
