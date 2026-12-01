@@ -1268,7 +1268,7 @@ fn json_follow_keeps_its_position_after_draining_the_lookback() {
         cmd()
             .arg("follow")
             .arg(&path)
-            .args(["--last", "40", "--format", "json"])
+            .args(["--after", "0", "--timeout", "5s", "--format", "json"])
             .stdout(Stdio::piped())
             .spawn()
             .unwrap(),

@@ -89,12 +89,14 @@ pub(super) fn follow_local(
             signal();
             if context.output_mode() == super::output::OutputMode::Json
                 && !args.one
-                && deadline.is_none()
-                && (args.last.is_some() || args.since.is_some())
+                // A filtered nonblocking scan can traverse the remaining history.
+                && (deadline.is_none() || args.tags.is_empty())
+                && (args.last.is_some() || args.since.is_some() || args.after.is_some())
             {
-                use plasmite::api::ReadStatus;
                 loop {
-                    if watch && stdout_closed() {
+                    if deadline.is_some_and(|deadline| Instant::now() >= deadline)
+                        || (watch && stdout_closed())
+                    {
                         return Ok(());
                     }
                     match super::output::read_available_json_lines(&mut reader)? {
