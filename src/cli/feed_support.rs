@@ -255,7 +255,8 @@ pub(crate) fn ingest_text_batches(
 ) -> Result<(), Error> {
     const MAX_RECORDS: usize = 32;
     let max_bytes = ring_bytes.min(64 * 1024) as usize;
-    let (send, receive) = mpsc::sync_channel(8);
+    let (send, receive) = mpsc::sync_channel(MAX_RECORDS);
+    let (received_large, wait_for_large) = mpsc::channel();
 
     // Stdin can remain open after a failure. The command can finish without
     // waiting for the producer, and dropping the receiver releases a blocked send.
@@ -264,8 +265,15 @@ pub(crate) fn ingest_text_batches(
         .spawn(move || {
             let result = read_records(std::io::stdin(), input, |record| {
                 let view = prepare_record(record, &tags, source.as_deref())?;
-                send.send(Ok(view))
-                    .map_err(|_| Error::new(ErrorKind::Io).with_message("feed ended"))
+                let width = view.text_feed_upper_width();
+                let ended = || Error::new(ErrorKind::Io).with_message("feed ended");
+                send.send(Ok((view, width))).map_err(|_| ended())?;
+                // Let the consumer take a large record before preparing another.
+                // The queue can fill one batch of small records without a timer.
+                if width > max_bytes {
+                    wait_for_large.recv().map_err(|_| ended())?;
+                }
+                Ok(())
             });
             if let Err(error) = result {
                 let _ = send.send(Err(error));
@@ -287,8 +295,8 @@ pub(crate) fn ingest_text_batches(
         } else {
             receive.try_recv()
         };
-        let view = match next {
-            Ok(Ok(view)) => view,
+        let (view, width) = match next {
+            Ok(Ok(record)) => record,
             Ok(Err(error)) => {
                 emit_text_batch(&mut append, &mut batch, output, color)?;
                 return Err(error);
@@ -302,7 +310,9 @@ pub(crate) fn ingest_text_batches(
                 return emit_text_batch(&mut append, &mut batch, output, color);
             }
         };
-        let width = view.text_feed_upper_width();
+        if width > max_bytes {
+            let _ = received_large.send(());
+        }
         if !batch.is_empty() && bytes.saturating_add(width) > max_bytes {
             emit_text_batch(&mut append, &mut batch, output, color)?;
             bytes = 0;
