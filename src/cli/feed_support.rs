@@ -10,8 +10,7 @@ use serde_json::Value;
 use std::collections::BTreeMap;
 use std::io::Read;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
-use std::time::{Duration, Instant};
+use std::sync::mpsc::{self, TryRecvError};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -255,7 +254,6 @@ pub(crate) fn ingest_text_batches(
     mut append: impl FnMut(&[MessageView]) -> Result<Vec<FeedReceipt>, Error>,
 ) -> Result<(), Error> {
     const MAX_RECORDS: usize = 32;
-    const MAX_WAIT: Duration = Duration::from_millis(2);
     let max_bytes = ring_bytes.min(64 * 1024) as usize;
     let (send, receive) = mpsc::sync_channel(8);
 
@@ -281,12 +279,13 @@ pub(crate) fn ingest_text_batches(
 
     let mut batch = Vec::new();
     let mut bytes = 0usize;
-    let mut began = Instant::now();
     loop {
+        // Wait for the first message, then collect only what the producer
+        // already prepared. A caller can wait for a receipt before sending more.
         let next = if batch.is_empty() {
-            receive.recv().map_err(|_| RecvTimeoutError::Disconnected)
+            receive.recv().map_err(|_| TryRecvError::Disconnected)
         } else {
-            receive.recv_timeout(MAX_WAIT.saturating_sub(began.elapsed()))
+            receive.try_recv()
         };
         let view = match next {
             Ok(Ok(view)) => view,
@@ -294,24 +293,19 @@ pub(crate) fn ingest_text_batches(
                 emit_text_batch(&mut append, &mut batch, output, color)?;
                 return Err(error);
             }
-            Err(RecvTimeoutError::Timeout) => {
+            Err(TryRecvError::Empty) => {
                 emit_text_batch(&mut append, &mut batch, output, color)?;
                 bytes = 0;
                 continue;
             }
-            Err(RecvTimeoutError::Disconnected) => {
+            Err(TryRecvError::Disconnected) => {
                 return emit_text_batch(&mut append, &mut batch, output, color);
             }
         };
         let width = view.text_feed_upper_width();
-        if !batch.is_empty()
-            && (began.elapsed() >= MAX_WAIT || bytes.saturating_add(width) > max_bytes)
-        {
+        if !batch.is_empty() && bytes.saturating_add(width) > max_bytes {
             emit_text_batch(&mut append, &mut batch, output, color)?;
             bytes = 0;
-        }
-        if batch.is_empty() {
-            began = Instant::now();
         }
         batch.push(view);
         bytes = bytes.saturating_add(width);

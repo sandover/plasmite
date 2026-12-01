@@ -75,7 +75,7 @@ jq -c '.[]' readings.json | plasmite feed sensors
 
 `data` must be an object. `--create` makes a missing local or HTTPS pool at the default 1 MiB. Use `plasmite pool create sensors --size 64M` to choose a local pool size. A UDP feed sends one datagram and prints no receipt.
 
-Piped input into a local or HTTPS pool commits up to 32 messages together. A batch closes after 2 milliseconds, at the size limit, or at the end of input. Each message gets its own receipt after the batch commits. If parsing fails, the command commits the valid messages before the error, gives their receipts, and stops. If the receipt pipe closes, the last committed batch stays in the pool.
+Piped input into a local or HTTPS pool commits up to 32 messages together. The command starts with the first message, adds any messages already queued, and commits when the queue empties or the batch reaches its size limit. Each message gets its own receipt after the batch commits. If parsing fails, the command commits the valid messages before the error, gives their receipts, and stops. If the receipt pipe closes, the last committed batch stays in the pool.
 
 If the HTTPS server rejects a batch because it exceeds the request size limit, `plasmite feed` retries in smaller batches. A message that exceeds the limit on its own stops the feed. A direct batch call from a library validates the entire batch before any write and returns receipts after it commits. See the [batch contract](../spec/v2/SPEC.md#binding-names-and-representations).
 
