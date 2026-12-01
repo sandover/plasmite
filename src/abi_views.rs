@@ -321,17 +321,46 @@ pub unsafe extern "C" fn pls_internal_message_native_json(
     data.as_ptr()
 }
 
+#[repr(C)]
+#[derive(Default)]
+pub struct pls_go_snapshot {
+    body: *const u8,
+    len: usize,
+    data: usize,
+    meta: usize,
+    meta_start: usize,
+    meta_len: usize,
+    seq: u64,
+    timestamp: u64,
+}
+
+/// Borrow the checked snapshot and its metadata while Go copies the body.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_go_text_body(
-    owner: *const pls_message_view,
-    len: *mut usize,
-) -> *const u8 {
-    unsafe { owner_view(owner) }
-        .and_then(MessageView::text_body)
-        .map_or(std::ptr::null(), |body| {
-            unsafe { *len = body.len() };
-            body.as_ptr()
-        })
+pub unsafe extern "C" fn pls_go_text_snapshot(owner: *const pls_message_view) -> pls_go_snapshot {
+    let Some(view) = (unsafe { owner_view(owner) }) else {
+        return pls_go_snapshot::default();
+    };
+    let Some(body) = view.text_body() else {
+        return pls_go_snapshot::default();
+    };
+    let (meta_start, meta_len) = view.stored_json_metadata().map_or((0, 0), |meta| {
+        (meta.as_ptr() as usize - body.as_ptr() as usize, meta.len())
+    });
+    pls_go_snapshot {
+        body: body.as_ptr(),
+        len: body.len(),
+        data: view.data().offset(),
+        meta: view
+            .root()
+            .get("meta")
+            .ok()
+            .flatten()
+            .map_or(0, |meta| meta.offset()),
+        meta_start,
+        meta_len,
+        seq: view.seq,
+        timestamp: view.time,
+    }
 }
 
 #[unsafe(no_mangle)]

@@ -37,7 +37,7 @@ func (p *Pool) feedView(value any, tags []string, options ...FeedOption) (*messa
 	if err != nil {
 		return nil, err
 	}
-	return adoptText(result.owner), nil
+	return adoptOwner(result.owner)
 }
 
 func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOption) (*messageView, error) {
@@ -84,7 +84,7 @@ func (p *Pool) feedJSONView(raw []byte, tags []string, options ...FeedOption) (*
 	if err != nil {
 		return nil, err
 	}
-	return adoptText(result.owner), nil
+	return adoptOwner(result.owner)
 }
 
 // FeedMany encodes the entire slice before handing it to the pool.
@@ -149,7 +149,11 @@ func encodeBatchValue(value reflect.Value, tags []string) ([]byte, error) {
 	if result.status != 0 {
 		return nil, fromCError(result.error)
 	}
-	return adoptText(result.owner).JSON()
+	view, err := adoptOwner(result.owner)
+	if err != nil {
+		return nil, err
+	}
+	return view.JSON()
 }
 
 func (p *Pool) appendValue(value any, tags []string, receiptOnly bool, options ...FeedOption) (C.pls_go_input_result_t, error) {

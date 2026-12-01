@@ -42,7 +42,7 @@ func (s *stream) nextView(wait uint64) (*messageView, int, error) {
 	if status != 1 {
 		return nil, status, nil
 	}
-	view, err := adoptOwner(result.owner)
+	view, err := adoptText(result.owner, result.snapshot)
 	if err != nil {
 		return nil, -1, err
 	}

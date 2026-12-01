@@ -201,6 +201,40 @@ metadata for each record. Both 16 KiB replay medians now beat 1.3.
 python3 scripts/benchmark_catalog.py restore plain-loops node-view-cost-2026-12-01 OUTPUT
 ```
 
+## Go replay with direct JSON output
+
+Go keeps one snapshot copy so a message stays valid after the reader
+closes or the pool overwrites the record. A read now takes the snapshot
+and its metadata location in one call across the Go and native boundary.
+When callers ask for tags, Go decodes the metadata from its existing
+copy. The JSON writer now serializes checked data directly, preserving
+sorted keys, the last value of a repeated key, and native byte fields as
+Base64. `Data()` still returns a copy the caller can modify.
+
+Each host checked 295,200 records in six measured rounds. The trials
+use the same public Go loop and verifier as the grouped-reader results.
+The physical Mac used `ec3f03e3` and Go 1.27.3. The uncapped Debian
+ARM64 Fusion guest used `1577cfaa` and Go 1.27.4. The first Debian run
+overlapped builds on the Mac host. The table uses the rerun with those
+builds idle. The archive contains both runs.
+
+| Host | Shape | 1.3, ms | 2.0 before, ms | 2.0 after, ms |
+| --- | --- | ---: | ---: | ---: |
+| Mac | 14,000 small | 34.63 (34.49–35.60) | 46.84 (46.49–59.20) | 33.54 (33.18–34.36) |
+| Debian | 14,000 small | 25.24 (24.77–25.79) | 41.92 (40.23–42.59) | 30.89 (30.05–32.72) |
+| Mac | 2,400 × 16 KiB | 67.67 (65.95–68.59) | 85.25 (83.51–86.95) | 65.31 (64.99–68.26) |
+| Debian | 2,400 × 16 KiB | 63.84 (62.80–66.01) | 80.33 (78.92–83.22) | 62.49 (61.92–66.24) |
+
+Small-record replay takes 28% less time on Mac and 26% less on Debian.
+The Debian small loop still takes 5.65 ms longer than 1.3 for 14,000
+records. It copies the checked body into the Go heap and reopens the
+snapshot to produce the ordered JSON requested by `Data()`. Both
+16 KiB replay ranges now overlap 1.3.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops go-replay-2026-12-01 OUTPUT
+```
+
 ## Mac ARM64
 
 Five alternating rounds on a physical Apple M5 Pro used macOS 27.2.1 and

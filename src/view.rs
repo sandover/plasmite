@@ -328,14 +328,27 @@ impl<'a> ValueRef<'a> {
         Some(unsafe { std::slice::from_raw_parts(node.text.cast(), node.text_len) })
     }
     pub fn to_json(self) -> Result<Vec<u8>, Error> {
-        serde_json::to_vec(
-            &serde_json::to_value(json::Ordered {
-                value: self,
-                native_bytes: false,
-            })
-            .map_err(|_| corrupt())?,
-        )
-        .map_err(|_| corrupt())
+        let text = self.owner.text_snapshot();
+        let offset = text.parsed.root() + self.offset;
+        if self.offset == 0 || offset == text.meta {
+            // The view hides the transport-only type annotations in metadata.
+            return serde_json::to_vec(
+                &serde_json::to_value(json::Ordered {
+                    value: self,
+                    native_bytes: false,
+                })
+                .map_err(|_| corrupt())?,
+            )
+            .map_err(|_| corrupt());
+        }
+        // Typed byte fields already have checked canonical Base64 in the JSON.
+        let mut output = Vec::new();
+        text.parsed
+            .value()
+            .child(offset)
+            .write_json(&mut output)
+            .map_err(|_| corrupt())?;
+        Ok(output)
     }
 }
 

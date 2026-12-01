@@ -1446,6 +1446,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "go-replay-2026-12-01",
+          "archive": "plasmite-go-replay-2026-12-01.tar.gz",
+          "prefix": "go-replay-2026-12-01",
+          "sha256": "148739e647afc9a7493755384f85ecaa48484c6a88a433bf3d3a4876fa2d62b7"
+        },
+        {
           "id": "node-view-cost-2026-12-01",
           "archive": "plasmite-node-view-cost-2026-12-01.tar.gz",
           "prefix": "node-view-cost-2026-12-01",

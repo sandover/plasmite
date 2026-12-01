@@ -23,11 +23,12 @@ import (
 // JSON, Decode and scalar/string extraction create independent requested values.
 // Ordinary messages need no Close.
 type messageView struct {
-	seq      uint64
-	timeNS   uint64
-	text     textBody
-	dataNode C.size_t
-	metaNode C.size_t
+	seq                uint64
+	timeNS             uint64
+	text               textBody
+	dataNode           C.size_t
+	metaNode           C.size_t
+	metaStart, metaLen int
 }
 
 func (p *Pool) getView(seq uint64) (*messageView, error) {
@@ -66,7 +67,13 @@ func (v *messageView) Meta() viewValue {
 // DataJSON formats the data object directly, without a native object tree.
 func (v *messageView) DataJSON() ([]byte, error) { return v.Data().JSON() }
 
-func (v *messageView) MetaJSON() ([]byte, error) { return v.Meta().JSON() }
+// MetaJSON borrows immutable bytes for the message metadata decoder.
+func (v *messageView) MetaJSON() ([]byte, error) {
+	if v != nil && v.metaLen != 0 {
+		return v.text[v.metaStart : v.metaStart+v.metaLen], nil
+	}
+	return v.Meta().JSON()
+}
 
 func (v *messageView) message() *api.Message {
 	return message.New(v.seq, v.timeNS, v)

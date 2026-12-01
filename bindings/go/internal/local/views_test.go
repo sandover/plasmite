@@ -13,7 +13,7 @@ import (
 func TestManagedViewRetainsSnapshotAndCopiesExports(t *testing.T) {
 	client := newTestClient(t)
 	pool := newTestPool(t, client, "views")
-	original, err := pool.feedJSON([]byte(`{"sensor":"north","metrics":{"power":7},"large":9223372036854775807,"zero":-0.0,"values":[1,null,"é"]}`), []string{"test"})
+	original, err := pool.feedJSON([]byte(`{"sensor":"north","metrics":{"power":6,"power":7},"large":9223372036854775807,"zero":-0.0,"values":[1,null,"é"]}`), []string{"test"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +52,10 @@ func TestManagedViewRetainsSnapshotAndCopiesExports(t *testing.T) {
 	detached, err := view.DataJSON()
 	if err != nil {
 		t.Fatal(err)
+	}
+	want := `{"large":9223372036854775807,"metrics":{"power":7},"sensor":"north","values":[1,null,"é"],"zero":-0.0}`
+	if string(detached) != want {
+		t.Fatalf("data JSON was %s, want %s", detached, want)
 	}
 	for i := range detached {
 		detached[i] = 0

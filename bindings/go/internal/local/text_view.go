@@ -27,23 +27,27 @@ func (body textBody) view(seq, time uint64) (*C.pls_message_t, error) {
 	return pointer, nil
 }
 
-func adoptText(pointer *C.pls_message_t) *messageView {
-	defer C.pls_message_release(pointer)
-	snapshot := C.pls_go_text_snapshot(pointer)
-	return &messageView{
-		seq:      uint64(snapshot.seq),
-		timeNS:   uint64(snapshot.timestamp),
-		text:     textBody(C.GoBytes(unsafe.Pointer(snapshot.body), C.int(snapshot.len))),
-		dataNode: snapshot.data,
-		metaNode: snapshot.meta,
-	}
-}
-
-func adoptOwner(pointer *C.pls_message_t) (*messageView, error) {
+func adoptText(pointer *C.pls_message_t, snapshot C.pls_go_text_snapshot_t) (*messageView, error) {
 	if pointer == nil {
 		return nil, &Error{Kind: ErrorInternal, Message: "missing native message owner"}
 	}
-	return adoptText(pointer), nil
+	defer C.pls_message_release(pointer)
+	if snapshot.body == nil {
+		return nil, &Error{Kind: ErrorInternal, Message: "missing native message body"}
+	}
+	return &messageView{
+		seq:       uint64(snapshot.seq),
+		timeNS:    uint64(snapshot.timestamp),
+		text:      textBody(C.GoBytes(unsafe.Pointer(snapshot.body), C.int(snapshot.len))),
+		dataNode:  snapshot.data,
+		metaNode:  snapshot.meta,
+		metaStart: int(snapshot.meta_start),
+		metaLen:   int(snapshot.meta_len),
+	}, nil
+}
+
+func adoptOwner(pointer *C.pls_message_t) (*messageView, error) {
+	return adoptText(pointer, C.pls_go_text_snapshot(pointer))
 }
 
 func (s *selector) selectText(v *messageView) ([]viewValue, error) {

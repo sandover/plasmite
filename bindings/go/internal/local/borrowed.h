@@ -22,24 +22,12 @@ static inline pls_go_decoder_result_t pls_go_prepare_decoder(const pls_selector_
     result.status=pls_go_decoder_new(selector,objects,count,&result.decoder,&result.error);
     return result;
 }
-const uint8_t *pls_go_text_body(const pls_message_t *owner, size_t *len);
 typedef struct {
     const uint8_t *body;
-    size_t len, data, meta;
+    size_t len, data, meta, meta_start, meta_len;
     uint64_t seq, timestamp;
 } pls_go_text_snapshot_t;
-static inline pls_go_text_snapshot_t pls_go_text_snapshot(const pls_message_t *owner) {
-    pls_go_text_snapshot_t result = {0};
-    result.body = pls_go_text_body(owner, &result.len);
-    result.seq = pls_message_seq(owner);
-    result.timestamp = pls_message_time(owner);
-    result.data = pls_message_data(owner).offset;
-    pls_value_ref_t meta = {0};
-    /* Every checked owner has a metadata object. */
-    pls_value_get(pls_view_root(owner), (const uint8_t *)"meta", 4, &meta, NULL);
-    result.meta = meta.offset;
-    return result;
-}
+pls_go_text_snapshot_t pls_go_text_snapshot(const pls_message_t *owner);
 int32_t pls_go_text_view(const uint8_t *body, size_t len, uint64_t seq,
                          uint64_t time, const pls_message_t **out, pls_error_t **err);
 
@@ -80,10 +68,11 @@ static inline pls_go_input_result_t pls_go_append_input(pls_pool_t *pool,const p
 
 
 /* Return-by-value adapters keep pointer-free output temporaries off Go's heap. */
-typedef struct { int status; pls_error_t *error; const pls_message_t *owner; } pls_go_view_next_t;
+typedef struct { int status; pls_error_t *error; const pls_message_t *owner; pls_go_text_snapshot_t snapshot; } pls_go_view_next_t;
 static inline pls_go_view_next_t pls_go_next_view(pls_reader_t *stream,uint64_t wait) {
     pls_go_view_next_t result={0};
     result.status=pls_reader_next(stream,wait,&result.owner,&result.error);
+    if (result.status == 1) result.snapshot=pls_go_text_snapshot(result.owner);
     return result;
 }
 #endif

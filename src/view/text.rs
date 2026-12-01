@@ -398,6 +398,13 @@ impl MessageView {
         (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
     }
 
+    pub(crate) fn stored_json_metadata(&self) -> Option<&[u8]> {
+        let text = self.text_snapshot();
+        text.body[..text.json_data.start]
+            .strip_prefix(br#"{"meta":"#)?
+            .strip_suffix(br#","data":"#)
+    }
+
     pub(crate) fn native_json_data(&self, v8_safe: bool) -> Option<&[u8]> {
         let text = self.text_snapshot();
         if !text.native_json || v8_safe && !text.v8_safe {
@@ -748,6 +755,20 @@ mod tests {
         assert_eq!(second.time, 4);
         assert_eq!(second.encode_text_body().unwrap(), encoded);
         assert_eq!(array.index(0).unwrap().unwrap().span(), Some(&[0, 255][..]));
+        assert_eq!(
+            second.data().to_json().unwrap(),
+            br#"{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}"#
+        );
+        assert_eq!(
+            second
+                .root()
+                .get("meta")
+                .unwrap()
+                .unwrap()
+                .to_json()
+                .unwrap(),
+            br#"{"sender":"reader","tags":["handoff"]}"#
+        );
         let receipt = second.text_receipt().unwrap();
         assert_eq!(receipt.text_body(), Some(encoded.as_slice()));
         assert_eq!(
