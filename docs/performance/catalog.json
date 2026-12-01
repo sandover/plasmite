@@ -1437,6 +1437,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "cli-pipe-size-debian",
+          "archive": "retained-pipe-size-debian-2026-11-30.tar.gz",
+          "prefix": "pipe-size",
+          "sha256": "fcf0b614eb16f67e2a7b34d82b1d23e540c02cf8c07b271243aa7041c44c347b"
+        },
+        {
           "id": "cli-vectored-write-debian",
           "archive": "plasmite-cli-vectored-write-2026-11-30.tar.gz",
           "prefix": "cli-vectored-write",

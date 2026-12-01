@@ -45,6 +45,22 @@ during a large write. A native profile of the remaining gap is still open.
 Restore the exact overlay and samples with
 `python3 scripts/benchmark_catalog.py restore retained-reads cli-vectored-write-debian PATH`.
 
+The same checked finite read on the Debian VM also ran five paired
+trials at three stdout pipe sizes. The runner set the size on its own
+temporary pipe. Plasmite used its normal CLI output path.
+
+| Stdout pipe | 1.3.0 drain | 2.0 drain |
+| --- | ---: | ---: |
+| 64 KiB | 118.2 ms (112.8–119.2) | 152.0 ms (148.4–155.3) |
+| 128 KiB | 132.5 ms (126.3–135.0) | 140.1 ms (134.3–146.5) |
+| 1 MiB | 123.0 ms (113.2–125.0) | 130.8 ms (126.5–132.7) |
+
+The 1 MiB pipe lowered the 2.0 median by 14% versus the 64 KiB pipe.
+It left a 6% gap to 1.3.0 at that same size. The trial varied the
+receiver's pipe capacity, so it leaves the remaining CPU and syscall
+costs open. Restore the wrapper, exact artifact hashes, and samples
+with `python3 scripts/benchmark_catalog.py restore retained-reads cli-pipe-size-debian PATH`.
+
 ## Gzip probe for finite HTTPS catch-up
 
 A disposable build enabled gzip on successful finite fetches. The Debian
