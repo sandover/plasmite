@@ -190,63 +190,68 @@ The earlier Debian run remains available under `debian-arm64-93e9eee2`.
 python3 scripts/benchmark_catalog.py restore plain-loops debian-arm64-beda14c4 OUTPUT
 ```
 
-## Windows ARM64 investigation
+## Windows ARM64 VM
 
-Five alternating rounds used native ARM64 binaries on a Windows 11 Fusion
-guest and NTFS before the final candidate. The `df7feb81` run identified
-the CLI receipt delay and used an earlier C verifier. The native Windows
-comparison for the release is part of EWJOWM. The 1.3 Node package has no
-Windows ARM64 loader.
-Both releases support the Go binding on macOS and Linux. The table records
-those Windows comparisons as unavailable and includes the native 2.0 Node
-measurements.
+Five alternating rounds on Windows 11 Fusion used native ARM64 builds and
+NTFS. The 220 timed samples on `beda14c4` and 1.3.0 use the shared C JSON
+verifier. The 1.3 Node package has no Windows ARM64 loader, and the Go
+binding supports macOS and Linux. The native 2.0 Node results give a
+reference for future Windows comparisons.
 
 | Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
 | --- | --- | --- | ---: | ---: | ---: |
-| rust | Small | retained | 186,974 (182,609–190,059) | 89,052 (85,559–89,436) | -52.4% |
-| rust | Small | handoff | 13,147 (11,286–13,603) | 19,538 (15,684–20,311) | +48.6% |
-| rust | 16 KiB | retained | 37,594 (13,600–45,677) | 33,167 (24,474–34,669) | -11.8% |
-| rust | 16 KiB | handoff | 9,052 (6,591–9,274) | 10,595 (8,809–11,301) | +17.0% |
-| c | Small | retained | 174,843 (163,442–182,216) | 84,004 (78,300–86,257) | -52.0% |
-| c | Small | handoff | 14,884 (13,754–15,356) | 20,570 (18,733–21,563) | +38.2% |
-| c | 16 KiB | retained | 29,326 (20,723–30,266) | 28,667 (25,783–33,195) | -2.2% |
-| c | 16 KiB | handoff | 6,992 (6,560–7,769) | 10,741 (9,356–11,691) | +53.6% |
-| python | Small | retained | 91,918 (62,704–96,747) | 71,867 (62,057–76,378) | -21.8% |
-| python | Small | handoff | 10,772 (9,994–11,925) | 17,084 (15,142–19,627) | +58.6% |
-| python | 16 KiB | retained | 5,115 (4,934–5,607) | 11,782 (9,642–12,894) | +130.4% |
-| python | 16 KiB | handoff | 2,494 (2,448–2,760) | 4,738 (4,041–4,926) | +90.0% |
-| async-python | Small | retained | 91,417 (85,661–96,436) | 11,908 (11,501–12,838) | -87.0% |
-| async-python | Small | handoff | 11,287 (9,942–11,589) | 4,014 (3,668–4,627) | -64.4% |
-| async-python | 16 KiB | retained | 5,122 (5,033–5,796) | 6,265 (5,885–6,721) | +22.3% |
-| async-python | 16 KiB | handoff | 2,504 (2,313–3,103) | 2,775 (2,493–2,939) | +10.8% |
-| node | Small | retained | Unsupported | 35,053 (34,183–36,352) | — |
-| node | Small | handoff | Unsupported | 6,449 (5,520–7,734) | — |
-| node | 16 KiB | retained | Unsupported | 3,524 (2,462–6,703) | — |
-| node | 16 KiB | handoff | Unsupported | 2,755 (2,562–2,930) | — |
-| go | Small | retained | Unsupported | Unsupported | — |
-| go | Small | handoff | Unsupported | Unsupported | — |
-| go | 16 KiB | retained | Unsupported | Unsupported | — |
-| go | 16 KiB | handoff | Unsupported | Unsupported | — |
-| cli | Small | retained | 68,282 (61,828–70,127) | 291,608 (174,977–386,467) | +327.1% |
-| cli | Small | handoff | 588 (561–607) | 63 (63–63) | -89.4% |
-| cli | 16 KiB | retained | 8,392 (8,171–8,623) | 14,681 (12,348–15,971) | +74.9% |
-| cli | 16 KiB | handoff | 558 (553–575) | 63 (62–63) | -88.8% |
+| rust | Small | retained | 189,807 (181,951–196,294) | 89,970 (85,444–93,042) | -52.6% |
+| rust | Small | handoff | 15,448 (14,927–16,151) | 21,796 (20,584–22,384) | +41.1% |
+| rust | 16 KiB | retained | 45,980 (45,461–48,296) | 34,143 (28,107–37,799) | -25.7% |
+| rust | 16 KiB | handoff | 9,672 (9,320–10,280) | 11,424 (9,970–12,061) | +18.1% |
+| c | Small | retained | 184,680 (159,096–188,004) | 93,484 (92,907–93,774) | -49.4% |
+| c | Small | handoff | 15,657 (15,415–16,008) | 22,179 (21,677–23,048) | +41.7% |
+| c | 16 KiB | retained | 30,641 (30,337–31,166) | 30,136 (29,187–30,818) | -1.6% |
+| c | 16 KiB | handoff | 7,886 (7,640–7,909) | 11,601 (11,144–11,775) | +47.1% |
+| python | Small | retained | 94,250 (89,793–98,803) | 77,734 (76,249–80,773) | -17.5% |
+| python | Small | handoff | 11,598 (9,303–12,092) | 18,512 (15,792–19,356) | +59.6% |
+| python | 16 KiB | retained | 5,187 (4,898–5,379) | 11,802 (11,326–13,207) | +127.5% |
+| python | 16 KiB | handoff | 2,508 (2,500–2,553) | 5,311 (5,021–5,606) | +111.7% |
+| async-python | Small | retained | 88,507 (85,959–95,409) | 82,586 (70,978–106,870) | -6.7% |
+| async-python | Small | handoff | 11,778 (11,354–12,141) | 11,448 (11,309–11,777) | -2.8% |
+| async-python | 16 KiB | retained | 4,799 (4,228–5,129) | 13,634 (11,826–13,782) | +184.1% |
+| async-python | 16 KiB | handoff | 2,455 (2,359–2,499) | 3,273 (3,170–3,481) | +33.3% |
+| node | Small | retained | Unavailable | 32,840 (32,396–34,974) | — |
+| node | Small | handoff | Unavailable | 12,839 (12,266–13,606) | — |
+| node | 16 KiB | retained | Unavailable | 7,491 (4,362–10,160) | — |
+| node | 16 KiB | handoff | Unavailable | 3,239 (3,155–3,568) | — |
+| go | Small | retained | Unavailable | Unavailable | — |
+| go | Small | handoff | Unavailable | Unavailable | — |
+| go | 16 KiB | retained | Unavailable | Unavailable | — |
+| go | 16 KiB | handoff | Unavailable | Unavailable | — |
+| cli | Small | retained | 66,382 (64,632–66,684) | 362,125 (349,342–373,325) | +445.5% |
+| cli | Small | handoff | 597 (581–623) | 6,087 (5,993–6,191) | +918.8% |
+| cli | 16 KiB | retained | 8,263 (7,469–9,016) | 14,309 (14,055–14,765) | +73.2% |
+| cli | 16 KiB | handoff | 570 (567–571) | 2,341 (1,835–2,421) | +310.6% |
 
-The one-message-at-a-time CLI pipe regressed by 89% for both payload sizes.
-Each 300-message run took about 4.8 seconds on this 2.0 build. The 1.3 runs
-took about half a second. The repeat ranges stayed separate. The CLI
-retained-read lane improved for both payloads.
+For 14,000 small retained records, Rust took 156 ms versus 74 ms in 1.3.
+C took 150 ms versus 76 ms. Their shared path checks plaintext controls
+and frame identity at each acquisition. Rust's large replay rate fell
+26%, while the C large replay ranges overlap. Small synchronous Python
+replay took 18% less throughput. Both small asyncio ranges overlap the
+1.3 synchronous reference. Larger Python rows exceed the reference.
 
-The Rust and C small retained readers also lost about half their median
-throughput. The Python small retained decline overlaps the 1.3 trial
-range. The C and Rust large retained ranges overlap as well. Async
-Python's small handoff spent about 174 µs in read, compared with 13 µs
-in the 1.3 sync reference. These results precede the later ready-read
-change.
+Waiting on the receipt after every piped write exposed a Windows
+timer tick in the earlier candidate. Its short collection timer took
+about 4.8 seconds for 300 messages. The final candidate commits as soon
+as the ready queue empties. A separate five-round check of 300
+handoffs took 46 ms versus 493 ms on 1.3 with small records and 115 ms
+versus 533 ms with 16 KiB records. The complete matrix also improved
+for both sizes. In three 4,096-record bursts per transport, an
+independent reader checked every stored record, timestamp and receipt.
+Local bursts used 511–514 publications, and HTTPS used 509–513. Each
+publication can commit multiple inputs. The earlier investigation
+remains in the catalog under `windows-arm64-df7feb81`.
 
 ```sh
-python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-df7feb81 OUTPUT
+python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-beda14c4 OUTPUT
 ```
+
 
 ## Reproduce
 

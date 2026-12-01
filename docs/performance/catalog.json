@@ -1446,6 +1446,12 @@
           "sha256": "620475f46b6d5dabc9ba1d68c77a16173bc88ba978b28af3e59db20ffe91f4d1"
         },
         {
+          "id": "windows-arm64-beda14c4",
+          "archive": "plasmite-windows-arm64-beda14c4-ordinary.tar.gz",
+          "prefix": "windows-arm64-beda14c4-ordinary",
+          "sha256": "1fb66c70abfc414bf9437dc34fd5b5a77531b4568c8a729e1e06902980972057"
+        },
+        {
           "id": "windows-arm64-df7feb81",
           "archive": "plasmite-plain-loops-windows-df7feb81.tar.gz",
           "prefix": "plain-loop-windows-df7feb81",
