@@ -91,7 +91,7 @@ func TestManagedChildrenKeepTheirSnapshotAfterWrapperReassignment(t *testing.T) 
 
 func TestManagedChildKeepsDuplicateProofAfterWrapperReassignment(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "reassigned-duplicate")
-	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil)
+	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil, DurabilityFast)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -259,7 +259,11 @@ func (p *Pool) FeedReceipt(value any, tags []string, opts ...FeedOption) (api.Re
 		}
 		return p.forwardReceipt(source, api.ApplyFeedOptions(opts...).Durability)
 	case api.JSON:
-		receipt, err := p.feedJSONReceipt(input, tags, opts...)
+		if len(opts) > 0 {
+			// A caller-supplied option can close over the input slice.
+			input = append(api.JSON(nil), input...)
+		}
+		receipt, err := p.feedJSONReceipt(input, tags, api.ApplyFeedOptions(opts...).Durability)
 		if err != nil {
 			return api.Receipt{}, err
 		}
@@ -298,16 +302,12 @@ func (p *Pool) feedNativeReceipt(value any, tags []string, opts ...FeedOption) (
 	if err != nil {
 		return nil, invalidArgumentError(err.Error())
 	}
-	return p.feedJSONReceipt(payload, tags, opts...)
+	return p.feedJSONReceipt(payload, tags, api.ApplyFeedOptions(opts...).Durability)
 }
 
 type feedReceipt struct{ Seq, Time uint64 }
 
-func (p *Pool) feedJSONReceipt(payload []byte, tags []string, opts ...FeedOption) (*feedReceipt, error) {
-	if len(opts) > 0 {
-		payload = append([]byte(nil), payload...)
-	} // options may mutate caller input
-	durability := api.ApplyFeedOptions(opts...).Durability
+func (p *Pool) feedJSONReceipt(payload []byte, tags []string, durability Durability) (*feedReceipt, error) {
 	if p == nil {
 		return nil, closedError("pool")
 	}

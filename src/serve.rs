@@ -3109,7 +3109,7 @@ mod tests {
         assert_eq!(rejected.kind(), ErrorKind::Permission);
     }
 
-    #[tokio::test(flavor = "current_thread")]
+    #[tokio::test(start_paused = true)]
     async fn saturated_storage_keeps_health_and_mcp_responsive() {
         use super::{FETCH_LIMIT, MCP_REQUEST_LIMIT, SHORT_STORAGE_LIMIT};
         use tower_service::Service;
@@ -3152,28 +3152,12 @@ mod tests {
             .unwrap()
             .feed(&message, super::Feed::default())
             .unwrap();
-        // Reserve all but the last storage slot without starting 63 workers.
-        let _reserved_storage = state
+        let storage_permits = state
             .storage_executor
             .permits
             .clone()
-            .try_acquire_many_owned((SHORT_STORAGE_LIMIT - 1) as u32)
+            .try_acquire_many_owned(SHORT_STORAGE_LIMIT as u32)
             .unwrap();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (release_tx, release_rx) = std::sync::mpsc::channel();
-        let active = {
-            let executor = state.storage_executor.clone();
-            tokio::spawn(async move {
-                executor
-                    .run(move || {
-                        started_tx.send(()).unwrap();
-                        release_rx.recv().unwrap();
-                        Ok(())
-                    })
-                    .await
-            })
-        };
-        started_rx.await.unwrap();
         assert_busy(
             list_pools(State(state.clone()), HeaderMap::new())
                 .await
@@ -3229,13 +3213,19 @@ mod tests {
             .unwrap();
 
         let payload = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
-            "name":"plasmite_fetch","arguments":{"pool":"events","since":1,"count":1}
+            "name":"plasmite_fetch","arguments":{"pool":"events","since":1,"count":1},
+            "_meta":{
+                "io.modelcontextprotocol/protocolVersion": super::MCP_PROTOCOL_VERSION,
+                "io.modelcontextprotocol/clientCapabilities": {}
+            }
         }});
         let mut headers = HeaderMap::new();
         headers.insert(
             "MCP-Protocol-Version",
-            HeaderValue::from_static(super::LEGACY_MCP_PROTOCOL_VERSION),
+            HeaderValue::from_static(super::MCP_PROTOCOL_VERSION),
         );
+        headers.insert("Mcp-Method", HeaderValue::from_static("tools/call"));
+        headers.insert("Mcp-Name", HeaderValue::from_static("plasmite_fetch"));
         let waiting = mcp_post(
             State(state.clone()),
             axum::Extension(tokio::sync::watch::channel(false).1),
@@ -3253,7 +3243,9 @@ mod tests {
         // This real MCP tool needs only the MCP slot. Keep the HTTP fetch
         // and short storage slots occupied while it reads its local pool.
         drop(mcp_permit);
-        let response = waiting.await;
+        let response = tokio::time::timeout(std::time::Duration::from_millis(100), waiting)
+            .await
+            .expect("fetch should finish while the two HTTP gates stay busy");
         assert_eq!(response.status(), axum::http::StatusCode::OK);
         let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
             .await
@@ -3264,8 +3256,7 @@ mod tests {
             message
         );
 
-        release_tx.send(()).unwrap();
-        active.await.unwrap().unwrap();
+        drop(storage_permits);
         let mut http =
             super::http_v2::routes(tokio::sync::watch::channel(false).1).with_state(state);
         let request = axum::http::Request::get("/pools/events/fetch")

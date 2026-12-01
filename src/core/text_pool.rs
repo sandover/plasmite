@@ -1378,6 +1378,21 @@ mod tests {
     }
 
     #[test]
+    fn repeated_fields_in_stored_data_keep_the_last_value() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("duplicates-in-data.plasmite");
+        let mut pool = Pool::create(&path, PoolOptions::new(MIN_FILE)).unwrap();
+        pool.append_stored(
+            br#"{"meta":{"tags":[]},"data":{"value":1,"value":2}}"#,
+            crate::api::AppendOptions::new(0, crate::api::Durability::Fast),
+        )
+        .unwrap();
+        let pool = Pool::open(&path).unwrap();
+        let message = pool.fetch(Read::new()).unwrap().next().unwrap().unwrap();
+        assert_eq!(message.data().unwrap(), &json!({"value": 2}));
+    }
+
+    #[test]
     fn plaintext_format_geometry_bounds() {
         assert!(geometry(MIN_FILE - 1).is_none());
         assert!(geometry(MIN_FILE).is_some());

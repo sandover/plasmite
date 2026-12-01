@@ -182,6 +182,16 @@ func TestReceiptKeepsRootMarshalJSONTokens(t *testing.T) {
 		!bytes.HasSuffix(view.text, want) {
 		t.Fatalf("root JSON tokens or receipt changed: %s, %v", view.text, receipt)
 	}
+	for _, invalid := range []string{`[1]`, `{"x":9223372036854775808}`, `{"x":1e500}`} {
+		hook := inputJSONHook{run: func() ([]byte, error) { return []byte(invalid), nil }}
+		if _, err := pool.FeedReceipt(hook, nil); err == nil {
+			t.Fatalf("accepted invalid root JSON: %s", invalid)
+		}
+	}
+	next, err := pool.FeedReceipt(hook, nil)
+	if err != nil || next.Seq != receipt.Seq+1 {
+		t.Fatalf("failed write changed sequence: %v, %v", next, err)
+	}
 }
 
 type inputEmbedded struct {
@@ -334,6 +344,18 @@ func TestNativeFeedOptionsCannotMutatePriorSnapshots(t *testing.T) {
 	var meta struct{ Tags []string }
 	if err = view.Meta().Decode(&meta); err != nil || !reflect.DeepEqual(meta.Tags, []string{"after"}) {
 		t.Fatalf("option tags %#v %v", meta, err)
+	}
+	raw[len(raw)-2] = '1'
+	receipt, err := pool.FeedReceipt(api.JSON(raw), tags, option)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored, err := pool.getView(receipt.Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = stored.Decode(&data); err != nil || data.Value != 1 {
+		t.Fatalf("receipt snapshot %#v %v", data, err)
 	}
 }
 

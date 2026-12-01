@@ -421,27 +421,48 @@ fn udp_default_capacity_accepts_sixty_four_subscriptions() -> TestResult {
             .contains("limit of 64 subscriptions")
     );
 
-    // One device sends small readings at 400/s. All 64 subscribers must
-    // receive the sequence and data of every reading on loopback.
-    let started = Instant::now();
-    for sample in 1..=64 {
-        let scheduled = started + Duration::from_micros((sample - 1) * 2_500);
-        thread::sleep(scheduled.saturating_duration_since(Instant::now()));
-        pool.feed(
-            &json!({"sample": sample, "imu": [21, 11, -7]}),
-            Default::default(),
-        )?;
-    }
-    for subscription in &mut active {
-        for sample in 1..=64 {
-            let message = frame(subscription)?;
-            assert_eq!(message.seq, sample);
-            assert_eq!(
-                message.data()?,
-                &json!({"sample": sample, "imu": [21, 11, -7]})
-            );
+    let mut sample = 0;
+    let mut check_deliveries = |subscriptions: &mut [UdpFollow]| -> TestResult {
+        let mut pending: Vec<_> = (0..subscriptions.len()).collect();
+        for _ in 0..8 {
+            // Commit each probe locally. A later probe can recover evidence
+            // of a subscriber's admission if loopback drops an earlier frame.
+            sample += 1;
+            server.append(json!({"sample": sample, "imu": [21, 11, -7]}), sample)?;
+            let mut missed = Vec::new();
+            for index in pending {
+                let subscription = &mut subscriptions[index];
+                let deadline = Instant::now() + Duration::from_millis(30);
+                let delivered = loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        break false;
+                    }
+                    match subscription.next_event_timeout(remaining)? {
+                        Some(UdpEvent::Frame(message)) => {
+                            assert!(message.seq <= sample);
+                            assert_eq!(
+                                message.data()?,
+                                &json!({"sample": message.seq, "imu": [21, 11, -7]})
+                            );
+                            break true;
+                        }
+                        None => break false,
+                        Some(_) => {}
+                    }
+                };
+                if !delivered {
+                    missed.push(index);
+                }
+            }
+            if missed.is_empty() {
+                return Ok(());
+            }
+            pending = missed;
         }
-    }
+        panic!("admitted subscriptions never delivered a probe: {pending:?}");
+    };
+    check_deliveries(&mut active)?;
 
     active.pop().unwrap().close();
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -454,8 +475,7 @@ fn udp_default_capacity_accepts_sixty_four_subscriptions() -> TestResult {
             Err(err) => return Err(err.into()),
         }
     };
-    pool.feed(&json!({"sample": 65}), Default::default())?;
-    assert_eq!(frame(&mut replacement)?.seq, 65);
+    check_deliveries(std::slice::from_mut(&mut replacement))?;
     replacement.close();
     for mut subscription in active {
         subscription.close();

@@ -191,7 +191,7 @@ func checkTypedDecode(t *testing.T, pool *Pool) {
 		`{"sensor":"north","metrics":{"power":1.5},"zero":1}`,
 		`{"sensor":"north","metrics":{"power":7},"zero":"bad"}`,
 	} {
-		receipt, err := pool.feedJSONReceipt([]byte(text), nil)
+		receipt, err := pool.feedJSONReceipt([]byte(text), nil, DurabilityFast)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -219,7 +219,7 @@ func checkTypedDecode(t *testing.T, pool *Pool) {
 
 func TestManagedViewSelectsLastDuplicateField(t *testing.T) {
 	pool := newTestPool(t, newTestClient(t), "duplicate-views")
-	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil)
+	receipt, err := pool.feedJSONReceipt([]byte(`{"ab":1,"ab":2}`), nil, DurabilityFast)
 	if err != nil {
 		t.Fatal(err)
 	}

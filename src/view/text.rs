@@ -224,6 +224,54 @@ fn text_input_error(error: Error) -> Error {
     Error::new(ErrorKind::Usage).with_message(error.message().unwrap_or("invalid message body"))
 }
 
+fn raw_text_body(data: &RawValue, meta: StoredMetadata) -> Result<Vec<u8>, Error> {
+    let raw = data.get().as_bytes();
+    crate::api::feed_numbers::check_feed_integers(raw)?;
+    if let Some(source) = &meta.source {
+        super::validate_source(source)?;
+    }
+    let mut body = begin_text_body(&meta, raw.len())?;
+    if memchr::memchr2(b'\r', b'\n', raw).is_some() {
+        // JSON strings cannot contain literal line breaks. Keep each
+        // other byte, including key order and explicit float spelling.
+        body.extend(
+            raw.iter()
+                .copied()
+                .filter(|&byte| byte != b'\r' && byte != b'\n'),
+        );
+    } else {
+        body.extend_from_slice(raw);
+    }
+    body.push(b'}');
+    Ok(body)
+}
+
+fn json_feed_body(data: &[u8], tags: &[&str], source: Option<&str>) -> Result<Vec<u8>, Error> {
+    let data: &RawValue = serde_json::from_slice(data)
+        .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
+    raw_text_body(
+        data,
+        StoredMetadata {
+            tags: tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            source: source.map(str::to_owned),
+            sender: None,
+            types: BTreeMap::new(),
+        },
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn checked_json_feed_body(
+    data: &[u8],
+    tags: &[&str],
+    source: Option<&str>,
+) -> Result<Vec<u8>, Error> {
+    let body = json_feed_body(data, tags, source)?;
+    // Run the same data checks as a MessageView without building a snapshot.
+    parse_text_body(&body).map_err(text_input_error)?;
+    Ok(body)
+}
+
 impl MessageView {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn from_text_line(
@@ -363,15 +411,8 @@ impl MessageView {
         tags: &[&str],
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        let data: &RawValue = serde_json::from_slice(data)
-            .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
-        Self::from_typed_json_bytes(
-            data,
-            tags.iter().map(|tag| (*tag).to_owned()).collect(),
-            source.map(str::to_owned),
-            None,
-            BTreeMap::new(),
-        )
+        let body = json_feed_body(data, tags, source)?;
+        Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
     }
 
     #[doc(hidden)]
@@ -393,30 +434,15 @@ impl MessageView {
         sender: Option<String>,
         types: BTreeMap<String, String>,
     ) -> Result<Self, Error> {
-        let raw = data.get().as_bytes();
-        crate::api::feed_numbers::check_feed_integers(raw)?;
-        if let Some(source) = &source {
-            super::validate_source(source)?;
-        }
-        let meta = StoredMetadata {
-            tags,
-            sender,
-            source,
-            types,
-        };
-        let mut body = begin_text_body(&meta, raw.len())?;
-        if memchr::memchr2(b'\r', b'\n', raw).is_some() {
-            // JSON strings cannot contain literal line breaks. Keep each
-            // other byte, including key order and explicit float spelling.
-            body.extend(
-                raw.iter()
-                    .copied()
-                    .filter(|&byte| byte != b'\r' && byte != b'\n'),
-            );
-        } else {
-            body.extend_from_slice(raw);
-        }
-        body.push(b'}');
+        let body = raw_text_body(
+            data,
+            StoredMetadata {
+                tags,
+                sender,
+                source,
+                types,
+            },
+        )?;
         Self::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
     }
 

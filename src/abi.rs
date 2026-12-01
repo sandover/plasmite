@@ -1158,20 +1158,18 @@ pub extern "C" fn pls_pool_feed_json(
     let result = (|| {
         let json = unsafe { feed_input_bytes(bytes, len, "json_bytes") }?;
         let (durability, tags) = feed_arguments(options)?;
-        let view = crate::view::MessageView::from_text_json(
-            json,
-            &tags.unwrap_or_default(),
-            pool.pool.source(),
-        )?;
+        let tags = tags.unwrap_or_default();
         let crate::api::FeedReceipt { seq, time } = match &mut pool.pool {
             PoolHandle::Local(pool) => {
-                let receipt = pool.feed_prepared_view(view, durability)?;
-                crate::api::FeedReceipt {
-                    seq: receipt.seq,
-                    time: receipt.time,
-                }
+                let body =
+                    crate::view::text::checked_json_feed_body(json, &tags, pool.source.as_deref())?;
+                pool.append_prepared_text(&body, durability)?
             }
-            PoolHandle::Remote(pool) => pool.feed_view_receipt(&view, durability)?,
+            PoolHandle::Remote(pool) => {
+                let view =
+                    crate::view::MessageView::from_text_json(json, &tags, pool.source.as_deref())?;
+                pool.feed_view_receipt(&view, durability)?
+            }
         };
         if !out.is_null() {
             unsafe { out.write(pls_feed_receipt { seq, time }) };

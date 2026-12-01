@@ -169,15 +169,37 @@ valid for the call and free any native owner when they finish with it.
 
 ### Recommendations for review
 
-- **Use receipt-only writes where the caller consumes only a receipt.** Go's ordinary `Feed` copies the committed message into Go just to read sequence and time. Try returning the receipt from its existing typed descriptor path, then compare the same checked workload before adopting it. For explicit JSON, assess the public `pls_pool_feed_json` first and keep equivalent validation, source and durability. Python's typed receipt change improved verified image handoff throughput by 74% on the Debian VM and 36% on the Mac. That result identifies a cost worth testing in Go and Node. [Python receipt measurements](../performance/language-boundary-results/owned-views/python/README.md#native-receipt-without-a-message-view)
+- **Use receipt-only writes where the caller consumes only a receipt.** Ordinary typed Go, Node and Python feeds share the native receipt commit. Explicit JSON uses `pls_pool_feed_json`. Go's public options can run caller code, so Go snapshots caller-owned JSON before invoking them. JSON that Go just marshaled already belongs to the binding. [Python receipt measurements](../performance/language-boundary-results/owned-views/python/README.md#native-receipt-without-a-message-view)
 - **Keep Node's bounded inline read and its worker path.** A ready read can avoid a thread hop. Keep lock contention, long scans and idle waits off the event loop. The 14,000-record Debian replay took a median of 638 ms with a handoff per record and 72 ms with the bounded inline path in a later run of the same workload. An unrestricted inline experiment blocked on a held file lock for 150 ms. Use the ordinary README loop for further profiling because view creation and full data decoding still add work. [Node scheduling and read measurements](../performance/language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
 - **Remove parallel JSON-result adapters once benchmarks and callers no longer need them.** The internal JSON feed and stream outputs coexist with public receipts and owned readers. Audit the benchmark controls and Go's private uses before deleting either export. Where a benchmark needs just JSON bytes, compare the public reader plus explicit JSON output against the private stream function. Keep the private path only if it supports a measured workload or a needed behavior. [C read comparisons](../performance/language-boundary-results/c-json/README.md)
 - **Measure the portable HTTP conversion separately from network wait.** Its read loop builds a JavaScript envelope to find sequence, time and terminal frames, then validates the same message in Wasm. Its feed builds in Wasm, materializes a JavaScript object and encodes it again for HTTP. Measure a complete portable read and feed before choosing which pass to remove. Preserve integer checks, typed byte fields and the native-addon-free client. Prior native input measurements found the Wasm encoder lost enough complete-path comparisons to rule it out as the native default. [Portable measurements](../performance/language-boundary-results/portable-views/README.md)
 - **Keep the shared local change signal where many readers sleep.** Python and the HTTP server already share a wait per pool file. Go uses the sync C reader, while Node has private workers and per-reader waits so idle readers stay off Node's shared filesystem and DNS pool. Compare active delivery, idle resource use and cancellation before moving Node to the shared signal. The wait strategy has a cost for idle readers and an observed benefit for a rare active reader. [Node wait measurements](../performance/language-boundary-results/node-views/README.md)
 
+### Caller-thread input capture
+
+For ordinary local object feeds, Node reads JavaScript properties and calls
+getters on the JavaScript thread. Asyncio's CPython extension walks the live
+dict under the Global Interpreter Lock (GIL). Both take an owned copy before
+sending deferred work to a worker so later caller mutations cannot change the
+input. The worker can serialize that owned builder and wait for the commit
+without touching the caller's object.
+
+On the Apple M5 Pro Mac, Node took 0.55 ms per MiB for one string and
+0.95 ms per MiB for 2,048 fields before returning its Promise. The next
+asyncio callback ran after 0.06 and 0.20 ms per MiB, respectively. These
+medians include capture and the start of worker dispatch. Fifteen samples
+per shape checked every stored payload and receipt. Field count and
+callbacks also affect the time. [Capture samples](../performance/catalog.json)
+
 ## Message representation
 
-Every stored record holds an integrity line and a JSON message line. A library reader copies a record while it holds the storage lock (`core/pool.rs`). Overwrite, close or delete cannot change a message after the reader returns it, and the reader holds no lock while the caller works.
+Every stored record holds an integrity line and a JSON message line. An
+unfiltered local reader can copy up to sixteen ready records while holding
+the storage lock. The blocking path budgets 64 KiB for the group, and the
+event-loop path budgets 32 KiB. It returns the first record as soon as it has
+the group and can use the copied prefix for later calls. An overwrite can
+still cause a gap at the first record the reader had yet to copy. The reader
+releases the lock before decoding or returning any copied record.
 
 ### Immutable message ownership
 

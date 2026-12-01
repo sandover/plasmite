@@ -70,8 +70,9 @@ func (p *Pool) feedJSONView(raw []byte, tags []string, options ...FeedOption) (*
 	input := nativeInput{}
 	defer input.pin.Unpin()
 	if len(options) > 0 {
+		// A caller-supplied option can close over the input slice.
 		raw = append([]byte(nil), raw...)
-	} // options may mutate caller input
+	}
 	index := input.add(^uintptr(0), "", false, 1, inputJSON)
 	input.nodes[index].text = input.bytes(raw)
 	cfg := api.ApplyFeedOptions(options...)

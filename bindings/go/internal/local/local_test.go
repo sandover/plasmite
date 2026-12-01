@@ -390,7 +390,7 @@ func TestNumericFeedReceipts(t *testing.T) {
 	if second.Seq != 2 || second.Time != uint64(forwarded.Time().UnixNano()) {
 		t.Fatalf("forwarded receipt: %+v", second)
 	}
-	if _, err := pool.feedJSONReceipt([]byte("bad"), nil); err == nil {
+	if _, err := pool.feedJSONReceipt([]byte("bad"), nil, api.DurabilityFast); err == nil {
 		t.Fatal("accepted bad JSON")
 	}
 	third, err := pool.feedNativeReceipt(map[string]any{}, nil)
