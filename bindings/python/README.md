@@ -4,14 +4,14 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 
 ## Install
 
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
-
 ```bash
 uv add plasmite            # the library, in a uv project
 uv tool install plasmite   # the plasmite CLI on its own
 ```
 
 The package needs Python 3.10 or newer. Wheels for macOS (x86_64, arm64), Linux x86_64 (glibc 2.35 or newer) and Windows x86_64 bundle the native library and the `plasmite` CLI. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) for other platforms and the C SDK.
+
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ## Quick start
 
@@ -175,7 +175,7 @@ Use `await pool.feed(data, tags=["handoff"])` to write. Local and HTTPS feeds re
 
 Use `plasmite.open("udp://127.0.0.1:9701/sensors", source="sensor-west")` to label new UDP messages. With either the synchronous or async pool, `feed(payload, format="raw")` sends bytes into the message's `data.bytes` field.
 
-See the [performance reports](https://github.com/sandover/plasmite/blob/main/docs/performance/README.md) for Python results.
+See [Python feed and read benchmarks](https://github.com/sandover/plasmite/blob/main/docs/performance/plain-loops.md) for synchronous and asyncio results.
 
 ## Building from source
 

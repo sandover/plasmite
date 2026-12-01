@@ -299,7 +299,7 @@ plasmite --dir ./shared serve --udp
 plasmite feed udp://127.0.0.1:9701/sensors '{"temp_c": 21.4}'
 ```
 
-Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to accept traffic from other machines. The listener checks no credentials. Bind it on a trusted network and limit which devices can reach it. Use HTTPS when you need authentication or a receipt confirming the server stored a message.
+Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to bind another numeric address. The listener checks no credentials. Bind it on a trusted network and limit which devices can reach it. Use HTTPS when you need authentication or a receipt confirming the server stored a message.
 
 Devices can send [JSON](../cookbook.md#send-json-without-plasmite-on-the-device) or [raw bytes](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device). To read over UDP too, start the server with `--udp-follow` and use `udp://HOST:PORT/POOL` with `fetch`, `follow` or `duplex`. Anyone who can reach that listener can read every pool it serves. [UDP limits](#udp-limits)
 
@@ -336,7 +336,6 @@ The report answers three questions: did this OS account save credentials, can it
 
 Run `plasmite serve --help` and `plasmite access --help` for every option. See the [CLI guide](../cli.md) for pool addresses and output, and the [contract](../../spec/v2/SPEC.md) for [HTTP](../../spec/v2/SPEC.md#http) and [MCP](../../spec/v2/SPEC.md#mcp) behavior.
 
-
 ### HTTP limits and capacity
 
 The HTTPS listener accepts up to 2,048 connections, including connections that have yet to authenticate. An HTTP/1.1 event stream occupies a connection for its lifetime. Its agent can use a second connection to fetch a message while the stream stays open. HTTP/2 can carry both requests on one connection.
@@ -350,14 +349,7 @@ The HTTPS listener accepts up to 2,048 connections, including connections that h
 
 On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
 
-With 1,032 live reads across ten pools and one stalled follower, all three
-test hosts sustained 20 writes/s and met the p95 targets of 50 ms for
-short calls and 100 ms to the last matching watcher. The Mac also met
-both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1
-connections. The Linux x64 guest did so with shared HTTP/2. The Windows
-x64 guest fell behind at 100 writes/s. See the full results for the
-tested message size, resource use and connection mix.
-[Watcher capacity results](../performance/watcher-capacity/README.md)
+With 1,032 live reads across ten pools and one stalled follower, all three test hosts sustained 20 writes/s and met the p95 targets of 50 ms for short calls and 100 ms to the last matching watcher. The Mac also met both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1 connections. The Linux x64 guest did so with shared HTTP/2. The Windows x64 guest fell behind at 100 writes/s. See the full results for the tested message size, resource use and connection mix. [Watcher capacity results](../performance/watcher-capacity/README.md)
 
 ### UDP limits
 

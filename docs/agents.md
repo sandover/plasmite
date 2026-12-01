@@ -95,7 +95,6 @@ Use `plasmite_pool_list` and read each pool's description before choosing one. A
 
 When you write through a server with an access key, the server records the key name in `meta.sender`. For a local MCP server, `plasmite mcp --source NAME` sets its source label. The stdio server uses the MCP client name when you omit that option. Agents sharing an MCP connection can put their roles in `data.from`.
 
-
 ## Patterns
 
 ### Hand off work

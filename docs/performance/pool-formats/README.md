@@ -677,7 +677,7 @@ preserves the original paths under `docs/performance`.
 python3 scripts/benchmark_catalog.py restore pool-formats historical-samples /tmp/plasmite-pool-formats
 ```
 
-See the [evidence store guide](../README.md) for archive checks and setup.
+See the [evidence store guide](../benchmarking.md) for archive checks and setup.
 
 ## Historical writer experiments
 

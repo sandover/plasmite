@@ -422,4 +422,4 @@ original paths under `docs/performance`.
 python3 scripts/benchmark_catalog.py restore watchers historical-runs /tmp/plasmite-watchers
 ```
 
-See the [evidence store guide](../README.md) for archive checks and setup.
+See the [evidence store guide](../benchmarking.md) for archive checks and setup.

@@ -4,17 +4,11 @@ Use the same pool operations from the CLI or a library. Pick your interface belo
 
 ## Open, resume and wait
 
-Each example prints the hello message, reads the first message after a saved
-sequence, and waits for one message tagged `reply`. A real application saves
-its checkpoint, the sequence of the last message it finished handling, and
-resumes with `after` that checkpoint. The examples keep it in memory and
-reopen the reader.
+Each example prints the hello message, reads the first message after a saved sequence, and waits for one message tagged `reply`. A real application saves its checkpoint, the sequence of the last message it finished handling, and resumes with `after` that checkpoint. The examples keep it in memory and reopen the reader.
 
 ### CLI
 
-The CLI uses retained messages so you can run the example in one terminal.
-To watch for new messages in another terminal, start `plasmite follow` before
-feeding, or pass a checkpoint with `--after`.
+The CLI uses retained messages so you can run the example in one terminal. To watch for new messages in another terminal, start `plasmite follow` before feeding, or pass a checkpoint with `--after`.
 
 ```sh
 pool=./events.plasmite
@@ -240,10 +234,7 @@ func run(ctx context.Context) error {
 
 ### C
 
-Every C name starts with `pls_` (`PLS_` for constants), matching the `pls`
-command. A NULL client opens references against the default pool directory,
-and a NULL receipt pointer skips the receipt. Use the named reader statuses to
-tell a message from a timeout.
+Every C name starts with `pls_` (`PLS_` for constants), matching the `pls` command. A NULL client opens references against the default pool directory, and a NULL receipt pointer skips the receipt. Use the named reader statuses to tell a message from a timeout.
 
 ```c
 #include "plasmite.h"

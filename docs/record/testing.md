@@ -117,4 +117,4 @@ Tests can check saved service settings, status output and error recovery, but no
 
 ## Benchmarks
 
-The [performance guide](../performance/README.md) explains how to run the benchmark workloads and find the reports.
+The [benchmarking guide](../performance/benchmarking.md) explains how to run workloads, find reports, and restore sample archives.

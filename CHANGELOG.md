@@ -40,19 +40,25 @@ The server shares waits across HTTP follows, MCP event streams and UDP followers
 
 #### Performance differences when upgrading from 1.3
 
-- **Local Node replay.** Reading and checking 14,000 small messages and their empty tag lists took 92 ms on macOS versus 74 ms on 1.3. On the Debian ARM64 VM it took 96 ms versus 68 ms. Most of the extra Mac time came from building and reading the JavaScript views for metadata and tags. Node replayed 16 KiB records faster than 1.3 on both hosts. [Replay timings](docs/performance/language-interfaces.md#rust-node-and-tags)
+- **Local Node replay.** Reading and checking 14,000 small messages and their empty tag lists took 92 ms on macOS versus 74 ms on 1.3. On the Debian ARM64 VM it took 96 ms versus 68 ms. Most of the extra Mac time came from building and reading the JavaScript views for metadata and tags. [Replay timings](docs/performance/language-interfaces.md#rust-node-and-tags)
 - **Local CLI, Rust and Go replay.** In the Debian ARM64 VM, checking 4,096 retained log records over a CLI pipe took 130 ms versus 125 ms on 1.3. The observed ranges overlapped. Checking 4,800 large Rust messages took 33 ms versus 30 ms, including the 2.0 conversion to Serde values for callers of `Message::data()`. The latest Go run put 14,000 small records at 26 ms on both releases. [Replay timings](docs/performance/language-interfaces.md#feed-and-replay-changes)
 - **Local log replay and idle readers on Windows.** The ARM64 VM read 10,000 retained 16 KiB logs in 0.88 s versus 0.85 s on 1.3. Sixteen quiet CLI followers used a median 0.31% of a core versus 2.37% on 1.3. Two 30-second trials with sixteen Rust readers used 0.52–0.99% on 2.0 versus 1.77–2.50% on 1.3. [Windows measurements](docs/performance/language-interfaces.md#feed-and-replay-changes)
-- **Shared CPU limits.** On a Debian ARM64 VM capped at a quarter of a core, 10,000 HTTPS logs replayed in 1.40 s when the checker ran on another CPU and 5.11 s when it shared the quota. An earlier four-reader trial at 4,000 feed attempts/s hit 1.3 s p99 and rejected about 2% of attempts. Three repeats delivered every message with p99 between 0.2 and 12.4 ms. [Replay and feed measurements](docs/performance/language-interfaces.md#capped-production-scenarios)
+- **Shared CPU limits.** On a Debian ARM64 VM with a quarter-core CPU quota, 10,000 HTTPS logs replayed in 1.40 s when the program verifying each record ran on another CPU and 5.11 s when it shared the quota. An earlier four-reader trial at 4,000 feed attempts/s reached 1.3 s at p99 and rejected about 2% of attempts. Three repeats delivered every message with p99 between 0.2 and 12.4 ms. [Replay and feed measurements](docs/performance/language-interfaces.md#capped-production-scenarios)
 - **Python image handoffs.** A same-size plaintext pool holds about 25% fewer of the measured PNGs. At saturation, Python handed off and checked about 22% fewer 192 KiB PNGs per second than 1.3 on the Mac and Debian ARM64 VM. [Image workload](docs/performance/2.0-decision.md#misses-and-recommended-responses) · [Matched reruns](docs/performance/language-interfaces.md#feed-and-replay-changes)
 - **Device batches.** A device sending eight readings per batch at 400 readings/s can wait up to 17.5 ms to fill the batch before the hub receives it. [Device workload](docs/performance/local-load.md)
 
 [Performance overview](docs/performance/README.md)
 
+#### Removed
+
+- Binary pools, direct reads of 1.x pool files, and Lite3 input and output. [Export and import pool history](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
+- The `tap` command and the `--where`, `--retry`, `--retry-delay` and `--replay` options. [Command replacements](docs/record/upgrading-2.0.md#commands)
+- Token-based serving, including `serve --token`, `serve init` and `serve check`. Shared servers use named access keys. [Set up a shared server](docs/record/serving.md)
+- The `plasmite mcp SERVER_URL` bridge. Point your MCP client at the server's HTTPS `/mcp` endpoint. [Connect an AI client](docs/record/serving.md#connect-an-ai-client)
+- The `PLASMITE_ACCESS_HOME` and `PLASMITE_LIB_DIR` environment overrides. [Update client settings](docs/record/upgrading-2.0.md#remove-environment-overrides)
+
 #### What to change when upgrading
 
-- **Export 1.x pools before switching.** 2.0 uses plaintext pools and removes binary pools, Lite3 input and output, and direct reads of 1.x pool files. Export retained history with 1.3 and import it into a fresh 2.0 pool. [Upgrade guide](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
-- **Remove environment overrides.** Reconnect to shared servers without `PLASMITE_ACCESS_HOME`. Python users can remove `PLASMITE_LIB_DIR` and use the matching wheel or system library. [Environment migration](docs/record/upgrading-2.0.md#remove-environment-overrides)
 - **Readers stay tied to their original pool.** A local or resumed HTTP read reports when the name points to a replacement file. The browser resets to the new pool's history. Clients also agree on the default pool directory and handle native Windows paths consistently. If 1.x put your pool under a fallback directory, use the [upgrade guide to find it](docs/record/upgrading-2.0.md#default-pools-stay-in-the-users-home-directory).
 - **Read stored numbers accurately.** JSON feeds reject bare integers outside the signed 64-bit range. JSON output preserves the stored number spelling. [Numeric limits](spec/v2/SPEC.md#limits)
 - **Upgrade HTTP clients and servers together.** Pool routes now live under `/pools` and responses carry `Plasmite-Version: 2`. Remove both `--max-tail-*` flags from foreground startup commands. For an installed service, rerun `serve install` with the new executable to rewrite the startup command using its saved settings. Windows service updates restore the previous installation if the replacement fails. [Server upgrade instructions](docs/record/upgrading-2.0.md#update-server-startup-commands)

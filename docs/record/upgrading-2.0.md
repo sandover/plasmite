@@ -1,8 +1,6 @@
 # Upgrade to Plasmite 2.0
 
-Plasmite 2.0 creates plaintext pools. Upgrade HTTP clients and servers
-together, rebuild programs that link the C library, and update the calls
-and commands below. This guide covers 1.0 through 1.3.
+Plasmite 2.0 creates plaintext pools. Upgrade HTTP clients and servers together, rebuild programs that link the C library, and update the calls and commands below. This guide covers 1.0 through 1.3.
 
 ## Open a new pool for 2.0
 
@@ -16,6 +14,10 @@ plasmite --dir ./new pool info events
 ```
 
 Check that the export succeeds before importing. Size the new pool to hold the full export with room for record framing. Forwarding keeps data and tags and assigns new sequence numbers and write times. Compare the imported history with the export before switching applications to the new directory. Start readers without their old checkpoints.
+
+If the export contains a bare JSON integer outside the signed 64-bit range, the 2.0 import stops at that message and leaves the earlier messages in the new pool. Correct the export and retry into a fresh pool to avoid copying earlier messages twice.
+
+This procedure passed a manual check with Plasmite 1.3.0 and a Plasmite 2.0.0 development build.
 
 Plasmite 2.0 identifies 1.x files and leaves their bytes intact. Pool listings show a warning beside each old file.
 
@@ -93,22 +95,19 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 
 **Go**
 
-| Earlier call or field | 2.0 |
+| 1.x call or field | 2.0 |
 | --- | --- |
 | `Append`, `AppendOption` | `Feed`, `FeedOption` |
-| `AppendJSON`, `FeedJSON`, `FeedJSONView` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` |
-| `AppendLite3`, `FeedLite3` | Convert the payload to JSON before calling `FeedJSON(ctx, payload)`. |
-| `FeedReceipt`, `FeedJSONReceipt`, `FeedLite3Receipt` | Use the `Seq` and `Time` fields on the receipt from `Feed` |
-| `FeedView` | `Feed(ctx, value, plasmite.Tags(tags...))` for new data or `Feed(ctx, message)` for a forward |
+| `AppendJSON` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` |
+| `AppendLite3` | Convert the payload to JSON before calling `FeedJSON(ctx, payload)`. |
 | `Get(seq)`, `GetJSON`, `GetLite3` | Take the first message of `Fetch(ctx, plasmite.Since(seq))`. Use `message.JSON()` for the JSON envelope. |
-| `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream`, `FollowLite3`, `FollowView`, `FetchLite3`, `FetchView` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
+| `Tail`, `TailLite3`, `Replay`, `OpenStream`, `OpenLite3Stream` | Open `Follow` or `Fetch` and read with `Next(ctx)` |
 | `TailOptions{SinceSeq, MaxMessages, Timeout}` | Use `plasmite.Since`, count results yourself and pass a context deadline to `Next`. |
 | `Client.Pool(ref, size)` | `Client.Open(ctx, ref, plasmite.Create)` |
 | `message.Seq`, `message.Time`, `message.Data`, `message.Meta.Tags` | `message.Seq()`, `message.Time()` (`time.Time` with nanosecond precision), `message.Data()`, `message.Tags()` |
-| `TimeRFC3339`, `message.Raw` (JSON envelope), `view.Lite3()` | Use `message.JSON()` for the envelope with an RFC 3339 timestamp. |
-| `Prepare` and `selector.Read` | Decode selected fields with `message.Decode(&target)` where `target` is a struct |
-| `udp.Pool.SendJSON`, `SendLite3`, `FeedLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` sends JSON over UDP. |
-| `udp.Follow(NewFollowOptions())`, `ViewFrame` | Open `Follow(ctx, opts...)` or `Fetch(ctx, opts...)`. Each `*plasmite.UDPFrame` from `NextEvent` carries the record in `frame.Message`. |
+| `message.TimeRFC3339`, `message.Raw` (JSON envelope) | Use `message.JSON()` for the envelope with an RFC 3339 timestamp. |
+| `udp.Pool.SendJSON`, `SendLite3` | `FeedJSON(ctx, payload, plasmite.Tags(tags...))` sends JSON over UDP. |
+| `udp.Pool.Follow(udp.NewFollowOptions())` | Open `Follow(ctx, opts...)` or `Fetch(ctx, opts...)`. Each `*plasmite.UDPFrame` from `NextEvent` carries the record in `frame.Message`. |
 
 **Rust**
 
@@ -168,10 +167,7 @@ For an installed server, run the new executable's `plasmite --dir DIR serve inst
 
 A 2.0 server answers old versioned pool routes with an error that names the required protocol version. New client requests go directly to `/pools` and the server includes `Plasmite-Version: 2` in its responses. A feed returns a JSON receipt with the new sequence and time. Reads return JSON lines.
 
-Use `POST /pools/{p}/feed-many` to commit a batch together. The server
-validates every entry before writing and returns one receipt per message
-in input order. The batch must fit within the server's request size limit
-and the pool's ring. See the [HTTP contract](../../spec/v2/SPEC.md#http).
+Use `POST /pools/{p}/feed-many` to commit a batch together. The server validates every entry before writing and returns one receipt per message in input order. The batch must fit within the server's request size limit and the pool's ring. See the [HTTP contract](../../spec/v2/SPEC.md#http).
 
 | 1.x route | 2.0 route |
 | --- | --- |
@@ -202,11 +198,9 @@ Rebuild C programs against the 2.0 header. The function and type prefix changes 
 | `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_json` for its JSON envelope. |
 | `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
 | `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
-| Earlier 2.0 `plsm_stream_next_wait`, `plsm_lite3_stream_next_wait`, `plsm_view_stream_next` | Use `pls_reader_next` for one message. Export its envelope with `pls_message_to_json`. |
-| Earlier 2.0 JSON view and receipt variants | Use `pls_pool_feed_json` and pass a receipt pointer if you need the sequence and time. Use a reader for the stored message. |
 | `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
 | `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | Send application JSON with `pls_udp_pool_feed_json`. Convert a Lite3 document to JSON before handing it to Plasmite. |
-| `plsm_udp_pool_follow`, `plsm_udp_pool_read` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
+| `plsm_udp_pool_follow`, `plsm_udp_follow_next` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
 ## Upgrade Go imports
 
@@ -232,9 +226,7 @@ Rust's `Pool::open` can return an error when it can't resolve the home directory
 
 ## Node error fields distinguish sequences and byte offsets
 
-`PlasmiteError` exposes sequence fields as safe integer numbers and byte
-`offset` as a `bigint`. Convert a byte offset to a string to include it
-in a JSON report.
+`PlasmiteError` exposes sequence fields as safe integer numbers and byte `offset` as a `bigint`. Convert a byte offset to a string to include it in a JSON report.
 
 ```javascript
 if (error.offset !== undefined) {

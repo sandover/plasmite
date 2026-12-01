@@ -4,8 +4,6 @@ Plasmite stores messages in fixed-size pools. The oldest messages make room when
 
 ## Install
 
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
-
 ```bash
 go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
 ```
@@ -13,6 +11,8 @@ go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0
 The binding uses cgo and needs Go 1.24 or newer, `pkg-config`, and the Plasmite 2.x SDK. On macOS, `brew install sandover/tap/plasmite` installs the SDK. [Distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers supported platforms and installation channels.
 
 For a private SDK directory, point `PKG_CONFIG_PATH` at its `lib/pkgconfig` directory. Set `LD_LIBRARY_PATH` on Linux or `DYLD_LIBRARY_PATH` on macOS if the system loader needs help finding the library at runtime. Import `bindings/go/v2/api` for pure-Go contracts.
+
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ## Quick start
 
@@ -99,7 +99,6 @@ A local or HTTPS feed returns a `Receipt` with `Seq` and `Time`. UDP feeds retur
 `pool.Feed(ctx, value, plasmite.Tags("deploy"), plasmite.Flush)` waits for a flushed write. Omit those options for an ordinary feed. Use `FeedJSON` for an encoded JSON object. Give `Feed` a `Message` to forward its data and tags. The destination assigns its own sequence and time.
 
 `message.Time()` returns a nanosecond-precision `time.Time`. `message.Data()` returns the JSON object. `message.JSON()` returns the full envelope. Use `message.Decode(&value)` to read it into a Go type. A message remains valid after the reader closes or the pool overwrites the record.
-
 
 Use `plasmite.Source("kitchen-pi")` when opening a local or HTTPS pool to label fresh writes. `message.Source()` returns the declared label. Forwarding keeps it. `message.Sender()` is the access key name a server verified independently.
 

@@ -2,7 +2,7 @@
 """Keep the repository free of archives and oversized files.
 
 Raw benchmark archives belong in the evidence store (see
-docs/performance/README.md). Large files belong in the repository only when
+docs/performance/benchmarking.md). Large files belong in the repository only when
 they are part of the product or its docs; list each one below with a reason.
 """
 import subprocess

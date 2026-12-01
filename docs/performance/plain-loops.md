@@ -24,12 +24,7 @@ and Python handoffs also record the time inside feed and read calls. Compare
 the two builds within a lane so the verifier and measuring method stay the
 same.
 
-1.3's local readers use its bounded stream or tail. 2.0 uses the ordinary
-single-message iterator or next call. Async Python has no 1.3.0 equivalent.
-The 1.3 sync row gives a reference for 2.0 asyncio. The December 1,
-2026 decision accepted the Mac and Debian Node single-read gap measured
-in the linked report. The plain-loop results use a separate verifier.
-[Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
+1.3's local readers use its bounded stream or tail. 2.0 uses the ordinary single-message iterator or next call. Async Python has no 1.3.0 equivalent. The 1.3 sync row gives a reference for 2.0 asyncio. The December 1, 2026 decision accepted the Mac and Debian Node single-read gap measured in the linked report. The plain-loop results use a separate verifier. [Node comparison](language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
 
 ## Where retained Rust reads spend time
 
