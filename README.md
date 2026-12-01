@@ -81,7 +81,7 @@ UDP has no authentication and can drop datagrams, so use it on a trusted network
 
 ### Run Plasmite on the device
 
-A Linux board such as a Raspberry Pi can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 and 32-bit ARMv7 have preview builds.
+A Linux board can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 has native packages. Raspberry Pi hardware support and the 32-bit ARMv7 build remain in preview. [Raspberry Pi setup](docs/record/distribution.md#raspberry-pi-and-linux-armv7)
 
 The [cookbook](docs/cookbook.md#collect-sensor-readings-over-udp) has recipes for sensors, serial links and running a collector at boot.
 
@@ -181,10 +181,10 @@ uv tool install plasmite               # CLI through Python
 uv add plasmite                        # Python library
 npm install plasmite                   # Node library (Node.js 24 or newer)
 cargo add plasmite                     # Rust library
-go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0   # Go: links against the SDK from Homebrew
+go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0   # Go: needs the matching C SDK
 ```
 
-See the [install matrix](docs/record/distribution.md#install-matrix) for bundled packages, SDK archives, and preview builds.
+Python and Node packages bundle the CLI and native library for macOS, Linux and Windows on x64 and ARM64. GitHub release archives also provide the CLI and C SDK for macOS, Linux x64 and ARM64, and Windows ARM64. [Install matrix](docs/record/distribution.md#install-matrix)
 
 Upgrading from 1.x? See the [2.0 upgrade guide](docs/record/upgrading-2.0.md).
 

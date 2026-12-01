@@ -1,4 +1,4 @@
-name: Linux ARM64 package candidates
+name: Linux ARM64 package checks
 
 on:
   workflow_call:
@@ -16,8 +16,6 @@ permissions:
 jobs:
   candidate-packages:
     runs-on: ubuntu-22.04-arm
-    # Preview packages can fail while the SDK and established release channels pass.
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:

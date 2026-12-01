@@ -8,7 +8,7 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 npm install plasmite
 ```
 
-The package needs Node.js 24 or newer. It includes native binaries and the `plasmite` CLI (`npx plasmite`) for macOS (x64, arm64), Linux x64 with glibc 2.35 or newer, and Windows x64. The HTTP `RemoteClient` runs without those binaries. TypeScript declarations ship with the package. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md).
+The package needs Node.js 24 or newer. It includes native binaries and the `plasmite` CLI (`npx plasmite`) for macOS, Linux and Windows on x64 and ARM64. Linux needs glibc 2.35 or newer. The HTTP `RemoteClient` runs without those binaries. TypeScript declarations ship with the package. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md).
 
 See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 

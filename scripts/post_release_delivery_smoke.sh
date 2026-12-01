@@ -180,8 +180,14 @@ check_pypi_channel() {
   fi
   local uv_cache_dir="$scratch_root/uv-cache"
   mkdir -p "$uv_cache_dir" || return 1
-  local actual
-  actual="$(UV_CACHE_DIR="$uv_cache_dir" uv tool run --python 3.11 --from "plasmite==$VERSION" plasmite --version)" || return 1
+  local actual python_platform python_request=3.11
+  if [[ "${OS:-}" == Windows_NT ]]; then
+    python_platform="$(python -c 'import sysconfig; print(sysconfig.get_platform())' | tr -d '\r')" || return 1
+    if [[ "$python_platform" == win-arm64 ]]; then
+      python_request="$(python -c 'import sys; print(sys.executable)' | tr -d '\r')" || return 1
+    fi
+  fi
+  actual="$(UV_CACHE_DIR="$uv_cache_dir" uv tool run --python "$python_request" --from "plasmite==$VERSION" plasmite --version)" || return 1
   [[ "$actual" == "plasmite $VERSION" ]] || return 1
   if [[ "${VERSION%%.*}" -ge 2 ]]; then
     python "$script_dir/package_runner_smoke.py" uvx "plasmite==$VERSION" "$VERSION" || return 1

@@ -109,7 +109,6 @@ jobs:
           gh run download "$BUILD_RUN_ID" --repo "$GITHUB_REPOSITORY" --dir "$raw_dir"
 
           node_count="$(find "$raw_dir" -type f -path "$raw_dir/node-dist/plasmite-${VERSION}.tgz" | wc -l | tr -d ' ')"
-          wheel_count="$(find "$raw_dir" -type f -path "$raw_dir/py-dist-*/*${VERSION}*.whl" | wc -l | tr -d ' ')"
           sdist_count="$(find "$raw_dir" -type f -path "$raw_dir/py-sdist/plasmite-${VERSION}.tar.gz" | wc -l | tr -d ' ')"
 
           expected_sdk_list="$RUNNER_TEMP/expected-sdk-archives.txt"
@@ -128,10 +127,14 @@ jobs:
             echo "error: expected exactly one npm tarball for version ${VERSION}, found ${node_count}." >&2
             exit 1
           fi
-          if [[ "$wheel_count" -lt 1 ]]; then
-            echo "error: no Python wheels found for version ${VERSION}." >&2
-            exit 1
-          fi
+          jq -r '.targets[] | select(.upload_wheel) | .sdk_platform' release/targets.json > "$RUNNER_TEMP/expected-wheel-platforms.txt"
+          while IFS= read -r platform; do
+            wheels=("$raw_dir/py-dist-$platform/plasmite-${VERSION}-"*.whl)
+            if [[ ! -f "${wheels[0]}" ]]; then
+              echo "error: no Python wheel for $platform at version $VERSION." >&2
+              exit 1
+            fi
+          done < "$RUNNER_TEMP/expected-wheel-platforms.txt"
           if [[ "$sdist_count" -lt 1 ]]; then
             echo "error: no Python sdist found for version ${VERSION}." >&2
             exit 1
@@ -357,7 +360,7 @@ jobs:
           \`\`\`
 
           ### Manual install
-          Linux ARM64 and ARMv7 SDK tarballs are preview builds.
+          Linux ARMv7 SDK tarballs are preview builds.
           Download the SDK archive for your platform and verify it against \`sha256sums.txt\` before extracting it. See the [distribution guide](https://github.com/${{ github.repository }}/blob/${TAG}/docs/record/distribution.md) for platform requirements and SDK setup.
 
           ### From source

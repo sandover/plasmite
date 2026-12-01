@@ -24,8 +24,6 @@ jobs:
       version: ${{ steps.ctx.outputs.version }}
       source_sha: ${{ steps.ctx.outputs.source_sha }}
       matrix: ${{ steps.targets.outputs.matrix }}
-      stage_linux_arm64: ${{ steps.targets.outputs.stage_linux_arm64 }}
-      stage_windows_arm64: ${{ steps.targets.outputs.stage_windows_arm64 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,11 +68,7 @@ jobs:
           set -euo pipefail
           ./scripts/validate_release_targets.sh
           matrix="$(./scripts/render_release_matrix.sh)"
-          {
-            echo "matrix=$matrix"
-            echo "stage_linux_arm64=$(jq -r 'any(.[]; .target == "aarch64-unknown-linux-gnu" and .stage_packages)' <<<"$matrix")"
-            echo "stage_windows_arm64=$(jq -r 'any(.targets[]; .rust_target == "aarch64-pc-windows-msvc" and .stage_packages)' release/targets.json)"
-          } >> "$GITHUB_OUTPUT"
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
       - name: Record release metadata
         shell: bash
         env:
@@ -162,15 +156,15 @@ jobs:
           test "$(git rev-parse "refs/tags/${RELEASE_TAG}^{commit}")" = "$RELEASE_SOURCE_SHA"
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: ${{ env.RELEASE_RUST_TOOLCHAIN }}
+          toolchain: ${{ matrix.sdk_platform == 'windows_arm64' && format('{0}-{1}', env.RELEASE_RUST_TOOLCHAIN, matrix.target) || env.RELEASE_RUST_TOOLCHAIN }}
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.os }}-${{ matrix.target }}
       - uses: ilammy/msvc-dev-cmd@v1
-        if: runner.os == 'Windows'
+        if: matrix.sdk_platform == 'windows_amd64'
       - name: Install smoke-test tooling
-        if: matrix.sdk
+        if: matrix.sdk && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         env:
           RUNNER_LABEL: ${{ matrix.os }}
@@ -216,10 +210,11 @@ jobs:
             echo 'CARGO_TARGET_ARMV7_UNKNOWN_LINUX_GNUEABIHF_RUNNER=qemu-arm -L /usr/arm-linux-gnueabihf'
             echo 'QEMU_LD_PREFIX=/usr/arm-linux-gnueabihf'
           } >> "$GITHUB_ENV"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         if: matrix.build_python
         with:
-          python-version: "3.11"
+          python-version: ${{ matrix.sdk_platform == 'windows_arm64' && '3.13' || '3.11' }}
+          architecture: ${{ matrix.sdk_platform == 'windows_arm64' && 'arm64' || '' }}
       - uses: astral-sh/setup-uv@v5
         if: matrix.build_python
         with:
@@ -231,11 +226,13 @@ jobs:
         if: matrix.build_node
         with:
           node-version: "24"
+          architecture: ${{ matrix.sdk_platform == 'windows_arm64' && 'arm64' || '' }}
           cache: npm
           cache-dependency-path: bindings/node/package-lock.json
       - run: cd bindings/node && npm ci
-        if: matrix.build_node
+        if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
       - name: Build native artifacts once for this platform
+        if: matrix.sdk_platform != 'windows_arm64'
         shell: bash
         run: |
           if [[ "${{ matrix.sdk }}" == "true" ]]; then
@@ -243,8 +240,26 @@ jobs:
           else
             ./scripts/build_release_artifacts.sh "${{ matrix.target }}"
           fi
+      - name: Build and test Windows ARM64 CLI, SDK, wheel, and Node addon
+        if: matrix.sdk_platform == 'windows_arm64'
+        shell: pwsh
+        run: ./scripts/stage_windows_arm64_packages.ps1
+      - name: Promote the verified Windows ARM64 SDK archive
+        if: matrix.sdk_platform == 'windows_arm64'
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.release-context.outputs.version }}
+          RELEASE_SOURCE_SHA: ${{ needs.release-context.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          staged=dist/windows-arm64-packages
+          jq -e --arg version "$RELEASE_VERSION" --arg sha "$RELEASE_SOURCE_SHA" '
+            .version == $version and .source_sha == $sha and .target == "aarch64-pc-windows-msvc"
+          ' "$staged/ci-build.json"
+          (cd "$staged" && sha256sum -c sha256sums.txt)
+          cp "$staged/windows-arm64-sdk.tar.gz" "dist/plasmite_${RELEASE_VERSION}_windows_arm64.tar.gz"
       - name: Build and smoke-test Python wheel
-        if: matrix.build_python
+        if: matrix.build_python && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         env:
           PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
@@ -262,11 +277,11 @@ jobs:
           path: bindings/python/dist/*.tar.gz
           if-no-files-found: error
       - name: Package SDK
-        if: matrix.sdk
+        if: matrix.sdk && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         run: ./scripts/package_release_sdk.sh "${{ matrix.target }}" "${{ needs.release-context.outputs.version }}"
       - name: Smoke test packaged SDK
-        if: matrix.sdk
+        if: matrix.sdk && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         run: ./scripts/cross_artifact_smoke.sh "dist/plasmite_${{ needs.release-context.outputs.version }}_${{ matrix.sdk_platform }}.tar.gz" "${{ matrix.target }}"
       - name: Run ARM runtime suites
@@ -297,15 +312,25 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
       - name: Build Node addon
-        if: matrix.build_node
+        if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
         env:
           PLASMITE_LIB_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
         run: cd bindings/node && npm run build
       - name: Stage node native payload
-        if: matrix.build_node
+        if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         run: ./scripts/package_node_natives.sh "${{ matrix.target }}" "${{ github.workspace }}/target/${{ matrix.target }}/release" "${{ github.workspace }}/bindings/node/index.node"
-      - name: Windows node pack/install smoke
+      - name: Install and exercise Linux ARM64 release packages
+        if: matrix.sdk_platform == 'linux_arm64' && matrix.build_node && matrix.build_python
+        shell: bash
+        env:
+          RELEASE_VERSION: ${{ needs.release-context.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p .scratch/linux-arm64-sdk
+          tar -xzf "dist/plasmite_${RELEASE_VERSION}_linux_arm64.tar.gz" -C .scratch/linux-arm64-sdk
+          ./scripts/stage_linux_arm64_packages.sh .scratch/linux-arm64-sdk dist/arm64-packages
+      - name: Windows x64 Node pack/install smoke
         if: matrix.node_platform == 'win32-x64'
         shell: bash
         env:
@@ -317,22 +342,6 @@ jobs:
           name: node-native-${{ matrix.node_platform }}
           path: bindings/node/native/${{ matrix.node_platform }}/*
           if-no-files-found: error
-
-  linux-arm64-package-candidates:
-    needs: [release-context, build-platform]
-    if: needs.release-context.outputs.stage_linux_arm64 == 'true'
-    uses: ./.github/workflows/linux-arm64-package-candidates.yml
-    with:
-      source_sha: ${{ needs.release-context.outputs.source_sha }}
-      sdk_artifact: dist-aarch64-unknown-linux-gnu
-
-  windows-arm64-package-candidates:
-    needs: [release-context]
-    if: needs.release-context.outputs.stage_windows_arm64 == 'true'
-    uses: ./.github/workflows/windows-arm64-package-candidates.yml
-    with:
-      source_sha: ${{ needs.release-context.outputs.source_sha }}
-      release_tag: ${{ needs.release-context.outputs.tag }}
 
   build-node-dist:
     needs: [release-context, build-platform]

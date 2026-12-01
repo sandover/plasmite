@@ -134,6 +134,7 @@ jobs:
               - 'scripts/build_release_artifacts.sh'
               - 'scripts/package_node_natives.sh'
               - 'scripts/stage_windows_arm64_packages.sh'
+              - 'scripts/stage_windows_arm64_packages.ps1'
               - 'scripts/package_runner_smoke.py'
               - 'scripts/python_wheel_smoke.sh'
               - 'scripts/verify_python_wheel_platform.py'

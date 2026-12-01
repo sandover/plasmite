@@ -26,6 +26,23 @@ awk '
   grep -E '^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_-]+$' |
   sort -u >"$tmp_dir/docs-official"
 
+jq -r '
+  .targets[]
+  | select(.channels.github_sdk != null)
+  | "\(.sdk_platform) \(.channels.github_sdk)"
+' "$manifest" | sort >"$tmp_dir/manifest-sdk"
+
+awk -F'|' '
+  $2 ~ /^ GitHub release archive / {
+    if (!match($3, /plasmite_<version>_[a-z0-9_]+\.tar\.gz/)) exit 1
+    platform = substr($3, RSTART, RLENGTH)
+    sub(/^plasmite_<version>_/, "", platform)
+    sub(/\.tar\.gz$/, "", platform)
+    gsub(/[ `]/, "", $6)
+    print platform, $6
+  }
+' "$document" | sort >"$tmp_dir/docs-sdk"
+
 "$root_dir/scripts/release_channel_targets.sh" cargo_binstall preview rust_target |
   sort -u >"$tmp_dir/manifest-binstall"
 sed -n '/cargo-binstall.*`preview`/,/release-publish smoke gate/p' "$document" |
@@ -36,6 +53,10 @@ sed -n '/cargo-binstall.*`preview`/,/release-publish smoke gate/p' "$document" |
 
 if ! diff -u "$tmp_dir/manifest-official" "$tmp_dir/docs-official"; then
   echo "error: official platform list contradicts release/targets.json" >&2
+  exit 1
+fi
+if ! diff -u "$tmp_dir/manifest-sdk" "$tmp_dir/docs-sdk"; then
+  echo "error: GitHub SDK archive names or tiers contradict release/targets.json" >&2
   exit 1
 fi
 if ! diff -u "$tmp_dir/manifest-binstall" "$tmp_dir/docs-binstall"; then

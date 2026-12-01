@@ -35,11 +35,13 @@ Recovery must establish the state of each channel separately: an authorization e
 
 A release is complete only with fresh install and runtime evidence from every official channel:
 
-- Linux: npm and crates.io, plus PyPI when the release declares Linux wheels.
+- Linux x64 and ARM64: install the published npm and PyPI packages on native runtimes. Check crates.io on Linux.
+- Windows x64 and ARM64: install the published npm and PyPI packages on native runtimes.
 - macOS: PyPI and Homebrew.
+- GitHub SDKs: check the public archive checksums against the verified build.
 - Go: clean-project install and read/write with the tagged Go module and matching SDK.
 
-`post-release-smoke.yml` runs the registry and Homebrew checks. Its npm, PyPI and crates.io checks retry during registry propagation. Its Python jobs exercise the published wheels with CPython 3.11. Run the separate Go delivery smoke after publishing the Go tag. Build-time package checks do not replace public-delivery checks.
+`post-release-smoke.yml` runs the registry and Homebrew checks. Its npm, PyPI and crates.io checks retry during registry propagation. Use an ARM64 Python interpreter for the Windows ARM64 check so it selects the native wheel. Run the separate Go delivery smoke after publishing the Go tag. Build-time package checks do not replace public-delivery checks.
 
 ## Versioning policy
 

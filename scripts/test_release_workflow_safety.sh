@@ -168,24 +168,19 @@ assert publish_checkout_refs == [
 ]
 
 assert 'cp release/targets.json release-inputs/targets.json' in publish
-arm_candidate = (root / ".github/workflows/linux-arm64-package-candidates.yml").read_text()
-assert './.github/workflows/linux-arm64-package-candidates.yml' in release
-assert "if: needs.release-context.outputs.stage_linux_arm64 == 'true'" in release
-assert 'name: candidate-packages-linux-arm64' in arm_candidate
-win_candidate = (root / ".github/workflows/windows-arm64-package-candidates.yml").read_text()
-assert './.github/workflows/windows-arm64-package-candidates.yml' in release
-assert 'name: candidate-packages-windows-arm64' in win_candidate
-assert 'runs-on: windows-11-arm' in win_candidate
-assert 'continue-on-error: true\n    steps:' in win_candidate
-assert 'name: node-dist' not in win_candidate
-assert 'name: py-dist-' not in win_candidate
-assert 'name: dist-' not in win_candidate
-assert 'windows-arm64-sdk.tar.gz' in (root / "scripts/stage_windows_arm64_packages.sh").read_text()
+for platform in ("linux", "windows"):
+    native_ci = (root / f".github/workflows/{platform}-arm64-package-candidates.yml").read_text()
+    assert "continue-on-error:" not in native_ci
 
-assert 'continue-on-error: true\n    steps:' in arm_candidate
+assert "windows_arm64" in release
+assert "run: ./scripts/stage_windows_arm64_packages.ps1" in release
+assert 'cp "$staged/windows-arm64-sdk.tar.gz" "dist/plasmite_${RELEASE_VERSION}_windows_arm64.tar.gz"' in release
+assert "./scripts/stage_linux_arm64_packages.sh .scratch/linux-arm64-sdk dist/arm64-packages" in release
+assert "needs: [release-context, build-platform]" in release
+assert 'wheels=("$raw_dir/py-dist-$platform/plasmite-${VERSION}-"*.whl)' in publish
 assert 'diff -u .scratch/expected-node-platforms .scratch/actual-node-platforms' in release
 assert publish.count('-path "$raw_dir/node-dist/plasmite-${VERSION}.tgz"') == 2
-assert publish.count('-path "$raw_dir/py-dist-*/*${VERSION}*.whl"') == 2
+assert '-path "$raw_dir/py-dist-*/*${VERSION}*.whl"' in publish
 assert 'cp CHANGELOG.md release-inputs/CHANGELOG.md' in publish
 assert 'sync-homebrew-tap' not in publish
 assert '--prepare-only' in publish

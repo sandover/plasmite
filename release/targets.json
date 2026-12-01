@@ -22,15 +22,14 @@
       "runner": "ubuntu-22.04-arm",
       "sdk_platform": "linux_arm64",
       "node_platform": "linux-arm64",
-      "stage_packages": true,
       "build_sdk": true,
       "upload_sdist": false,
-      "upload_wheel": false,
+      "upload_wheel": true,
       "channels": {
-        "github_sdk": "preview",
+        "github_sdk": "official",
         "homebrew": null,
-        "npm": null,
-        "pypi": null,
+        "npm": "official",
+        "pypi": "official",
         "cargo_binstall": null
       }
     },
@@ -103,15 +102,14 @@
       "runner": "windows-11-arm",
       "sdk_platform": "windows_arm64",
       "node_platform": "win32-arm64",
-      "stage_packages": true,
-      "build_sdk": false,
+      "build_sdk": true,
       "upload_sdist": false,
-      "upload_wheel": false,
+      "upload_wheel": true,
       "channels": {
-        "github_sdk": null,
+        "github_sdk": "official",
         "homebrew": null,
-        "npm": null,
-        "pypi": null,
+        "npm": "official",
+        "pypi": "official",
         "cargo_binstall": null
       }
     }

@@ -81,7 +81,7 @@ jobs:
         run: |
           runners="$(jq -c '
             ["macos-latest", "macos-15-intel", "windows-latest"] +
-            [.targets[] | select(.rust_target == "aarch64-unknown-linux-gnu"
+            [.targets[] | select((.sdk_platform == "linux_arm64" or .sdk_platform == "windows_arm64")
               and .channels.npm == "official" and .channels.pypi == "official") | .runner]
           ' release/targets.json)"
           echo "runners=$runners" >> "$GITHUB_OUTPUT"
@@ -100,10 +100,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - uses: actions/setup-python@v5
+          architecture: ${{ matrix.runner == 'windows-11-arm' && 'arm64' || '' }}
+      - uses: actions/setup-python@v6
         with:
           # Test interpreter covers 1.2.1 cp311 wheels and newer py3-none wheels.
-          python-version: "3.11"
+          python-version: ${{ matrix.runner == 'windows-11-arm' && '3.13' || '3.11' }}
+          architecture: ${{ matrix.runner == 'windows-11-arm' && 'arm64' || '' }}
       - uses: astral-sh/setup-uv@v5
       - name: Check published Python and npm packages and runners
         shell: bash

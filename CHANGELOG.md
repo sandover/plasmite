@@ -31,6 +31,7 @@ All notable changes to this project will be documented in this file.
 - **Get faster Python field access from the wheel.** The CPython wheels include a native extension for reading message fields. PyPy and free-threaded CPython use the same API through the fallback wheel. [Python distribution](docs/record/distribution.md#language-notes)
 - **Use standard Go versioning and context deadlines.** Import the `/v2` module to pin the new API. Pass a context to each read and decode directly into a struct with the fields you need. Go programs can import the API package without cgo, and local and UDP clients use the native SDK. [Go guide](bindings/go/README.md)
 - **Connect from Node.js over HTTP without a native add-on.** The npm package includes a WebAssembly backend for the HTTP client and pairs the native add-on with its matching library for local pools and UDP. Node readers leave room for other callbacks during replay. Sequence numbers use safe integers, and times and byte offsets use `bigint`. [Install and platform guide](docs/record/distribution.md)
+- **Install native builds on Linux and Windows ARM64.** Use the PyPI or npm packages for the bindings and bundled CLI, or download the CLI and C SDK archive. Linux ARM64 needs glibc 2.35 or newer. [Install matrix](docs/record/distribution.md#install-matrix)
 
 #### Live delivery with less idle work
 

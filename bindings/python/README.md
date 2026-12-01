@@ -9,7 +9,7 @@ uv add plasmite            # the library, in a uv project
 uv tool install plasmite   # the plasmite CLI on its own
 ```
 
-The package needs Python 3.10 or newer. Wheels for macOS (x86_64, arm64), Linux x86_64 (glibc 2.35 or newer) and Windows x86_64 bundle the native library and the `plasmite` CLI. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) for other platforms and the C SDK.
+The package needs Python 3.10 or newer. Wheels for macOS, Linux and Windows on x64 and ARM64 bundle the native library and the `plasmite` CLI. Linux needs glibc 2.35 or newer. On Windows ARM64, use native Python 3.11 or newer. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) for installation options and the C SDK.
 
 See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 

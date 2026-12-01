@@ -1,4 +1,4 @@
-name: Windows ARM64 package candidates
+name: Windows ARM64 package checks
 
 on:
   workflow_call:
@@ -6,9 +6,6 @@ on:
       source_sha:
         type: string
         required: true
-      release_tag:
-        type: string
-        default: ""
 
 permissions:
   contents: read
@@ -16,7 +13,6 @@ permissions:
 jobs:
   candidate-packages:
     runs-on: windows-11-arm
-    continue-on-error: true
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,15 +21,9 @@ jobs:
         shell: bash
         env:
           EXPECT_SOURCE_SHA: ${{ inputs.source_sha }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECT_SOURCE_SHA"
-          if [[ -n "$RELEASE_TAG" ]]; then
-            ./scripts/validate_release_tag.sh "$RELEASE_TAG"
-            git fetch --no-tags origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-            test "$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" = "$EXPECT_SOURCE_SHA"
-          fi
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: 1.99.1-aarch64-pc-windows-msvc
@@ -53,14 +43,7 @@ jobs:
           cache-dependency-path: bindings/node/package-lock.json
       - name: Build and test native Windows ARM64 candidate packages
         shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
-          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
-          if (-not $install) { throw 'The runner lacks the Visual C++ ARM64 toolset' }
-          & (Join-Path $install 'Common7\Tools\Launch-VsDevShell.ps1') -Arch arm64 -HostArch arm64 -SkipAutomaticLocation
-          & bash scripts/stage_windows_arm64_packages.sh
+        run: ./scripts/stage_windows_arm64_packages.ps1
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-packages-windows-arm64

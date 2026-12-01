@@ -14,9 +14,7 @@ run Plasmite 2 and use it for every command below. The examples use
    compatible wheel.
 2. Use `npx -y plasmite@2` if the machine has Node.js 24 or newer and the
    matching native package.
-3. Otherwise, use the absolute path to `bin/plasmite` in a release SDK
-   extracted into the person's cache directory. Verify the archive checksum
-   before extracting it. [Runner and archive instructions](record/distribution.md#run-without-installing)
+3. Otherwise, use the absolute path to `bin/plasmite` or `bin/plasmite.exe` in a release SDK extracted into the person's cache directory. Verify the archive checksum before extracting it. [Runner and archive instructions](record/distribution.md#run-without-installing)
 
 Run `<plasmite> --version` first to populate the runner's cache. Confirm the
 version is 2.x. If that major version is unavailable for this machine, explain

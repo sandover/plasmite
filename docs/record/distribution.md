@@ -2,7 +2,7 @@
 
 This document says what each install channel provides, which platforms each supports, and how the SDK archive is laid out.
 
-`release/targets.json` owns the native target identifiers and tiers for the channels in the release matrix. `scripts/validate_distribution_targets.sh` checks the official target list and the cargo-binstall preview list against the manifest.
+`release/targets.json` owns the native target identifiers and tiers for the channels in the release matrix. `scripts/validate_distribution_targets.sh` checks the official target list, GitHub SDK archive tiers and cargo-binstall preview list against the manifest.
 
 ## Support tiers
 
@@ -18,37 +18,21 @@ A combination is `preview` when its artifacts and install metadata exist and at 
 
 Official platforms:
 - macOS: `aarch64-apple-darwin`, `x86_64-apple-darwin`
-- Linux: `x86_64-unknown-linux-gnu`
-- Windows: `x86_64-pc-windows-msvc` via npm and PyPI release artifacts
+- Linux: `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`
+- Windows: `x86_64-pc-windows-msvc` via npm and PyPI, and `aarch64-pc-windows-msvc` via the SDK archive, npm and PyPI
 
 Not currently targeted:
 - Linux distro packages (`apt`, `yum`, `pacman` and so on), musl and Alpine, and ARMv6.
 
-**Linux x86_64.** Ubuntu 22.04 runners build the release SDK, npm native assets and Python wheels against glibc 2.35. Native installs need glibc 2.35 or newer, as on Ubuntu 22.04 and Debian 12. The wheel smoke checks the `manylinux_2_35_x86_64` platform tag and bundled binaries. Check your system with `getconf GNU_LIBC_VERSION`.
+**Linux x64 and ARM64.** Native Ubuntu 22.04 runners build both release SDKs, npm native assets and Python wheels against glibc 2.35. Native installs need glibc 2.35 or newer, as on Ubuntu 22.04 and Debian 12. The wheel checks verify their `manylinux_2_35_x86_64` or `manylinux_2_35_aarch64` platform tag and bundled binaries. Check your system with `getconf GNU_LIBC_VERSION`.
 
 **macOS.** Native artifacts target macOS 10.12 on Intel and macOS 11 on Apple Silicon. Python wheel tags state the architecture and minimum OS of the extension, bundled CLI and library; a single-architecture build does not claim `universal2`. These are compiler deployment targets: release smoke tests run only on the CI hosts, not on every older macOS release.
 
-**Linux ARM preview.** The GitHub release includes SDK archives for two more targets:
-
-- Linux ARM64: `aarch64-unknown-linux-gnu` (`linux_arm64`), ARMv8-A, built natively on Ubuntu 22.04 for ARM64.
-- Linux ARMv7, 32-bit hard-float: `armv7-unknown-linux-gnueabihf` (`linux_armv7`), cross-built with GCC's `arm-linux-gnueabihf` compiler against an Ubuntu 22.04 sysroot. It requires Armv7-A with VFPv3-D16 and Thumb-2 (`-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard`); NEON is optional.
-
-Both need glibc 2.35 or newer. Each archive holds the CLI, server and C SDK, so you can run Plasmite without Rust. The Linux ARM64 runner also builds npm and PyPI candidates, using the `manylinux_2_35_aarch64` wheel tag. CI keeps them under `candidate-packages-linux-arm64` with the source commit and checksums. Public npm and PyPI install commands apply to Linux ARM64 after the packages pass native verification and Plasmite promotes those channels. Release CI smoke-tests each packaged archive, runs the core and server test suites on each target, and hands a pool between 64-bit and ARMv7 CLIs; ARMv7 runs under QEMU. No check on physical Raspberry Pi hardware has passed yet, so both targets stay in preview. The [first ARM SDK CI run](https://github.com/sandover/plasmite/actions/runs/36803923793) records the original checks.
+**Linux ARMv7 preview.** The GitHub release includes a 32-bit hard-float SDK for `armv7-unknown-linux-gnueabihf`. It includes the CLI, server and C SDK. Use a system with glibc 2.35 or newer and Armv7-A, VFPv3-D16 and Thumb-2. NEON is optional. The build uses `-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard` and an Ubuntu 22.04 sysroot. Release checks exercise the archive under QEMU and exchange a pool between the ARM64 and ARMv7 CLIs. [Plaintext pools under ARMv7 emulation](../validation/debian-vm-validation.md#plaintext-pools-under-armv7-emulation)
 
 On ARMv7 a pool file can be at most 2,147,483,647 bytes (2 GiB minus one byte). Plasmite refuses to create or map a larger pool. A smaller pool can still fail to map when memory is short.
 
-**Windows ARM64 candidates.** The `windows-11-arm` lane attempts a native
-build of the CLI, C SDK, `win_arm64` wheels and npm package with
-`win32-arm64` assets. On success it saves them as
-`candidate-packages-windows-arm64` with a checksum list and the source
-commit in `ci-build.json`. The lane checks the binaries' machine type,
-links a C program, and tests the bundled CLI and bindings through the
-Python and Node package runners. Public promotion requires a successful
-native CI run and Windows VM checks, including the service smoke.
-
-The public x64 packages run on Windows ARM64 through emulation with
-x64 Python or Node. Use ARM64 Node 24 and ARM64 CPython 3.11 or newer
-for the native candidates. [GitHub ARM64 runner software](https://github.com/actions/runner-images/blob/main/images/windows/Windows11-VS2026-Arm64-Readme.md)
+**Windows ARM64.** The native SDK archive includes the CLI, header, DLL and MSVC import library. Use ARM64 Node.js 24 or newer with the npm package and ARM64 Python 3.11 or newer with the PyPI wheel. Both packages select binaries for their interpreter's architecture. An x64 interpreter on an ARM64 machine uses x64 binaries through emulation. Release builds check the native binaries' machine type, link a C program and exercise package runners. [Native Windows ARM64 package checks](../validation/windows-boot-validation.md#november-30-2026-native-windows-arm64-package-checks)
 
 ### Check Windows ARM64 packages locally
 
@@ -73,13 +57,15 @@ has a separate [smoke test](testing.md#windows).
 | Homebrew (macOS and x86_64 Linux) | `brew install sandover/tap/plasmite` | Yes | Yes (system SDK) | `official` | Installs the CLI, SDK and shell completions for Bash, Zsh and Fish. |
 | crates.io (Rust) | `cargo install plasmite` | Yes | No | `official` | Builds from source into Cargo's bin directory. |
 | crates.io (Rust) | `cargo add plasmite` | No | Yes (Rust crate) | `official` | Standard Rust dependency. |
-| PyPI (Python) | `uv tool install plasmite` for the CLI | Yes | `uv add plasmite` in your project | `official` (macOS x64/arm64; Linux/Windows x64) | Wheels bundle the native library and CLI. |
-| npm (Node) | `npm i -g plasmite` for the CLI | Yes | `npm install plasmite` in your project | `official` (macOS x64/arm64; Linux/Windows x64) | Bundles the add-on, native library and CLI. |
+| PyPI (Python) | `uv tool install plasmite` for the CLI | Yes | `uv add plasmite` in your project | `official` (macOS, Linux and Windows x64/ARM64) | Wheels bundle the native library and CLI. Use ARM64 Python 3.11 or newer on Windows ARM64. |
+| npm (Node) | `npm i -g plasmite` for the CLI | Yes | `npm install plasmite` in your project | `official` (macOS, Linux and Windows x64/ARM64) | Bundles the add-on, native library and CLI. |
 | Go module | `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` | No | Yes (Go bindings) | `official` (macOS/Linux) | Install the 2.x SDK through Homebrew or an SDK archive for cgo. Import pure contracts from `github.com/sandover/plasmite/bindings/go/v2/api` to build without cgo. |
-| GitHub release archive | Download from releases | Yes | Yes (SDK layout) | `official` (macOS, Linux x86_64) | Contains `bin/`, `lib/`, `include/` and `lib/pkgconfig/`. |
-| GitHub release archive (Linux ARM64) | Download `plasmite_<version>_linux_arm64.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |
-| GitHub release archive (Linux ARMv7) | Download `plasmite_<version>_linux_armv7.tar.gz` | Yes | Yes (SDK layout) | `preview` | See the ARM preview above. |
-| Windows ARM64 CI candidate | GitHub Actions artifact `candidate-packages-windows-arm64` | Yes | Yes (C, Python, Node) | Candidate | Windows ARM64, Node 24 and CPython 3.11 or newer. |
+| GitHub release archive (macOS Intel) | Download `plasmite_<version>_darwin_amd64.tar.gz` | Yes | Yes (SDK layout) | `official` | CLI and C SDK. |
+| GitHub release archive (macOS Apple silicon) | Download `plasmite_<version>_darwin_arm64.tar.gz` | Yes | Yes (SDK layout) | `official` | CLI and C SDK. |
+| GitHub release archive (Linux x64) | Download `plasmite_<version>_linux_amd64.tar.gz` | Yes | Yes (SDK layout) | `official` | Requires glibc 2.35 or newer. |
+| GitHub release archive (Linux ARM64) | Download `plasmite_<version>_linux_arm64.tar.gz` | Yes | Yes (SDK layout) | `official` | Requires glibc 2.35 or newer. |
+| GitHub release archive (Windows ARM64) | Download `plasmite_<version>_windows_arm64.tar.gz` | Yes | Yes (SDK layout) | `official` | Includes the DLL and MSVC import library. |
+| GitHub release archive (Linux ARMv7) | Download `plasmite_<version>_linux_armv7.tar.gz` | Yes | Yes (SDK layout) | `preview` | For 32-bit ARMv7 hard-float systems. |
 | cargo-binstall (Rust binary installer) | `cargo binstall plasmite --no-confirm` | Yes | No | `preview` (`x86_64-unknown-linux-gnu`, `x86_64-apple-darwin`, `aarch64-apple-darwin`) | Maps to the GitHub release archives through `package.metadata.binstall`; the release-publish smoke gate is currently Linux-only. |
 
 The npm package needs Node.js 24 or newer. This gives Plasmite a baseline with built-in JavaScript resource management such as `await using`. The Python package needs Python 3.10 or newer. Go code needs Go 1.24 or newer, and Go's local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
@@ -99,8 +85,7 @@ conventions, pass `--dir` with any of these paths when you run the CLI.
 
 ## Run without installing
 
-On macOS or on x64 Linux or Windows, use one of the package runners to run the
-bundled CLI from a cache:
+On macOS, Linux or Windows on x64 or ARM64, use a package runner to run the bundled CLI from a cache:
 
 ```bash
 uvx --from "plasmite>=2,<3" plasmite --version
@@ -117,10 +102,7 @@ With neither runner, download the archive for your platform and
 `sha256sums.txt` from the same [GitHub release](https://github.com/sandover/plasmite/releases).
 Verify the archive against the published SHA-256, extract it into a directory
 such as `~/.cache/plasmite/2.0.0` or your OS's equivalent cache directory, and
-run `bin/plasmite` by its absolute path. On a platform with a wheel or npm
-package and no SDK archive, use one of the package runners. The
-[ARM archive instructions](#linux-arm-sdk-preview-install) show the checksum
-check for Linux ARM.
+run `bin/plasmite` or `bin/plasmite.exe` by its absolute path. Use a package runner on Windows x64. See the [Linux ARM](#install-the-linux-arm-sdk) and [Windows ARM64](#install-the-windows-arm64-sdk) archive instructions for checksum commands.
 
 When an app needs a binding, add the 2.x dependency to the project through
 its package manager. [Agent setup guide](../setup-with-an-agent.md)
@@ -133,22 +115,24 @@ Install bindings and the native library from the same major version. The library
 
 **Node.** `openPool` supports HTTPS without the native add-on: the npm package includes a checked WebAssembly core for encoding and validating messages. Local pools and UDP still need the add-on. The WebAssembly backend supports the Node entry point, not browsers, and compiles its module on first use.
 
-**Python.** Message views use a native CPython extension over the C ABI. Releases ship `cp311-abi3` wheels for CPython 3.11 and newer, `cp310-cp310` wheels for CPython 3.10 (whose buffer protocol needs a separate build), and platform-specific `py3-none` fallback wheels. PyPy and free-threaded CPython use the same view API through ctypes, with extra copies and slower field access; free-threaded Python skips the extension so the GIL stays disabled. The release wheel smoke builds all three variants from the source archive, checks their native contents and tags, and installs and exercises each one. The [Python binding guide](../../bindings/python/README.md#building-from-source) explains how the package finds its library and builds wheels.
+**Python.** Message views use a native CPython extension over the C ABI. Releases ship `cp311-abi3` wheels for CPython 3.11 and newer, `cp310-cp310` wheels for CPython 3.10 on platforms other than Windows ARM64, and platform-specific `py3-none` fallback wheels. PyPy and free-threaded CPython use the same view API through ctypes, with extra copies and slower field access. Free-threaded Python skips the extension so the GIL stays disabled. The release wheel checks build each platform's variants from the source archive, check their native contents and tags, and install and exercise every wheel. [Build Python wheels from source](../../bindings/python/README.md#building-from-source)
 
 On a platform without a compatible wheel, Python's source package needs a C compiler and a separate system SDK. Put the SDK’s `bin` directory on `PATH` for the CLI. For Python, build a wheel that bundles the SDK or install the native library where the operating system can find it.
 
-## Linux ARM SDK preview install
+## Raspberry Pi and Linux ARMv7
 
-Raspberry Pi 4 and 5 can use the ARM64 archive on 64-bit Raspberry Pi OS Bookworm. Pi 3 and Zero 2 W need the 64-bit image for that archive. Run `getconf LONG_BIT` to check the installed OS. Once Linux ARM64 packages ship, the same OS can use `uvx --from "plasmite>=2,<3" plasmite --version` or `npx -y plasmite@2 --version`. For a 32-bit OS, confirm that the CPU and OS meet the ARMv7 hard-float requirements above. The intended 32-bit system is a Raspberry Pi 2 running 32-bit Raspberry Pi OS Lite. Find the archive and `sha256sums.txt` on the [release page](https://github.com/sandover/plasmite/releases).
+Raspberry Pi hardware support remains in preview. On 64-bit Raspberry Pi OS Bookworm, try the Linux ARM64 SDK or the package runners above with a native ARM64 runtime. On a Pi 2 or another board with an ARMv7 hard-float system, try the 32-bit ARMv7 preview archive. Check the OS bitness with `getconf LONG_BIT`. [Hardware validation scope](../validation/README.md)
 
-This script downloads the right archive, stops if the download or checksum fails, and extracts it:
+### Install the Linux ARM SDK
+
+This script selects the archive for a Linux ARM system, checks its SHA-256, and extracts it.
 
 ```bash
 set -euo pipefail
-case "$(getconf LONG_BIT)" in
-  32) platform=linux_armv7 ;;
-  64) platform=linux_arm64 ;;
-  *) echo "unsupported userland width" >&2; exit 1 ;;
+case "$(uname -m):$(getconf LONG_BIT)" in
+  aarch64:64) platform=linux_arm64 ;;
+  armv7l:32|armv8l:32|aarch64:32) platform=linux_armv7 ;;
+  *) echo "This recipe needs Linux ARM64 or 32-bit ARMv7." >&2; exit 1 ;;
 esac
 getconf GNU_LIBC_VERSION # Requires glibc 2.35 or newer.
 version=2.0.0
@@ -171,6 +155,32 @@ The archive extracts `bin/`, `include/` and `lib/` into `sdk_dir`. Add the `bin`
 
 Run a foreground server as the account that owns the pool directory; installed servers on Linux use that account too. Follow the [serving guide](serving.md#share-your-first-pool) to set up and run a server.
 
+## Install the Windows ARM64 SDK
+
+In PowerShell on Windows ARM64, download the archive and checksum list from the same release.
+
+```powershell
+$version = "2.0.0"
+$archive = "plasmite_${version}_windows_arm64.tar.gz"
+$releaseUrl = "https://github.com/sandover/plasmite/releases/download/v$version"
+Invoke-WebRequest "$releaseUrl/$archive" -OutFile $archive -UseBasicParsing -ErrorAction Stop
+Invoke-WebRequest "$releaseUrl/sha256sums.txt" -OutFile sha256sums.txt -UseBasicParsing -ErrorAction Stop
+$expected = foreach ($line in Get-Content sha256sums.txt) {
+    $hash, $name = $line -split "\s+", 2
+    if ($name -in @($archive, "./$archive")) { $hash }
+}
+if (!$expected -or (Get-FileHash -Algorithm SHA256 -LiteralPath $archive).Hash -ne $expected) {
+    throw "The release checksum did not match $archive."
+}
+$sdk = Join-Path $env:LOCALAPPDATA "Plasmite\sdk\$version"
+New-Item -ItemType Directory -Force -Path $sdk -ErrorAction Stop | Out-Null
+tar.exe -xzf $archive -C $sdk
+if ($LASTEXITCODE -ne 0) { throw "Could not extract $archive." }
+& "$sdk\bin\plasmite.exe" --version
+```
+
+Add `$sdk\bin` to `PATH` to run `plasmite` or `pls` from any directory. C programs include `include\plasmite.h` and link `lib\plasmite2.lib` from an ARM64 Visual Studio developer shell. Put `lib\plasmite2.dll` beside the program or add the SDK's `lib` directory to `PATH` when you run it.
+
 ## cargo-binstall promotion criteria
 
 cargo-binstall stays in preview until all of these hold:
@@ -181,7 +191,7 @@ cargo-binstall stays in preview until all of these hold:
 
 ## SDK layout
 
-GitHub release archives define the SDK layout:
+GitHub release archives for macOS and Linux contain:
 
 ```text
 bin/
@@ -194,6 +204,21 @@ lib/
   libplasmite.a
   pkgconfig/
     plasmite.pc
+LICENSE
+THIRD_PARTY_NOTICES.md
+```
+
+The Windows ARM64 archive contains:
+
+```text
+bin/
+  plasmite.exe
+  pls.exe
+include/
+  plasmite.h
+lib/
+  plasmite2.dll
+  plasmite2.lib
 LICENSE
 THIRD_PARTY_NOTICES.md
 ```

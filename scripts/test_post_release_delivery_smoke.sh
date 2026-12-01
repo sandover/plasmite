@@ -59,22 +59,31 @@ case "$tool" in
     fi
     [[ "$FAKE_FAIL" != pypi-runtime ]] || exit 42
     ;;
+  python)
+    [[ "$FAKE_FAIL" == windows-arm64 ]]
+    case "$2" in
+      *sysconfig*) printf 'win-arm64\r\n' ;;
+      *sys.executable*) printf '%s\r\n' 'C:\Native Python\python.exe' ;;
+      *) exit 1 ;;
+    esac
+    ;;
   sleep) ;; # Retries use the real loop without waiting for registry propagation.
 esac
 MANAGER
 chmod +x "$tmp_dir/bin/plasmite-fixture" "$tmp_dir/bin/package-manager"
-for tool in npm pnpm cargo uv sleep; do
+for tool in npm pnpm cargo uv python sleep; do
   ln -s package-manager "$tmp_dir/bin/$tool"
 done
 
 run_case() {
   local failure="$1" channels="$2" expected="$3" budget="${4:-0}"
-  local workdir="$tmp_dir/$failure" status
+  local workdir="$tmp_dir/$failure" status host_os=""
+  [[ "$failure" != windows-arm64 ]] || host_os=Windows_NT
   mkdir -p "$workdir"
   if (
     cd "$workdir"
     PATH="$tmp_dir/bin:$PATH" FIXTURE_BIN="$tmp_dir/bin" \
-      FAKE_FAIL="$failure" TRACE="$workdir/trace" \
+      OS="$host_os" FAKE_FAIL="$failure" TRACE="$workdir/trace" \
       /bin/bash "$runner" --version 1.0.0 --channels "$channels" \
         --max-wait-minutes "$budget"
   ) > "$workdir/output" 2>&1; then
@@ -106,4 +115,6 @@ done
 run_case npm-once npm 0 1
 grep -q '^\[npm\] attempt 2$' "$tmp_dir/npm-once/output"
 grep -q '^pnpm add ' "$tmp_dir/npm-once/trace"
-echo 'post-release delivery smoke fixtures ok (14 cases)'
+run_case windows-arm64 pypi 0
+grep -Fxq 'uv tool run --python C:\Native Python\python.exe --from plasmite==1.0.0 plasmite --version' "$tmp_dir/windows-arm64/trace"
+echo 'post-release delivery smoke fixtures ok (15 cases)'
