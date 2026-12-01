@@ -61,6 +61,28 @@ receiver's pipe capacity, so it leaves the remaining CPU and syscall
 costs open. Restore the wrapper, exact artifact hashes, and samples
 with `python3 scripts/benchmark_catalog.py restore retained-reads cli-pipe-size-debian PATH`.
 
+Three separate resource probes per build checked the same 4,096
+records. The 2.0 CLI used about 40 ms of CPU versus 90 ms on 1.3.
+It wrote 128 groups instead of 4,096 individual records. It also
+recorded 13,065 minor page faults and 4,151 voluntary context switches
+at the median, compared with 1,371 and 2,393 on 1.3. Reads incurred
+zero major page faults. Together with the pipe-size result, these
+measurements put the remaining wall-time gap in a path that uses less
+CLI CPU and yields more often while writing to the reader's pipe.
+
+Five paired trials per memory advice option used the same file mapping.
+The 2.0 median was 157.0 ms with normal advice, 154.8 ms with
+sequential advice, and 151.4 ms with read-ahead advice. The observed
+ranges overlap, so these trials give no basis for changing mapping
+behavior. The guest denies unprivileged `perf` events and exposes
+software events only. A software stack profile still needs administrator
+access. The archive contains the resource and syscall probes and the
+checked read-ahead trials.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads cli-read-diagnostics-debian PATH
+```
+
 ## Gzip probe for finite HTTPS catch-up
 
 A disposable build enabled gzip on successful finite fetches. The Debian

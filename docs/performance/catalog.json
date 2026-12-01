@@ -1451,6 +1451,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "cli-read-diagnostics-debian",
+          "archive": "retained-diagnostics-debian-2026-11-30.tar.gz",
+          "prefix": "debian-diagnostics",
+          "sha256": "f52737c9f1e4a9cf9699002247b6900fa60c82c57fe52db6a586949168ca1f03"
+        },
+        {
           "id": "cli-pipe-size-debian",
           "archive": "retained-pipe-size-debian-2026-11-30.tar.gz",
           "prefix": "pipe-size",
