@@ -311,7 +311,13 @@ class Pool {
     if (signal?.aborted) throw abortError(signal);
     try {
       const labels = normalizeTagFilter(tags);
-      return new Reader(this._inner.openRead(finite, kind, value, labels, true), signal);
+      const opening = this._inner.openRead(finite, kind, value, labels, true);
+      const stream = kind === 3 || kind === 4 ? await opening : opening;
+      if (signal?.aborted) {
+        stream.close();
+        throw abortError(signal);
+      }
+      return new Reader(stream, signal);
     } catch (err) {
       throw wrapNativeError(err);
     }

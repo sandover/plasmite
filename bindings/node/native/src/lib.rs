@@ -652,7 +652,7 @@ impl Pool {
         })))
     }
 
-    #[napi]
+    #[napi(ts_return_type = "Stream | Promise<Stream>")]
     pub fn open_read(
         &self,
         env: Env,
@@ -661,36 +661,25 @@ impl Pool {
         value: BigInt,
         tags: Vec<String>,
         view: Option<bool>,
-    ) -> Result<Stream> {
-        let _operation = self.operation(env)?;
-        let c_tags = text_spans(&tags);
-        let options = pls_read_options_t {
-            struct_size: std::mem::size_of::<pls_read_options_t>() as u32,
-            start_kind: kind,
-            start_value: to_u64(Either::B(value), "read start")?,
-            tags: c_tags.as_ptr(),
-            tags_len: tags.len(),
+    ) -> Result<Either<Stream, AsyncTask<OpenReaderTask>>> {
+        let task = OpenReaderTask {
+            handle: self
+                .handle
+                .as_ref()
+                .cloned()
+                .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
+            finite,
+            kind,
+            value: to_u64(Either::B(value), "read start")?,
+            tags,
+            view: view.unwrap_or(false),
         };
-        let mut out = ptr::null_mut();
-        let mut err = ptr::null_mut();
-        let view = view.unwrap_or(false);
-        let open = if finite {
-            pls_pool_fetch
-        } else {
-            pls_pool_follow
-        };
-        let pool = self.handle.as_ref().expect("open pool").ptr;
-        if unsafe { open(pool, &options, &mut out, &mut err) } != 0 {
-            return Err(take_error(env, err)?);
+        // A timestamp or duration may require scanning retained history.
+        if matches!(kind, 3 | 4) {
+            return Ok(Either::B(AsyncTask::new(task)));
         }
-        let pointer = if view {
-            StreamPointer::View(out)
-        } else {
-            StreamPointer::Json(out)
-        };
-        Ok(Stream {
-            state: stream_state(pointer),
-        })
+        let _operation = self.operation(env)?;
+        resolve_reader(env, task.open()).map(Either::A)
     }
 
     #[napi]
@@ -966,6 +955,71 @@ struct StreamState {
     channel: Option<Arc<completion::Channel>>,
     worker: Option<waits::Worker>,
 }
+pub struct OpenReaderTask {
+    handle: Arc<PoolHandle>,
+    finite: bool,
+    kind: u32,
+    value: u64,
+    tags: Vec<String>,
+    view: bool,
+}
+
+impl OpenReaderTask {
+    fn open(&self) -> std::result::Result<Stream, FeedFailure> {
+        let tags = text_spans(&self.tags);
+        let options = pls_read_options_t {
+            struct_size: std::mem::size_of::<pls_read_options_t>() as u32,
+            start_kind: self.kind,
+            start_value: self.value,
+            tags: tags.as_ptr(),
+            tags_len: tags.len(),
+        };
+        let mut out = ptr::null_mut();
+        let mut error = ptr::null_mut();
+        let open = if self.finite {
+            pls_pool_fetch
+        } else {
+            pls_pool_follow
+        };
+        if unsafe { open(self.handle.ptr, &options, &mut out, &mut error) } != 0 {
+            return Err(FeedFailure(error as usize));
+        }
+        let pointer = if self.view {
+            StreamPointer::View(out)
+        } else {
+            StreamPointer::Json(out)
+        };
+        Ok(Stream {
+            state: stream_state(pointer),
+        })
+    }
+}
+
+impl Task for OpenReaderTask {
+    type Output = std::result::Result<Stream, FeedFailure>;
+    type JsValue = Stream;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let _operation = self
+            .handle
+            .operation
+            .lock()
+            .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
+        Ok(self.open())
+    }
+
+    fn resolve(&mut self, env: Env, output: Self::Output) -> Result<Stream> {
+        resolve_reader(env, output)
+    }
+}
+
+fn resolve_reader(env: Env, output: std::result::Result<Stream, FeedFailure>) -> Result<Stream> {
+    match output {
+        Ok(stream) => Ok(stream),
+        Err(error) => Err(error.into_error(env)?),
+    }
+}
+
 fn stream_state(pointer: StreamPointer) -> std::sync::Mutex<StreamState> {
     std::sync::Mutex::new(StreamState {
         handle: Some(Arc::new(StreamHandle {

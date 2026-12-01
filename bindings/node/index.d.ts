@@ -91,7 +91,7 @@ export declare class Pool {
   infoJson(): Buffer
   setDescription(description: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
-  openRead(finite: boolean, kind: number, value: bigint, tags: Array<string>, view?: boolean | undefined | null): Stream
+  openRead(finite: boolean, kind: number, value: bigint, tags: Array<string>, view?: boolean | undefined | null): Stream | Promise<Stream>
   feedJsonReceipt(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
   feedMany(payloads: Array<Buffer>, durability: Durability): Promise<unknown>
   getView(seq: number | bigint): Promise<unknown>

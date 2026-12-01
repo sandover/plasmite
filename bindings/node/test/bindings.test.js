@@ -26,6 +26,7 @@ const {
   UdpClient,
   UdpFollow,
   UdpPool,
+  at,
 } = require("../index.js");
 
 const { toNative } = require("../advanced");
@@ -353,6 +354,28 @@ test("fetch reads retained and forwarded messages", async () => {
     for await (const frame of await pool.fetch({ since: liteSeq })) frameSeqs.push(frame.seq);
     assert.deepEqual(frameSeqs, [liteSeq, liteSeq + 1]);
   });
+});
+
+test("a time start seeks retained history on a worker", async () => {
+  await withPoolAsync("time-start", async ({ pool }) => {
+    for (let batch = 0; batch < 16; batch++) {
+      await pool.feedMany(Array.from({ length: 1024 }, (_, value) => ({ batch, value })));
+    }
+    const target = await pool.feed({ target: true });
+    const opening = pool._inner.openRead(true, 3, target.time, [], true);
+    assert.ok(opening instanceof Promise);
+    const stream = await opening;
+    stream.close();
+
+    await using reader = await pool.fetch({ since: at(target.time) });
+    assert.equal((await reader.next()).value.seq, target.seq);
+    assert.equal((await reader.next()).done, true);
+
+    const controller = new AbortController();
+    const openingLive = pool.follow({ since: "1h", signal: controller.signal });
+    controller.abort();
+    await assert.rejects(openingLive, { name: "AbortError" });
+  }, 16 * 1024 * 1024);
 });
 
 test("fetch filters retained messages by tags", async () => {
