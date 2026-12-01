@@ -693,6 +693,12 @@
           "sha256": "acbb169a9823b288a7300e5468edaec3072dd7a85b415ce37e44acd99df603e9"
         },
         {
+          "id": "node-single-read-mac-debian",
+          "archive": "plasmite-node-single-read-2026-12-01.tar.gz",
+          "prefix": "node-single-read",
+          "sha256": "991cb50e9e07f14f7a34a5a3e5ee5aca1aaa2b5d6b096c0246ce1224ad8df2ae"
+        },
+        {
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "node-views",

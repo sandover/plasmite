@@ -68,6 +68,41 @@ limit and must hand off immediately if it can't take the lock.
 Restore the scripts, raw samples and artifact hashes with
 `python3 scripts/benchmark_catalog.py restore node-views node-retained-inline-debian PATH`.
 
+### Ready local reads after the fix
+
+Build `93e9eee` reads one small local record inline when it can take the lock
+immediately. The worker handles contention, empty reads and anything that
+needs more work. The JavaScript reader gives timers and I/O a turn every
+64 inline records.
+
+Five alternating rounds checked 14,000 small retained messages per
+lane, using Node 24 on the ARM64 Mac and the ARM64 Debian 13 Fusion VM
+without the Pi-like CPU limit. The first three rows use the same read and
+selected-field checks as the thread-handoff experiment. The last two
+check `message.data` in the README's ordinary read loop, including the
+end-of-reader check for the 2.0 iterator.
+
+| Read path | Mac median ms (range) | Debian VM median ms (range) |
+| --- | ---: | ---: |
+| 1.3 synchronous read and JSON parse | 57.0 (56.2–60.2) | 52.7 (52.5–55.2) |
+| 2.0 async single read | 69.9 (67.2–72.9) | 72.0 (65.8–80.0) |
+| 2.0 async batch, up to 64 records | 43.2 (42.5–46.2) | 55.5 (55.0–67.9) |
+| README loop, 1.3 | 57.4 (56.5–61.9) | 58.0 (54.9–62.0) |
+| README loop, 2.0 | 75.6 (73.2–82.7) | 83.1 (70.4–83.8) |
+
+The 2.0 single-read median still takes 23% longer than 1.3 on the Mac and
+37% longer on Debian. The ordinary loop takes 32% and 43% longer. In one
+instrumented Mac run of that loop, V8 attributed samples to view creation,
+garbage collection and async reader code. The profile cannot divide the
+remaining cost between native validation and JavaScript work.
+
+On both hosts, a second process held the file lock until Node asked it
+to release it. The event loop ran in about 0.23 ms with the read still
+pending, and the reader returned sequence 1 after release.
+
+Restore the samples, drivers and Mac V8 profiles with
+`python3 scripts/benchmark_catalog.py restore node-views node-single-read-mac-debian PATH`.
+
 ## Reproduce
 
 The runnable harnesses live in
