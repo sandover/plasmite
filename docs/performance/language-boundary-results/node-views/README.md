@@ -103,6 +103,26 @@ pending, and the reader returned sequence 1 after release.
 Restore the samples, drivers and Mac V8 profiles with
 `python3 scripts/benchmark_catalog.py restore node-views node-single-read-mac-debian PATH`.
 
+### Feed and read costs after the ready-read fix
+
+Five alternating rounds on each host fed and checked 14,000 small JSON
+messages. The timed phases surround the public feed and read calls. The
+loop also verifies every receipt, sequence and two selected fields.
+Values are medians in milliseconds. Raw samples retain the run-to-run
+spread. The comparison uses `04db8c01` and `93e9eee`.
+
+| Host and build | Total | Feed phase | Read phase |
+| --- | ---: | ---: | ---: |
+| Mac, 1.3 | 380 | 311 | 67 |
+| Mac, 2.0 | 297 | 217 | 64 |
+| Debian ARM64 VM, 1.3 | 258 | 183 | 69 |
+| Debian ARM64 VM, 2.0 | 840 | 682 | 121 |
+
+The feed phase contains most of the remaining difference on Debian.
+It includes input capture, append, worker dispatch and promise completion.
+These timings alone cannot split those costs. Restore the checked samples
+and driver with `python3 scripts/benchmark_catalog.py restore node-views node-feed-attribution-mac-debian PATH`.
+
 ## Reproduce
 
 The runnable harnesses live in

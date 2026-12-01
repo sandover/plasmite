@@ -699,6 +699,12 @@
           "sha256": "991cb50e9e07f14f7a34a5a3e5ee5aca1aaa2b5d6b096c0246ce1224ad8df2ae"
         },
         {
+          "id": "node-feed-attribution-mac-debian",
+          "archive": "plasmite-node-feed-attribution-2026-12-01.tar.gz",
+          "prefix": "node-feed-attribution",
+          "sha256": "98914fc053eab0b20b0de0164ca2a51b95372baf9a014163044a7e06c45c3419"
+        },
+        {
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "node-views",
@@ -1594,6 +1600,12 @@
           "archive": "constrained-debian-https-2026-12-01.tar.gz",
           "prefix": "constrained-debian-https",
           "sha256": "c8a9dcfbe55d376a97483d99a2504cfdb91ee45df0d5591506d65b493509eb5c"
+        },
+        {
+          "id": "debian-matched-verifier",
+          "archive": "plasmite-debian-matched-verifier-2026-12-01.tar.gz",
+          "prefix": "debian-matched-verifier",
+          "sha256": "0ff54244c0c2598d285af6125e777ebbf9151d1e0a8711af26a4cc27ebf8d497"
         }
       ]
     }

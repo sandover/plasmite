@@ -607,6 +607,23 @@ The source retains the reduced-copy comparison's product code.
 python3 scripts/benchmark_catalog.py restore retained-reads constrained-debian-https-cpu /tmp/constrained-debian-https
 ```
 
+### Matched 1.3 comparison with a separate verifier
+
+Five rounds compared `04db8c01` with `93e9eee` on the same ARM64 Debian
+Fusion guest. The Plasmite processes shared a quarter-core quota and
+512 MiB on guest CPU 2. The verifier ran on guest CPU 3 and checked all
+10,000 retained 16 KiB records and the next live record in each trial.
+
+| Transport | 1.3 median (range) | 2.0 median (range) |
+| --- | ---: | ---: |
+| Local | 1.10 s (1.09–1.81) | 0.48 s (0.45–0.51) |
+| HTTPS | 4.96 s (4.55–20.02) | 1.41 s (1.40–1.48) |
+
+All five 2.0 trials met two seconds on each transport. The local next
+live record took 2.63 ms on 2.0 versus 0.74 ms on 1.3 at the median.
+For HTTPS it took 2.94 ms versus 5.57 ms. Restore the evidence with
+`python3 scripts/benchmark_catalog.py restore retained-reads debian-matched-verifier PATH`.
+
 ## Current-source cutover recheck
 
 Five rounds checked 10,000 retained records and the next live record per
