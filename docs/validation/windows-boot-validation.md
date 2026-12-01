@@ -84,8 +84,10 @@ foreground registry in place.
 
 The binary used Rust 1.99.1 and Windows SDK 10.0.26100.0. Its SHA-256 is
 `69995ba2db09aa93b2ce9f1a74f57f763281e7e3647d405363d27d4209d76c53`.
-This check used an elevated SSH session on the guest. The interactive
-desktop session was unavailable.
+This check used an elevated SSH session on the guest. A later probe reached
+the signed-in console and verified the same binary's hash. The desktop token
+required administrator approval, so the probe stopped before running the
+installer. The interactive install and uninstall still need a manual check.
 
 ## November 30, 2026. ARM64 plaintext recovery
 
