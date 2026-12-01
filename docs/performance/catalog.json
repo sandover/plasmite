@@ -1473,6 +1473,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-local-replay-profile-2026-12-01",
+          "archive": "plasmite-node-local-replay-profile-2026-12-01.tar.gz",
+          "prefix": "node-local-replay-profile-2026-12-01",
+          "sha256": "6292b68caabf787f38fd58d6cc259056b335807aad5bae7d0f649f90ec682266"
+        },
+        {
           "id": "go-replay-2026-12-01",
           "archive": "plasmite-go-replay-2026-12-01.tar.gz",
           "prefix": "go-replay-2026-12-01",

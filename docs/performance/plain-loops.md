@@ -201,6 +201,49 @@ metadata for each record. Both 16 KiB replay medians now beat 1.3.
 python3 scripts/benchmark_catalog.py restore plain-loops node-view-cost-2026-12-01 OUTPUT
 ```
 
+### Where the remaining Node replay time goes
+
+On a physical ARM64 Mac with Node 24.22.2, the release-profile
+`f69e91a2` build took 99 ms to replay and check 14,000 small messages.
+The 1.3.0 build took 69 ms. With 2,400 messages carrying 16 KiB of text
+each, 2.0 took 48 ms and 1.3 took 61 ms. Each comparison used 12
+rotated rounds with a fresh Node process for each sample.
+
+The native read probe checked each snapshot's sequence in 25 ms.
+The public iterator checked sequences in 35 ms. Adding the first
+access to `message.meta` took the loop to 57 ms, and accessing the
+empty tag view took it to 75 ms. Spreading and checking the empty
+tags barely changed that time. A different probe checked sequence
+and full payload in 54 ms. These probes remove checks to isolate
+work, so their times do not add up to the fully checked loop.
+
+The V8 profile shows the cost of creating views and looking up
+metadata. The native stack sample shows the lookups crossing into
+the add-on and building JavaScript descriptors for the root, metadata
+and tags. V8 spent about 12 ms per pass collecting garbage on 2.0
+and under 1 ms on 1.3 in the profiled runs. Increasing the young
+generation barely changed the timed loop on this host.
+
+| Scratch change, all checks enabled | 14,000 small, ms | 2,400 × 16 KiB, ms |
+| --- | ---: | ---: |
+| 1.3.0 | 69.1 (67.9–70.4) | 60.6 (59.7–75.9) |
+| 2.0 | 99.3 (93.0–105.2) | 47.7 (47.0–51.5) |
+| Skip the inner await for a ready result | 92.7 (90.4–96.6) | 48.4 (46.9–57.0) |
+| Use V8 JSON parsing for every eligible payload | 92.7 (87.6–129.3) | 61.0 (59.9–68.4) |
+| Fetch the metadata descriptor directly from the add-on | 87.7 (85.4–94.9) | 47.3 (45.4–52.7) |
+
+Fetching metadata directly skips the temporary root descriptor and
+one crossing into the add-on. It recovered about a third of the
+small-message gap. Combining it with the await change brought little
+additional improvement in a separate eight-round comparison.
+The rest of the path still constructs a metadata proxy and a tag
+proxy for each message checked. These experiments changed no product
+code and ran only on macOS.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-local-replay-profile-2026-12-01 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader
