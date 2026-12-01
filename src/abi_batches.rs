@@ -5,8 +5,8 @@ use crate::api::internal::LocalPoolTransport;
 
 #[repr(C)]
 pub struct ViewStreamText {
-    pub(super) data: *const u8,
-    pub(super) len: usize,
+    pub(crate) data: *const u8,
+    pub(crate) len: usize,
 }
 
 // The caller keeps the array and each byte span valid for the whole call.

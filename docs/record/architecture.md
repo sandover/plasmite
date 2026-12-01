@@ -148,7 +148,7 @@ valid for the call and free any native owner when they finish with it.
 
 | Go private export | Purpose |
 | --- | --- |
-| `pls_go_append_nodes` | Walks Go's pinned input descriptors and returns the pool receipt or a standalone checked view. |
+| `pls_go_append_nodes` | Walks Go's pinned descriptors and calls the same typed receipt implementation as Python and Node. Raw JSON uses the public C feed. A caller can also request a checked view. |
 | `pls_go_decode_text_fields` | Reads selected JSON fields into Go's typed output slots. |
 | `pls_go_decoder_free` | Releases the compiled field decoder. |
 | `pls_go_decoder_new` | Builds a field decoder from a selector and a description of the Go destination fields. |

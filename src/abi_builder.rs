@@ -9,6 +9,8 @@ use crate::abi::{pls_feed_options, pls_feed_receipt};
 use crate::abi_remote::PoolHandle;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::abi_views::{pls_message_view, publish};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::api::{Durability, FeedReceipt};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::json::sys;
 use crate::view::{CodecError, JsonWriter, MessageView, ValueWriter};
@@ -438,6 +440,32 @@ pub extern "C" fn pls_pool_feed_builder_view(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn commit_builder_receipt(
+    pool: &mut PoolHandle,
+    writer: JsonWriter,
+    tags: Vec<String>,
+    durability: Durability,
+    try_only: bool,
+) -> Result<Option<FeedReceipt>, Error> {
+    match pool {
+        PoolHandle::Local(pool) => {
+            let body = writer.finish_builder_body(tags, pool.source.as_deref())?;
+            if try_only {
+                pool.try_append_prepared_text(&body)
+            } else {
+                pool.append_prepared_text(&body, durability).map(Some)
+            }
+        }
+        PoolHandle::Remote(_) if try_only => Ok(None),
+        PoolHandle::Remote(pool) => {
+            let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+            let view = writer.finish(&tags, pool.source.as_deref())?;
+            pool.feed_view_receipt(&view, durability).map(Some)
+        }
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_pool_feed_builder_receipt(
     pool: *mut pls_pool,
@@ -459,44 +487,27 @@ pub extern "C" fn pls_internal_pool_feed_builder_receipt(
         let durability = feed.encoded_durability()?;
         let builder = unsafe { &mut *builder };
         // Status 1 delegates without consuming the caller's input.
-        let receipt = if try_only {
+        let (writer, tags) = if try_only {
             let Some(value) = builder.value.as_ref() else {
                 return Err(usage("builder already finished"));
             };
-            let PoolHandle::Local(pool) = &mut pool.pool else {
-                return Ok(1);
-            };
-            if durability != crate::api::Durability::Fast || !value.fits_inline() {
+            if !matches!(pool.pool, PoolHandle::Local(_))
+                || durability != Durability::Fast
+                || !value.fits_inline()
+            {
                 return Ok(1);
             }
-            let body = value
-                .serialize()?
-                .finish_builder_body(value.tags.clone(), pool.source.as_deref())?;
-            let Some(receipt) = pool.try_append_prepared_text(&body)? else {
-                return Ok(1);
-            };
-            drop(builder.value.take());
-            receipt
+            (value.serialize()?, value.tags.clone())
         } else {
-            let builder = builder.take()?;
-            match &mut pool.pool {
-                PoolHandle::Local(pool) => {
-                    let body = builder
-                        .serialize()?
-                        .finish_builder_body(builder.tags, pool.source.as_deref())?;
-                    pool.append_prepared_text(&body, durability)?
-                }
-                PoolHandle::Remote(_) => {
-                    let view = pool
-                        .pool
-                        .feed_prepared_view(builder.finish()?, durability)?;
-                    crate::api::FeedReceipt {
-                        seq: view.seq,
-                        time: view.time,
-                    }
-                }
-            }
+            let value = builder.take()?;
+            (value.serialize()?, value.tags)
         };
+        let Some(receipt) =
+            commit_builder_receipt(&mut pool.pool, writer, tags, durability, try_only)?
+        else {
+            return Ok(1);
+        };
+        builder.value = None;
         unsafe {
             out.write(pls_feed_receipt {
                 seq: receipt.seq,

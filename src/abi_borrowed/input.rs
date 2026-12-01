@@ -1,17 +1,16 @@
 //! Pinned Go inputs borrow text and sealed source snapshots for one native call.
 //! Mutable byte and JSON results must be private value-at-visit snapshots.
-use crate::abi::{borrow_pool, fail, pls_error, pls_feed_receipt, pls_pool};
+use crate::abi::batches::ViewStreamText as Span;
+use crate::abi::{
+    borrow_pool, fail, pls_error, pls_feed_options, pls_feed_receipt, pls_pool, pls_pool_feed_json,
+};
+use crate::abi_builder::commit_builder_receipt;
 use crate::abi_remote::PoolHandle;
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::json::{ParsedJson, sys};
 use crate::view::{CodecError, JsonWriter, MessageView, ValueRef, ValueWriter};
 
-#[repr(C)]
-pub struct Span {
-    data: *const u8,
-    len: usize,
-}
 #[repr(C)]
 pub struct Node {
     parent: usize,
@@ -289,86 +288,80 @@ pub unsafe extern "C" fn pls_go_append_nodes(
     if out.is_null() == receipt.is_null() || (!receipt.is_null() && pool.is_null()) {
         return fail(error, usage("expected one append result"));
     }
-    let mut pool = if pool.is_null() {
-        None
-    } else {
-        match borrow_pool(pool, error) {
-            Ok(pool) => Some(pool),
-            Err(code) => return code,
+    (|| {
+        let mode = match durability {
+            0 => crate::api::Durability::Fast,
+            1 => crate::api::Durability::Flush,
+            _ => return Err(usage("invalid durability")),
+        };
+        let nodes = unsafe { slice(nodes, count)? };
+        let tag_spans = unsafe { slice(tag_spans, tag_count)? };
+        let root = input_root(nodes)?;
+        if !receipt.is_null() && root.kind == 9 {
+            // Root MarshalJSON output goes through the explicit JSON feed.
+            let json = unsafe { root_json(nodes) }?;
+            let options = pls_feed_options {
+                struct_size: size_of::<pls_feed_options>() as u32,
+                durability,
+                tags: tag_spans.as_ptr(),
+                tags_len: tag_spans.len(),
+            };
+            return Ok(pls_pool_feed_json(
+                pool,
+                json.as_ptr(),
+                json.len(),
+                &options,
+                receipt,
+                error,
+            ));
         }
-    };
-    super::finish(
-        (|| {
-            let durability = match durability {
-                0 => crate::api::Durability::Fast,
-                1 => crate::api::Durability::Flush,
-                _ => return Err(usage("invalid durability")),
-            };
-            let nodes = unsafe { slice(nodes, count)? };
-            let tag_spans = unsafe { slice(tag_spans, tag_count)? };
-            if let Some(pool) = pool.as_mut()
-                && !receipt.is_null()
-            {
-                let committed = match &mut pool.pool {
-                    PoolHandle::Local(pool) => {
-                        let root = input_root(nodes)?;
-                        let tags = unsafe { tags(tag_spans) }?;
-                        if root.kind == 9 {
-                            // Root MarshalJSON output keeps its original JSON tokens.
-                            let json = unsafe { root_json(nodes) }?;
-                            let view = pool.feed_prepared_json(json, &tags, durability)?;
-                            crate::api::FeedReceipt {
-                                seq: view.seq,
-                                time: view.time,
-                            }
-                        } else {
-                            let body = unsafe { serialize_nodes(nodes, root) }?
-                                .finish_builder_body(
-                                    tags.into_iter().map(str::to_owned).collect(),
-                                    pool.source.as_deref(),
-                                )?;
-                            pool.append_prepared_text(&body, durability)?
-                        }
-                    }
-                    PoolHandle::Remote(pool) => {
-                        let view = unsafe { build(nodes, tag_spans) }?;
-                        let view = match pool.source.as_deref() {
-                            Some(source) => view.with_source(source)?,
-                            None => view,
-                        };
-                        pool.feed_view_receipt(&view, durability)?
-                    }
-                };
-                unsafe {
-                    receipt.write(pls_feed_receipt {
-                        seq: committed.seq,
-                        time: committed.time,
-                    });
-                }
-                return Ok(());
+        let mut pool = if pool.is_null() {
+            None
+        } else {
+            match borrow_pool(pool, error) {
+                Ok(pool) => Some(pool),
+                Err(code) => return Ok(code),
             }
-            if let Some(pool) = pool.as_mut()
-                && matches!(&pool.pool, PoolHandle::Local(_))
-            {
-                let root = input_root(nodes)?;
-                if root.kind == 9 {
-                    let payload = unsafe { root_json(nodes) }?;
-                    let tags = unsafe { tags(tag_spans) }?;
-                    return publish(
-                        pool.pool.feed_prepared_json(payload, &tags, durability)?,
-                        out,
-                    );
-                }
-            }
-            let view = unsafe { build(nodes, tag_spans) }?;
-            let view = match pool {
-                Some(pool) => pool.pool.feed_prepared_view(view, durability)?,
-                None => view,
+        };
+        if let Some(pool) = pool.as_mut().filter(|_| !receipt.is_null()) {
+            let writer = unsafe { serialize_nodes(nodes, root) }?;
+            let tags = unsafe { tags(tag_spans) }?;
+            let Some(committed) = commit_builder_receipt(
+                &mut pool.pool,
+                writer,
+                tags.into_iter().map(str::to_owned).collect(),
+                mode,
+                false,
+            )?
+            else {
+                unreachable!("a blocking commit never defers")
             };
-            publish(view, out)
-        })(),
-        error,
-    )
+            unsafe {
+                receipt.write(pls_feed_receipt {
+                    seq: committed.seq,
+                    time: committed.time,
+                });
+            }
+            return Ok(0);
+        }
+        if let Some(pool) = pool.as_mut()
+            && matches!(&pool.pool, PoolHandle::Local(_))
+        {
+            if root.kind == 9 {
+                let payload = unsafe { root_json(nodes) }?;
+                let tags = unsafe { tags(tag_spans) }?;
+                return publish(pool.pool.feed_prepared_json(payload, &tags, mode)?, out)
+                    .map(|()| 0);
+            }
+        }
+        let view = unsafe { build(nodes, tag_spans) }?;
+        let view = match pool {
+            Some(pool) => pool.pool.feed_prepared_view(view, mode)?,
+            None => view,
+        };
+        publish(view, out).map(|()| 0)
+    })()
+    .unwrap_or_else(|err| fail(error, err))
 }
 
 #[cfg(test)]
