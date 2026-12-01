@@ -197,9 +197,15 @@
         "plaintext",
         "Lite3"
       ],
-      "report": "docs/performance/results/plaintext-optimization.md",
+      "report": "docs/performance/pool-formats/README.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "historical-report",
+          "archive": "plaintext-optimization-report-2026-12-01.tar.gz",
+          "prefix": "lite3-optimization-report",
+          "sha256": "45c67c2bea2c1a5a37deeec260faa2394d5a488c17208d94b408565cb796c973"
+        },
         {
           "id": "one-pass-write",
           "archive": "plaintext-one-pass-write-2026-11-23.tar.gz",
@@ -1002,7 +1008,7 @@
         "JavaScript",
         "Node"
       ],
-      "report": "docs/performance/results/plaintext-optimization.md",
+      "report": "docs/performance/pool-formats/README.md",
       "evidence": [],
       "datasets": [
         {
@@ -1031,7 +1037,7 @@
         "throughput",
         "binary"
       ],
-      "report": "docs/performance/results/plaintext-optimization.md",
+      "report": "docs/performance/pool-formats/README.md",
       "evidence": [],
       "datasets": [
         {

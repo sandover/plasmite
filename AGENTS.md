@@ -44,15 +44,24 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
-├── performance/README.md                      — Choose a benchmark runner and restore samples for a scenario
-├── performance/strategy.md                    — Choose workloads, load levels, platforms, and checks
-├── performance/catalog.json                   — Find saved results and exact source revisions for historical runs
-├── performance/local-load.md                  — Compare writer contention, batch receipts, device bursts, and live delivery
-├── performance/retained-reads.md               — Compare log catch-up, time-based starts, and binding read costs
-├── performance/language-interfaces.md          — Compare the work that language bindings do to feed, read, and forward
-├── performance/2.0-decision.md                 — Review the historical format trials behind the 2.0 decision
-│
-│   Text-pool proposal
+├── performance/README.md                      — Read when choosing a benchmark runner or restoring samples
+├── performance/strategy.md                    — Read when choosing workloads, load levels, platforms, or checks
+├── performance/catalog.json                   — Read when finding saved results and exact source revisions
+├── performance/local-load.md                  — Read when comparing writer contention, batch receipts, device bursts, or live delivery
+├── performance/retained-reads.md               — Read when comparing log catch-up, time-based starts, or binding read costs
+├── performance/language-interfaces.md          — Read when comparing how bindings feed, read, and forward
+├── performance/2.0-decision.md                 — Read when deciding the 2.0 performance floor or checking current-candidate results
+├── performance/live-load-model.md             — Read when estimating local delivery for new writer and reader counts
+├── performance/pool-formats/README.md         — Read when comparing pool formats or repeating the matched trials
+├── performance/pool-formats/layout-study.md    — Read when comparing record layouts or planning large pools
+├── performance/watcher-capacity/README.md      — Read when measuring idle watchers, delivery, or competing requests
+├── performance/udp-transport.md                — Read when comparing UDP and HTTPS or checking datagram limits
+├── performance/transport-comparison.md        — Read when comparing native and Model Context Protocol paths
+├── performance/pipe-comparison.md              — Read when comparing a Python pipe with ordinary Plasmite calls
+├── performance/results/2.0-batches.md         — Read when comparing batch throughput and piped feed latency
+├── performance/1.0-release.md                  — Read when checking historical read costs and writer contention
+├── performance/windows-access-1.0.md          — Read when checking historical local, HTTPS, and Model Context Protocol costs on Windows
+├── performance/consumer-latency.rs             — Read when reproducing full-consumer latency measurements
 │
 │   Docs of record
 ├── record/vision.md                           — Product scope + principles; read when breaking scope ties

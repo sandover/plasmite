@@ -1,6 +1,6 @@
 # Language interfaces and performance
 
-The `Message` returned by `feed`, `follow` and `fetch` holds an immutable Lite3 snapshot. Reading metadata or forwarding the message can reuse that snapshot. An application that needs ordinary language objects pays for decoding the data once, on demand. The experiments below compare the paths that led to this design. Their lane names describe the operation under measurement.
+A message returned by `follow` or `fetch` holds an immutable JSON snapshot. Reading metadata or forwarding can reuse that snapshot. An application can decode the data into ordinary language objects on demand. `feed` returns a receipt. The experiments below include older builds and identify the operations they measured.
 
 ## Where the work went
 

@@ -413,7 +413,7 @@ Devices and forwarders often write and read bursts of small messages. The batch 
 | Interface | Feed a batch | Read a batch |
 | --- | --- | --- |
 | Rust | `pool.feed_many(&values)?` returns `Vec<Receipt>` | `reader.recv_many(&mut buffer, max)?`, like Tokio's channel |
-| Python | `pool.feed_many(values, tags=["imu"])` returns a list of receipts | `reader.get_many(max=100, timeout=None)` returns a list |
+| Python | `pool.feed_many(values, tags=["imu"])` returns a list of receipts | `reader.get_many(max=100, timeout=seconds)` returns a list, or `None` if the wait expires |
 | JavaScript | `await pool.feedMany(values, { tags: ["imu"] })` | `await reader.readMany({ max: 100, timeoutMs })` |
 | Go | `pool.FeedMany(ctx, values, plasmite.Tags("imu"))` | `reader.NextMany(ctx, 100)` |
 | C | `pls_pool_feed_many_json(…)` | `pls_reader_next_many(…)` |

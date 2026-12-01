@@ -678,3 +678,13 @@ python3 scripts/benchmark_catalog.py restore pool-formats historical-samples /tm
 ```
 
 See the [evidence store guide](../README.md) for archive checks and setup.
+
+## Historical writer experiments
+
+The archived report covers the earlier Lite3 and plaintext writer
+experiments, including work on Base64, receipts and allocation. Restore
+the original report from the benchmark catalog.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plaintext-optimization historical-report /tmp/plasmite-writer-report
+```

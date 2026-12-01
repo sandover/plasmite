@@ -135,7 +135,7 @@ Install bindings and the native library from the same major version. The library
 
 **Python.** Message views use a native CPython extension over the C ABI. Releases ship `cp311-abi3` wheels for CPython 3.11 and newer, `cp310-cp310` wheels for CPython 3.10 (whose buffer protocol needs a separate build), and platform-specific `py3-none` fallback wheels. PyPy and free-threaded CPython use the same view API through ctypes, with extra copies and slower field access; free-threaded Python skips the extension so the GIL stays disabled. The release wheel smoke builds all three variants from the source archive, checks their native contents and tags, and installs and exercises each one. The [Python binding guide](../../bindings/python/README.md#building-from-source) explains how the package finds its library and builds wheels.
 
-On a platform without a compatible wheel, Python's source package needs a C compiler and a separate system SDK. For an extracted SDK archive, point `PLASMITE_LIB_DIR` at its `lib` directory and put its `bin` directory on `PATH`.
+On a platform without a compatible wheel, Python's source package needs a C compiler and a separate system SDK. Put the SDK’s `bin` directory on `PATH` for the CLI. For Python, build a wheel that bundles the SDK or install the native library where the operating system can find it.
 
 ## Linux ARM SDK preview install
 
@@ -167,7 +167,7 @@ export PATH="$sdk_dir/bin:$PATH"
 plasmite --version
 ```
 
-The archive extracts `bin/`, `include/` and `lib/` into `sdk_dir`. Add the `bin` path to your shell's startup file for later sessions. For C programs, set `PKG_CONFIG_PATH="$sdk_dir/lib/pkgconfig"` and use `pkg-config --cflags --libs plasmite`; to run a dynamically linked program, also add `$sdk_dir/lib` to `LD_LIBRARY_PATH`. A Python source install can use `PLASMITE_LIB_DIR="$sdk_dir/lib"` with the same `bin` path on `PATH`.
+The archive extracts `bin/`, `include/` and `lib/` into `sdk_dir`. Add the `bin` path to your shell's startup file for later sessions. For C programs, set `PKG_CONFIG_PATH="$sdk_dir/lib/pkgconfig"` and use `pkg-config --cflags --libs plasmite`; to run a dynamically linked program, also add `$sdk_dir/lib` to `LD_LIBRARY_PATH`. For an unbundled Python source install, put the versioned library on the operating system’s library search path. The [Python binding guide](../../bindings/python/README.md#building-from-source) shows how to build a wheel that bundles the SDK.
 
 Run a foreground server as the account that owns the pool directory; installed servers on Linux use that account too. Follow the [serving guide](serving.md#share-your-first-pool) to set up and run a server.
 

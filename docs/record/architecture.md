@@ -170,7 +170,7 @@ Invariants:
 
 Deletion takes the same writer lock before removing the file, and an append checks that its path still names the locked file. An open handle to a deleted or replaced pool therefore cannot acknowledge a write that new readers would miss. These checks coordinate Plasmite processes; another program that renames files without the pool lock can still race them.
 
-A point lookup takes a shared lock, captures the visible bounds, probes the index slot, falls back to a scan if the probe fails validation, and copies the payload before releasing the lock. Reads use the same OS lock as appends. A per-pool mutex serializes read-lock ownership because `flock` belongs to the shared file description. Scans do not copy skipped payloads. A corrupt committed frame returns `Corrupt` instead of retrying forever.
+A point lookup takes a shared lock, captures the visible bounds, uses a cached offset, the newest record address, or a verified plaintext checkpoint, and scans from the retained tail when none of those paths can find the record, and copies the payload before releasing the lock. Reads use the same OS lock as appends. A per-pool mutex serializes read-lock ownership because `flock` belongs to the shared file description. Scans do not copy skipped payloads. A corrupt committed frame returns `Corrupt` instead of retrying forever.
 
 A reader resolves its start position when it opens. `fetch` also records the end boundary then. It checks sequence continuity before tags, so a filtered reader still reports a gap. `follow` defaults to new messages and `fetch` to retained history. Both accept `since`, `after` or `last`. A library lookup is the first item of `fetch(since=seq)`, and CLI `fetch POOL SEQ` is the shell shortcut for it. Each feed, including a forwarded message, gets a new destination sequence and a wall-clock time.
 
@@ -268,7 +268,7 @@ On Windows, server state and saved connections share the helpers in `windows_pri
 
 - New interfaces reuse `PoolRef` and the core message operations. Parallel pool resolution is a violation.
 - New payload conventions keep the envelope (`seq`, `time`, `meta`, `data`). Removing or renaming an envelope field is a breaking change.
-- Performance work keeps crash safety and the index fallback-to-scan path.
+- Performance work keeps crash safety and the ability to read a pool without its optional checkpoints.
 - A new command or flag must not change the behavior of existing commands.
 - Shared code belongs with the invariant it enforces. Delivery and progress policy stay with the interface that owns them: the CLI decides how to report a gap, and browser pages own their displayed rows. A universal message or subscription model would add state without removing those responsibilities.
 - Measure sparse reads, full conversion and forwarding separately, including allocation, retained owners and complete producer and consumer work.

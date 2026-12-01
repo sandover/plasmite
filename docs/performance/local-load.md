@@ -624,7 +624,7 @@ byte fields through local pipes, HTTPS, UDP with local follow, and UDP
 with UDP follow. They also checked 256 KiB images locally and over HTTPS.
 The runner recorded both UDP image cases as unsupported on each host.
 These short runs check delivery and installer behavior. Sustained
-capacity on the native x64 hosts remains unmeasured.
+[native Linux and Windows x64 capacity trials](watcher-capacity/README.md#native-linux-and-windows-x64-checks) use a separate watcher workload.
 
 GitHub Actions built the pull request merge revision `29da1f4f` for
 draft head `e1a4f78f`. [Linux x64 job](https://github.com/sandover/plasmite/actions/runs/46548874345/job/142306796761) · [Windows x64 job](https://github.com/sandover/plasmite/actions/runs/46548874345/job/142306796794)
