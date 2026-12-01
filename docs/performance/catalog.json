@@ -1264,6 +1264,12 @@
           "sha256": "de6d0750993ec5a229aeabd902d4e4d9fc3998814b960a33f362c2c7d9800e5e"
         },
         {
+          "id": "debian-native-image-handoff",
+          "archive": "image-handoff-debian-2026-11-30.tar.gz",
+          "prefix": "debian",
+          "sha256": "a70491508f03b60341e5ac69083ca22b60cace3f06a26b03cc500db5fdb9d598"
+        },
+        {
           "id": "model-holdouts",
           "archive": "benchmark-model-holdouts-2026-11-23.tar.gz",
           "prefix": "benchmark-model",

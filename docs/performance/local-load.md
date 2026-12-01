@@ -416,24 +416,33 @@ A separate MSVC smoke verified a 1.3 CLI writer feeding a C reader and a
 2.0 C pair exchanging complete native 256 KiB byte fields. Both tests
 used x64 executables under Windows ARM64 emulation.
 
-### Native image handoff on the Mac
+### Native image handoff on Mac and Debian
 
-In five paired trials per size on an Apple M5 Pro with APFS, two local
+In five paired trials per size and host setting, two local
 Rust processes exchanged native byte fields. The reader checked the
-sequence and every image byte. Both builds delivered all 300 images at
-192 KiB and all 50 at 769 KiB. The queues rejected zero images.
+sequence and every image byte. On each host setting, both builds
+delivered all 300 images at 192 KiB and all 50 at 769 KiB. The queues
+rejected zero images.
 
-| Image and offered rate | 1.3.0 p99 | 2.0 candidate p99 |
-| --- | ---: | ---: |
-| 192 KiB at 30 images/s | 54.8 ms (53.9–55.8) | 2.1 ms (1.9–2.2) |
-| 769 KiB at 5 images/s | 53.6 ms (53.2–57.6) | 5.8 ms (5.4–6.2) |
+| Host | Image and offered rate | 1.3.0 p99 | 2.0 candidate p99 |
+| --- | --- | ---: | ---: |
+| Apple M5 Pro, APFS | 192 KiB at 30 images/s | 54.8 ms (53.9–55.8) | 2.1 ms (1.9–2.2) |
+| Apple M5 Pro, APFS | 769 KiB at 5 images/s | 53.6 ms (53.2–57.6) | 5.8 ms (5.4–6.2) |
+| Debian ARM64 VM, ext4 | 192 KiB at 30 images/s | 7.4 ms (5.9–26.3) | 2.9 ms (1.3–3.7) |
+| Debian ARM64 VM, ext4 | 769 KiB at 5 images/s | 13.3 ms (10.5–15.4) | 10.5 ms (9.9–10.8) |
+| Debian ARM64 VM, limited | 192 KiB at 30 images/s | 7.3 ms (7.0–9.8) | 3.4 ms (2.4–6.9) |
+| Debian ARM64 VM, limited | 769 KiB at 5 images/s | 11.9 ms (8.5–15.2) | 10.9 ms (5.5–14.4) |
 
 Times run from the start of feed to the end of the reader's check. The
 table shows the median trial p99 and its range. The runs used release
 builds of 1.3.0 `04db8c01` and 2.0 `e1a4f78f`. Each trial had two
-seconds of offered writes. Repeat on Debian and Windows and measure
-memory and retention there and on the Mac before judging the full
-scenario.
+seconds of offered writes. The limited Debian runs used a quarter of
+one core and 512 MiB of memory. Starting the clock at scheduled arrival
+also counts time waiting to start a write. With that clock, the limited
+Debian 769 KiB workload reached a median trial p99 of 14.8 ms in 2.0
+versus 12.0 ms in 1.3.0. One normal Debian 192 KiB trial reached
+73.4 ms in 2.0, with the delay before feed began. Windows measurements,
+memory use and retention remain open.
 
 ### Release scenario coverage
 
@@ -448,7 +457,7 @@ candidate comparisons remain a separate check.
 | Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
 | Device hub | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Missing | Missing |
 | CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Missing | Diagnostic only, [one run per build and transport](retained-reads.md#windows-x64-under-emulation) | Missing | Missing |
-| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-the-mac) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Missing |
+| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Missing | Missing |
 | Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Missing |
 
 UDP image handoff at the scenario's payload sizes is unsupported. Tests
@@ -468,4 +477,5 @@ python3 scripts/benchmark_catalog.py restore local-rust-load windows-live-cli /t
 python3 scripts/benchmark_catalog.py restore local-rust-load windows-c-smoke /tmp/plasmite-windows-c
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-codec-instructions /tmp/plasmite-instructions
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-native-image-handoff /tmp/plasmite-mac-images
+python3 scripts/benchmark_catalog.py restore local-rust-load debian-native-image-handoff /tmp/plasmite-debian-images
 ```
