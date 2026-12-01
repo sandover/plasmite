@@ -89,6 +89,92 @@ The crate builds one library (`src/lib.rs`) and two binaries. `plasmite` (`src/m
 
 For `plasmite feed chat`, the CLI splits stdin into messages, checks their data and prepares JSON bodies. It groups complete messages for a local or HTTPS batch. A local batch takes the writer lock once, places the records in the ring, publishes the new range and wakes waiting readers. Each receipt identifies one record by sequence and time.
 
+## Binding paths
+
+A local feed prepares checked JSON, then copies it into the mapped pool under the writer lock. A local library read copies the retained bytes into an owned snapshot and validates them before the caller sees a message. The table follows the ordinary local calls and shows the major network-specific paths. Asking for a full data object decodes the snapshot into language values.
+
+| Entry point | Ordinary feed | Ordinary read |
+| --- | --- | --- |
+| [Rust](../../README-crate.md), `Pool::open` | `feed` walks a Serde value, builds the JSON body and returns a receipt on the caller's thread. | `follow()?.recv()` or a `fetch()` loop reads and can wait for a change on the caller's thread. `Message` owns the snapshot. A field can borrow from it, and `data::<T>()` decodes a typed value. |
+| [C](../../include/plasmite.h), `pls_pool_open` | `pls_pool_feed_json` takes the caller's UTF-8 JSON, checks it, adds metadata and returns a receipt synchronously. | `pls_pool_follow` or `pls_pool_fetch`, then `pls_reader_next`, read or wait on the caller's thread. Field references borrow from the returned owner. `pls_message_to_json` fills a separate output buffer on request. |
+| [Python](../../bindings/python/README.md), `Client.open` | `pool.feed(dict)` walks built-in Python values into a native JSON builder on the calling thread. The installed extension releases the GIL for append and returns two numbers. The ctypes fallback builds a view and takes its receipt. | `pool.follow()` or `pool.fetch()`, then `get()` or iteration, can block that thread. The native wait releases the GIL. Python wraps the returned native owner and builds and caches the Python object when the caller asks for `message.data`. |
+| [Async Python](../../bindings/python/README.md), `plasmite.aio.open` | The first open runs on a bounded open worker. `await pool.feed(dict)` does a fast local append on the event-loop thread using the sync encoder. Flush goes to a worker. Single HTTPS feed prepares bytes in Python and awaits a native network job. | `async with pool.follow()` or `pool.fetch()` opens a local reader on an open worker. An unfiltered local pull first tries one small ready record on the event loop. The reader gives other tasks a turn every 64 inline records. Contention, batches and reads that need more work go to a worker. At the live edge the event loop waits for a change callback shared by readers of that pool file. HTTPS and UDP readers await native network jobs and wrap their returned owners. |
+| [Native Node](../../bindings/node/README.md), `await openPool(name)` | `await pool.feed(object)` captures values and runs input callbacks on the JS thread. The native append task commits typed input through the shared builder receipt on a worker. Explicit JSON uses the public C receipt function. | `for await` over `await pool.fetch()` or `follow()` first tries a small ready read on the JS thread. On a miss or contention it queues a read with one of four shared probe workers. A parked per-reader thread can wait for a change and report back to the event loop. A time-based start opens on a worker. After 64 inline records the loop yields to timers and I/O. JS wraps the snapshot and decodes data on demand. |
+| [Node HTTPS with saved access](../../bindings/node/README.md), `await openPool(url)` with the addon | The native wrapper also serves this path. The append task sends checked JSON through the Rust HTTP client and returns the receipt. | The native reader pulls a Rust HTTP stream and wraps its checked JSON snapshot. An unavailable record hands off to the worker path. |
+| [Node portable HTTP](../../bindings/node/README.md), `await openPool(url, { token })` or `RemoteClient.openPool` | The JS event loop writes fields into the WebAssembly (Wasm) builder, materializes the result and serializes the HTTP envelope. It awaits Node's HTTP response and decodes the receipt. The package also uses this path for URLs when the addon is unavailable. | The JS event loop awaits HTTP chunks, joins split lines, parses line identity or terminal status, then copies message lines into Wasm memory for checked views. JS materializes data from the Wasm owner on demand. Wasm handles JSON in this path, and the server handles the pool file. |
+| [Go](../../bindings/go/README.md), `plasmite.Open` | `Pool.Feed` walks the Go value into pinned descriptors. A synchronous cgo call builds and appends JSON. The typed descriptor call returns the sequence and timestamp directly. Explicit JSON uses the public C receipt function. | `Follow` or `Fetch` opens the C reader. `Next(ctx)` waits inside cgo on the calling goroutine's OS thread, with bounded waits for cancellable contexts. Go copies the snapshot out of native memory and can decode it into Go values later. |
+| [CLI](../cli.md), `pls feed`, `fetch`, `follow` | The command reads stdin, splits and validates messages, prepares bodies and groups ready input for local or HTTPS batch writes. It prints receipts to stdout. The feed command uses an input worker for piped batches. | The command waits on its local cursor or reads the HTTPS stream. The local compact JSON path can send stored message lines straight to stdout in bounded groups. Human-readable output formats the JSON first. A downstream pipe can make the command wait for stdout. |
+
+### Private C entry points used by the bindings
+
+The public C header defines the supported interface. This inventory lists the
+exported `pls_internal_*` symbols, including names behind C header macros,
+followed by Go's private exports and header-only wrappers.
+
+| Symbol | Consumers | Purpose |
+| --- | --- | --- |
+| `pls_internal_async_batch_free` | Async Python | Releases a network batch container and any unclaimed messages. |
+| `pls_internal_async_batch_take` | Async Python | Transfers one message owner out of a network batch. |
+| `pls_internal_async_http_feed` | Async Python | Starts a single HTTPS feed job with a completion callback. |
+| `pls_internal_async_job_free` | Async Python | Drops a pending native job's handle and signals cancellation. |
+| `pls_internal_async_network_close` | Async Python | Releases the network reader handle. |
+| `pls_internal_async_network_next` | Async Python | Awaits one HTTPS or UDP message through the native runtime. |
+| `pls_internal_async_network_next_many` | Async Python | Returns up to a requested number of HTTPS messages through one job. |
+| `pls_internal_async_network_read` | Async Python | Opens an HTTPS or UDP reader through the native runtime. |
+| `pls_internal_builder_finish` | Python extension and ctypes fallback | Makes a checked view from a populated native builder without writing to a pool. |
+| `pls_internal_local_async_read` | Async Python | Opens a local reader and, for follow, subscribes to the shared pool change signal. |
+| `pls_internal_message_native_json` | Python extension and fallback, native Node | Borrows stored JSON for full runtime decoding when byte fields and other types allow it. |
+| `pls_internal_pool_feed` | Python | Dispatches JSON bytes or a typed input to the append adapter and returns an owner. Python uses it for explicit JSON. |
+| `pls_internal_pool_feed_builder_receipt` | Python extension, native Node | Commits the checked typed input and returns a receipt without constructing a new message owner on the local path. |
+| `pls_internal_pool_feed_builder_view` | Native Node, Python extension and fallback | Commits a builder and returns an owner, or makes a standalone owner when called with no pool. |
+| `pls_internal_pool_feed_json` | Native Node and Go JSON-result paths | Feeds JSON and serializes the full committed message into a buffer. |
+| `pls_internal_pool_feed_json_view` | Native Node, Python ctypes fallback | Checks raw JSON and returns an owned view after append. |
+| `pls_internal_pool_feed_many_json_messages` | Go, native Node, Python | Appends an array of JSON bodies atomically and fills an array of receipts. |
+| `pls_internal_pool_feed_view` | Go, native Node, Python extension and fallback | Appends an existing view and returns a view with the destination's sequence, time and metadata. |
+| `pls_internal_pool_info_json` | Go, native Node, Python | Serializes the current pool description and bounds for binding-side parsing. |
+| `pls_internal_pool_is_remote` | Async Python | Selects the local or HTTPS async adapter for a pool handle. |
+| `pls_internal_pool_list_json` | Go, native Node, Python | Serializes the pool inventory for binding-side parsing. |
+| `pls_internal_reader_try_next_view` | Native Node, async Python | Tries a bounded single-message read without waiting for a lock or a new message. |
+| `pls_internal_stream_next_wait` | Native Node and Go JSON stream paths | Returns a serialized message after a blocking or time-limited read. |
+| `pls_internal_udp_pool_feed_device` | Python | Sends a device datagram in the selected JSON or raw format. |
+| `pls_internal_udp_pool_forward_json` | Go, native Node, Python | Forwards a message as a UDP datagram with its data, tags and source. |
+| `pls_internal_view_external_bytes` | Native Node | Reports snapshot memory to V8 for garbage-collection accounting. |
+| `pls_internal_view_from_snapshot` | Native Node, Python extension and fallback | Copies incoming snapshot bytes into a checked native owner with sequence and time. |
+| `pls_internal_view_snapshot` | Native Node, Python extension and fallback | Borrows snapshot bytes from an owner for explicit export. |
+| `pls_internal_view_stream_next` | Native Node, Python extension and fallback | Pulls one or more message owners with explicit wait, count and byte limits. |
+| `pls_internal_views_share_storage` | Go, native Node | Tests whether two owners share backing bytes so the caller can reuse storage or account for it once. |
+
+Go has six private library exports. Their cgo callers keep descriptor memory
+valid for the call and free any native owner when they finish with it.
+
+| Go private export | Purpose |
+| --- | --- |
+| `pls_go_append_nodes` | Walks Go's pinned input descriptors and returns the pool receipt or a standalone checked view. |
+| `pls_go_decode_text_fields` | Reads selected JSON fields into Go's typed output slots. |
+| `pls_go_decoder_free` | Releases the compiled field decoder. |
+| `pls_go_decoder_new` | Builds a field decoder from a selector and a description of the Go destination fields. |
+| `pls_go_text_body` | Borrows an owner's encoded body so Go can copy it before releasing the owner. |
+| `pls_go_text_view` | Makes a checked native view when Go needs to pass its stored snapshot back to the library. |
+
+| Go header-only wrapper | Purpose |
+| --- | --- |
+| `pls_go_append_input` | Calls the descriptor entry point and collects its result and error into one cgo return value. |
+| `pls_go_decode_text_result` | Collects the field decoder's status and error. |
+| `pls_go_free_buffer` | Frees a public C buffer passed by value from Go. |
+| `pls_go_next_view` | Collects the public reader's status, message owner and error. |
+| `pls_go_prepare_decoder` | Collects the new decoder, status and error. |
+| `pls_go_text_snapshot` | Collects a borrowed body with its sequence and time. |
+| `pls_go_udp_event_destroy` | Frees a UDP event passed by value from Go. |
+| `pls_go_udp_next` | Collects a UDP read's status, event, message owner and error. |
+
+### Recommendations for review
+
+- **Use receipt-only writes where the caller consumes only a receipt.** Go's ordinary `Feed` copies the committed message into Go just to read sequence and time. Try returning the receipt from its existing typed descriptor path, then compare the same checked workload before adopting it. For explicit JSON, assess the public `pls_pool_feed_json` first and keep equivalent validation, source and durability. Python's typed receipt change improved verified image handoff throughput by 74% on the Debian VM and 36% on the Mac. That result identifies a cost worth testing in Go and Node. [Python receipt measurements](../performance/language-boundary-results/owned-views/python/README.md#native-receipt-without-a-message-view)
+- **Keep Node's bounded inline read and its worker path.** A ready read can avoid a thread hop. Keep lock contention, long scans and idle waits off the event loop. The 14,000-record Debian replay took a median of 638 ms with a handoff per record and 72 ms with the bounded inline path in a later run of the same workload. An unrestricted inline experiment blocked on a held file lock for 150 ms. Use the ordinary README loop for further profiling because view creation and full data decoding still add work. [Node scheduling and read measurements](../performance/language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
+- **Remove parallel JSON-result adapters once benchmarks and callers no longer need them.** The internal JSON feed and stream outputs coexist with public receipts and owned readers. Audit the benchmark controls and Go's private uses before deleting either export. Where a benchmark needs just JSON bytes, compare the public reader plus explicit JSON output against the private stream function. Keep the private path only if it supports a measured workload or a needed behavior. [C read comparisons](../performance/language-boundary-results/c-json/README.md)
+- **Measure the portable HTTP conversion separately from network wait.** Its read loop builds a JavaScript envelope to find sequence, time and terminal frames, then validates the same message in Wasm. Its feed builds in Wasm, materializes a JavaScript object and encodes it again for HTTP. Measure a complete portable read and feed before choosing which pass to remove. Preserve integer checks, typed byte fields and the native-addon-free client. Prior native input measurements found the Wasm encoder lost enough complete-path comparisons to rule it out as the native default. [Portable measurements](../performance/language-boundary-results/portable-views/README.md)
+- **Keep the shared local change signal where many readers sleep.** Python and the HTTP server already share a wait per pool file. Go uses the sync C reader, while Node has private workers and per-reader waits so idle readers stay off Node's shared filesystem and DNS pool. Compare active delivery, idle resource use and cancellation before moving Node to the shared signal. The wait strategy has a cost for idle readers and an observed benefit for a rare active reader. [Node wait measurements](../performance/language-boundary-results/node-views/README.md)
+
 ## Message representation
 
 Every stored record holds an integrity line and a JSON message line. A library reader copies a record while it holds the storage lock (`core/pool.rs`). Overwrite, close or delete cannot change a message after the reader returns it, and the reader holds no lock while the caller works.
@@ -181,6 +267,10 @@ Callers stop readers, choose deadlines, decide whether to retry a write and filt
 Plasmite 2.0 creates plaintext pools and identifies a 1.x file from its
 header before mapping it. Read its retained messages with Plasmite 1.3 and create a fresh pool
 for 2.0.
+
+The cutover keeps 64-byte record alignment. Brandon accepted the measured
+upgrade performance trade-offs for 2.0. The final candidate check tracks
+performance on the named workloads. See the [2.0 decision memo](../performance/2.0-decision.md#plaintext-cutover-decision-pav7oi).
 
 The plaintext ring publishes history through two checked control records.
 Before reusing retained space, the writer publishes the retired range and
