@@ -244,6 +244,32 @@ code and ran only on macOS.
 python3 scripts/benchmark_catalog.py restore plain-loops node-local-replay-profile-2026-12-01 OUTPUT
 ```
 
+### Node replay after direct metadata lookup
+
+The native add-on now returns the metadata descriptor directly. The
+JavaScript getter still creates the same lazy, read-only view on first
+access. This saves a trip into the add-on and the temporary root
+descriptor without decoding the application payload.
+
+On the same Mac and Node runtime, twelve balanced rounds compared 1.3.0,
+`209a9001`, and `f9800be2`. Both 2.0 add-ons used the same core library.
+Each run checked every sequence, payload, and tag list.
+
+| Workload | 1.3.0, ms | 2.0 before, ms | 2.0 with direct lookup, ms |
+| --- | ---: | ---: | ---: |
+| 14,000 small, no tags | 69.4 (67.4–76.3) | 100.4 (94.9–108.6) | 87.9 (85.7–95.6) |
+| 14,000 small, one tag each | 73.5 (72.1–75.5) | 115.4 (113.0–125.7) | 111.4 (108.7–116.9) |
+| 2,400 × 16 KiB, no tags | 61.4 (59.2–83.1) | 46.8 (43.9–49.7) | 47.0 (44.6–65.7) |
+
+The untagged small loop took 12% less time. It still took 19 ms more
+than 1.3. The tagged median fell 3.5% with overlapping ranges, and the
+16 KiB medians stayed within 1%. The change still creates the metadata
+and tags views when a caller visits them.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-direct-metadata-2026-12-01 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader

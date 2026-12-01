@@ -1473,6 +1473,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-direct-metadata-2026-12-01",
+          "archive": "plasmite-node-direct-metadata-2026-12-01.tar.gz",
+          "prefix": "node-direct-metadata-2026-12-01",
+          "sha256": "1d79e5619b56395007494c608d0c7992d646758bd81317e2b3525f63ee64293a"
+        },
+        {
           "id": "node-local-replay-profile-2026-12-01",
           "archive": "plasmite-node-local-replay-profile-2026-12-01.tar.gz",
           "prefix": "node-local-replay-profile-2026-12-01",
