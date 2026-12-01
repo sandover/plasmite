@@ -1563,6 +1563,12 @@
           "archive": "retained-replay-optimization-2026-11-30.tar.gz",
           "prefix": "retained-replay-optimization",
           "sha256": "fd4d6d913c1d66dc33969e5c23a95e272fe60ad25b37ee3f0c567ff1c376a083"
+        },
+        {
+          "id": "constrained-debian-https-cpu",
+          "archive": "constrained-debian-https-2026-12-01.tar.gz",
+          "prefix": "constrained-debian-https",
+          "sha256": "c8a9dcfbe55d376a97483d99a2504cfdb91ee45df0d5591506d65b493509eb5c"
         }
       ]
     }

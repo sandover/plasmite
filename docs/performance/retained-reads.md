@@ -564,6 +564,49 @@ defines the release target.
 python3 scripts/benchmark_catalog.py restore retained-reads replay-connection-and-cpu-costs /tmp/replay-follow-up
 ```
 
+## Constrained Debian HTTPS with separate verifier CPU
+
+The Debian ARM64 Fusion guest ran the HTTPS server and CLI reader on
+guest CPU 2 with a shared quarter-core quota and a 512 MiB memory cap.
+Every trial checked 10,000 retained 16 KiB logs and the next live record.
+The profiler sampled per-process CPU from `/proc` and the verifier's
+process clock. A second set ran the same full JSON verifier on guest
+CPU 3 in an uncapped user scope. It read directly from the same CLI pipe
+and exited before the harness published and checked the next live record.
+
+Five alternating trials per build compared `094a6389` with `8a31038`.
+The client now reads from the existing HTTP chunk buffer. The server
+appends line endings to its response buffer without growing a temporary
+buffer for each record. The changes keep the same stream validation,
+read-ahead bound and response format.
+
+| Verifier scope and build | Drain median (range) | Server CPU | CLI CPU | Verifier CPU |
+| --- | ---: | ---: | ---: | ---: |
+| Shared quota, `094a6389` | 5.59 s (5.58–6.11) | 300 ms | 400 ms | 682 ms |
+| Shared quota, `8a31038` | 5.19 s (4.81–5.91) | 280 ms | 370 ms | 631 ms |
+| Separate CPU, `094a6389` | 1.50 s (1.40–2.93) | 140 ms | 220 ms | 379 ms |
+| Separate CPU, `8a31038` | 1.48 s (1.37–1.62) | 130 ms | 220 ms | 374 ms |
+
+The shared-quota verifier alone used about as much CPU as the server
+and reader combined. Running it separately changed scheduling as well
+as CPU use. The wall times describe those two setups, so subtracting
+them would not isolate Plasmite's runtime. In the separate-CPU setup
+every reduced-copy trial met two seconds. The shared-quota scenario
+still missed the target in every trial. With the verifier separate,
+the next live record took 3.05 ms before and 2.96 ms after at the median.
+
+A follow-up tried caching the Unix file identity used during hosted
+reads (`2c58f61`). In five fresh paired rounds, the shared-quota drain
+was 5.92 seconds (5.30–6.40) versus 5.70 (4.40–6.80) for `094a6389`.
+With the verifier separate, it was 1.52 seconds (1.41–2.82) versus 1.50
+(1.39–2.73). Both builds exceeded two seconds on the first separate-CPU
+round. The follow-up gave no basis for keeping the Unix-specific change.
+The source retains the reduced-copy comparison's product code.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads constrained-debian-https-cpu /tmp/constrained-debian-https
+```
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released
