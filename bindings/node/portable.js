@@ -342,11 +342,6 @@ function encodeMessage(data, tags) {
   const owner = encodeOwner(data, tags);
   try { return owner.encodedBytes(); } finally { releaseOwner(owner); }
 }
-function encodeUdpMessage(data, tags) {
-  const owner = encodeOwner(data, tags);
-  try { return createMessageView(backend(owner), 0n, 0n).json; }
-  finally { releaseOwner(owner); }
-}
 function encodeFeed(value, tags, source) {
   const owner = encodeOwner(value, tags);
   try {
@@ -366,4 +361,4 @@ function diagnostics() {
     ownerCount: core().wasm.live_owners(), backingBytes: core().wasm.live_bytes(),
     lookupWorkspaceBytes: runtime.lookupPointer ? 256 : 0 };
 }
-module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, encodeFeed, encodeUdpMessage, diagnostics };
+module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, encodeFeed, diagnostics };

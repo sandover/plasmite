@@ -78,10 +78,9 @@ It uses the same validation and duplicate-key rules as native readers.
 
 Ordinary HTTP feeds share `encodeFeed` for one message or a batch. It
 captures input synchronously, writes checked request JSON and releases its
-temporary owner before sending. The UDP add-on expects a message envelope
-for its forwarding call, so `encodeUdpMessage` supplies that shape and
-releases its temporary owner before returning. Forwarding an existing
-message uses the caller's snapshot.
+temporary owner before sending. UDP imports the checked snapshot into
+the native add-on. The add-on uses the shared device encoder to send
+the datagram. An existing native message can use its own snapshot.
 
 The [package manifest](../portable/manifest.json) records the current artifact's
 size, checksum and source hashes. The [performance report](../../../docs/performance/language-boundary-results/portable-views/README.md)

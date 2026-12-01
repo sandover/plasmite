@@ -533,8 +533,9 @@ class UdpPool {
     try {
       if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), Durability.Fast);
       else {
-        const json = forwarded ? value.json : require("./portable").encodeUdpMessage(value, tags);
-        this._inner.forwardJson(Buffer.from(json));
+        const owner = forwarded ? nativeOwner(forwarded.backend)
+          : native.nativeViewFromBytes(require("./portable").encodeMessage(value, tags));
+        this._inner.feedView(owner);
       }
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);

@@ -137,7 +137,8 @@ followed by Go's private exports and header-only wrappers.
 | `pls_internal_reader_try_next_view` | Native Node, async Python | Tries a bounded single-message read without waiting for a lock or a new message. |
 | `pls_internal_stream_next_wait` | Native Node and Go JSON stream paths | Returns a serialized message after a blocking or time-limited read. |
 | `pls_internal_udp_pool_feed_device` | Python | Sends a device datagram in the selected JSON or raw format. |
-| `pls_internal_udp_pool_forward_json` | Go, native Node, Python | Forwards a message as a UDP datagram with its data, tags and source. |
+| `pls_internal_udp_pool_feed_view` | native Node | Sends an owned checked view through the shared device encoder. |
+| `pls_internal_udp_pool_forward_json` | Go, Python | Forwards a message as a UDP datagram with its data, tags and source. |
 | `pls_internal_view_external_bytes` | Native Node | Reports snapshot memory to V8 for garbage-collection accounting. |
 | `pls_internal_view_from_snapshot` | Native Node, Python extension and fallback | Copies incoming snapshot bytes into a checked native owner with sequence and time. |
 | `pls_internal_view_snapshot` | Native Node, Python extension and fallback | Borrows snapshot bytes from an owner for explicit export. |

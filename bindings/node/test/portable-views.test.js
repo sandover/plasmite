@@ -239,24 +239,3 @@ test('memory growth preserves live children, independent snapshots and pending i
   assert.equal(other.data.nested.value, 9);
   assert.equal(child.value, 7);
 });
-
-test('UDP encoding snapshots input and releases its temporary owner', () => {
-  let calls = 0;
-  const bytes = Buffer.from([1, 2]);
-  const input = {
-    get value() { calls++; return { toJSON() { calls++; return 42; } }; },
-    bytes,
-    exact: 9223372036854775807n,
-  };
-  const before = portable.diagnostics().ownerCount;
-  const json = portable.encodeUdpMessage(input, ['ready']);
-  assert.equal(portable.diagnostics().ownerCount, before);
-  bytes.fill(9);
-  const message = JSON.parse(json);
-  assert.deepEqual(message.meta.tags, ['ready']);
-  assert.deepEqual(message.meta.types, { '/data/bytes': 'bytes/base64' });
-  assert.equal(message.data.bytes, 'AQI=');
-  assert.equal(message.data.value, 42);
-  assert.match(json, /"exact":9223372036854775807/);
-  assert.equal(calls, 2);
-});

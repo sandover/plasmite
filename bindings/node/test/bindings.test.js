@@ -930,7 +930,8 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
   await new Promise((resolve) => held.close(resolve));
 
   const localClient = new Client(poolDir);
-  const localPool = localClient.createPool("udp-sdk", DEFAULT_POOL_SIZE_BYTES);
+  localClient.createPool("udp-sdk", DEFAULT_POOL_SIZE_BYTES).close();
+  const localPool = await localClient.openPool("udp-sdk", { source: "sensor-雪" });
   const original = await feedAndRead(localPool, { origin: "sensor", value: 7 }, { tags: ["source"] });
   const server = childProcess.spawn(
     binary,
@@ -976,10 +977,22 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
     udpPool = udpClient.openPool("udp-sdk");
     follow = await udpPool.follow({ after: original.seq });
 
-    assert.equal(await udpPool.feed({ origin: "json", value: 8 }, { tags: ["sensor"] }), null);
+    let payloadReads = 0;
+    const payload = {
+      origin: "json",
+      get value() { payloadReads++; return 8; },
+      exact: 9223372036854775807n,
+      bytes: Buffer.from([0, 255]),
+      negativeZero: -0,
+    };
+    assert.equal(await udpPool.feed(payload, { tags: ["sensor"] }), null);
+    assert.equal(payloadReads, 1);
     const jsonEvent = await nextUdpFrame(follow);
     assert.equal(jsonEvent.message.data.origin, "json");
     assert.equal(jsonEvent.message.data.value, 8);
+    assert.equal(jsonEvent.message.data.exact, 9223372036854775807n);
+    assert.deepEqual(jsonEvent.message.data.bytes, Buffer.from([0, 255]));
+    assert.ok(Object.is(jsonEvent.message.data.negativeZero, -0));
     assert.deepEqual(jsonEvent.message.meta.tags, ["sensor"]);
     const jsonTime = parseMessage(localPool._getJson(jsonEvent.seq)).time;
     assert.equal(jsonEvent.time, jsonTime);
@@ -991,6 +1004,7 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
     assert.equal(forwardedEvent.message.data.origin, "sensor");
     assert.equal(forwardedEvent.message.data.value, 7);
     assert.deepEqual(forwardedEvent.message.meta.tags, ["source"]);
+    assert.equal(forwardedEvent.message.meta.source, "sensor-雪");
     assert.equal(parseMessage(localPool._getJson(forwardedEvent.seq)).data.value, 7);
 
     const largeStart = (1n << 53n) + 1n;

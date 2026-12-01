@@ -1515,6 +1515,22 @@ pub extern "C" fn pls_internal_udp_pool_feed_device(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_udp_pool_feed_view(
+    pool: *mut pls_udp_pool,
+    owner: *const crate::abi_views::pls_message_view,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let result = (|| {
+        let pool = unsafe { pool.as_ref() }
+            .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
+        let view = unsafe { crate::abi_views::owner_view(owner) }
+            .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP message is null"))?;
+        pool.pool.feed_prepared(view, Durability::Fast)
+    })();
+    result.map_or_else(|err| fail(error, err), |()| 0)
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_udp_pool_forward_json(
     pool: *mut pls_udp_pool,
     bytes: *const u8,

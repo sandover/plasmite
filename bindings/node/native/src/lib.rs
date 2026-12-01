@@ -326,10 +326,9 @@ unsafe extern "C" {
         options: *const pls_feed_options_t,
         error: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_internal_udp_pool_forward_json(
+    fn pls_internal_udp_pool_feed_view(
         pool: *mut pls_udp_pool_t,
-        bytes: *const u8,
-        len: usize,
+        owner: *const views::Owner,
         err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_udp_follow_cancel(follow: *mut pls_udp_follow_t);
@@ -1544,12 +1543,10 @@ impl UdpPool {
 #[napi]
 impl UdpPool {
     #[napi]
-    pub fn forward_json(&self, env: Env, body: Buffer) -> Result<()> {
+    pub fn feed_view(&self, env: Env, view: &views::NativeView) -> Result<()> {
         let pool = self.pool_ptr()?;
         let mut err = ptr::null_mut();
-        if unsafe { pls_internal_udp_pool_forward_json(pool, body.as_ptr(), body.len(), &mut err) }
-            != 0
-        {
+        if unsafe { pls_internal_udp_pool_feed_view(pool, view.pointer(), &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
         Ok(())
