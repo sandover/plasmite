@@ -346,13 +346,11 @@ pub unsafe extern "C" fn pls_go_append_nodes(
         }
         if let Some(pool) = pool.as_mut()
             && matches!(&pool.pool, PoolHandle::Local(_))
+            && root.kind == 9
         {
-            if root.kind == 9 {
-                let payload = unsafe { root_json(nodes) }?;
-                let tags = unsafe { tags(tag_spans) }?;
-                return publish(pool.pool.feed_prepared_json(payload, &tags, mode)?, out)
-                    .map(|()| 0);
-            }
+            let payload = unsafe { root_json(nodes) }?;
+            let tags = unsafe { tags(tag_spans) }?;
+            return publish(pool.pool.feed_prepared_json(payload, &tags, mode)?, out).map(|()| 0);
         }
         let view = unsafe { build(nodes, tag_spans) }?;
         let view = match pool {
