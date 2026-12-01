@@ -169,6 +169,10 @@ The HTTPS listener accepts up to 2,048 connections, including connections that h
 
 On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
 
+The [watcher capacity results](../performance/watcher-capacity/README.md)
+show delivery, idle resource use, and short-request latency with 1,032
+live reads on Mac and native Linux and Windows x64.
+
 Put an Internet-facing server behind a proxy or firewall that also limits connection rates.
 
 ### Start a server at boot
