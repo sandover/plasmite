@@ -204,6 +204,12 @@ impl RemoteClient {
         Ok(self.pool_handle(pool_ref, resolved))
     }
 
+    /// Use a read request itself to open the pool on the server.
+    #[doc(hidden)]
+    pub fn pool_for_read(&self, pool_ref: &PoolRef) -> ApiResult<RemotePool> {
+        Ok(self.pool_handle(pool_ref, self.resolve_pool_ref(pool_ref)?))
+    }
+
     pub fn open_pool_with_source(
         &self,
         pool_ref: &PoolRef,

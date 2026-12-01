@@ -44,7 +44,13 @@ pub(super) fn follow(args: FollowArgs, context: &CliContext) -> Result<CommandRe
             follow_local(&pool, &args, read, context, &mut || {})
         }
         PoolTarget::Remote { base_url, pool } => {
-            let handle = remote_client(base_url)?.open_pool(&PoolRef::name(pool), args.create)?;
+            let client = remote_client(base_url)?;
+            let pool_ref = PoolRef::name(pool);
+            let handle = if args.create {
+                client.open_pool(&pool_ref, true)?
+            } else {
+                client.pool_for_read(&pool_ref)?
+            };
             follow_remote(&handle, &args, read, context, &mut || {})
         }
         PoolTarget::Udp { endpoint, pool } => {

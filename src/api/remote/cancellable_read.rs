@@ -5,6 +5,7 @@ use axum::body::{Body, to_bytes};
 use bytes::{Buf, Bytes};
 use hyper::client::conn::http1;
 use hyper::{Request, header};
+use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioIo;
 use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,6 +14,7 @@ use std::time::Duration;
 use tokio::runtime::Runtime;
 use tokio::sync::{mpsc as async_mpsc, oneshot};
 use tokio_stream::StreamExt;
+use tower_service::Service;
 use url::{Host, Position, Url};
 
 pub(super) struct Reader {
@@ -180,13 +182,19 @@ impl Connection {
             Host::Ipv4(ip) => ip.to_string(),
             Host::Ipv6(ip) => ip.to_string(),
         };
-        let address = (
-            host.as_str(),
-            url.port_or_known_default().expect("HTTP port"),
-        );
-        let socket = tokio::net::TcpStream::connect(address)
+        let origin = url.origin();
+        let destination = origin
+            .ascii_serialization()
+            .parse()
+            .map_err(|error| transport_error("invalid stream server address", error))?;
+        // Let the other address family connect while the preferred one stalls.
+        let mut connector = HttpConnector::new();
+        connector.enforce_http(false);
+        let socket = connector
+            .call(destination)
             .await
-            .map_err(|error| transport_error("could not connect to stream server", error))?;
+            .map_err(|error| transport_error("could not connect to stream server", error))?
+            .into_inner();
         let (sender, certificate_validity) = if url.scheme() == "https" {
             let name = rustls::pki_types::ServerName::try_from(host)
                 .map_err(|error| transport_error("invalid TLS server name", error))?;
@@ -214,7 +222,7 @@ impl Connection {
         Ok(Self {
             sender,
             certificate_validity,
-            origin: url.origin(),
+            origin,
             pin,
         })
     }

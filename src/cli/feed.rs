@@ -186,10 +186,11 @@ pub(super) fn fetch(
             pool: name,
         } => {
             let client = remote_client(base_url)?;
-            let handle = client
-                .open_pool(&PoolRef::name(name), false)
+            let handle = client.pool_for_read(&PoolRef::name(name))?;
+            let mut reader = handle
+                .fetch(options)
+                .map_err(read_error)
                 .map_err(|err| add_missing_pool_hint(err, pool))?;
-            let mut reader = handle.fetch(options).map_err(read_error)?;
             while let Some(line) = reader.next_json_line()? {
                 if mode == super::output::OutputMode::Json {
                     super::output::write_stdout(line.as_bytes())?;
