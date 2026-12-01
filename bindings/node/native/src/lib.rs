@@ -280,14 +280,6 @@ unsafe extern "C" {
         out: *mut pls_feed_receipt_t,
         err: *mut *mut pls_error_t,
     ) -> c_int;
-    fn pls_internal_pool_feed_many_json_messages(
-        pool: *mut pls_pool_t,
-        records: *const TextSpan,
-        count: usize,
-        options: *const pls_feed_options_t,
-        out: *mut pls_feed_receipt_t,
-        err: *mut *mut pls_error_t,
-    ) -> c_int;
 
     #[link_name = "pls_internal_stream_next_wait"]
     fn pls_stream_next_wait(
@@ -623,6 +615,7 @@ impl Pool {
         env: Env,
         durability: Durability,
         receipt_only: Option<bool>,
+        batch: Option<bool>,
     ) -> Result<input::NativeAppendTarget> {
         let handle = self
             .handle
@@ -633,6 +626,7 @@ impl Pool {
             handle,
             durability as u32,
             receipt_only.unwrap_or(false),
+            batch.unwrap_or(false),
         ))
     }
 
@@ -766,25 +760,6 @@ impl Pool {
     }
 
     #[napi]
-    pub fn feed_many(
-        &self,
-        env: Env,
-        payloads: Vec<Buffer>,
-        durability: Durability,
-    ) -> Result<AsyncTask<BatchFeedTask>> {
-        let handle = self
-            .handle
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?;
-        Ok(AsyncTask::new(BatchFeedTask {
-            handle,
-            payloads: payloads.iter().map(|payload| payload.to_vec()).collect(),
-            durability,
-        }))
-    }
-
-    #[napi]
     pub fn get_view(&self, env: Env, seq: Either<u32, BigInt>) -> Result<AsyncTask<GetViewTask>> {
         Ok(AsyncTask::new(GetViewTask {
             handle: self
@@ -895,63 +870,6 @@ impl Task for ReceiptFeedTask {
             .map(Into::into))
     }
     fn resolve(&mut self, env: Env, out: Self::Output) -> Result<FeedReceipt> {
-        match out {
-            Ok(out) => Ok(out),
-            Err(error) => Err(error.into_error(env)?),
-        }
-    }
-}
-
-pub struct BatchFeedTask {
-    handle: Arc<PoolHandle>,
-    payloads: Vec<Vec<u8>>,
-    durability: Durability,
-}
-
-impl Task for BatchFeedTask {
-    type Output = std::result::Result<Vec<FeedReceipt>, FeedFailure>;
-    type JsValue = Vec<FeedReceipt>;
-
-    fn compute(&mut self) -> Result<Self::Output> {
-        let _operation = self
-            .handle
-            .operation
-            .lock()
-            .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
-        let records: Vec<_> = self
-            .payloads
-            .iter()
-            .map(|payload| TextSpan {
-                data: payload.as_ptr(),
-                len: payload.len(),
-            })
-            .collect();
-        let options = pls_feed_options_t {
-            struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
-            durability: self.durability as u32,
-            tags: ptr::null(),
-            tags_len: 0,
-        };
-        let mut out = vec![pls_feed_receipt_t::default(); records.len()];
-        let mut error = ptr::null_mut();
-        let status = unsafe {
-            pls_internal_pool_feed_many_json_messages(
-                self.handle.ptr,
-                records.as_ptr(),
-                records.len(),
-                &options,
-                out.as_mut_ptr(),
-                &mut error,
-            )
-        };
-        Ok(if status == 0 {
-            Ok(out.into_iter().map(Into::into).collect())
-        } else {
-            Err(FeedFailure(error as usize))
-        })
-    }
-
-    fn resolve(&mut self, env: Env, out: Self::Output) -> Result<Self::JsValue> {
         match out {
             Ok(out) => Ok(out),
             Err(error) => Err(error.into_error(env)?),

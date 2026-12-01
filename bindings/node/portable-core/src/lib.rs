@@ -215,28 +215,92 @@ pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize, json: boo
     } else {
         unsafe { Vec::from_raw_parts(ptr, len, len) }
     };
-    let view = if json {
-        decode_json(&bytes)
+    if json {
+        match decode_json(&bytes) {
+            Ok(Some(view)) => own(view),
+            // An aligned Owner allocation cannot have this address. JavaScript
+            // handles small terminal records with its existing exact decoder.
+            Ok(None) => std::ptr::dangling_mut::<u8>().cast(),
+            Err(error) => result(Err(error), std::ptr::null_mut()),
+        }
     } else {
-        view::MessageView::from_snapshot(bytes, 0, 0)
-    };
-    result(view.map(own), std::ptr::null_mut())
+        result(
+            view::MessageView::from_snapshot(bytes, 0, 0).map(own),
+            std::ptr::null_mut(),
+        )
+    }
 }
 
-fn decode_json(bytes: &[u8]) -> Result<view::MessageView, Error> {
-    let wire: interface_wire::MessageWire<&serde_json::value::RawValue> =
-        serde_json::from_slice(bytes).map_err(|error| {
-            Error::new(ErrorKind::Corrupt)
-                .with_message("invalid HTTP message envelope")
-                .with_source(error)
-        })?;
-    view::MessageView::from_typed_json_bytes(
-        wire.data,
-        wire.meta.tags,
-        wire.meta.source,
-        wire.meta.sender,
-        wire.meta.types,
+fn decode_json(bytes: &[u8]) -> Result<Option<view::MessageView>, Error> {
+    use serde::Deserialize;
+    use serde_json::value::RawValue;
+    use std::borrow::Cow;
+
+    #[derive(Deserialize)]
+    struct Record<'a> {
+        seq: Option<u64>,
+        #[serde(borrow)]
+        time: Option<Cow<'a, str>>,
+        meta: Option<&'a RawValue>,
+        data: Option<&'a RawValue>,
+        #[serde(rename = "type", borrow)]
+        kind: Option<Cow<'a, str>>,
+    }
+    let invalid = || Error::new(ErrorKind::Corrupt).with_message("invalid HTTP message envelope");
+    let record: Record<'_> =
+        serde_json::from_slice(bytes).map_err(|error| invalid().with_source(error))?;
+    if matches!(
+        record.kind.as_deref(),
+        Some("complete" | "error" | "cutoff")
+    ) {
+        return Ok(None);
+    }
+    let seq = record.seq.filter(|seq| *seq != 0).ok_or_else(invalid)?;
+    let timestamp = time::OffsetDateTime::parse(
+        &record.time.ok_or_else(invalid)?,
+        &time::format_description::well_known::Rfc3339,
     )
+    .map_err(|error| invalid().with_source(error))?;
+    let ns = u64::try_from(timestamp.unix_timestamp_nanos())
+        .map_err(|error| invalid().with_source(error))?;
+    let meta: interface_wire::MessageMetaWire =
+        serde_json::from_str(record.meta.ok_or_else(invalid)?.get())
+            .map_err(|error| invalid().with_source(error))?;
+    let view = view::MessageView::from_typed_json_bytes(
+        record.data.ok_or_else(invalid)?,
+        meta.tags,
+        meta.source,
+        meta.sender,
+        meta.types,
+    )?;
+    let flags = view.flags;
+    Ok(Some(view.with_identity(seq, ns, flags)))
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn owner_seq(owner: *const Owner) -> u64 {
+    unsafe { (*owner).view.seq }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn owner_time(owner: *const Owner) -> u64 {
+    unsafe { (*owner).view.time }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn owner_feed_json(owner: *const Owner) -> i32 {
+    let mut output = Vec::new();
+    let response = unsafe { &(*owner).view }.write_feed_json(&mut output, None, None);
+    match response {
+        Ok(()) => {
+            *OUTPUT.lock().unwrap() = output;
+            0
+        }
+        Err(err) => {
+            failure(err);
+            -1
+        }
+    }
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_free(owner: *mut Owner) {

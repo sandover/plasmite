@@ -16,7 +16,7 @@ class ViewABI:
         self.lib.pls_internal_pool_feed_json_view.argtypes = [pool, c.c_char_p, c.c_size_t,
                                                         c.POINTER(module.pls_feed_options_t), owner, error]
         self.lib.pls_internal_pool_feed_json_view.restype = c.c_int
-        self.lib.pls_internal_pool_feed_view.argtypes = [pool, c.c_void_p, c.c_void_p, owner, error]
+        self.lib.pls_internal_pool_feed_view.argtypes = [pool, c.c_void_p, c.c_void_p, c.c_void_p, owner, c.c_void_p, error]
         self.lib.pls_internal_pool_feed_view.restype = c.c_int
         for name in ['pls_message_seq', 'pls_message_time']:
             function = getattr(self.lib, name)
@@ -54,5 +54,10 @@ class ViewABI:
                             pool._ptr, payload, len(payload), None))
 
     def forward(self, pool, owner):
-        return self.receipt(self.checked(self.lib.pls_internal_pool_feed_view,
-                                        pool._ptr, owner, 0))
+        output = c.c_void_p()
+        error = c.POINTER(self.module.pls_error_t)()
+        if self.lib.pls_internal_pool_feed_view(
+            pool._ptr, owner, None, None, c.byref(output), None, c.byref(error)
+        ) != 0:
+            raise self.module._take_error(error)
+        return self.receipt(output)

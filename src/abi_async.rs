@@ -30,6 +30,7 @@ enum Item {
     Reader(NetworkRead),
     Message(MessageView),
     Batch(NetworkBatch),
+    Receipt(crate::api::FeedReceipt),
 }
 
 pub struct NetworkBatch(Vec<Option<MessageView>>);
@@ -81,6 +82,14 @@ fn start(
                     Box::into_raw(Box::new(batch)).cast(),
                     ptr::null_mut(),
                 );
+            }
+            Ok(Some(Item::Receipt(receipt))) => {
+                let value = pls_feed_receipt {
+                    seq: receipt.seq,
+                    time: receipt.time,
+                };
+                // The binding copies this pair during the callback.
+                report(token, 6, (&raw const value).cast(), ptr::null_mut());
             }
             Ok(None) => report(token, 2, ptr::null(), ptr::null_mut()),
             Err(err) => report_error(token, report, err),
@@ -250,16 +259,18 @@ pub extern "C" fn pls_internal_async_http_feed(
     };
     let pool = pool.clone();
     let prepared = (|| {
-        let bytes = unsafe { feed_input_bytes(input, len, "message") }?;
         let feed = parse_feed(options)?;
-        let source = pool.source.as_deref();
         match kind {
-            1 => feed.prepare(FeedInput::Json(bytes), source),
+            1 => {
+                let bytes = unsafe { feed_input_bytes(input, len, "message") }?;
+                feed.prepare(FeedInput::Json(bytes), pool.source.as_deref())
+            }
             2 | 3 => {
-                let durability = feed.encoded_durability()?;
-                let source = source.filter(|_| kind == 3);
-                let view = crate::abi::batches::prepare_json_message(bytes, source)?;
-                Ok((view, durability))
+                let view =
+                    unsafe { crate::abi_views::owner_view(input.cast()) }.ok_or_else(|| {
+                        Error::new(ErrorKind::Usage).with_message("missing message view")
+                    })?;
+                Ok((view.clone(), feed.encoded_durability()?))
             }
             _ => Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),
         }
@@ -269,8 +280,8 @@ pub extern "C" fn pls_internal_async_http_feed(
         Err(err) => return fail(error, err),
     };
     start(token, report, out, error, async move {
-        pool.feed_view_async(view, durability)
+        pool.feed_view_async(view, durability, kind == 3)
             .await
-            .map(|message| Some(Item::Message(message)))
+            .map(|receipt| Some(Item::Receipt(receipt)))
     })
 }

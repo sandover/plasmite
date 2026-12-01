@@ -71,7 +71,7 @@ def _configure_unlocked():
         "pls_reader_next": ([c.POINTER(pls_reader_t), c.c_uint64, owner, err], c.c_int),
         "pls_internal_reader_try_next_view": ([c.POINTER(pls_reader_t), owner, err], c.c_int),
         "pls_internal_pool_feed_view": (
-            [c.POINTER(pls_pool_t), c.c_void_p, c.POINTER(pls_feed_options_t), owner, err],
+            [c.POINTER(pls_pool_t), c.c_void_p, c.c_void_p, c.POINTER(pls_feed_options_t), owner, c.c_void_p, err],
             c.c_int,
         ),
         "pls_builder_copy_value": (
@@ -225,6 +225,10 @@ class MessageView:
         if ptr:
             self._ptr = None
             lib.pls_message_release(ptr)
+
+    @property
+    def _owner_address(self):
+        return c.cast(self._ptr, c.c_void_p).value
 
     @property
     def seq(self):
@@ -417,7 +421,7 @@ def append(address, data, tags, durability):
     if type(data) is MessageView and tags is None:
         if address is None:
             return data
-        _call(lib.pls_internal_pool_feed_view, pool, data._ptr, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out))
+        _call(lib.pls_internal_pool_feed_view, pool, data._ptr, None, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out), None)
         return MessageView(out)
     if type(data) is MessageView:
         data = data.data

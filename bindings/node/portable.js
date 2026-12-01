@@ -229,6 +229,7 @@ function decodeOwner(payload, json = false) {
   // The core consumes input_alloc's allocation even when validation fails.
   const owner = core().wasm.owner_decode(pointer, bytes.byteLength, json);
   if (!owner) throw error();
+  if (json && owner === 1) return undefined;
   return new PortableOwner(owner);
 }
 function identity(value, name) {
@@ -239,9 +240,18 @@ async function decodeMessage(payload, seq, timestampNs) {
   identity(seq, 'seq'); identity(timestampNs, 'timestampNs');
   return createMessageView(backend(decodeOwner(payload)), seq, timestampNs);
 }
-function decodeJsonMessage(payload, seq, timestampNs) {
-  identity(seq, 'seq'); identity(timestampNs, 'timestampNs');
-  return createMessageView(backend(decodeOwner(payload, true)), seq, timestampNs);
+function decodeJsonMessage(payload) {
+  const owner = decodeOwner(payload, true);
+  if (!owner) return undefined;
+  const pointer = nativePointer(owner);
+  const wasm = core().wasm;
+  try {
+    return createMessageView(backend(owner), BigInt.asUintN(64, wasm.owner_seq(pointer)),
+      BigInt.asUintN(64, wasm.owner_time(pointer)));
+  } catch (error) {
+    releaseOwner(owner);
+    throw error;
+  }
 }
 function encoded(reference) {
   const owner = inputHelpers.existingOwner?.(reference.backend) ?? reference.backend.owner;
@@ -341,6 +351,18 @@ function prepareAppend(data, tags) {
       discard() { releaseOwner(owner); } };
   } catch (err) { releaseOwner(owner); throw err; }
 }
+function encodeFeed(value, tags, source) {
+  const owner = encodeOwner(value, tags);
+  try {
+    const wasm = core().wasm;
+    if (wasm.owner_feed_json(nativePointer(owner)) < 0) throw error();
+    try {
+      const json = text(wasm.output_ptr(), wasm.output_len());
+      return source === undefined || source === null
+        ? json : json.slice(0, -1) + ',"source":' + JSON.stringify(source) + '}';
+    } finally { wasm.output_free(); }
+  } finally { releaseOwner(owner); }
+}
 function messageWithIdentity(message, seq, timestampNs) {
   const reference = messageReference(message);
   if (!reference) throw new TypeError('expected a Plasmite MessageView');
@@ -354,4 +376,4 @@ function diagnostics() {
     ownerCount: core().wasm.live_owners(), backingBytes: core().wasm.live_bytes(),
     lookupWorkspaceBytes: runtime.lookupPointer ? 256 : 0 };
 }
-module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, prepareAppend, messageWithIdentity, diagnostics };
+module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, encodeFeed, prepareAppend, messageWithIdentity, diagnostics };

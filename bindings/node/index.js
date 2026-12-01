@@ -245,22 +245,22 @@ class Pool {
   async feedMany(values, { tags, durability = Durability.Fast } = {}) {
     if (!Array.isArray(values)) throw usageError("batch values must be an array");
     const labels = snapshotTags(tags);
-    const { prepareAppend } = require("./portable");
-    let bodies;
+    const policy = nativeDurability(durability);
+    let target;
+    try { target = this._inner.prepareAppend(policy, true, true); }
+    catch (error) { throw wrapNativeError(error); }
     try {
-      bodies = Array.from(values, value => {
+      for (const value of values) {
         if (messageReference(value)) throw usageError("batch values must be data objects");
-        const prepared = prepareAppend(value, labels);
-        try { return Buffer.from(prepared.message.json); }
-        finally { prepared.discard(); }
-      });
-    } catch (error) {
-      throw error instanceof InputShapeError ? usageError(error.message) : error;
-    }
-    try {
-      const receipts = await this._inner.feedMany(bodies, nativeDurability(durability));
+        captureNativeInput(target, value, labels);
+      }
+      const receipts = await target.commitBatch();
       return receipts.map(({ seq, time }) => ({ seq: normalizeMessageSeq(seq), time }));
-    } catch (error) { throw wrapNativeError(error); }
+    } catch (error) {
+      throw error instanceof InputShapeError ? usageError(error.message) : wrapNativeError(error);
+    } finally {
+      target.discard();
+    }
   }
 
   async _appendOwner(data, { tags, durability = Durability.Fast, format } = {}, receiptOnly = false) {

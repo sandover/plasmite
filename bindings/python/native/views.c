@@ -63,8 +63,8 @@ static int (*append_builder_receipt)(pls_pool_t *, pls_builder_t *, const pls_fe
 static void (*builder_free)(pls_builder_t *);
 static int (*copy_value)(pls_builder_t *, size_t, const uint8_t *, size_t, pls_value_ref_t,
                          pls_error_t **);
-static int (*append_owner)(pls_pool_t *, const pls_message_view_t *, const pls_feed_options_t *,
-                           const pls_message_view_t **, pls_error_t **);
+static int (*append_owner)(pls_pool_t *, const pls_message_view_t *, const pls_text_t *, const pls_feed_options_t *,
+                           const pls_message_view_t **, pls_feed_receipt_t *, pls_error_t **);
 
 static int (*stream_next)(pls_reader_t *, uint64_t, size_t, size_t, const pls_message_view_t **,
                           size_t *, pls_error_t **);
@@ -174,6 +174,10 @@ static void iterator_dealloc(Iterator *self) {
         cursor_free(self->cursor);
     Py_XDECREF((PyObject *)self->snapshot);
     drop_object((PyObject *)self);
+}
+static PyObject *snapshot_owner_address(Snapshot *self, void *closure) {
+    (void)closure;
+    return PyLong_FromVoidPtr((void *)self->view);
 }
 static PyObject *snapshot_seq(Snapshot *self, void *closure) {
     (void)closure;
@@ -477,6 +481,7 @@ static PyObject *snapshot_repr(Snapshot *self) {
                                 (unsigned long long)view_seq(self->view));
 }
 static PyGetSetDef snapshot_getset[] = {{"seq", (getter)snapshot_seq, NULL, NULL, NULL},
+                                        {"_owner_address", (getter)snapshot_owner_address, NULL, NULL, NULL},
                                         {"time", (getter)snapshot_time, NULL, NULL, NULL},
                                         {"data", (getter)snapshot_data, NULL, NULL, NULL},
                                         {"_root", (getter)snapshot_root, NULL, NULL, NULL},
@@ -848,7 +853,7 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try
         pls_error_t *error = NULL;
         int rc;
         Py_BEGIN_ALLOW_THREADS
-        rc = append_owner(pool, ((Snapshot *)data)->view, &options, &view, &error);
+        rc = append_owner(pool, ((Snapshot *)data)->view, NULL, &options, &view, NULL, &error);
         Py_END_ALLOW_THREADS
         if (rc) {
             fail(error);

@@ -681,6 +681,12 @@
       ],
       "datasets": [
         {
+          "id": "node-http-decode-2026-12-01",
+          "archive": "plasmite-node-http-decode-2026-12-01.tar.gz",
+          "prefix": "node-http-decode-2026-12-01",
+          "sha256": "a6952d0180d73b2b7cf080cb23120952fe9f9a1aac733b58ef3a1ec7bf59b809"
+        },
+        {
           "id": "node-read-handoff-mac-debian",
           "archive": "plasmite-node-read-handoff-2026-11-30.tar.gz",
           "prefix": "node-read-handoff",

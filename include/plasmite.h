@@ -425,8 +425,10 @@ typedef struct pls_view_entry {
 /* New view API: exact integer tokens must fit i64; rejects before publication. */
 int pls_pool_feed_json_view(pls_pool_t *pool, const uint8_t *json, size_t len,
     const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);
+/* Supply an owner or the Go binding's checked detached body. */
 int pls_pool_feed_view(pls_pool_t *pool, const pls_message_view_t *source,
-    const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);
+    const pls_text_t *detached, const pls_feed_options_t *options, const pls_message_view_t **out,
+    pls_feed_receipt_t *receipt, pls_error_t **err);
 #endif
 void pls_message_retain(const pls_message_view_t *view);
 void pls_message_release(const pls_message_view_t *view);

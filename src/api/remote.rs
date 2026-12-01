@@ -433,9 +433,23 @@ impl RemotePool {
         durability: Durability,
     ) -> ApiResult<FeedReceipt> {
         let mut payload = Vec::new();
-        append_feed_request(&mut payload, view, Some(durability_to_str(durability)))?;
+        view.write_feed_json(&mut payload, None, Some(durability_to_str(durability)))?;
+        self.feed_wire_receipt(&payload)
+    }
+
+    pub(crate) fn feed_detached_receipt(
+        &self,
+        body: &[u8],
+        durability: Durability,
+    ) -> ApiResult<FeedReceipt> {
+        let request =
+            crate::view::text::detached_forward_request(body, durability_to_str(durability))?;
+        self.feed_wire_receipt(&request)
+    }
+
+    fn feed_wire_receipt(&self, payload: &[u8]) -> ApiResult<FeedReceipt> {
         let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
-        self.client.request_json_bytes("POST", &url, Some(&payload))
+        self.client.request_json_bytes("POST", &url, Some(payload))
     }
 
     #[doc(hidden)]
@@ -457,7 +471,7 @@ impl RemotePool {
             if index != 0 {
                 payload.push(b',');
             }
-            append_feed_request(&mut payload, view, None)?;
+            view.write_feed_json(&mut payload, None, None)?;
         }
         payload.extend_from_slice(br#"],"durability":"#);
         serde_json::to_writer(&mut payload, durability_to_str(durability))
@@ -492,7 +506,8 @@ impl RemotePool {
         &self,
         view: crate::view::MessageView,
         durability: Durability,
-    ) -> ApiResult<crate::view::MessageView> {
+        use_default_source: bool,
+    ) -> ApiResult<FeedReceipt> {
         let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
         let key = self
             .client
@@ -501,7 +516,11 @@ impl RemotePool {
         let mut submitted = false;
         tokio::time::timeout(REQUEST_TIMEOUT, async {
             let mut payload = Vec::new();
-            append_feed_request(&mut payload, &view, Some(durability_to_str(durability)))?;
+            view.write_feed_json(
+                &mut payload,
+                self.source.as_deref().filter(|_| use_default_source),
+                Some(durability_to_str(durability)),
+            )?;
             let payload = bytes::Bytes::from(payload);
             // Check out one idle sender without serializing concurrent publications.
             let idle = self
@@ -542,7 +561,7 @@ impl RemotePool {
                 .idle_feed
                 .lock()
                 .unwrap_or_else(|error| error.into_inner()) = Some(connection);
-            Ok(view.with_identity(receipt.seq, receipt.time, view.flags))
+            Ok(receipt)
         })
         .await
         .map_err(|err| {
@@ -556,56 +575,6 @@ impl RemotePool {
             }
         })?
     }
-}
-
-#[derive(Serialize)]
-struct FeedFields<'a> {
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    tags: Vec<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    source: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    meta: Option<FeedMetadata>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    durability: Option<&'static str>,
-}
-
-#[derive(Serialize)]
-struct FeedMetadata {
-    types: std::collections::BTreeMap<String, String>,
-}
-
-fn append_feed_request(
-    payload: &mut Vec<u8>,
-    view: &crate::view::MessageView,
-    durability: Option<&'static str>,
-) -> ApiResult<()> {
-    let encoded;
-    let data = if let Some(data) = view.stored_json_data() {
-        // MessageView owns checked bytes. The destination validates its request
-        // and supplies its own sender and receipt.
-        data
-    } else {
-        let wire: MessageWire<Box<serde_json::value::RawValue>> =
-            serde_json::from_slice(&view.to_json()?).map_err(request_encode_error)?;
-        encoded = wire.data;
-        encoded.get().as_bytes()
-    };
-    let types = view.json_byte_types()?;
-    let fields = serde_json::to_vec(&FeedFields {
-        tags: view.tags()?,
-        source: view.source(),
-        meta: (!types.is_empty()).then_some(FeedMetadata { types }),
-        durability,
-    })
-    .map_err(request_encode_error)?;
-    payload.extend_from_slice(br#"{"data":"#);
-    payload.extend_from_slice(data);
-    if fields.len() > 2 {
-        payload.push(b',');
-    }
-    payload.extend_from_slice(&fields[1..]);
-    Ok(())
 }
 
 fn request_encode_error(error: serde_json::Error) -> Error {

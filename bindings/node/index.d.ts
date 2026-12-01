@@ -54,7 +54,8 @@ export declare class NativeAppendTarget {
   write(ops: unknown, numbers: unknown, strings: Array<string>, count: number, tags?: Array<string> | undefined | null): void
   writeBytes(key: string | undefined | null, bytes: unknown): void
   writeCopy(source: NativeView, node: number, key: string | undefined | null, root: boolean): void
-  finish(ops: unknown, numbers: unknown, strings: Array<string>, count: number, tags?: Array<string> | undefined | null): FeedReceipt | Promise<unknown>
+  finish(ops: unknown, numbers: unknown, strings: Array<string>, count: number, tags?: Array<string> | undefined | null): FeedReceipt | Promise<unknown> | null
+  commitBatch(): Promise<unknown>
   copy(source: NativeView, node: number, tags: Array<string>): Promise<unknown>
   json(value: string | Buffer, tags: Array<string>): Promise<unknown>
   forward(source: NativeView): Promise<unknown>
@@ -87,13 +88,12 @@ export declare class Client {
   close(): void
 }
 export declare class Pool {
-  prepareAppend(durability: Durability, receiptOnly?: boolean | undefined | null): NativeAppendTarget
+  prepareAppend(durability: Durability, receiptOnly?: boolean | undefined | null, batch?: boolean | undefined | null): NativeAppendTarget
   infoJson(): Buffer
   setDescription(description: Buffer): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
   openRead(finite: boolean, kind: number, value: bigint, tags: Array<string>, view?: boolean | undefined | null): Stream | Promise<Stream>
   feedJsonReceipt(payload: Buffer, tags: Array<string>, durability: Durability): Promise<unknown>
-  feedMany(payloads: Array<Buffer>, durability: Durability): Promise<unknown>
   getView(seq: number | bigint): Promise<unknown>
   close(): void
 }

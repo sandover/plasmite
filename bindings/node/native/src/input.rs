@@ -56,8 +56,10 @@ type Commit = unsafe extern "C" fn(
 type Forward = unsafe extern "C" fn(
     *mut pls_pool_t,
     *const views::Owner,
+    *const Text,
     *const pls_feed_options_t,
     *mut *const views::Owner,
+    *mut pls_feed_receipt_t,
     *mut *mut pls_error_t,
 ) -> i32;
 type Json = unsafe extern "C" fn(
@@ -120,13 +122,23 @@ unsafe extern "C" {
         error: *mut *mut pls_error_t,
         try_only: bool,
     ) -> i32;
+    fn pls_internal_pool_feed_many_builders(
+        pool: *mut pls_pool_t,
+        builders: *const *mut Builder,
+        count: usize,
+        options: *const pls_feed_options_t,
+        receipts: *mut pls_feed_receipt_t,
+        err: *mut *mut pls_error_t,
+    ) -> i32;
     fn pls_builder_free(arg0: *mut Builder);
     #[link_name = "pls_internal_pool_feed_view"]
     fn pls_pool_feed_view(
         arg0: *mut pls_pool_t,
         arg1: *const views::Owner,
+        detached: *const Text,
         arg2: *const pls_feed_options_t,
         arg3: *mut *const views::Owner,
+        receipt: *mut pls_feed_receipt_t,
         arg4: *mut *mut pls_error_t,
     ) -> i32;
     #[link_name = "pls_internal_pool_feed_json_view"]
@@ -220,6 +232,7 @@ pub struct NativeAppendTarget {
     durability: u32,
     receipt_only: bool,
     capture: Option<Capture>,
+    batch: Option<Vec<OwnedBuilder>>,
 }
 const CAPTURE_END: u32 = 9;
 const CAPTURE_NUMBER_I64: u32 = 10;
@@ -253,12 +266,18 @@ impl Capture {
     }
 }
 impl NativeAppendTarget {
-    pub(super) fn new(handle: Arc<PoolHandle>, durability: u32, receipt_only: bool) -> Self {
+    pub(super) fn new(
+        handle: Arc<PoolHandle>,
+        durability: u32,
+        receipt_only: bool,
+        batch: bool,
+    ) -> Self {
         Self {
             handle: Some(handle),
             durability,
             receipt_only,
             capture: None,
+            batch: batch.then(Vec::new),
         }
     }
     fn consume(&mut self, env: Env) -> Result<(Arc<PoolHandle>, &'static Api)> {
@@ -275,6 +294,7 @@ impl NativeAppendTarget {
     #[napi]
     pub fn discard(&mut self) {
         self.capture.take();
+        self.batch.take();
         self.handle.take();
     }
     fn begin(&mut self, env: Env, tags: Vec<String>) -> Result<()> {
@@ -460,7 +480,7 @@ impl NativeAppendTarget {
         strings: Vec<String>,
         count: u32,
         tags: Option<Vec<String>>,
-    ) -> Result<Either<FeedReceipt, AsyncTask<AppendTask>>> {
+    ) -> Result<Option<Either<FeedReceipt, AsyncTask<AppendTask>>>> {
         self.write(env, ops, numbers, strings, count, tags)?;
         let capture = self
             .capture
@@ -468,6 +488,10 @@ impl NativeAppendTarget {
             .ok_or_else(|| pool_error(env, "Usage", "append target has no capture"))?;
         if capture.parents.len() != 1 {
             return Err(invalid(env, "captured input has unclosed parents"));
+        }
+        if let Some(batch) = &mut self.batch {
+            batch.push(capture.builder);
+            return Ok(None);
         }
         let (handle, _) = self.consume(env)?;
         if self.receipt_only
@@ -492,17 +516,30 @@ impl NativeAppendTarget {
                     true,
                 )
             } {
-                0 => return Ok(Either::A(receipt.into())),
+                0 => return Ok(Some(Either::A(receipt.into()))),
                 1 => {}
                 _ => return Err(take_error(env, error)?),
             }
         }
-        Ok(Either::B(AsyncTask::new(AppendTask {
+        Ok(Some(Either::B(AsyncTask::new(AppendTask {
             handle,
             input: AppendInput::Encoded(capture.builder),
             durability: self.durability,
             receipt_only: self.receipt_only,
-        })))
+        }))))
+    }
+    #[napi]
+    pub fn commit_batch(&mut self, env: Env) -> Result<AsyncTask<BatchFeedTask>> {
+        let builders = self
+            .batch
+            .take()
+            .ok_or_else(|| pool_error(env, "Usage", "expected an open batch"))?;
+        let (handle, _) = self.consume(env)?;
+        Ok(AsyncTask::new(BatchFeedTask {
+            handle,
+            builders,
+            durability: self.durability,
+        }))
     }
     #[napi]
     pub fn copy(
@@ -707,8 +744,18 @@ impl Task for AppendTask {
                     (api().forward)(
                         self.handle.ptr,
                         source.pointer(),
+                        ptr::null(),
                         &feed_options,
-                        &mut owner,
+                        if self.receipt_only {
+                            ptr::null_mut()
+                        } else {
+                            &mut owner
+                        },
+                        if self.receipt_only {
+                            &mut receipt
+                        } else {
+                            ptr::null_mut()
+                        },
                         &mut error,
                     )
                 }
@@ -749,5 +796,59 @@ impl Task for AppendTask {
             napi::bindgen_prelude::ObjectFinalize::finalize(source, env)?;
         }
         Ok(())
+    }
+}
+
+pub struct BatchFeedTask {
+    handle: Arc<PoolHandle>,
+    builders: Vec<OwnedBuilder>,
+    durability: u32,
+}
+
+impl Task for BatchFeedTask {
+    type Output = std::result::Result<Vec<FeedReceipt>, FeedFailure>;
+    type JsValue = Vec<FeedReceipt>;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let _operation = self
+            .handle
+            .operation
+            .lock()
+            .map_err(|_| Error::from_reason("pool operation lock poisoned"))?;
+        let builders: Vec<_> = self
+            .builders
+            .iter()
+            .map(|builder| builder.pointer)
+            .collect();
+        let options = pls_feed_options_t {
+            struct_size: std::mem::size_of::<pls_feed_options_t>() as u32,
+            durability: self.durability,
+            tags: ptr::null(),
+            tags_len: 0,
+        };
+        let mut receipts = vec![pls_feed_receipt_t::default(); builders.len()];
+        let mut error = ptr::null_mut();
+        let status = unsafe {
+            pls_internal_pool_feed_many_builders(
+                self.handle.ptr,
+                builders.as_ptr(),
+                builders.len(),
+                &options,
+                receipts.as_mut_ptr(),
+                &mut error,
+            )
+        };
+        Ok(if status == 0 {
+            Ok(receipts.into_iter().map(Into::into).collect())
+        } else {
+            Err(FeedFailure(error as usize))
+        })
+    }
+
+    fn resolve(&mut self, env: Env, out: Self::Output) -> Result<Self::JsValue> {
+        match out {
+            Ok(out) => Ok(out),
+            Err(error) => Err(error.into_error(env)?),
+        }
     }
 }

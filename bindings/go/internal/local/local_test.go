@@ -667,12 +667,33 @@ func TestHTTPSPoolReference(t *testing.T) {
 		t.Fatalf("finished fetch returned %v", err)
 	}
 	destination := newTestPool(t, client, "forwarded")
-	local, err := destination.Feed(message, nil)
+	localReceipt, err := destination.FeedReceipt(message, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
+	localReader, err := destination.Fetch(Since(localReceipt.Seq))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer localReader.Close()
+	local, err := localReader.Next(ctx)
+	if err != nil || !local.Time().Equal(localReceipt.Time) {
+		t.Fatalf("local receipt did not identify forwarded message: %v, %v", local, err)
+	}
 	if local.Sender() != "" || !reflect.DeepEqual(local.Tags(), message.Tags()) || !bytes.Equal(local.Data(), message.Data()) {
 		t.Fatalf("local forward returned sender %q, tags %v, data %s", local.Sender(), local.Tags(), local.Data())
+	}
+
+	remoteReceipt, err := pool.FeedReceipt(local, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	remote, err := live.Next(ctx)
+	if err != nil || remote.Seq() != remoteReceipt.Seq || !remote.Time().Equal(remoteReceipt.Time) {
+		t.Fatalf("HTTPS receipt did not identify forwarded message: %v, %v", remote, err)
+	}
+	if remote.Sender() != "binding-test" || !reflect.DeepEqual(remote.Tags(), local.Tags()) || !bytes.Equal(remote.Data(), local.Data()) {
+		t.Fatalf("HTTPS forward returned sender %q, tags %v, data %s", remote.Sender(), remote.Tags(), remote.Data())
 	}
 }
 

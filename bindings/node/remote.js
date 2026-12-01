@@ -257,19 +257,17 @@ class RemotePool {
       policy = mapDurability(durability);
       messages = Array.from(values, value => {
         if (messageReference(value)) throw new InputShapeError("batch values must be data objects");
-        const prepared = backend.prepareAppend(value, labels);
-        try {
-          return feedEnvelope(prepared.message, this.#source);
-        } finally { prepared.discard(); }
+        return backend.encodeFeed(value, labels, this.#source);
       });
     } catch (error) {
       throw remoteError({ kind: "Usage", message: error.message }, 400);
     }
     if (messages.length === 0) return [];
     const url = buildUrl(this.client.baseUrl, ["pools", this.pool, "feed-many"]);
-    const result = await this.client._requestJson("POST", url, { messages, durability: policy }, text =>
-      JSON.parse(text, (key, value, context) => key === "seq" && typeof value === "number"
-        ? normalizeMessageSeq(context.source) : value));
+    const body = '{"messages":[' + messages.join(",") + '],"durability":' + JSON.stringify(policy) + '}';
+    const response = await this.client._request("POST", url, { body, contentType: "application/json" });
+    const result = JSON.parse(await response.text(), (key, value, context) =>
+      key === "seq" && typeof value === "number" ? normalizeMessageSeq(context.source) : value);
     if (!Array.isArray(result?.receipts) || result.receipts.length !== messages.length) {
       throw remoteError({ kind: "Io", message: "batch response has the wrong number of receipts" }, 0);
     }
@@ -481,14 +479,8 @@ async function* responseRecords(body, invalid) {
         parts = [];
         length = 0;
         offset = end + 1;
-        const envelope = parseMessageJson(decoder.decode(line));
-        if (["complete", "error", "cutoff"].includes(envelope?.type)) {
-          yield envelope;
-        } else {
-          const seq = exactUint64(envelope?.seq);
-          if (seq === 0n) throw invalid("invalid JSON message sequence");
-          yield decodeJsonMessage(line, seq, parseTimeNs(envelope.time));
-        }
+        const message = decodeJsonMessage(line);
+        yield message ?? parseMessageJson(decoder.decode(line));
       }
     }
   } finally {

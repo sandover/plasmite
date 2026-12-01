@@ -36,6 +36,7 @@ from . import (
     UdpPool as _SyncUdpPool,
     UsageError,
     _LIB,
+    _NativeReceipt,
     _append_native,
     _durability_code,
     _feed_input,
@@ -348,6 +349,9 @@ class _NetworkResult:
 
 @_NetReport
 def _network_result(token, status, value, error):
+    if status == 6:
+        native = c.cast(value, c.POINTER(_NativeReceipt)).contents
+        value = Receipt(native.seq, native.time)
     result = _NetworkResult(status, value, error)
     job = _network_jobs.pop(token, None)
     if job is not None:
@@ -417,6 +421,8 @@ class _NetworkJob:
                 self.future.set_exception(exc)
             else:
                 self.future.set_result(message)
+        elif status == 6:
+            self.future.set_result(value)
         elif status == 5:
             messages = []
             try:
@@ -446,7 +452,7 @@ _LIB.pls_internal_async_batch_take.restype = c.c_void_p
 _LIB.pls_internal_async_batch_free.argtypes = [c.c_void_p]
 _LIB.pls_internal_async_batch_free.restype = None
 _LIB.pls_internal_async_http_feed.argtypes = [
-    c.POINTER(pls_pool_t), c.c_uint32, c.c_char_p, c.c_size_t,
+    c.POINTER(pls_pool_t), c.c_uint32, c.c_void_p, c.c_size_t,
     c.POINTER(pls_feed_options_t), *_job_args,
 ]
 _LIB.pls_internal_async_network_close.argtypes = [c.c_void_p]
@@ -471,30 +477,33 @@ def _open_network(pool, udp, live, since, after, last, tags):
 
 async def _feed_http(pool, value, tags, durability, format):
     value = _feed_input(value, format, tags)
+    view = None
     if isinstance(value, Message):
-        payload, kind = value.json.encode("utf-8"), 2
+        view, tags, kind = value._view, None, 2
     elif format == "json":
         payload, kind = value, 1
     else:
         tags = None if tags is None else list(tags)
-        durability = int(durability)
         try:
-            payload = _append_native(backend.append, None, value, tags, durability)._json().encode("utf-8")
+            view = _append_native(backend.append, None, value, tags, int(durability))
             kind, tags = 3, None
         except TypeError:
             # Match the synchronous feed for JSON-compatible subclasses.
             payload, kind = json.dumps(value).encode("utf-8"), 1
+    if view is not None:
+        address, length = view._owner_address, 0
+    else:
+        address, length = payload, len(payload)
     spans, keepalive = _tag_array([] if tags is None else tags)
     options = pls_feed_options_t(c.sizeof(pls_feed_options_t), int(durability), spans, len(keepalive))
     with pool._lock:
         _require_open(pool._ptr, "pool")
         job = _NetworkJob(
             _LIB.pls_internal_async_http_feed,
-            pool._ptr, kind, payload, len(payload), c.byref(options),
+            pool._ptr, kind, address, length, c.byref(options),
         )
     try:
-        message = await asyncio.shield(job.future)
-        return Receipt(message.seq, message.time)
+        return await asyncio.shield(job.future)
     finally:
         job.close()
 

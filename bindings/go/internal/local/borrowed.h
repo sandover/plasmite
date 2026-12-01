@@ -28,6 +28,12 @@ typedef struct {
     uint64_t seq, timestamp;
 } pls_go_text_snapshot_t;
 pls_go_text_snapshot_t pls_go_text_snapshot(const pls_message_t *owner);
+/* Keep the span itself on the C stack. Go only passes its pointer-free bytes. */
+static inline int pls_go_forward_body(pls_pool_t *pool, const uint8_t *data, size_t len,
+    const pls_feed_options_t *options, pls_feed_receipt_t *receipt, pls_error_t **err) {
+    const pls_text_t detached = {data, len};
+    return pls_pool_feed_view(pool, NULL, &detached, options, NULL, receipt, err);
+}
 int32_t pls_go_text_view(const uint8_t *body, size_t len, uint64_t seq,
                          uint64_t time, const pls_message_t **out, pls_error_t **err);
 

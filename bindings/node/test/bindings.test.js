@@ -357,6 +357,29 @@ test("fetch reads retained and forwarded messages", async () => {
   });
 });
 
+test("native batch capture preserves bytes and publishes only a complete batch", async () => {
+  await withPoolAsync("typed-batch", async ({ pool }) => {
+    const bytes = Buffer.from([0, 255]);
+    let visits = 0;
+    const first = { bytes, n: 9223372036854775807n };
+    const rejected = { get n() { visits++; return 9223372036854775808n; } };
+    await assert.rejects(pool.feedMany([first, rejected]), { kind: ErrorKind.Usage });
+    assert.equal(visits, 1);
+
+    const receipts = await pool.feedMany([
+      first,
+      { get n() { bytes.fill(1); return -0; } },
+    ], { tags: ["batch"] });
+    assert.deepEqual(receipts.map(receipt => receipt.seq), [1, 2]);
+    await using reader = await pool.fetch({ tags: ["batch"] });
+    const messages = [];
+    for await (const message of reader) messages.push(message);
+    assert.deepEqual(messages.map(({ seq, time }) => ({ seq, time })), receipts);
+    assert.deepEqual(messages[0].data, { n: 9223372036854775807n, bytes: Buffer.from([0, 255]) });
+    assert.ok(Object.is(messages[1].data.n, -0));
+  });
+});
+
 test("a time start seeks retained history on a worker", async () => {
   await withPoolAsync("time-start", async ({ pool }) => {
     for (let batch = 0; batch < 16; batch++) {

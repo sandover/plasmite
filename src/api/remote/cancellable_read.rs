@@ -412,15 +412,15 @@ mod tests {
             })
         };
         let view = MessageView::encode(&serde_json::json!({"id": 1}), &[]).unwrap();
-        let feed = || pool.feed_view_async(view.clone(), Durability::Fast);
+        let feed = || pool.feed_view_async(view.clone(), Durability::Fast, false);
         assert_eq!(feed().await.unwrap().seq, 1);
         let text = MessageView::from_text_json(br#"{"id":2}"#, &["from-text"], None).unwrap();
         let receipt = pool
-            .feed_view_async(text.clone(), Durability::Fast)
+            .feed_view_async(text, Durability::Fast, false)
             .await
             .unwrap();
         assert_eq!(receipt.seq, 2);
-        assert_eq!(receipt.snapshot_bytes(), text.snapshot_bytes());
+        assert_eq!(receipt.time, 123);
         assert_eq!(connections.load(Ordering::SeqCst), 1);
 
         // Simulate a pin change and the old leaf reaching its expiry on an idle connection.
@@ -445,7 +445,7 @@ mod tests {
         assert_eq!(feed().await.unwrap().seq, 4);
         assert_eq!(connections.load(Ordering::SeqCst), 3);
 
-        let error = feed().await.err().expect("lost receipt");
+        let error = feed().await.expect_err("lost receipt");
         assert_eq!(error.kind(), ErrorKind::Io);
         assert!(error.hint().unwrap().contains("already be stored"));
         assert_eq!(requests.load(Ordering::SeqCst), 5);

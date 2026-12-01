@@ -521,6 +521,77 @@ pub extern "C" fn pls_internal_pool_feed_builder_receipt(
 
 #[cfg(not(target_arch = "wasm32"))]
 #[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_pool_feed_many_builders(
+    pool: *mut pls_pool,
+    builders: *const *mut pls_builder,
+    count: usize,
+    options: *const pls_feed_options,
+    receipts: *mut pls_feed_receipt,
+    err: *mut *mut pls_error,
+) -> i32 {
+    let pool = match borrow_pool(pool, err) {
+        Ok(pool) => pool,
+        Err(code) => return code,
+    };
+    finish(
+        (|| {
+            if count == 0 {
+                return Ok(());
+            }
+            if builders.is_null()
+                || receipts.is_null()
+                || count > isize::MAX as usize / std::mem::size_of::<*mut pls_builder>()
+            {
+                return Err(usage("invalid builder batch"));
+            }
+            let durability = crate::abi::parse_feed(options)?.encoded_durability()?;
+            let inputs = unsafe { std::slice::from_raw_parts(builders, count) };
+            let input = |pointer: *mut pls_builder| {
+                unsafe { pointer.as_mut() }
+                    .ok_or_else(|| usage("missing batch builder"))?
+                    .take()
+            };
+            let result = match &mut pool.pool {
+                PoolHandle::Local(pool) => {
+                    let bodies = inputs
+                        .iter()
+                        .map(|&pointer| {
+                            let value = input(pointer)?;
+                            value
+                                .serialize()?
+                                .finish_builder_body(value.tags, pool.source.as_deref())
+                        })
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    pool.append_prepared_text_batch(&bodies, durability)?
+                }
+                PoolHandle::Remote(pool) => {
+                    let views = inputs
+                        .iter()
+                        .map(|&pointer| {
+                            let value = input(pointer)?;
+                            let tags = value.tags.iter().map(String::as_str).collect::<Vec<_>>();
+                            value.serialize()?.finish(&tags, pool.source.as_deref())
+                        })
+                        .collect::<Result<Vec<_>, Error>>()?;
+                    pool.feed_many_views(&views, durability)?
+                }
+            };
+            for (index, receipt) in result.into_iter().enumerate() {
+                unsafe {
+                    receipts.add(index).write(pls_feed_receipt {
+                        seq: receipt.seq,
+                        time: receipt.time,
+                    })
+                };
+            }
+            Ok(())
+        })(),
+        err,
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[unsafe(no_mangle)]
 pub extern "C" fn pls_internal_builder_finish(
     builder: *mut pls_builder,
     out: *mut *const pls_message_view,

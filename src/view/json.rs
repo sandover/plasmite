@@ -158,3 +158,58 @@ mod tests {
         assert_eq!(full["data"], value);
     }
 }
+
+#[derive(serde::Serialize)]
+pub(super) struct FeedFields<'a> {
+    pub(super) tags: Vec<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) source: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) meta: Option<FeedMetadata>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(super) durability: Option<&'a str>,
+}
+
+#[derive(serde::Serialize)]
+pub(super) struct FeedMetadata {
+    pub(super) types: std::collections::BTreeMap<String, String>,
+}
+
+impl MessageView {
+    pub fn write_feed_json(
+        &self,
+        payload: &mut Vec<u8>,
+        source: Option<&str>,
+        durability: Option<&str>,
+    ) -> Result<(), Error> {
+        let types = self.json_byte_types()?;
+        let fields = FeedFields {
+            tags: self.tags()?,
+            source: self.source().or(source),
+            meta: (!types.is_empty()).then_some(FeedMetadata { types }),
+            durability,
+        };
+        payload.extend_from_slice(br#"{"data":"#);
+        if let Some(data) = self.stored_json_data() {
+            payload.extend_from_slice(data);
+        } else {
+            let text = self.text_snapshot();
+            text.parsed
+                .value()
+                .child(text.parsed.root() + self.data().offset)
+                .write_json(payload)
+                .map_err(|_| corrupt())?;
+        }
+        write_feed_fields(payload, &fields)
+    }
+}
+
+pub(super) fn write_feed_fields(
+    payload: &mut Vec<u8>,
+    fields: &FeedFields<'_>,
+) -> Result<(), Error> {
+    let fields = serde_json::to_vec(fields).map_err(|_| corrupt())?;
+    payload.push(b',');
+    payload.extend_from_slice(&fields[1..]);
+    Ok(())
+}

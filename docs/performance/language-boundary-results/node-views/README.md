@@ -245,3 +245,21 @@ python3 scripts/benchmark_catalog.py restore node-views run-details /tmp/plasmit
 ```
 
 See the [evidence store guide](../../README.md) for archive checks and setup.
+
+
+## Portable HTTP message decoding
+
+The HTTP reader gets the sequence and timestamp from the same WebAssembly
+call that builds its checked view. The earlier reader walked every JSON
+field in JavaScript to recover the message identity, then copied the
+original line to WebAssembly. JavaScript still decodes terminal controls.
+
+On Apple silicon with Node 24.22.2, six alternating rounds each decoded
+1,800 messages with 256 numeric fields. Every read checked the sequence,
+nanosecond timestamp and one payload field. The median fell from 87.2 µs
+per view (86.8–88.6 µs) to 23.5 µs (23.3–24.7 µs). This probe measures the
+decoder alone. It excludes transport and pool I/O.
+
+```sh
+python3 scripts/benchmark_catalog.py restore node-views node-http-decode-2026-12-01 OUTPUT
+```
