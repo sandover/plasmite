@@ -125,3 +125,10 @@ cold and cached `uvx` runs passed serving and MCP checks. [Official CPython pack
 | Staged ARM64 SDK | `d4f6a0951cb1f78fcd3863bb9c3b25350e384baaca0ec120ecd02e95732abbd2` |
 | ARM64 npm archive | `1598165dd60073ffa27debc7cfbb387feb6ede39b5e4793ea85cf9456cdbd66d` |
 | `plasmite-2.0.0-cp311-abi3-win_arm64.whl` | `b96a534cde7c1c0189c4521f10d44048c5925b44300c27b60bc153c4652806c6` |
+
+The native Windows ARM64 runner also passed the Rust, Python, and Node
+checks for pull request merge revision `cfd56b1f`, built from draft
+head `55158db1`. It staged the CLI, C SDK, npm archive, and both
+Python wheels. All five downloaded files matched the build's SHA-256
+list. The PE headers of the standalone CLI and the executables, DLLs
+and extensions inside the archives matched ARM64. [Hosted Windows ARM64 package job](https://github.com/sandover/plasmite/actions/runs/46550347816/job/142311894830)
