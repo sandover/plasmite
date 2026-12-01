@@ -151,6 +151,8 @@ the bounded queue full. An admission failure stays in the offered work
 count. Readers keep a record of the payload identity, stored sequence and time
 they finished checking the object. A sentinel ends the follow after the
 writers have drained their queues. It stays outside the measured messages.
+For Rust drivers, the summary also totals writer and reader process CPU
+through the timed work. It excludes the runner, setup and result serialization.
 
 Build the CLI and driver with
 `cargo build --locked --release --bin plasmite --example performance_driver`.
@@ -172,6 +174,24 @@ python3 scripts/bench_local_load.py \
   --build candidate REV /tmp/current/target/release plaintext \
   --host 'Physical Mac ARM64, APFS' --output /tmp/local-load.jsonl.gz
 ```
+
+For the device hub, list the current build twice with different names and
+give the batch lane to `--batch-build`. The runner interleaves all three lanes
+on the same burst schedule. The batch writer commits each burst together, and
+the reader checks every reading with `recv_many`. Both single-feed lanes
+commit and read one message at a time.
+
+```sh
+python3 scripts/bench_local_load.py --workload scripts/performance/device-hub.json \
+  --build old 04db8c0 /tmp/old/target/release binary \
+  --build single REV /tmp/current/target/release plaintext \
+  --build batch REV /tmp/current/target/release plaintext --batch-build batch \
+  --host 'Physical Mac ARM64, APFS' --output /tmp/device-hub.jsonl.gz
+```
+
+The runner schedules the arrival of each burst at the hub. Device fill time
+starts with the first sample, before that arrival. Model it separately as
+seven sample intervals for the eight-reading workload.
 
 The first JSONL record records the workload, host label, release revisions,
 artifact hashes and the driver's supported path. A record for each trial
