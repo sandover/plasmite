@@ -84,9 +84,10 @@ pub(crate) fn write_stdout(bytes: &[u8]) -> Result<(), Error> {
 pub(crate) fn read_available_json_lines(
     reader: &mut plasmite::api::Follow<'_>,
     max_count: usize,
+    max_bytes: usize,
 ) -> Result<plasmite::api::ReadStatus<Vec<Vec<u8>>>, Error> {
     let wait = std::time::Duration::ZERO;
-    match reader.poll_cli_json_batch(wait, max_count, 1024 * 1024) {
+    match reader.poll_cli_json_batch(wait, max_count, max_bytes) {
         // A single frame may exceed the prefetch budget.
         Err(error) if error.kind() == ErrorKind::Usage => {
             reader.poll_cli_json_batch(wait, 1, usize::MAX)
@@ -112,6 +113,8 @@ pub(crate) fn emit_json_line(
 }
 
 pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
+    // On Windows, use one contiguous write even for a single record.
+    #[cfg(not(windows))]
     if lines.len() < 2 {
         let mut stdout = io::stdout().lock();
         for line in lines {

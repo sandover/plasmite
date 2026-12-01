@@ -110,7 +110,11 @@ pub(super) fn follow_local(
                     {
                         return Ok(());
                     }
-                    match super::output::read_available_json_lines(&mut reader, batch_size)? {
+                    match super::output::read_available_json_lines(
+                        &mut reader,
+                        batch_size,
+                        1024 * 1024,
+                    )? {
                         ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
                         ReadStatus::Waiting => break,
                         ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),

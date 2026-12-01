@@ -164,7 +164,9 @@ pub(super) fn fetch(
                 let mut reader = handle.fetch(options).map_err(read_error)?;
                 loop {
                     use plasmite::api::ReadStatus;
-                    match super::output::read_available_json_lines(&mut reader, 32)? {
+                    // Keep the full record count for small messages and let
+                    // a pipe consumer run sooner when each record is large.
+                    match super::output::read_available_json_lines(&mut reader, 32, 64 * 1024)? {
                         ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
                         ReadStatus::Complete | ReadStatus::Cancelled => break,
                         ReadStatus::Waiting => continue,
