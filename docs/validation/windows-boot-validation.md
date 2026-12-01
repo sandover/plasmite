@@ -84,10 +84,12 @@ foreground registry in place.
 
 The binary used Rust 1.99.1 and Windows SDK 10.0.26100.0. Its SHA-256 is
 `69995ba2db09aa93b2ce9f1a74f57f763281e7e3647d405363d27d4209d76c53`.
-This check used an elevated SSH session on the guest. A later probe reached
-the signed-in console and verified the same binary's hash. The desktop token
-required administrator approval, so the probe stopped before running the
-installer. The interactive install and uninstall still need a manual check.
+The first check used elevated SSH. On December 1 the same native binary
+passed the lifecycle again from the signed-in Windows desktop in an
+administrator PowerShell process. Install took 1.17 seconds. The automatic
+service returned a healthy response and produced five log lines. Uninstall
+removed its registration and preserved the original pool record. Existing
+services, sibling permissions and ancestor inheritance stayed unchanged.
 
 ## November 30, 2026. ARM64 plaintext recovery
 
