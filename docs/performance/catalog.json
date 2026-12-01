@@ -1551,6 +1551,12 @@
           "archive": "retained-windows-arm64-2026-11-30.tar.gz",
           "prefix": "retained-windows",
           "sha256": "367a5f9d40558e1b666ac42c4c92bb52a0403f453191486031a081edf0e01be3"
+        },
+        {
+          "id": "native-windows-ipv4-log-catch-up",
+          "archive": "retained-windows-ipv4-2026-11-30.tar.gz",
+          "prefix": "retained-windows-ipv4",
+          "sha256": "53ffa2e810ecda927409134eee033de76841c9d4d024acd5337c170ad82de46c"
         }
       ]
     }

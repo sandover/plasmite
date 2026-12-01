@@ -476,27 +476,28 @@ drain target. Its median drain took 311 ms longer than 1.3.0.
 | --- | ---: | ---: | ---: |
 | 1.3.0 `04db8c01`, local | 14.6 ms (13.7–22.9) | 765 ms (752–897) | 1.18 ms (1.16–1.88) |
 | 2.0 `55158db1`, local | 17.5 ms (14.1–20.3) | 1,076 ms (877–1,125) | 13.13 ms (12.24–19.18) |
-| 2.0 `55158db1`, HTTPS | 4,156 ms (4,124–4,194) | 5,290 ms (5,274–5,519) | 15.40 ms (11.42–17.36) |
+| 2.0 `55158db1`, HTTPS `localhost` | 4,156 ms (4,124–4,194) | 5,290 ms (5,274–5,519) | 15.40 ms (11.42–17.36) |
+| 2.0 `55158db1`, HTTPS `127.0.0.1` | 24.94 ms (23.07–38.55) | 1,111 ms (1,042–1,140) | 13.19 ms (10.64–20.11) |
 
 Times are medians with the range across the five trials. The first
 record and drain include CLI startup. The next live record measures
 the same open follow after the reader finishes checking the history.
 These runs used NTFS in VMware Fusion.
 
-Neither 1.3.0 HTTPS attempt completed a verified trial. The first
-follower ended early. A second attempt with a longer follow timeout
-reached the test harness deadline. Five separate 2.0 HTTPS trials
-verified all retained and live records. The median drain exceeded the
-two-second target by 3.29 seconds.
+On `localhost`, the 1.3.0 follower ended early. A second attempt with a
+longer follow timeout reached the test harness deadline. The 1.3.0
+follower also ended early on `127.0.0.1`, so there is no matched HTTPS
+comparison. Both sets of five 2.0 trials verified all 10,000 records
+and the next live record. The numeric address met the two-second target.
 
-The first checked record took 4.16 seconds. Three 2.0 trials requested
-only 128 records from the same 10,000-record history. They still took
-4.16 seconds to reach the first record and 4.18 seconds to finish the
-range at the median. Most of the Windows wait comes before the first
-record arrives. The cause remains open.
+In three 2.0 trials per address, reading just 128 records from the same
+history took a median 4.16 seconds to reach the first record on
+`localhost` and 25 ms on `127.0.0.1`. The difference appears before the
+first record arrives. The cause remains open.
 
 ```sh
 python3 scripts/benchmark_catalog.py restore retained-reads native-windows-log-catch-up /tmp/windows-arm64-catch-up
+python3 scripts/benchmark_catalog.py restore retained-reads native-windows-ipv4-log-catch-up /tmp/windows-arm64-ipv4
 ```
 
 ## Reproduce
