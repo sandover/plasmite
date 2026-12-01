@@ -1136,10 +1136,22 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "debian-live-beda14c4",
+          "archive": "plasmite-debian-live-beda14c4.tar.gz",
+          "prefix": "debian-live-beda14c4",
+          "sha256": "3e147b899370e73caa25ddf385afb8cacdb53b9ff38a55099a0468bde8788568"
+        },
+        {
           "id": "mac-arm64-beda14c4-scenarios",
           "archive": "plasmite-mac-arm64-beda14c4-scenarios.tar.gz",
           "prefix": "mac-arm64-beda14c4-scenarios",
           "sha256": "b851eaf4960d90d56116a9bee7f36c870b576b32c459123c0d1099c81bd42a58"
+        },
+        {
+          "id": "windows-arm64-beda14c4-live-followup",
+          "archive": "plasmite-windows-arm64-beda14c4-live-followup.tar.gz",
+          "prefix": "windows-arm64-beda14c4-live-followup",
+          "sha256": "07a61adb51b67f170ae2b8ec0d3f4ff2874996313f7bb151a8c3615e7cb280a5"
         },
         {
           "id": "windows-arm64-beda14c4-scenarios",
@@ -1433,6 +1445,12 @@
       "report": "docs/performance/plain-loops.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "caller-capture-mac-beda14c4",
+          "archive": "plasmite-caller-capture-mac-beda14c4.tar.gz",
+          "prefix": "caller-capture-mac-beda14c4",
+          "sha256": "b6302b6687fb00c5ddd3c33cc7c0f1897832f3a1f6880ed6faef2f6bc5d17321"
+        },
         {
           "id": "mac-arm64-beda14c4",
           "archive": "plasmite-plain-loop-mac-beda14c4.tar.gz",

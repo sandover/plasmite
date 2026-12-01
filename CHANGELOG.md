@@ -40,7 +40,7 @@ The server shares waits across HTTP follows, MCP event streams and UDP followers
 
 #### Publishing and replay
 
-In the matched five-language comparison, all five interfaces published more small events per second, handled more structured records and caught up faster on retained history. The tables show median messages per second and peak memory from **1.3.0 and an earlier 2.0 development build**, before the libraries adopted the final single-message API.
+An earlier 2.0 development build improved throughput in three specific local workloads on Apple Silicon. The replay column covers 4,000 retained messages of 16 KiB each through the earlier API. The single-message replay results for the release candidate appear below.
 
 | Language | Publish heartbeats | Write and read telemetry | Replay large log messages |
 | --- | ---: | ---: | ---: |

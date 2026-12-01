@@ -36,6 +36,7 @@ can cost more for another.
 | Can a device hub or shell pipe keep up during bursts? | [Local live load](local-load.md) and [batch receipts](local-load.md#local-batches-and-piped-feeds) |
 | Can we estimate delivery for an untested count of writers and readers? | [Live load model](live-load-model.md) |
 | How quickly can a CI log viewer catch up, then receive live messages? | [Reading retained history](retained-reads.md), including [binding comparisons](retained-reads.md#read-stored-json-through-language-bindings) |
+| How fast are the documented language and CLI loops? | [Plain feed and read loops](plain-loops.md). Read when comparing one-at-a-time handoff and retained reads with 1.3. |
 | What did the 2.0 candidates improve over 1.3.0? | [2.0 performance and pool formats](2.0-decision.md) |
 | Which language interface should I use? | [Language interfaces](language-interfaces.md) |
 | How do views affect Rust, Python, Go and Node? | [Owned-view measurements](language-boundary-results/owned-views/README.md) and [Go reads and forwarding](language-boundary-results/owned-views/go/README.md) |

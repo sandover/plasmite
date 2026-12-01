@@ -48,6 +48,7 @@ docs/
 ├── performance/strategy.md                    — Read when choosing workloads, load levels, platforms, or checks
 ├── performance/catalog.json                   — Read when finding saved results and exact source revisions
 ├── performance/local-load.md                  — Read when comparing writer contention, batch receipts, device bursts, or live delivery
+├── performance/plain-loops.md                  — Read when comparing the documented single-message feed and read loops across languages
 ├── performance/retained-reads.md               — Read when comparing log catch-up, time-based starts, or binding read costs
 ├── performance/language-interfaces.md          — Read when comparing how bindings feed, read, and forward
 ├── performance/2.0-decision.md                 — Read when deciding the 2.0 performance floor or checking current-candidate results
