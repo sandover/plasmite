@@ -3142,6 +3142,16 @@ mod tests {
             ui_pool_watch: Mutex::new(None),
             activity: Default::default(),
         });
+        let message = json!({"test": "queued MCP fetch"});
+        state
+            .client
+            .create_pool(
+                &super::PoolRef::name("events"),
+                super::PoolOptions::new(65536),
+            )
+            .unwrap()
+            .feed(&message, super::Feed::default())
+            .unwrap();
         // Reserve all but the last storage slot without starting 63 workers.
         let _reserved_storage = state
             .storage_executor
@@ -3193,11 +3203,12 @@ mod tests {
         })
         .await
         .unwrap();
-        let _mcp_permits = state
+        let _reserved_mcp = state
             .mcp_semaphore
             .clone()
-            .try_acquire_many_owned(MCP_REQUEST_LIMIT as u32)
+            .try_acquire_many_owned((MCP_REQUEST_LIMIT - 1) as u32)
             .unwrap();
+        let mcp_permit = state.mcp_semaphore.clone().try_acquire_owned().unwrap();
         assert_busy(
             mcp_post(
                 State(state.clone()),
@@ -3211,14 +3222,50 @@ mod tests {
             "server limit of 64",
         )
         .await;
-        release_tx.send(()).unwrap();
-        active.await.unwrap().unwrap();
-
         let _fetch_permits = state
             .fetch_semaphore
             .clone()
             .try_acquire_many_owned(FETCH_LIMIT as u32)
             .unwrap();
+
+        let payload = json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{
+            "name":"plasmite_fetch","arguments":{"pool":"events","since":1,"count":1}
+        }});
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "MCP-Protocol-Version",
+            HeaderValue::from_static(super::LEGACY_MCP_PROTOCOL_VERSION),
+        );
+        let waiting = mcp_post(
+            State(state.clone()),
+            axum::Extension(tokio::sync::watch::channel(false).1),
+            "/mcp".parse().unwrap(),
+            headers,
+            None,
+            Ok(Json(serde_json::value::to_raw_value(&payload).unwrap())),
+        );
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            response = &mut waiting => panic!("MCP request finished before a slot opened: {}", response.status()),
+            _ = tokio::task::yield_now() => {}
+        }
+        // This real MCP tool needs only the MCP slot. Keep the HTTP fetch
+        // and short storage slots occupied while it reads its local pool.
+        drop(mcp_permit);
+        let response = waiting.await;
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
+            .await
+            .unwrap();
+        let reply: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            reply["result"]["structuredContent"]["messages"][0]["data"],
+            message
+        );
+
+        release_tx.send(()).unwrap();
+        active.await.unwrap().unwrap();
         let mut http =
             super::http_v2::routes(tokio::sync::watch::channel(false).1).with_state(state);
         let request = axum::http::Request::get("/pools/events/fetch")
