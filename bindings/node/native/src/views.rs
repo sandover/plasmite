@@ -304,10 +304,6 @@ impl NativeView {
         unsafe { pls_message_data(self.owner.0).offset as u32 }
     }
     #[napi]
-    pub fn root(&self, env: Env) -> Result<JsUnknown> {
-        self.descriptor(env, unsafe { pls_view_root(self.owner.0) })
-    }
-    #[napi]
     pub fn metadata(&self, env: Env) -> Result<JsUnknown> {
         self.lookup_key(env, unsafe { pls_view_root(self.owner.0) }, "meta")
     }

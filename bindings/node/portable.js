@@ -342,19 +342,10 @@ function encodeMessage(data, tags) {
   const owner = encodeOwner(data, tags);
   try { return owner.encodedBytes(); } finally { releaseOwner(owner); }
 }
-// A failed request discards only a newly built, unpublished owner. Forwarded
-// caller views stay alive; a successful request retains this same backend.
-function prepareAppend(data, tags) {
-  const reference = messageReference(data);
-  if (reference && tags === undefined) {
-    return { get payload() { return encoded(reference); }, message: data, discard() {} };
-  }
+function encodeUdpMessage(data, tags) {
   const owner = encodeOwner(data, tags);
-  try {
-    return { get payload() { return owner.encodedBytes(); },
-      message: createMessageView(backend(owner), 0n, 0n),
-      discard() { releaseOwner(owner); } };
-  } catch (err) { releaseOwner(owner); throw err; }
+  try { return createMessageView(backend(owner), 0n, 0n).json; }
+  finally { releaseOwner(owner); }
 }
 function encodeFeed(value, tags, source) {
   const owner = encodeOwner(value, tags);
@@ -368,12 +359,6 @@ function encodeFeed(value, tags, source) {
     } finally { wasm.output_free(); }
   } finally { releaseOwner(owner); }
 }
-function messageWithIdentity(message, seq, timestampNs) {
-  const reference = messageReference(message);
-  if (!reference) throw new TypeError('expected a Plasmite MessageView');
-  identity(seq, 'seq'); identity(timestampNs, 'timestampNs');
-  return createMessageView(reference.backend, seq, timestampNs);
-}
 // Diagnostics for checked package tests/benchmarks, not a selectable backend API.
 function diagnostics() {
   if (!runtime) return { initialized: false, linearBytes: 0, ownerCount: 0, backingBytes: 0 };
@@ -381,4 +366,4 @@ function diagnostics() {
     ownerCount: core().wasm.live_owners(), backingBytes: core().wasm.live_bytes(),
     lookupWorkspaceBytes: runtime.lookupPointer ? 256 : 0 };
 }
-module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, encodeFeed, prepareAppend, messageWithIdentity, diagnostics };
+module.exports = { decodeMessage, decodeJsonMessage, encodeMessage, encodeFeed, encodeUdpMessage, diagnostics };

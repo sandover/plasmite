@@ -533,10 +533,8 @@ class UdpPool {
     try {
       if (format === "json") this._inner.feedJson(bytes, snapshotTags(tags), Durability.Fast);
       else {
-        const prepared = forwarded ? undefined : require("./portable").prepareAppend(value, tags);
-        try {
-          this._inner.forwardJson(Buffer.from((prepared?.message ?? value).json));
-        } finally { prepared?.discard(); }
+        const json = forwarded ? value.json : require("./portable").encodeUdpMessage(value, tags);
+        this._inner.forwardJson(Buffer.from(json));
       }
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);

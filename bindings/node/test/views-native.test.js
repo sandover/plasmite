@@ -165,13 +165,11 @@ test('native copies select the parser only for JSON-safe owners', async t => {
   let parses = 0;
   const parse = text => { parses++; return JSON.parse(text); };
   const safe = await pool._inner.getView(1n);
-  const safeData = safe.lookup(safe.root().node, 'data');
-  assert.deepEqual(safe.materialize(safeData.node, parse), dense);
+  assert.deepEqual(safe.materialize(safe.dataNode(), parse), dense);
   assert.deepEqual(safe.materialize(undefined, parse), dense);
   assert.equal(parses, 2);
   const unsafe = await pool._inner.getView(2n);
-  const unsafeData = unsafe.lookup(unsafe.root().node, 'data');
-  assert.equal(unsafe.materialize(unsafeData.node, parse).z, 9223372036854775807n);
+  assert.equal(unsafe.materialize(unsafe.dataNode(), parse).z, 9223372036854775807n);
   assert.equal(unsafe.materialize(undefined, parse).z, 9223372036854775807n);
   assert.equal(parses, 2);
 });

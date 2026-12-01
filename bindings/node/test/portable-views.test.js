@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 const portable = require('../portable');
-const { field, toNative, toJson, valueReference, messageReference } = require('../views');
+const { field, toNative, toJson, messageReference } = require('../views');
 const round = async (data, tags) => portable.decodeMessage(await portable.encodeMessage(data, tags), 7n, 1234567890n);
 
 test('remote-only import stays lazy and the checked artifact needs no runtime imports', () => {
@@ -186,7 +186,7 @@ test('checked input rejects cycles, invalid roots/numbers/text/depth without ret
   assert.ok(portable.diagnostics().ownerCount <= before + 1);
 });
 
-test('full/root/subtree forwarding keeps exact data, tags and node offsets', async () => {
+test('full/root/subtree forwarding keeps exact data and tags', async () => {
   const original = await round({ nested: { integer: (1n << 63n) - 1n }, array: [{ value: 1 }, { value: 2 }], binary: Buffer.from([3, 4]) }, ['source', '\0']);
   const whole = await portable.encodeMessage(original);
   assert.deepEqual(whole, messageReference(original).backend.encodedBytes());
@@ -199,10 +199,6 @@ test('full/root/subtree forwarding keeps exact data, tags and node offsets', asy
   assert.equal(root.data.integer, (1n << 63n) - 1n);
   const mixed = await round({ nested: original.data.nested, array: original.data.array, binary: original.data.binary });
   assert.deepEqual(toNative(mixed.data), toNative(original.data));
-  const reidentified = portable.messageWithIdentity(original, 99n, 999n);
-  assert.equal(reidentified.seq, 99);
-  assert.equal(messageReference(reidentified).backend, messageReference(original).backend);
-  assert.equal(valueReference(field(reidentified, 'nested')).node, valueReference(field(original, 'nested')).node);
 });
 
 test('checked snapshots preserve duplicate-key semantics and reject damaged documents', async () => {
@@ -244,61 +240,23 @@ test('memory growth preserves live children, independent snapshots and pending i
   assert.equal(child.value, 7);
 });
 
-test('append preparation retains one encoding, snapshots once and cleans failed requests', async () => {
+test('UDP encoding snapshots input and releases its temporary owner', () => {
   let calls = 0;
   const bytes = Buffer.from([1, 2]);
-  const input = { get value() { calls++; return { toJSON() { calls++; return 42; } }; }, bytes };
+  const input = {
+    get value() { calls++; return { toJSON() { calls++; return 42; } }; },
+    bytes,
+    exact: 9223372036854775807n,
+  };
   const before = portable.diagnostics().ownerCount;
-  const prepared = portable.prepareAppend(input, ['ready']);
-  assert.equal(calls, 2);
-  assert.equal(portable.diagnostics().ownerCount, before + 1);
-  bytes.fill(9);
-  assert.deepEqual([...prepared.message.data.bytes], [1, 2]);
-  const committed = portable.messageWithIdentity(prepared.message, 19n, 123n);
-  assert.equal(committed.seq, 19);
-  assert.equal(committed.data.value, 42);
-  assert.equal(messageReference(committed).backend, messageReference(prepared.message).backend);
-  assert.equal(portable.diagnostics().ownerCount, before + 1);
-  // The HTTP body owns its bytes and cannot mutate the retained message.
-  prepared.payload.fill(0);
-  assert.equal(committed.data.value, 42);
-  const failed = portable.prepareAppend({ value: 5 });
-  assert.equal(portable.diagnostics().ownerCount, before + 2);
-  try { throw new Error('request failed'); } catch { failed.discard(); }
-  failed.discard();
-  assert.equal(portable.diagnostics().ownerCount, before + 1);
-  const failedRetag = portable.prepareAppend(committed, []);
-  failedRetag.discard();
-  assert.equal(committed.data.value, 42);
-  assert.equal(calls, 2);
-  assert.equal(portable.diagnostics().ownerCount, before + 1);
-  // Test cleanup only: this prepared message has no external consumer.
-  prepared.discard();
+  const json = portable.encodeUdpMessage(input, ['ready']);
   assert.equal(portable.diagnostics().ownerCount, before);
-});
-
-test('append preparation forwards caller owners and retags through one new owner', async () => {
-  const source = await round({ nested: { value: 3 }, exact: (1n << 63n) - 1n }, ['source']);
-  const sources = [source];
-  if (process.env.PLASMITE_PORTABLE_TEST_ADDON) {
-    const addon = require(process.env.PLASMITE_PORTABLE_TEST_ADDON);
-    const { createNativeMessage } = require('../views');
-    sources.push(createNativeMessage(addon.nativeViewFromBytes(await portable.encodeMessage(source))));
-  }
-  for (const original of sources) {
-    const before = portable.diagnostics().ownerCount;
-    const whole = portable.prepareAppend(original);
-    assert.equal(whole.message, original);
-    assert.equal(messageReference(whole.message).backend, messageReference(original).backend);
-    whole.discard(); whole.discard();
-    assert.equal(original.data.nested.value, 3);
-    assert.equal(portable.diagnostics().ownerCount, before);
-    const retagged = portable.prepareAppend(original, []);
-    assert.deepEqual([...retagged.message.meta.tags], []);
-    assert.deepEqual(toNative(retagged.message.data), toNative(original.data));
-    assert.equal(portable.diagnostics().ownerCount, before + 1);
-    retagged.discard();
-    assert.equal(portable.diagnostics().ownerCount, before);
-    assert.deepEqual([...original.meta.tags], ['source']);
-  }
+  bytes.fill(9);
+  const message = JSON.parse(json);
+  assert.deepEqual(message.meta.tags, ['ready']);
+  assert.deepEqual(message.meta.types, { '/data/bytes': 'bytes/base64' });
+  assert.equal(message.data.bytes, 'AQI=');
+  assert.equal(message.data.value, 42);
+  assert.match(json, /"exact":9223372036854775807/);
+  assert.equal(calls, 2);
 });

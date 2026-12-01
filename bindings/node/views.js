@@ -244,7 +244,6 @@ const parseJson = JSON.parse;
 class NativeBackend {
   constructor(owner) { this.owner = owner; }
   dataNode() { return this.owner.dataNode(); }
-  root() { return this.owner.root(); }
   metadata() { return this.owner.metadata(); }
   lookup(node, key) { return this.owner.lookup(node, key); }
   at(node, index) { return this.owner.at(node, index); }

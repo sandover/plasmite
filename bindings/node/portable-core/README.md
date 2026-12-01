@@ -5,11 +5,10 @@ builder as the native bindings. JavaScript proxies expose the values, and
 the shared Rust and C code parses and writes JSON. Node.js 24 and newer
 can load the bundled WebAssembly module directly.
 
-`portable.js` accepts HTTP JSON through `decodeJsonMessage(bytes, seq, ns)`
+`portable.js` accepts HTTP JSON through `decodeJsonMessage(bytes)`
 and checked snapshot input through `decodeMessage(bytes, seq, ns)`.
 `encodeMessage(data, tags)` captures input synchronously. The loader
 compiles the module on first use before collecting input.
-`messageWithIdentity` creates another wrapper over the same snapshot.
 
 The reader validates the complete envelope once and retains the resulting
 snapshot. Property lookup, bounded iteration, duplicate-key resolution, exact
@@ -77,16 +76,12 @@ exercises JSON views, native byte fields and conversion.
 The portable crate imports the shared JSON parser and input builder directly.
 It uses the same validation and duplicate-key rules as native readers.
 
-The private HTTP `prepareAppend(data, tags)` captures input synchronously and
-returns `{payload, message, discard}`. Reading `payload` gives the caller
-an independent Buffer. `message` retains the checked JSON that produced it. After receipt,
-`messageWithIdentity` supplies committed sequence and time without importing or
-validating the body again. On request failure, the caller invokes `discard()`
-to free a newly built unpublished owner. Forwarding a whole message with
-omitted tags shares the caller's snapshot.
-Explicit tags rebuild one owner. Successful requests leave release to the
-returned view's lifetime. The encoded-only helper still releases its temporary
-owner immediately.
+Ordinary HTTP feeds share `encodeFeed` for one message or a batch. It
+captures input synchronously, writes checked request JSON and releases its
+temporary owner before sending. The UDP add-on expects a message envelope
+for its forwarding call, so `encodeUdpMessage` supplies that shape and
+releases its temporary owner before returning. Forwarding an existing
+message uses the caller's snapshot.
 
 The [package manifest](../portable/manifest.json) records the current artifact's
 size, checksum and source hashes. The [performance report](../../../docs/performance/language-boundary-results/portable-views/README.md)
