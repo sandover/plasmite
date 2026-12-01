@@ -160,6 +160,7 @@ test('fixed root descriptors stay lazy and never repeat immutable lookups', () =
   const tags = meta.tags;
   assert.equal(meta.tags, tags);
   const iterate = tags[Symbol.iterator];
+  backend.iterate = () => { throw new Error('one item needs no cursor'); };
   assert.deepEqual([...iterate()], ['sensor']);
 });
 

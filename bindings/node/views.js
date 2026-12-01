@@ -80,6 +80,10 @@ Object.assign(ViewHandler.prototype, {
 function* emptyIterator() {}
 
 function* iterateView() {
+  if (this.count === 1) {
+    yield this.message.wrap(this.backend.at(this.node, 0));
+    return;
+  }
   for (const item of this.backend.iterate(this.node)) yield this.message.wrap(item);
 }
 
@@ -120,6 +124,12 @@ class MessageReference {
   data() {
     return this.dataNode ??= this.backend.dataNode ? { node: this.backend.dataNode() } : this.lookupRoot("data");
   }
+
+  materializeData() {
+    return this.backend.materializeData
+      ? this.backend.materializeData()
+      : this.backend.materialize(this.data().node);
+  }
 }
 
 const messageProperties = {
@@ -127,7 +137,7 @@ const messageProperties = {
     enumerable: true,
     get() {
       const ref = messages.get(this);
-      return ref.decoded ??= ref.backend.materialize(ref.data().node);
+      return ref.decoded ??= ref.materializeData();
     },
   },
   meta: {
@@ -164,7 +174,7 @@ function toNative(value) {
     const meta = { tags: toNative(value.meta.tags) };
     if (value.meta.sender !== undefined) meta.sender = value.meta.sender;
     if (value.meta.source !== undefined) meta.source = value.meta.source;
-    return { seq: value.seq, time: value.time, meta, data: message.backend.materialize(message.data().node) };
+    return { seq: value.seq, time: value.time, meta, data: message.materializeData() };
   }
   const ref = refs.get(value);
   if (ref) return ref.backend.materialize(ref.node);
@@ -241,6 +251,7 @@ class NativeBackend {
   has(node, key) { return this.owner.has(node, key); }
   keys(node) { return this.owner.keys(node); }
   materialize(node) { return this.owner.materialize(node, parseJson); }
+  materializeData() { return this.materialize(undefined); }
   json(node) { return this.owner.json(node); }
   *iterate(node) {
     const cursor = this.owner.cursor(node);

@@ -377,14 +377,14 @@ impl NativeView {
             .collect()
     }
     #[napi]
-    pub fn materialize(&self, env: Env, node: u32, parse: JsFunction) -> Result<JsUnknown> {
+    pub fn materialize(&self, env: Env, node: Option<u32>, parse: JsFunction) -> Result<JsUnknown> {
         let mut len = 0;
         let stored = unsafe { pls_internal_message_native_json(self.owner.0, true, &mut len) };
-        if !stored.is_null() && node == self.data_node() {
+        if !stored.is_null() && node.is_none_or(|node| node == self.data_node()) {
             let text = unsafe { env.create_string_from_c_char(stored.cast(), len) }?;
             return parse.call(None, &[text]);
         }
-        self.native_value(env, node)
+        self.native_value(env, node.unwrap_or_else(|| self.data_node()))
     }
     #[napi]
     pub fn json(&self, env: Env, node: u32) -> Result<JsString> {
