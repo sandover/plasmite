@@ -164,7 +164,7 @@ cp "$build_dir/$old_name" "$work_dir/$new_name"
 env "$search_path=$work_dir" "$work_dir/abi_smoke" "$work_dir/pools"
 
 awk '/^```c$/ { example = 1; next } example && /^```$/ { exit } example { print }' \
-  "$root_dir/docs/record/vocabulary.md" > "$work_dir/hello.c"
+  "$root_dir/docs/api-examples.md" > "$work_dir/hello.c"
 cc -I "$root_dir/include" "$work_dir/hello.c" -L "$build_dir" -lplasmite -o "$work_dir/hello"
 (
   cd "$work_dir"

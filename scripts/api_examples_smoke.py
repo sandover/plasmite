@@ -1,4 +1,4 @@
-"""Run the open, resume and wait examples directly from the API vocabulary page."""
+"""Run the open, resume and wait examples directly from the API examples page."""
 
 import json
 import os
@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main():
     build = Path(sys.argv[1]).resolve()
-    document = (ROOT / "docs/record/vocabulary.md").read_text(encoding="utf-8")
+    document = (ROOT / "docs/api-examples.md").read_text(encoding="utf-8")
     examples = document.split("## Open, resume and wait\n", 1)[1].split("\n## ", 1)[0]
     blocks = re.findall(r"^```(\w+)\n(.*?)^```$", examples, re.M | re.S)
     assert [language for language, _ in blocks] == ["sh", "rust", "python", "python", "js", "go", "c"]

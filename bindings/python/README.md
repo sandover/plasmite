@@ -4,7 +4,7 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 
 ## Install
 
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ```bash
 uv add plasmite            # the library, in a uv project
@@ -61,9 +61,7 @@ pool.follow(tags=["error"])                   # only messages carrying every lis
 
 `follow` takes the same arguments. Choose one of `since`, `after`, and `last`.
 
-Save the last sequence you handled and pass it as `after` to resume.
-If the pool overwrote unread messages, opening or advancing the reader
-can raise `RetentionGapError`.
+Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader can raise `RetentionGapError`.
 
 ```python
 from pathlib import Path
@@ -83,21 +81,15 @@ while True:
         print(f"Missed {gap.missing} through {last}. Resuming at {gap.next_seq}.")
 ```
 
-`gap.missing` is the first sequence you missed and `gap.next_seq` the oldest
-one still retained. The example logs the loss and continues at `next_seq`.
+`gap.missing` is the first sequence you missed and `gap.next_seq` the oldest one still retained. The example logs the loss and continues at `next_seq`.
 
 Use `reader.get()` or `next(reader)` to wait for a message. Call `reader.get(timeout=2.0)` to wait up to two seconds. A timeout returns `None` and leaves the reader open. Pass `timeout=0` to poll. A finished reader raises `StopIteration`.
 
 ## Batches
 
-On local and HTTPS pools, `pool.feed_many(values, tags=...)` takes an
-iterable of dictionaries. Plasmite validates all entries before publishing,
-commits them together, and returns receipts in input order.
+On local and HTTPS pools, `pool.feed_many(values, tags=...)` takes an iterable of dictionaries. Plasmite validates all entries before publishing, commits them together, and returns receipts in input order.
 
-`reader.get_many(max=32, timeout=2)` waits for one message, then returns up
-to 32 available messages. It returns `None` if the wait expires and
-`[]` when a fetch reaches its end. Async pools and readers offer the
-same calls with `await`.
+`reader.get_many(max=32, timeout=2)` waits for one message, then returns up to 32 available messages. It returns `None` if the wait expires and `[]` when a fetch reaches its end. Async pools and readers offer the same calls with `await`.
 
 ## HTTPS pools and UDP
 
@@ -124,9 +116,7 @@ with open("udp://127.0.0.1:9701/sensors") as pool:
 
 Read with `reader.events()` or `reader.next_event(wait=...)` to include `UdpSkip` for ranges the server skipped and `UdpProgress` for subscription progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery and limits.
 
-Open a UDP pool with `source="sensor-a"` to label new messages. Use
-`pool.feed(payload, format="raw")` to send a byte string that the
-receiver reads as `message.data["bytes"]`.
+Open a UDP pool with `source="sensor-a"` to label new messages. Use `pool.feed(payload, format="raw")` to send a byte string that the receiver reads as `message.data["bytes"]`.
 
 ## Errors and threads
 
@@ -181,11 +171,11 @@ asyncio.run(main())
 
 Enter an async context or await `pool.follow()` or `pool.fetch()` to fix the read position before your next operation. Use `await anext(reader)` for one message, `async for message in reader` for a loop, or `await reader.get(timeout=2.0)` for a bounded wait. A zero timeout returns only a result that is already available. Cancelling a wait leaves the reader open and keeps any message it has already pulled for your next call. A second concurrent read raises `BusyError`. Exit the reader's context or call `await reader.aclose()` to close it.
 
-Use `await pool.feed(data, tags=["handoff"])` to write. A small local dictionary can commit inline when the pool lock is free. Larger values, contention and flushes go to a worker. HTTPS feeds run through the async HTTP transport. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
+Use `await pool.feed(data, tags=["handoff"])` to write. Local and HTTPS feeds return a receipt. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
 
 Use `plasmite.open("udp://127.0.0.1:9701/sensors", source="sensor-west")` to label new UDP messages. With either the synchronous or async pool, `feed(payload, format="raw")` sends bytes into the message's `data.bytes` field.
 
-See the [asyncio benchmarks](benchmarks/asyncio.md) for measurements and reproduction commands.
+See the [performance reports](https://github.com/sandover/plasmite/blob/main/docs/performance/README.md) for Python results.
 
 ## Building from source
 

@@ -8,6 +8,7 @@ New to Plasmite? Start with the [README](../README.md): it explains the model in
 | --- | --- |
 | Install the CLI or a library | [Distribution](record/distribution.md) |
 | Copy a recipe for a common task | [Cookbook](cookbook.md) |
+| Open a pool, resume a read or wait for a tagged reply | [API examples](api-examples.md) |
 | Let AI agents coordinate through pools | [Plasmite for agents](agents.md) |
 | Predict what a command does: pool references, reads, formats, exit codes | [CLI guide](cli.md) |
 | Share pools, connect a browser or AI client, or fix access | [Serving](record/serving.md) |
@@ -23,6 +24,6 @@ Each library has its own guide: [Rust](../README-crate.md), [Python](../bindings
 - [Building](building.md), [testing](record/testing.md) and [releasing](record/releasing.md): how to build, check and ship it.
 - [Specifications](../spec/README.md): exact behavior. The [2.0 contract](../spec/v2/SPEC.md) covers the CLI, libraries, HTTP, UDP and MCP.
 - [Validation reports](validation/README.md): dated checks on physical hardware, virtual machines and hosted CI, with the limits of each.
-- [Performance evidence](performance/README.md#reuse-a-result) explains how to choose a matching run and restore its samples.
+- [Performance evidence](performance/benchmarking.md#reuse-a-result) explains how to choose a matching run and restore its samples.
 
 The Ergo backlog in `.ergo/` tracks unfinished work. Git history keeps superseded proposals and investigations.

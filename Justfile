@@ -83,7 +83,7 @@ bindings-node-typecheck:
 # Run all language bindings tests and checks.
 bindings-test: bindings-go-test bindings-python-test bindings-node-test bindings-node-typecheck
 
-# Run the examples from the vocabulary page against the built artifacts.
+# Run the API examples against the built artifacts.
 api-examples-smoke:
 	python3 scripts/api_examples_smoke.py target/debug
 

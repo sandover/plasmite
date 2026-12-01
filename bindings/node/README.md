@@ -4,7 +4,7 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 
 ## Install
 
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/record/vocabulary.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
 ```bash
 npm install plasmite
@@ -56,9 +56,7 @@ await pool.follow({ tags: ["error"] });              // only messages carrying e
 
 `follow` takes the same options. Choose one of `since`, `after`, and `last`. Use `pool.follow({ after: seq })` to resume just past a saved sequence. The binding throws when a sequence exceeds `Number.MAX_SAFE_INTEGER`.
 
-Save the last sequence you handled and pass it as `after` to resume.
-If the pool overwrote unread messages, opening or advancing the reader
-can throw a `RetentionGap` error.
+Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader can throw a `RetentionGap` error.
 
 ```js
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -81,20 +79,15 @@ for (;;) {
 }
 ```
 
-`err.missing` is the first sequence you missed and `err.nextSeq` the oldest
-one still retained. The example logs the loss and continues at `nextSeq`.
+`err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained. The example logs the loss and continues at `nextSeq`.
 
 Use `await reader.read()` to get one message. Pass `{ timeoutMs: 2000 }` to bound the wait. A timeout returns `null` and leaves the reader open. `reader.read({ timeoutMs: 0 })` polls. Declare pools and readers with `await using` to close them at scope exit. You can also close them explicitly or pass `signal` from an `AbortController` when you open a reader.
 
 ## Batches
 
-Use `await pool.feedMany(values, { tags })` on a local or HTTPS pool.
-Plasmite validates every object before publishing, commits the batch
-together, and returns receipts in input order.
+Use `await pool.feedMany(values, { tags })` on a local or HTTPS pool. Plasmite validates every object before publishing, commits the batch together, and returns receipts in input order.
 
-`await reader.readMany({ max: 32, timeoutMs: 2000 })` waits for one
-message, then returns up to 32 available messages. It returns `null`
-if the wait expires and `[]` when a fetch reaches its end.
+`await reader.readMany({ max: 32, timeoutMs: 2000 })` waits for one message, then returns up to 32 available messages. It returns `null` if the wait expires and `[]` when a fetch reaches its end.
 
 ## HTTPS pools and UDP
 
@@ -107,7 +100,7 @@ await using pool = await openPool("https://pools.example.net:9743/sensors", { cr
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 ```
 
-To supply a bearer token directly, call `openPool(url, { token })`. That path uses Node's certificate checks and sends a token only over HTTPS or to a loopback address. Use `plasmite/advanced` for server-wide administration through the portable HTTP client.
+To supply a bearer token directly, call `openPool(url, { token })`. That path uses Node's certificate checks and sends a token only over HTTPS or to a loopback address. Use `plasmite/advanced` for server-wide administration through the HTTP client.
 
 UDP trades delivery guarantees for low overhead. A send resolves once the operating system accepts the datagram. Reads deliver frames in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
@@ -143,7 +136,6 @@ const message = await reader.read();
 if (message !== null) {
   console.log(message.seq, message.field("temp_c"));
   console.log(String(message));
-  await pool.feed(message);
   await pool.feed(message);
 }
 ```
