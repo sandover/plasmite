@@ -2,9 +2,12 @@
 bindings/node/portable-core/** -text
 c/** -text
 src/abi_builder.rs -text
+src/api/feed_numbers.rs -text
 src/core/error.rs -text
+src/core/json/** -text
 src/core/lite3/** -text
 src/interface_wire.rs -text
 src/view.rs -text
 src/view/** -text
 vendor/lite3/** -text whitespace=-trailing-space
+vendor/yyjson/** -text
