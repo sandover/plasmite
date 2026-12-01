@@ -353,6 +353,29 @@ one workload on two hosts.
 python3 scripts/benchmark_catalog.py restore retained-reads https-read-ahead-mac-debian /tmp/https-read-ahead
 ```
 
+### Debian ARM64 with limited CPU and memory
+
+The Debian guest ran both CLIs, the Python verifier, and the HTTPS
+servers in one group capped at a quarter of one CPU and 512 MiB.
+The pools used ext4. Each trial checked 10,000 retained 16 KiB logs
+and the next live record. The same pipe stayed open throughout.
+
+| Build and transport | First checked record | Drain history | Next live record |
+| --- | ---: | ---: | ---: |
+| 1.3.0 `04db8c01`, local | 2.18 ms (0.98–2.73) | 8.09 s (7.68–9.00) | 1.39 ms (1.17–1.53) |
+| 2.0 `e1a4f78f`, local | 2.75 ms (1.68–69.17) | 6.32 s (5.81–6.48) | 3.36 ms (2.90–82.94) |
+| 1.3.0 `04db8c01`, HTTPS | 49.16 ms (45.13–51.01) | 56.49 s (42.02–74.55) | 1,202 ms (44–4,853) |
+| 2.0 `e1a4f78f`, HTTPS | 7.00 ms (3.24–82.53) | 10.50 s (9.09–11.10) | 6.69 ms (5.13–87.68) |
+
+The table gives medians and ranges from five paired trials per
+transport. 2.0 cut median drain by 22% locally and 81% over HTTPS.
+Both builds exceeded two seconds with the verifier sharing the
+limited CPU. The first record and drain include CLI startup.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads limited-debian-log-catch-up /tmp/debian-limited-catch-up
+```
+
 ### Windows x64 under emulation
 
 The Windows ARM64 guest verified the same 10,000 records and the

@@ -1461,6 +1461,12 @@
           "sha256": "928e75ac5ef311f610f528f7eddf5e7667b1e73e934f3ee638ab9043bcac1e2b"
         },
         {
+          "id": "limited-debian-log-catch-up",
+          "archive": "retained-debian-limited-2026-11-30.tar.gz",
+          "prefix": "retained-debian",
+          "sha256": "52d6cd06a4b84c7887ae81e34ed0462b77373785a9089513ed54c432d3652fc9"
+        },
+        {
           "id": "native-windows-log-catch-up",
           "archive": "retained-windows-arm64-2026-11-30.tar.gz",
           "prefix": "retained-windows",
