@@ -131,6 +131,7 @@ class Pool:
         self._opening: asyncio.Future[_SyncPool | _SyncUdpPool] | None = None
         self._closed = False
         self._remote = False
+        self._inline_feeds = 0
 
     async def _get_pool(self) -> _SyncPool | _SyncUdpPool:
         if self._closed:
@@ -159,15 +160,21 @@ class Pool:
             return await _feed_http(pool, value, tags, _durability_code(durability), format)
         policy = _durability_code(durability)
         if policy == Durability.FAST and type(value) is dict and format is None:
+            if self._inline_feeds == 64:
+                self._inline_feeds = 0
+                await asyncio.sleep(0)
             tags = None if tags is None else list(tags)
             result = pool._try_fast_feed(value, tags)
             if isinstance(result, Receipt):
+                self._inline_feeds += 1
                 return result
+            self._inline_feeds = 0
             if result is not None:
                 return await _work(pool._finish_fast_feed, result)
             return await _work(pool.feed, value, tags, policy)
         # Own the caller's raw bytes before yielding. The worker handles
         # other feed forms and durability levels.
+        self._inline_feeds = 0
         if format == "json":
             value = _feed_input(value, format, tags)
         return await _work(pool.feed, value, tags, policy, format=format)

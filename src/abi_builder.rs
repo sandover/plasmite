@@ -182,17 +182,31 @@ impl Builder {
             return false;
         }
         let tags = self.tags.iter().map(|tag| tag.len().saturating_add(8));
-        let entries = self.containers.iter().flat_map(|container| {
-            container.values.iter().map(|(key, entry)| {
+        // A shallow text payload can be copied and checked inline without
+        // raising the budget for walking many values or encoding byte fields.
+        let mut text_allowance = if self.containers.len() == 1 {
+            16 * 1024
+        } else {
+            0
+        };
+        let entries = self
+            .containers
+            .iter()
+            .flat_map(|container| container.values.iter())
+            .map(|(key, entry)| {
                 let text = match entry {
+                    Entry::Scalar(value) if value.kind == sys::TYPE_STRING => {
+                        let covered = text_allowance.min(value.text.len());
+                        text_allowance -= covered;
+                        value.text.len() - covered
+                    }
                     Entry::Scalar(value) => value.text.len(),
                     Entry::Container(_) => 0,
                 };
                 32_usize
                     .saturating_add(key.as_ref().map_or(0, |key| key.len()))
                     .saturating_add(text)
-            })
-        });
+            });
         tags.chain(entries)
             .try_fold(0, |used, charge| {
                 (charge <= BUDGET - used).then(|| used + charge)

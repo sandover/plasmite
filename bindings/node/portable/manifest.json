@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 102291,
-  "sha256": "4e359349000272c6c3473ae03f93262f11a3c2aadd39bea2b0565bc5acc11935",
+  "bytes": 102055,
+  "sha256": "8ddfba79ea12ab964b2ce65337ca462ae43ebc9b2bdc0c63e00a764c73a69085",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
@@ -12,7 +12,7 @@
     "bindings/node/portable-core/src/lib.rs": "4cfd848c4e4a2c17bcfc1924117ab71c17d49397c0b336d8f1726771fe06a8dd",
     "bindings/node/portable-core/src/core.rs": "b18ecbf07009e5fd7d578182848deaf7ab8e5bc3a06ea8f3e797b1f1d58adcac",
     "src/core/error.rs": "18a0b4b925735dd9aee2986d0a40cf37323662a4fa12d162258cd718443ffdd1",
-    "src/abi_builder.rs": "f2c29c5c45c746ec31120dba238358a523cbdb5a56e332c79f593604b5baea4d",
+    "src/abi_builder.rs": "d0eba796c0806b43fa5ed6e16bd7ecfcbe1c2512cd59c8247392f7b62debdf6d",
     "src/api/feed_numbers.rs": "13158e9e92069e0d02d02a1478ea3faee0e7e67e71e3a703a6d952c9c9ad5777",
     "src/view.rs": "e967e9f4bba4a0b5d9c35246f214b83c7c4cf57fb9cc72c8b27b0c074c555cd3",
     "src/interface_wire.rs": "99239811fe60f1a5394d8475800ed7a356a920ed5127c06cab79d923d7b865cb",
@@ -25,7 +25,7 @@
     "src/view/de.rs": "ccad7dd146a88ee4cad137ef84e429f25be904d6b274eaa05690b4011782082c",
     "src/view/json.rs": "07a26a3130ec4ae13329fcc46b6cf35b9e0f857fd63b22019b1af25b2d146d88",
     "src/view/owned.rs": "d1e7d4d41d8533a9e2271eb6d0b43d6f409f6ecf63cc413e11ac3788158b05b9",
-    "src/view/ser.rs": "dcb111b55c758ba52e56204fe319b4ffa53b1784cfcffe2b746ff310547a4b42",
+    "src/view/ser.rs": "1c49e937bfb0cf989556a0a2e48b31486415be7e78f0c34b5c4b5a5204d99e53",
     "src/view/text.rs": "5590a42faa989505df220e4410b0eaa2642130bd438d0f3066a4c11c8362adfd",
     "vendor/yyjson/yyjson.c": "c329032b706ea07f9390f32178097d42d0f4c2783d37b41f9db2cd4bb31515fb",
     "vendor/yyjson/yyjson.h": "ae5d284346ca19399ce02a66e2de3466ca29600a1c222921ab8263c16db4ad6f"

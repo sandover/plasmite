@@ -12,7 +12,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::atomic::Ordering;
 
 pub(crate) use crate::core::json::MAX_JSON_BYTES as MAX_PAYLOAD_ABS;
-pub(crate) const MAX_INLINE_RECORD_BYTES: usize = 16 * 1024;
+pub(crate) const MAX_INLINE_RECORD_BYTES: usize = 20 * 1024;
 pub(crate) const MAGIC: &str = "plasmite-text-2";
 const GUIDE: usize = 8192;
 const DESCRIPTION: usize = 8192;

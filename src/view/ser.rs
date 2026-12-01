@@ -247,7 +247,15 @@ impl ValueWriter for JsonWriter {
                     serde_json::to_writer(output, text).map_err(invalid)?;
                 } else {
                     use base64::{Engine, engine::general_purpose::STANDARD};
-                    serde_json::to_writer(output, &STANDARD.encode(bytes)).map_err(invalid)?;
+                    let len = base64::encoded_len(bytes.len(), true)
+                        .ok_or_else(|| invalid("byte field is too large"))?;
+                    output.push(b'"');
+                    let start = output.len();
+                    output.resize(start + len, 0);
+                    STANDARD
+                        .encode_slice(bytes, &mut output[start..])
+                        .map_err(invalid)?;
+                    output.push(b'"');
                     self.types
                         .insert(self.path.clone(), "bytes/base64".to_owned());
                 }

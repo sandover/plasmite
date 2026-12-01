@@ -191,7 +191,8 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
         native = await self.pool._get_pool()
         if not hasattr(native._backend, "try_append_receipt"):
             self.skipTest("typed inline feed needs the native extension")
-        value = {"text": "a" * 5000}
+        text = "a" * (24 * 1024)
+        value = {"text": text}
         entered = asyncio.Event()
         release = threading.Event()
         loop = asyncio.get_running_loop()
@@ -212,7 +213,34 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 release.set()
             receipt = await task
         async with self.pool.fetch(since=receipt.seq) as reader:
-            self.assertEqual((await anext(reader)).field("text"), "a" * 5000)
+            self.assertEqual((await anext(reader)).field("text"), text)
+
+    async def test_ready_text_feeds_allow_other_tasks_to_run(self):
+        async with self.client.create_pool("text", 4 * 1024 * 1024) as pool:
+            native = await pool._get_pool()
+            if not hasattr(native._backend, "try_append_receipt"):
+                self.skipTest("typed inline feed needs the native extension")
+            value = {"text": "a" * (16 * 1024)}
+            sequences = []
+            at_turn = []
+            asyncio.get_running_loop().call_soon(lambda: at_turn.append(len(sequences)))
+            with patch.object(native, "_finish_fast_feed", side_effect=AssertionError("ready feed must stay inline")):
+                for _ in range(96):
+                    sequences.append((await pool.feed(value)).seq)
+            self.assertEqual(sequences, list(range(1, 97)))
+            self.assertTrue(0 < at_turn[0] < len(sequences))
+
+    async def test_text_feed_defers_when_retiring_large_records(self):
+        native = await self.pool._get_pool()
+        if not hasattr(native._backend, "try_append_receipt"):
+            self.skipTest("typed inline feed needs the native extension")
+        value = {"text": "a" * (16 * 1024)}
+        with patch.object(native, "_finish_fast_feed", wraps=native._finish_fast_feed) as worker:
+            receipts = [await self.pool.feed(value) for _ in range(8)]
+            self.assertGreater(worker.call_count, 0)
+        self.assertEqual([receipt.seq for receipt in receipts], list(range(1, 9)))
+        async with self.pool.fetch(since=receipts[-1].seq) as reader:
+            self.assertEqual((await anext(reader)).data, value)
 
     async def test_retention_gap_survives_cancelled_wait(self):
         async with self.pool.follow() as reader:
