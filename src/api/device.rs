@@ -88,6 +88,7 @@ pub fn decode_feed(
 }
 
 pub(super) fn encode_feed(view: &MessageView) -> Result<Vec<u8>, Error> {
+    view.validate_feed_tags()?;
     #[derive(Serialize)]
     struct Body<'a> {
         data: &'a RawValue,
@@ -110,10 +111,12 @@ pub(super) fn encode_feed(view: &MessageView) -> Result<Vec<u8>, Error> {
         types: view.json_byte_types()?,
         source: view.source().map(str::to_owned),
     };
-    let tags = view.tags()?;
-    crate::view::validate_tags(tags.iter().copied())?;
-    serde_json::to_vec(&Body { data, tags, meta })
-        .map_err(|error| invalid_feed().with_source(error))
+    serde_json::to_vec(&Body {
+        data,
+        tags: view.tags()?,
+        meta,
+    })
+    .map_err(|error| invalid_feed().with_source(error))
 }
 
 #[cfg(test)]

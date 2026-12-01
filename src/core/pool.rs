@@ -975,6 +975,7 @@ impl Pool {
         view: &crate::view::MessageView,
         options: AppendOptions,
     ) -> Result<u64, Error> {
+        view.validate_feed_tags()?;
         if let Some(body) = view.text_body() {
             return self.append_stored(body, options);
         }
@@ -1484,6 +1485,26 @@ mod tests {
         let json = crate::api::message_json_from_frame(frame).expect("message JSON");
         serde_json::from_slice::<serde_json::Value>(&json).expect("message")["data"]["value"]
             .clone()
+    }
+
+    #[test]
+    fn legacy_empty_tag_is_readable_but_cannot_be_appended() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut pool =
+            Pool::create(dir.path().join("destination"), PoolOptions::new(65536)).unwrap();
+        let legacy = MessageView::from_text_body(
+            br#"{"meta":{"tags":[""]},"data":{}}"#.to_vec(),
+            1,
+            1,
+            crate::core::cursor::CANONICAL_TEXT,
+        )
+        .unwrap();
+        assert_eq!(legacy.tags().unwrap(), [""]);
+        let err = pool
+            .append_view_with_options(&legacy, AppendOptions::default())
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Usage);
+        assert_eq!(pool.bounds().unwrap().newest_seq, None);
     }
 
     #[test]
