@@ -641,14 +641,14 @@ func TestHTTPSPoolReference(t *testing.T) {
 	if _, err := live.Next(short); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("idle wait returned %v", err)
 	}
-	first, err := created.feedNativeReceipt(map[string]any{"from": "go"}, []string{"test"})
+	first, err := created.FeedReceipt(map[string]any{"from": "go"}, []string{"test"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	message, err := live.Next(ctx)
-	if err != nil || message.Seq() != first.Seq || message.Time().UnixNano() != int64(first.Time) {
+	if err != nil || message.Seq() != first.Seq || !message.Time().Equal(first.Time) {
 		t.Fatalf("follow: %#v, %v", message, err)
 	}
 	if message.Sender() != "binding-test" {

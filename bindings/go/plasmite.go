@@ -247,11 +247,7 @@ func (p *Pool) Feed(ctx context.Context, value any, options ...FeedOption) (Rece
 	if p.unreliable != nil {
 		return Receipt{}, p.unreliable.Feed(value, config.tags, durability...)
 	}
-	message, err := p.native.Feed(value, config.tags, durability...)
-	if err != nil {
-		return Receipt{}, err
-	}
-	return Receipt{Seq: message.Seq(), Time: message.Time()}, nil
+	return p.native.FeedReceipt(value, config.tags, durability...)
 }
 
 // FeedMany publishes every value in the batch together.

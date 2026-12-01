@@ -1,6 +1,7 @@
 //! Pinned Go inputs borrow text and sealed source snapshots for one native call.
 //! Mutable byte and JSON results must be private value-at-visit snapshots.
-use crate::abi::{borrow_pool, fail, pls_error, pls_pool};
+use crate::abi::{borrow_pool, fail, pls_error, pls_feed_receipt, pls_pool};
+use crate::abi_remote::PoolHandle;
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
 use crate::core::json::{ParsedJson, sys};
@@ -149,22 +150,30 @@ fn input_path(nodes: &[Node], mut index: usize) -> Result<String, Error> {
     Ok(path)
 }
 
+unsafe fn root_json(nodes: &[Node]) -> Result<&[u8], Error> {
+    if let [root] = nodes {
+        return unsafe { span(&root.text) };
+    }
+    Err(usage("invalid JSON root children"))
+}
+
 unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error> {
     let root = input_root(nodes)?;
     let tags = unsafe { tags(tag_spans) }?;
     if root.kind == 9 {
-        if nodes.len() != 1 {
-            return Err(usage("invalid JSON root children"));
-        }
-        return MessageView::from_text_json(unsafe { span(&root.text) }?, &tags, None);
+        return MessageView::from_text_json(unsafe { root_json(nodes) }?, &tags, None);
     }
+    unsafe { serialize_nodes(nodes, root) }?.finish(&tags, None)
+}
+
+unsafe fn serialize_nodes(nodes: &[Node], root: &Node) -> Result<JsonWriter, Error> {
     let mut builder = JsonWriter::default();
     if root.kind == 14 {
         if nodes.len() != 1 {
             return Err(usage("invalid source root children"));
         }
         unsafe { copy_text_node(&mut builder, 0, Some("data"), root, 1) }?;
-        return builder.finish(&tags, None);
+        return Ok(builder);
     }
     if root.kind != 7 {
         return Err(usage("data must be object"));
@@ -263,7 +272,7 @@ unsafe fn build(nodes: &[Node], tag_spans: &[Span]) -> Result<MessageView, Error
     for parent in (1..=ancestors.len()).rev() {
         builder.close(parent).map_err(CodecError::usage)?;
     }
-    builder.finish(&tags, None)
+    Ok(builder)
 }
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn pls_go_append_nodes(
@@ -274,10 +283,11 @@ pub unsafe extern "C" fn pls_go_append_nodes(
     tag_count: usize,
     durability: u32,
     out: *mut *const pls_message_view,
+    receipt: *mut pls_feed_receipt,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if out.is_null() {
-        return fail(error, usage("null append result"));
+    if out.is_null() == receipt.is_null() || (!receipt.is_null() && pool.is_null()) {
+        return fail(error, usage("expected one append result"));
     }
     let mut pool = if pool.is_null() {
         None
@@ -297,14 +307,52 @@ pub unsafe extern "C" fn pls_go_append_nodes(
             let nodes = unsafe { slice(nodes, count)? };
             let tag_spans = unsafe { slice(tag_spans, tag_count)? };
             if let Some(pool) = pool.as_mut()
-                && matches!(&pool.pool, crate::abi_remote::PoolHandle::Local(_))
+                && !receipt.is_null()
+            {
+                let committed = match &mut pool.pool {
+                    PoolHandle::Local(pool) => {
+                        let root = input_root(nodes)?;
+                        let tags = unsafe { tags(tag_spans) }?;
+                        if root.kind == 9 {
+                            // Root MarshalJSON output keeps its original JSON tokens.
+                            let json = unsafe { root_json(nodes) }?;
+                            let view = pool.feed_prepared_json(json, &tags, durability)?;
+                            crate::api::FeedReceipt {
+                                seq: view.seq,
+                                time: view.time,
+                            }
+                        } else {
+                            let body = unsafe { serialize_nodes(nodes, root) }?
+                                .finish_builder_body(
+                                    tags.into_iter().map(str::to_owned).collect(),
+                                    pool.source.as_deref(),
+                                )?;
+                            pool.append_prepared_text(&body, durability)?
+                        }
+                    }
+                    PoolHandle::Remote(pool) => {
+                        let view = unsafe { build(nodes, tag_spans) }?;
+                        let view = match pool.source.as_deref() {
+                            Some(source) => view.with_source(source)?,
+                            None => view,
+                        };
+                        pool.feed_view_receipt(&view, durability)?
+                    }
+                };
+                unsafe {
+                    receipt.write(pls_feed_receipt {
+                        seq: committed.seq,
+                        time: committed.time,
+                    });
+                }
+                return Ok(());
+            }
+            if let Some(pool) = pool.as_mut()
+                && matches!(&pool.pool, PoolHandle::Local(_))
             {
                 let root = input_root(nodes)?;
                 if root.kind == 9 {
-                    if nodes.len() != 1 {
-                        return Err(usage("invalid JSON root children"));
-                    }
-                    let payload = unsafe { span(&root.text) }?;
+                    let payload = unsafe { root_json(nodes) }?;
                     let tags = unsafe { tags(tag_spans) }?;
                     return publish(
                         pool.pool.feed_prepared_json(payload, &tags, durability)?,

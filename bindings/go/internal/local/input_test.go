@@ -161,6 +161,29 @@ func TestNativeAppendRejectsBeforePublicationAndForwardsViews(t *testing.T) {
 	}
 }
 
+func TestReceiptKeepsRootMarshalJSONTokens(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "receipt-hook")
+	raw := []byte(`{"z":-0,"a":9223372036854775807,"z":0.0}`)
+	calls := 0
+	hook := inputJSONHook{run: func() ([]byte, error) {
+		calls++
+		return raw, nil
+	}}
+	receipt, err := pool.FeedReceipt(hook, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view, err := pool.getView(receipt.Seq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte(`"data":` + string(raw) + "}")
+	if calls != 1 || receipt.Time.UnixNano() != int64(view.Time()) ||
+		!bytes.HasSuffix(view.text, want) {
+		t.Fatalf("root JSON tokens or receipt changed: %s, %v", view.text, receipt)
+	}
+}
+
 type inputEmbedded struct {
 	Label string `json:"label"`
 	Count int    `json:"count"`

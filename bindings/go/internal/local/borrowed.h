@@ -2,8 +2,6 @@
 #define PLASMITE_GO_BORROWED_H
 #define PLS_INTERNAL_ABI
 #include "plasmite.h"
-int pls_internal_pool_feed(pls_pool_t *, pls_feed_input_kind_t, const void *, size_t,
-    const pls_feed_options_t *, const pls_message_t **, pls_error_t **);
 bool pls_internal_views_share_storage(const pls_message_t *, const pls_message_t *);
 typedef struct {
     uint32_t kind, reserved;
@@ -66,15 +64,17 @@ typedef struct {
     pls_go_input_span_t key, text;
 } pls_go_input_node_t;
 
-int pls_go_append_nodes(pls_pool_t *,const pls_go_input_node_t *,size_t,const pls_go_input_span_t *,size_t,uint32_t,const pls_message_view_t **,pls_error_t **);
+int pls_go_append_nodes(pls_pool_t *,const pls_go_input_node_t *,size_t,const pls_go_input_span_t *,size_t,uint32_t,const pls_message_view_t **,pls_feed_receipt_t *,pls_error_t **);
 typedef struct {
     int status;
     pls_error_t *error;
     const pls_message_view_t *owner;
+    pls_feed_receipt_t receipt;
 } pls_go_input_result_t;
-static inline pls_go_input_result_t pls_go_append_input(pls_pool_t *pool,const pls_go_input_node_t *nodes,size_t count,const pls_go_input_span_t *tags,size_t tag_count,uint32_t durability) {
+static inline pls_go_input_result_t pls_go_append_input(pls_pool_t *pool,const pls_go_input_node_t *nodes,size_t count,const pls_go_input_span_t *tags,size_t tag_count,uint32_t durability,bool receipt_only) {
     pls_go_input_result_t result={0};
-    result.status=pls_go_append_nodes(pool,nodes,count,tags,tag_count,durability,&result.owner,&result.error);
+    result.status=pls_go_append_nodes(pool,nodes,count,tags,tag_count,durability,
+        receipt_only ? NULL : &result.owner, receipt_only ? &result.receipt : NULL, &result.error);
     return result;
 }
 

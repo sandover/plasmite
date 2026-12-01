@@ -244,6 +244,39 @@ func (p *Pool) Feed(value any, tags []string, opts ...FeedOption) (*api.Message,
 	return view.message(), nil
 }
 
+// FeedReceipt appends a Go value, JSON object, or forwarded message.
+func (p *Pool) FeedReceipt(value any, tags []string, opts ...FeedOption) (api.Receipt, error) {
+	if p == nil {
+		return api.Receipt{}, closedError("pool")
+	}
+	switch input := value.(type) {
+	case api.Message:
+		return p.FeedReceipt(&input, tags, opts...)
+	case *api.Message:
+		source, err := forwardSource(input, tags)
+		if err != nil {
+			return api.Receipt{}, err
+		}
+		return p.forwardReceipt(source, api.ApplyFeedOptions(opts...).Durability)
+	case api.JSON:
+		receipt, err := p.feedJSONReceipt(input, tags, opts...)
+		if err != nil {
+			return api.Receipt{}, err
+		}
+		return makeReceipt(receipt.Seq, receipt.Time), nil
+	default:
+		result, err := p.appendValue(value, tags, true, opts...)
+		if err != nil {
+			return api.Receipt{}, err
+		}
+		return makeReceipt(uint64(result.receipt.seq), uint64(result.receipt.time)), nil
+	}
+}
+
+func makeReceipt(seq, timeNS uint64) api.Receipt {
+	return api.Receipt{Seq: seq, Time: time.Unix(int64(timeNS/1_000_000_000), int64(timeNS%1_000_000_000)).UTC()}
+}
+
 func (p *Pool) feedNativeReceipt(value any, tags []string, opts ...FeedOption) (*feedReceipt, error) {
 	if view, ok := value.(messageView); ok {
 		return p.feedNativeReceipt(&view, tags, opts...)
@@ -271,6 +304,9 @@ func (p *Pool) feedNativeReceipt(value any, tags []string, opts ...FeedOption) (
 type feedReceipt struct{ Seq, Time uint64 }
 
 func (p *Pool) feedJSONReceipt(payload []byte, tags []string, opts ...FeedOption) (*feedReceipt, error) {
+	if len(opts) > 0 {
+		payload = append([]byte(nil), payload...)
+	} // options may mutate caller input
 	durability := api.ApplyFeedOptions(opts...).Durability
 	if p == nil {
 		return nil, closedError("pool")

@@ -7,6 +7,7 @@ import (
 	"io"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -118,6 +119,22 @@ func TestPublicPoolWorkflow(t *testing.T) {
 	if len(sequences) != 1 || sequences[0] != written.Seq {
 		t.Fatalf("fetch returned %v", sequences)
 	}
+	raw := []byte(`{"id":9223372036854775808}`)
+	if _, err := pool.FeedJSON(ctx, raw); !errors.Is(err, plasmite.ErrUsage) ||
+		!strings.Contains(err.Error(), "9223372036854775808") || !strings.Contains(err.Error(), "/data/id") {
+		t.Fatalf("out-of-range integer returned %v", err)
+	}
+	raw = []byte(`{"id":9223372036854775807, "value":-0.0}`)
+	receipt, err := pool.FeedJSON(ctx, raw, plasmite.Tags("explicit"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	stored := fetchOne(t, ctx, pool, receipt.Seq)
+	if receipt.Seq != written.Seq+1 || !stored.Time().Equal(receipt.Time) ||
+		!strings.HasSuffix(stored.String(), `"data":`+string(raw)+"}") ||
+		!slices.Equal(stored.Tags(), []string{"explicit"}) {
+		t.Fatalf("JSON feed did not match its receipt, original bytes, or tags: %v", stored)
+	}
 }
 
 func TestOpenFileAndUDPOptions(t *testing.T) {
@@ -163,7 +180,7 @@ func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := fetchOne(t, ctx, source, receipt.Seq)
-	if message.Source() != "kitchen-pi" || message.Sender() != "" {
+	if !message.Time().Equal(receipt.Time) || message.Source() != "kitchen-pi" || message.Sender() != "" {
 		t.Fatalf("fresh message declaration missing: %v", message)
 	}
 
@@ -177,7 +194,7 @@ func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
 		t.Fatal(err)
 	}
 	copy := fetchOne(t, ctx, destination, forwarded.Seq)
-	if copy.Source() != "kitchen-pi" || copy.Sender() != "" {
+	if !copy.Time().Equal(forwarded.Time) || copy.Source() != "kitchen-pi" || copy.Sender() != "" {
 		t.Fatalf("forwarded message lost its declaration: %v", copy)
 	}
 	var decoded sample

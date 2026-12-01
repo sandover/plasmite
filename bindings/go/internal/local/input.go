@@ -8,7 +8,6 @@ import "C"
 import (
 	"reflect"
 	"runtime"
-	"time"
 	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
@@ -34,17 +33,7 @@ func (p *Pool) feedView(value any, tags []string, options ...FeedOption) (*messa
 		durability := api.ApplyFeedOptions(options...).Durability
 		return p.forwardText(&snapshot, durability)
 	}
-	input := nativeInput{}
-	defer input.pin.Unpin()
-	if err := input.collect(reflect.ValueOf(value), ^uintptr(0), "", false, 1); err != nil {
-		return nil, err
-	}
-	cfg := api.ApplyFeedOptions(options...)
-	if err := input.tagValues(tags); err != nil {
-		return nil, err
-	}
-	result, err := p.appendNative(&input, cfg.Durability)
-	runtime.KeepAlive(value)
+	result, err := p.appendValue(value, tags, false, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -55,6 +44,14 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 	if p == nil {
 		return nil, closedError("pool")
 	}
+	source, err := forwardSource(input, tags)
+	if err != nil {
+		return nil, err
+	}
+	return p.forwardText(source, api.ApplyFeedOptions(options...).Durability)
+}
+
+func forwardSource(input *api.Message, tags []string) (*messageView, error) {
 	source, ok := message.StoredEncoding(input).(*messageView)
 	if !ok || source.text == nil {
 		return nil, invalidArgumentError("missing message")
@@ -62,8 +59,7 @@ func (p *Pool) feedMessage(input *api.Message, tags []string, options ...FeedOpt
 	if tags != nil {
 		return nil, invalidArgumentError("cannot supply tags when forwarding a message")
 	}
-	durability := api.ApplyFeedOptions(options...).Durability
-	return p.forwardText(source, durability)
+	return source, nil
 }
 
 // feedJSONView parses explicit JSON once under the strict integer-token policy.
@@ -82,7 +78,7 @@ func (p *Pool) feedJSONView(raw []byte, tags []string, options ...FeedOption) (*
 	if err := input.tagValues(tags); err != nil {
 		return nil, err
 	}
-	result, err := p.appendNative(&input, cfg.Durability)
+	result, err := p.appendNative(&input, cfg.Durability, false)
 	runtime.KeepAlive(raw)
 	if err != nil {
 		return nil, err
@@ -129,10 +125,7 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 	}
 	receipts := make([]api.Receipt, count)
 	for index, receipt := range native {
-		receipts[index] = api.Receipt{
-			Seq:  uint64(receipt.seq),
-			Time: time.Unix(int64(receipt.time/1_000_000_000), int64(receipt.time%1_000_000_000)).UTC(),
-		}
+		receipts[index] = makeReceipt(uint64(receipt.seq), uint64(receipt.time))
 	}
 	return receipts, nil
 }
@@ -150,7 +143,7 @@ func encodeBatchValue(value reflect.Value, tags []string) ([]byte, error) {
 	if len(input.tags) > 0 {
 		tagSpans = &input.tags[0]
 	}
-	result := C.pls_go_append_input(nil, &input.nodes[0], C.size_t(len(input.nodes)), tagSpans, C.size_t(len(input.tags)), 0)
+	result := C.pls_go_append_input(nil, &input.nodes[0], C.size_t(len(input.nodes)), tagSpans, C.size_t(len(input.tags)), 0, false)
 	runtime.KeepAlive(input)
 	if result.status != 0 {
 		return nil, fromCError(result.error)
@@ -158,7 +151,22 @@ func encodeBatchValue(value reflect.Value, tags []string) ([]byte, error) {
 	return adoptText(result.owner).JSON()
 }
 
-func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.pls_go_input_result_t, error) {
+func (p *Pool) appendValue(value any, tags []string, receiptOnly bool, options ...FeedOption) (C.pls_go_input_result_t, error) {
+	input := nativeInput{}
+	defer input.pin.Unpin()
+	if err := input.collect(reflect.ValueOf(value), ^uintptr(0), "", false, 1); err != nil {
+		return C.pls_go_input_result_t{}, err
+	}
+	cfg := api.ApplyFeedOptions(options...)
+	if err := input.tagValues(tags); err != nil {
+		return C.pls_go_input_result_t{}, err
+	}
+	result, err := p.appendNative(&input, cfg.Durability, receiptOnly)
+	runtime.KeepAlive(value)
+	return result, err
+}
+
+func (p *Pool) appendNative(input *nativeInput, durability Durability, receiptOnly bool) (C.pls_go_input_result_t, error) {
 	p.mu.Lock()
 	if p.ptr == nil {
 		p.mu.Unlock()
@@ -168,7 +176,7 @@ func (p *Pool) appendNative(input *nativeInput, durability Durability) (C.pls_go
 	if len(input.tags) > 0 {
 		tags = &input.tags[0]
 	}
-	result := C.pls_go_append_input(p.ptr, &input.nodes[0], C.size_t(len(input.nodes)), tags, C.size_t(len(input.tags)), C.uint32_t(durability))
+	result := C.pls_go_append_input(p.ptr, &input.nodes[0], C.size_t(len(input.nodes)), tags, C.size_t(len(input.tags)), C.uint32_t(durability), C.bool(receiptOnly))
 	p.mu.Unlock() // result owns its bytes independently of the pool
 	runtime.KeepAlive(input)
 	if result.status != 0 {
