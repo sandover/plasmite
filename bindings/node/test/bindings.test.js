@@ -371,6 +371,20 @@ test("a time start seeks retained history on a worker", async () => {
     assert.equal((await reader.next()).value.seq, target.seq);
     assert.equal((await reader.next()).done, true);
 
+    // Overlap an ordinary retained open with worker-backed time seeks on
+    // this same handle. A short open may queue, and still returns a reader.
+    const timeSeeks = Array.from({ length: 4 }, () => pool.fetch({ since: at(target.time) }));
+    await new Promise(resolve => setImmediate(resolve));
+    const retained = pool.fetch({ since: target.seq });
+    const concurrent = await Promise.all([...timeSeeks, retained]);
+    try {
+      for (const pendingReader of concurrent) {
+        assert.equal((await pendingReader.next()).value.seq, target.seq);
+      }
+    } finally {
+      for (const pendingReader of concurrent) pendingReader.close();
+    }
+
     const controller = new AbortController();
     const openingLive = pool.follow({ since: "1h", signal: controller.signal });
     controller.abort();

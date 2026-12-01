@@ -667,12 +667,12 @@ impl Pool {
         tags: Vec<String>,
         view: Option<bool>,
     ) -> Result<Either<Stream, AsyncTask<OpenReaderTask>>> {
+        let handle = self
+            .handle
+            .as_ref()
+            .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?;
         let task = OpenReaderTask {
-            handle: self
-                .handle
-                .as_ref()
-                .cloned()
-                .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
+            handle: handle.clone(),
             finite,
             kind,
             value: to_u64(Either::B(value), "read start")?,
@@ -683,7 +683,22 @@ impl Pool {
         if matches!(kind, 3 | 4) {
             return Ok(Either::B(AsyncTask::new(task)));
         }
-        let _operation = self.operation(env)?;
+        if !task.view {
+            // The private raw JSON controls still return a stream synchronously.
+            let _operation = self.operation(env)?;
+            return resolve_reader(env, task.open()).map(Either::A);
+        }
+        // A read open can wait for another operation on a worker instead of
+        // reporting Busy or blocking the JavaScript thread on this mutex.
+        let _operation = match handle.operation.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::WouldBlock) => {
+                return Ok(Either::B(AsyncTask::new(task)));
+            }
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(Error::from_reason("pool operation lock poisoned"));
+            }
+        };
         resolve_reader(env, task.open()).map(Either::A)
     }
 

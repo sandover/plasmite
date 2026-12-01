@@ -320,7 +320,7 @@ class Pool {
     try {
       const labels = normalizeTagFilter(tags);
       const opening = this._inner.openRead(finite, kind, value, labels, true);
-      const stream = kind === 3 || kind === 4 ? await opening : opening;
+      const stream = opening instanceof Promise ? await opening : opening;
       if (signal?.aborted) {
         stream.close();
         throw abortError(signal);
