@@ -1557,6 +1557,12 @@
           "archive": "retained-windows-ipv4-2026-11-30.tar.gz",
           "prefix": "retained-windows-ipv4",
           "sha256": "53ffa2e810ecda927409134eee033de76841c9d4d024acd5337c170ad82de46c"
+        },
+        {
+          "id": "replay-connection-and-cpu-costs",
+          "archive": "retained-replay-optimization-2026-11-30.tar.gz",
+          "prefix": "retained-replay-optimization",
+          "sha256": "fd4d6d913c1d66dc33969e5c23a95e272fe60ad25b37ee3f0c567ff1c376a083"
         }
       ]
     }

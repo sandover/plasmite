@@ -500,6 +500,70 @@ python3 scripts/benchmark_catalog.py restore retained-reads native-windows-log-c
 python3 scripts/benchmark_catalog.py restore retained-reads native-windows-ipv4-log-catch-up /tmp/windows-arm64-ipv4
 ```
 
+## Replay after tracing connection and CPU costs
+
+The Windows ARM64 VM resolved `localhost` to `::1` before `127.0.0.1`.
+With the HTTPS server bound to IPv4, Windows took 2.01–2.05 seconds to
+refuse each IPv6 attempt. The IPv4 connections took 0.5–12.2 ms. The old
+CLI paid the fallback cost for both the pool-info request and the read.
+Build `5f32df0e` opens the pool with the read itself and lets the IPv4
+connection race a stalled IPv6 attempt after 300 ms. It still verifies
+the certificate and looks up the key for the original origin.
+
+Five interleaved Windows trials per build checked all 10,000 retained
+records and the next live record over HTTPS via `localhost`.
+
+| Build | First checked record | Drain history | Next record with concurrently started publisher |
+| --- | ---: | ---: | ---: |
+| `55158db1` | 4,133 ms (4,103–4,163) | 5,330 ms (5,279–5,443) | 16.7 ms (12.6–21.9) |
+| `5f32df0e` | 357 ms (348–365) | 1,541 ms (1,441–1,615) | 545 ms (486–654) |
+
+In a separate five-trial set, the publisher got a receipt before the
+reader opened. The publisher's first receipt took about 2.1 seconds in
+both builds. Once connected, the next live record arrived in a median
+16.7 ms (6.6–20.6) before and 14.5 ms (7.9–20.4) after. The shorter
+replay exposed the publisher's still-pending connection in the original
+run. The publisher continues to use the synchronous connection path.
+
+On Debian, a timed CLI follow used one write per record even when it had
+a full history to replay. An eight-record batch reduced CLI CPU in the
+unconstrained size sweep from 110 to 90 ms at the median. The receiver
+drained in 291 ms versus 303 ms, with overlapping ranges. Batching 32
+records took 368 ms versus 331 ms in a separate unconstrained run. On
+macOS, a 32-record batch increased the median from 376 to 402 ms, and
+vectored writes brought it only to 397 ms. The product uses eight-record
+batches for timed and resumed replay on Linux and keeps the original
+macOS and Windows paths.
+
+Five unconstrained Debian trials of the final `094a6389` build drained
+in a median 334 ms (330–361), compared with 332 ms (325–366) for the
+previous 2.0 build and 306 ms (299–317) for 1.3.0. The final 2.0 CLI
+used 90 ms of CPU at the median, down from 120 ms in the previous build.
+The verifier used about 333 ms of CPU in both 2.0 builds. The CLI and
+verifier run in parallel when the CPU cap is absent.
+
+With the CPU cap and the standard verifier, the unpinned final-build
+trials ranged from 1.70 to 5.39 seconds, versus 1.99 to 6.31 seconds for
+the previous 2.0 build. A separate five-round run pinned both builds to
+guest CPU 2. The final build drained in a median 4.29 seconds (4.00–4.48)
+versus 4.39 seconds (1.62–5.20). CLI CPU fell from 290 to 220 ms at the
+median. The wall-time ranges overlap and the median still exceeds the
+two-second target.
+
+Under the Debian quarter-core cap, the standard verifier used about
+1.06 seconds of CPU in the single-record control. That alone requires
+more than four seconds of wall time at the configured CPU quota. A
+diagnostic verifier compared every encoded log byte and still parsed
+and checked the sequence, tags and remaining fields. With that verifier,
+the experimental 32-record build drained locally in a median 1.89
+seconds (1.88–4.69) and over HTTPS in 4.78 seconds (3.60–10.70). The
+diagnostic helps isolate the verifier cost. The standard workload still
+defines the release target.
+
+```sh
+python3 scripts/benchmark_catalog.py restore retained-reads replay-connection-and-cpu-costs /tmp/replay-follow-up
+```
+
 ## Reproduce
 
 The archive records the executable and native library hashes for released
