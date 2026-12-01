@@ -105,14 +105,14 @@ After staging the debug library as in `just bindings-go-test`, run this command
 from `bindings/go` with the same native library paths.
 
 ```bash
-go test ./local -run '^$' \
+go test ./internal/local -run '^$' \
   -bench '^BenchmarkOwnedStreams/(small|long)/(view_selected|message_selected|view_forward|message_forward)$' \
   -benchtime=5000x -count=7
 ```
 
 ## Reproduce
 
-Use the benchmarks in [bindings/go/local](../../../../../bindings/go/local/):
+Use the benchmarks in [bindings/go/internal/local](../../../../../bindings/go/internal/local/):
 `BenchmarkOwnedViews` and `BenchmarkNativeInput`, plus the local and UDP stream
 benchmarks. Build against a fixed release library using the SDK's documented
 linker settings. The raw manifests record iteration counts and environment.
