@@ -70,12 +70,6 @@ unsafe extern "C" {
     fn pls_message_time(owner: *const Owner) -> u64;
     fn pls_internal_view_external_bytes(owner: *const Owner) -> usize;
     fn pls_view_retained_bytes(owner: *const Owner) -> usize;
-    fn pls_view_json_native_safe(owner: *const Owner) -> bool;
-    fn pls_value_to_json_stored(
-        value: ValueRef,
-        out: *mut pls_buf_t,
-        error: *mut *mut pls_error_t,
-    ) -> i32;
     fn pls_internal_view_snapshot(owner: *const Owner, len: *mut usize) -> *const u8;
     fn pls_internal_views_share_storage(source: *const Owner, destination: *const Owner) -> bool;
     fn pls_value_get(
@@ -383,23 +377,6 @@ impl NativeView {
         let stored = unsafe { pls_internal_message_native_json(self.owner.0, true, &mut len) };
         if !stored.is_null() && node == self.data_node() {
             let text = unsafe { env.create_string_from_c_char(stored.cast(), len) }?;
-            return parse.call(None, &[text]);
-        }
-        if unsafe { pls_view_json_native_safe(self.owner.0) } {
-            let mut out = pls_buf_t {
-                data: ptr::null_mut(),
-                len: 0,
-            };
-            let mut err = ptr::null_mut();
-            if unsafe { pls_value_to_json_stored(self.reference(node), &mut out, &mut err) } != 0 {
-                return Err(take_error(env, err)?);
-            }
-            let buffer = NativeBuf(out);
-            // The C formatter guarantees UTF8. Node copies directly from its
-            // allocation; the guard frees it after creating the JS string.
-            let text =
-                unsafe { env.create_string_from_c_char(buffer.0.data.cast(), buffer.0.len) }?;
-            drop(buffer);
             return parse.call(None, &[text]);
         }
         self.native_value(env, node)

@@ -204,9 +204,6 @@ class RemotePool {
   }
 
   async feed(data, { tags, durability = "fast", format } = {}) {
-    if (format === "binary") {
-      throw remoteError({ kind: "Usage", message: "HTTPS feed accepts JSON input" }, 400);
-    }
     let bytes;
     try { bytes = feedBytes(data, format); } catch (err) {
       throw remoteError({ kind: "Usage", message: err.message }, 400);

@@ -282,14 +282,8 @@ pub unsafe extern "C" fn pls_view_root(owner: *const pls_message_view) -> pls_va
 }
 
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_view_json_native_safe(_owner: *const pls_message_view) -> bool {
-    // The stored JSON fast path selects payloads through native_json_data.
-    false
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_internal_view_is_text(owner: *const pls_message_view) -> bool {
-    unsafe { owner_view(owner) }.is_some()
+pub unsafe extern "C" fn pls_view_json_native_safe(owner: *const pls_message_view) -> bool {
+    unsafe { owner_view(owner) }.is_some_and(MessageView::json_native_safe)
 }
 
 /// Charge native runtimes for the text body and the parser's retained buffers.
@@ -378,11 +372,6 @@ pub unsafe extern "C" fn pls_internal_views_share_storage(
         (Some(source), Some(destination)) => source.shares_storage(destination),
         _ => false,
     }
-}
-
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn pls_internal_pool_is_text(pool: *mut pls_pool) -> bool {
-    borrow_pool(pool, std::ptr::null_mut()).is_ok_and(|pool| pool.pool.stores_plaintext())
 }
 
 /// Paths parsed once for repeated coarse selection from immutable snapshots.
@@ -633,6 +622,16 @@ pub unsafe extern "C" fn pls_message_to_json(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn json_native_safety_uses_the_view_result() {
+        for (number, expected) in [(7_i64, true), (i64::MAX, false)] {
+            let owner = pls_message_view {
+                view: MessageView::encode(&serde_json::json!({"number": number}), &[]).unwrap(),
+            };
+            assert_eq!(unsafe { pls_view_json_native_safe(&owner) }, expected);
+        }
+    }
     #[test]
     fn retained_owner_and_prepared_selector_keep_borrowed_results() {
         assert!(!unsafe { pls_view_json_native_safe(std::ptr::null()) });

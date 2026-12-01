@@ -1548,7 +1548,7 @@ mod tests {
     #[test]
     fn abi_live_text_read_keeps_its_json_snapshot() {
         use crate::abi_views::{
-            pls_internal_view_is_text, pls_message_release, pls_message_to_json, pls_reader_next,
+            pls_message_release, pls_message_to_json, pls_reader_next, pls_view_json_native_safe,
         };
 
         let temp = tempfile::tempdir().unwrap();
@@ -1570,7 +1570,7 @@ mod tests {
 
         let mut owner = ptr::null();
         assert_eq!(pls_reader_next(reader, 1000, &mut owner, &mut err), 1);
-        assert!(unsafe { pls_internal_view_is_text(owner) });
+        assert!(unsafe { pls_view_json_native_safe(owner) });
         pls_reader_free(reader);
         let mut json = pls_buf::default();
         assert_eq!(

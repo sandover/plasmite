@@ -297,7 +297,7 @@ pub unsafe extern "C" fn pls_go_append_nodes(
             let nodes = unsafe { slice(nodes, count)? };
             let tag_spans = unsafe { slice(tag_spans, tag_count)? };
             if let Some(pool) = pool.as_mut()
-                && pool.pool.stores_plaintext()
+                && matches!(&pool.pool, crate::abi_remote::PoolHandle::Local(_))
             {
                 let root = input_root(nodes)?;
                 if root.kind == 9 {

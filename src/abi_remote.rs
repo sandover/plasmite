@@ -43,10 +43,6 @@ impl PoolHandle {
         }
     }
 
-    pub(crate) fn stores_plaintext(&self) -> bool {
-        matches!(self, Self::Local(pool) if pool.stores_plaintext())
-    }
-
     pub(crate) fn feed_prepared_json(
         &mut self,
         data: &[u8],

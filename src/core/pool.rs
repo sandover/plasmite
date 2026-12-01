@@ -954,10 +954,6 @@ impl Pool {
         self.append_stored(&view.encode_text_body()?, options)
     }
 
-    pub fn stores_plaintext(&self) -> bool {
-        true
-    }
-
     pub(crate) fn append_text_records(
         &mut self,
         messages: &[(&[u8], u64)],
