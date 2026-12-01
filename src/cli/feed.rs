@@ -164,7 +164,7 @@ pub(super) fn fetch(
                 let mut reader = handle.fetch(options).map_err(read_error)?;
                 loop {
                     use plasmite::api::ReadStatus;
-                    match super::output::read_available_json_lines(&mut reader)? {
+                    match super::output::read_available_json_lines(&mut reader, 32)? {
                         ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
                         ReadStatus::Complete | ReadStatus::Cancelled => break,
                         ReadStatus::Waiting => continue,

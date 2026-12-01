@@ -87,11 +87,22 @@ pub(super) fn follow_local(
         let result = (|| {
             let mut reader = pool.follow(options)?;
             signal();
-            if context.output_mode() == super::output::OutputMode::Json
-                && !args.one
+            let lookback = args.last.is_some() || args.since.is_some();
+            let batch_size = if lookback && deadline.is_none() {
+                Some(32)
+            } else if cfg!(target_os = "linux")
+                && (lookback || args.after.is_some())
                 // A filtered nonblocking scan can traverse the remaining history.
                 && (deadline.is_none() || args.tags.is_empty())
-                && (args.last.is_some() || args.since.is_some() || args.after.is_some())
+            {
+                // Smaller batches give Linux pipes back to the consumer sooner.
+                Some(8)
+            } else {
+                None
+            };
+            if let Some(batch_size) = batch_size
+                && context.output_mode() == super::output::OutputMode::Json
+                && !args.one
             {
                 loop {
                     if deadline.is_some_and(|deadline| Instant::now() >= deadline)
@@ -99,7 +110,7 @@ pub(super) fn follow_local(
                     {
                         return Ok(());
                     }
-                    match super::output::read_available_json_lines(&mut reader)? {
+                    match super::output::read_available_json_lines(&mut reader, batch_size)? {
                         ReadStatus::Message(lines) => super::output::write_json_lines(&lines)?,
                         ReadStatus::Waiting => break,
                         ReadStatus::Complete | ReadStatus::Cancelled => return Ok(()),
