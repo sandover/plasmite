@@ -1119,6 +1119,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "shared-paths-3338b523",
+          "archive": "plasmite-debian-shared-binding-paths-2026-12-01.tar.gz",
+          "prefix": "debian-shared-binding-paths-2026-12-01",
+          "sha256": "fcef94901543b9967db4875ada1b8edf1472b17c7f8c1ceddd58b595bb4bb179"
+        },
+        {
           "id": "four-fixes-49f2fd61",
           "archive": "plasmite-debian-four-binding-fixes-2026-12-01.tar.gz",
           "prefix": "debian-four-binding-fixes-2026-12-01",

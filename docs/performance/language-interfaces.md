@@ -345,6 +345,38 @@ restores the check.
 python3 scripts/benchmark_catalog.py restore debian-binding-round-trips four-fixes-49f2fd61 OUTPUT
 ```
 
+### Shared-path recheck
+
+The same nine lanes checked another 220,128 messages comparing
+`d209f7e3` and `3338b523` against the original `49f2fd61` server. No
+Mac builds ran during these trials. The follow-up keeps one native
+builder batch commit for Go, Node and Python. It rechecks detached Go
+snapshots before forwarding and keeps the existing Node timestamp parser
+and I/O error kind.
+
+| Operation | Records | Before, median (range), ms | Shared paths, median (range), ms | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Node HTTPS fetch, small, one field | 4,000 | 48.24 (44.09–53.47) | 41.91 (31.86–94.07) | 1.15× |
+| Node HTTPS fetch, 256 fields, one field | 1,400 | 153.49 (151.43–167.39) | 66.16 (62.19–71.64) | 2.32× |
+| Node HTTPS fetch, 256 fields, all fields | 1,400 | 347.50 (337.05–374.45) | 269.15 (259.42–275.04) | 1.29× |
+| Node local `feedMany` | 4,096 | 137.34 (132.58–142.09) | 25.27 (24.64–27.09) | 5.43× |
+| Node HTTPS `feedMany` | 2,048 | 120.44 (107.19–141.17) | 80.49 (74.99–99.76) | 1.50× |
+| Async Python HTTPS feed, small | 500 | 127.23 (110.47–174.02) | 109.30 (107.32–118.31) | 1.16× |
+| Async Python HTTPS feed, 16 KiB bytes | 400 | 110.85 (109.15–112.79) | 105.50 (104.54–108.15) | 1.05× |
+| Go local forward | 4,000 | 10.30 (10.13–12.22) | 9.79 (9.69–9.97) | 1.05× |
+| Go HTTPS forward | 500 | 71.51 (71.03–73.42) | 72.22 (70.83–105.63) | 0.99× |
+
+Node local batch p95 fell from 1.85 to 0.31 ms per 32-message call.
+HTTPS batch p95 fell from 4.18 to 2.92 ms. Every paired wide Node read
+and Node batch run improved. Small Node read ranges overlap. Python
+16 KiB feeds consistently took less time. The small Python feed
+improvement varied between the two cohorts. Go forwarding with the
+data check took about 5% less time locally. The Go HTTPS ranges overlap.
+
+```sh
+python3 scripts/benchmark_catalog.py restore debian-binding-round-trips shared-paths-3338b523 OUTPUT
+```
+
 ## Integration checks
 
 The pre-2.0 owned-view checkpoint passed `just check` and
