@@ -274,6 +274,31 @@ heartbeat. Use the same
 payload sizes and rates for each build. Alternate before-and-after runs and
 compare the spread before drawing conclusions.
 
+## Compare native Linux and Windows x64
+
+The [native x64 workflow](../../../.github/workflows/watcher-capacity.yml)
+builds the pull request's head and the pinned baseline independently on
+hosted Ubuntu and Windows x64. It repeats the single-reader and mixed-load
+checks with both connection shapes. The fixed-count check exercises the
+old admission limit at 64 and 65 Events streams and measures the candidate
+at 64, 256 and 1,000. The mixed checks use 63 watchers for the shared
+baseline and 1,032 for the full candidate load, with one extra follower
+stalled. A longer idle sample for each full-load connection shape spans an
+Events heartbeat.
+
+Each artifact contains the exact build IDs and hashes, harness sources,
+ordered commands and one report per finished trial. A separate log keeps
+fixture failures visible. The workflow preserves finished reports if the
+measurement step times out. Reproduce the same checks on a native x64 host
+with the pinned release executables.
+
+```sh
+python3 -B docs/performance/watcher-capacity/run_matrix.py \
+  --baseline /path/to/baseline/plasmite 234cc5b8f1c5402e263d5326994143021c947da9 \
+  --candidate /path/to/candidate/plasmite CANDIDATE_SHA \
+  --output /path/to/watcher-evidence
+```
+
 ## Archived evidence
 
 Restore the saved runs into an empty directory. The archive preserves the
