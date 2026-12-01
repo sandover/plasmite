@@ -1434,6 +1434,12 @@
           "sha256": "e27ffc27b722dc22f327810cf5817136dca9bbe4790b5a87bae93d96ad9120ea"
         },
         {
+          "id": "debian-arm64-beda14c4",
+          "archive": "plasmite-plain-loop-debian-beda14c4.tar.gz",
+          "prefix": "plain-loop-debian-beda14c4",
+          "sha256": "ea342da00c37d7f08fda60fb22844033032aef99bbfc9cc08ea093b7bede8aad"
+        },
+        {
           "id": "debian-arm64-93e9eee2",
           "archive": "plasmite-plain-loops-debian-93e9eee2.tar.gz",
           "prefix": "plain-loop-debian-93e9eee2",

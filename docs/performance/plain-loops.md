@@ -121,51 +121,73 @@ python3 scripts/benchmark_catalog.py restore plain-loops mac-arm64-beda14c4 OUTP
 ## Debian ARM64 VM
 
 Five alternating rounds used native ARM64 builds in the Debian 13 Fusion
-guest with four virtual CPUs and pools on `/tmp` tmpfs. These earlier
-trials use `93e9eee2` and the original C verifier. Rates give the median
-and full measured range.
+guest with four virtual CPUs and pools on `/tmp` tmpfs. The candidate is
+`beda14c4`. The 280 measured trials checked 2,138,000 messages. Both
+C workers use the same JSON verifier. Rates give the median and full
+measured range. Async Python uses the 1.3 synchronous reference.
 
 | Language | Shape | Operation | 1.3 / reference, msg/s | 2.0, msg/s | Change |
 | --- | --- | --- | ---: | ---: | ---: |
-| rust | Small | retained | 1,240,252 (1,163,859–1,263,316) | 752,912 (679,780–761,241) | -39.3% |
-| rust | Small | handoff | 189,859 (166,424–197,589) | 304,466 (298,256–307,832) | +60.4% |
-| rust | 16 KiB | retained | 162,431 (157,003–168,442) | 139,817 (100,997–146,348) | -13.9% |
-| rust | 16 KiB | handoff | 44,891 (44,232–45,827) | 44,129 (43,064–46,187) | -1.7% |
-| c | Small | retained | 1,094,520 (1,053,074–1,110,660) | 839,211 (803,629–876,740) | -23.3% |
-| c | Small | handoff | 139,682 (133,361–141,702) | 353,082 (341,245–356,416) | +152.8% |
-| c | 16 KiB | retained | 78,501 (75,474–79,109) | 163,733 (153,779–164,165) | +108.6% |
-| c | 16 KiB | handoff | 23,427 (23,219–23,774) | 61,768 (61,514–62,227) | +163.7% |
-| python | Small | retained | 215,543 (207,880–220,841) | 460,977 (447,350–466,787) | +113.9% |
-| python | Small | handoff | 55,234 (52,827–58,346) | 186,885 (173,252–195,443) | +238.4% |
-| python | 16 KiB | retained | 42,607 (42,046–44,956) | 109,010 (102,513–111,664) | +155.8% |
-| python | 16 KiB | handoff | 13,328 (12,484–13,504) | 46,746 (44,736–47,995) | +250.7% |
-| async-python | Small | retained | 220,745 (212,269–226,399) | 19,848 (18,142–20,324) | -91.0% |
-| async-python | Small | handoff | 57,766 (56,011–59,003) | 11,022 (10,718–11,171) | -80.9% |
-| async-python | 16 KiB | retained | 44,181 (43,379–44,587) | 17,525 (17,443–17,831) | -60.3% |
-| async-python | 16 KiB | handoff | 13,144 (12,051–13,764) | 9,225 (9,000–9,422) | -29.8% |
-| node | Small | retained | 197,657 (165,050–213,181) | 76,889 (68,043–82,573) | -61.1% |
-| node | Small | handoff | 60,678 (55,150–63,419) | 15,777 (14,427–15,985) | -74.0% |
-| node | 16 KiB | retained | 40,465 (39,832–41,121) | 12,869 (11,241–13,552) | -68.2% |
-| node | 16 KiB | handoff | 13,284 (11,535–13,841) | 6,673 (4,992–7,183) | -49.8% |
-| go | Small | retained | 548,473 (543,946–559,611) | 276,041 (271,788–283,124) | -49.7% |
-| go | Small | handoff | 92,363 (89,041–93,416) | 143,494 (137,689–145,833) | +55.4% |
-| go | 16 KiB | retained | 38,141 (36,025–39,339) | 30,441 (27,717–30,515) | -20.2% |
-| go | 16 KiB | handoff | 12,396 (11,155–12,712) | 19,992 (19,711–20,123) | +61.3% |
-| cli | Small | retained | 614,274 (600,459–633,816) | 992,269 (967,901–1,003,836) | +61.5% |
-| cli | Small | handoff | 815 (805–819) | 402 (400–404) | -50.7% |
-| cli | 16 KiB | retained | 72,409 (63,215–74,605) | 48,364 (45,928–49,308) | -33.2% |
-| cli | 16 KiB | handoff | 792 (790–795) | 371 (358–375) | -53.2% |
+| rust | Small | retained | 1,191,856 (1,167,931–1,204,183) | 769,035 (735,530–776,426) | -35.5% |
+| rust | Small | handoff | 192,290 (186,935–199,832) | 298,644 (296,335–306,101) | +55.3% |
+| rust | 16 KiB | retained | 154,608 (151,679–156,429) | 137,648 (133,034–142,132) | -11.0% |
+| rust | 16 KiB | handoff | 44,402 (43,371–45,005) | 44,264 (35,153–45,311) | -0.3% |
+| c | Small | retained | 994,517 (939,875–1,040,237) | 815,561 (792,925–844,696) | -18.0% |
+| c | Small | handoff | 113,048 (110,319–124,061) | 335,951 (312,139–340,445) | +197.2% |
+| c | 16 KiB | retained | 68,132 (60,182–70,858) | 71,419 (55,082–71,627) | +4.8% |
+| c | 16 KiB | handoff | 17,581 (15,222–18,489) | 28,038 (18,722–32,783) | +59.5% |
+| python | Small | retained | 213,870 (204,023–220,465) | 474,071 (456,830–479,860) | +121.7% |
+| python | Small | handoff | 54,444 (51,450–55,769) | 192,877 (178,277–196,365) | +254.3% |
+| python | 16 KiB | retained | 41,241 (39,215–42,106) | 108,249 (102,328–110,712) | +162.5% |
+| python | 16 KiB | handoff | 12,831 (12,562–12,933) | 46,283 (40,896–46,771) | +260.7% |
+| async-python | Small | retained | 220,387 (212,222–222,457) | 428,150 (418,080–436,752) | +94.3% |
+| async-python | Small | handoff | 54,172 (50,157–54,782) | 84,287 (78,997–85,270) | +55.6% |
+| async-python | 16 KiB | retained | 41,311 (38,944–42,525) | 107,066 (103,604–107,883) | +159.2% |
+| async-python | 16 KiB | handoff | 13,077 (12,890–13,185) | 10,265 (10,194–10,569) | -21.5% |
+| node | Small | retained | 149,135 (140,447–189,909) | 54,428 (51,904–58,858) | -63.5% |
+| node | Small | handoff | 43,557 (37,317–48,712) | 37,430 (28,452–39,820) | -14.1% |
+| node | 16 KiB | retained | 34,211 (33,178–35,957) | 27,048 (23,475–32,407) | -20.9% |
+| node | 16 KiB | handoff | 11,439 (9,543–13,580) | 10,871 (8,583–11,182) | -5.0% |
+| go | Small | retained | 545,489 (513,713–557,312) | 282,707 (264,048–290,049) | -48.2% |
+| go | Small | handoff | 88,386 (84,664–89,793) | 149,944 (148,626–157,640) | +69.6% |
+| go | 16 KiB | retained | 37,867 (36,725–38,211) | 29,736 (28,771–29,946) | -21.5% |
+| go | 16 KiB | handoff | 12,113 (11,496–12,321) | 21,921 (21,560–22,099) | +81.0% |
+| cli | Small | retained | 596,480 (578,303–605,302) | 1,061,949 (1,053,476–1,098,814) | +78.0% |
+| cli | Small | handoff | 817 (805–821) | 9,563 (8,138–13,192) | +1070.1% |
+| cli | 16 KiB | retained | 68,226 (64,464–70,208) | 47,052 (45,420–47,802) | -31.0% |
+| cli | 16 KiB | handoff | 803 (789–810) | 5,265 (4,929–7,260) | +555.4% |
 
-For small Node handoff, the median per-trial mean feed time rose from
-11.51 to 46.62 µs. Read time rose from 4.45 to 7.22 µs. With 16 KiB text,
-feed rose from 51.92 to 72.87 µs and read from 22.33 to 59.44 µs.
-With the 2.0 asyncio reference comparison, the small handoff spent
-10.45 µs in feed and 78.02 µs in read. The 1.3 sync loop spent
-12.34 µs and 4.71 µs, respectively. These builds precede the later
-direct receipt and ready-read changes.
+The elapsed time for 14,000 small retained Node records was 257 ms
+versus 94 ms. As on the Mac, the checked single-message loop pays for
+each record's native validation and JavaScript view. Its 16 KiB replay
+rate was 21% lower. The Node handoff ranges overlap for each size. Small
+feed calls fell from 16.05 to 11.87 µs per message and read calls took
+about 6 µs. The whole loop rose from 22.96 to 26.72 µs, which includes
+materializing data and checking the receipt and message outside those
+calls. For 16 KiB, feed changed from 61.31 to 64.01 µs and read from
+24.15 to 14.85 µs. The separate phase medians need not add to the total.
+
+Like the Mac profile, Rust, C and Go replay pays the common plaintext
+control and frame checks per acquisition. Rust replay rates are 35% and
+11% lower for the two shapes. The C small replay is 18% lower, with
+higher rates in the other three C lanes. Go also copies each snapshot
+and decodes it with Go. Its replay rate fell 48% for small and 21% for
+16 KiB records. CLI small replay gained 78%. The retained 16 KiB CLI
+case took 51 ms versus 35 ms for 2,400 records. Its process and verifier
+run from startup to the end of the pipe.
+
+Async Python small handoff beat the 1.3 synchronous reference, with
+feed and read at 7.60 and 3.10 µs versus 13.23 and 5.00 µs. For 16 KiB,
+the async loop was 21% slower. The feed falls outside the inline work
+budget and goes to a worker. It took 83.20 µs versus 52.84 µs, while the
+ready read fell to 10.48 µs from 23.21 µs. Both retained lanes exceeded
+the synchronous reference. The CLI receipt handoff rose from 817 to
+9,563 messages/s for small records and 803 to 5,265 for 16 KiB.
+
+The earlier Debian run remains available under `debian-arm64-93e9eee2`.
 
 ```sh
-python3 scripts/benchmark_catalog.py restore plain-loops debian-arm64-93e9eee2 OUTPUT
+python3 scripts/benchmark_catalog.py restore plain-loops debian-arm64-beda14c4 OUTPUT
 ```
 
 ## Windows ARM64 investigation

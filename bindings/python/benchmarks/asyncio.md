@@ -2,6 +2,17 @@
 
 ## Checked ready reads and live handoffs
 
+On candidate `beda14c4`, both retained-read shapes exceeded the 1.3
+synchronous reference on macOS and native Debian ARM64. The small
+feed-and-read loop also exceeded the reference on both hosts. Debian
+16 KiB handoff ran 21% below the reference because the feed goes to a
+worker once it exceeds the inline work budget. Read phase time for that
+case fell from 23.21 to 10.48 µs. [Current matched measurements](../../../docs/performance/plain-loops.md#debian-arm64-vm)
+
+A separate Mac probe held the pool lock for 150 ms. The write completed
+after 152 ms and another event-loop callback ran within 0.8 ms of being
+scheduled. Before the bounded attempt, the same callback waited 151 ms.
+
 Five alternating runs checked 14,000 small JSON messages per lane on each
 host. Retained reads start from a prefilled pool. The handoff feeds one
 record and immediately reads it back from a live reader. Both 2.0 packages
