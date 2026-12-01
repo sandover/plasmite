@@ -177,6 +177,17 @@ class ViewStream:
             if view is not None or deadline is not None and time.monotonic_ns() >= deadline:
                 return view
 
+    def try_next(self):
+        stream = self._stream
+        if not stream._lock.acquire(blocking=False):
+            return None
+        try:
+            if not stream._ptr:
+                raise StopIteration
+            return backend.try_next_message(self._address)
+        finally:
+            stream._lock.release()
+
     def next_batch(self, max_count, max_bytes, wait=None):
         # Normalize callbacks before borrowing a native handle.
         if not isinstance(max_count, int) or not isinstance(max_bytes, int):

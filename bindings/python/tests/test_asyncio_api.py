@@ -150,7 +150,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 await asyncio.wait_for(pending, 2)
 
     async def test_cancelled_read_preserves_message_already_pulled(self):
-        await self.pool.feed({"index": 1})
+        await self.pool.feed({"index": 1}, tags=["keep"])
         pulled = asyncio.Event()
         ready = threading.Event()
         loop = asyncio.get_running_loop()
@@ -163,7 +163,7 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 raise AssertionError("test never released the worker")
             return messages
 
-        async with await self.pool.follow(since=1) as reader:
+        async with await self.pool.follow(since=1, tags=["keep"]) as reader:
             with patch.object(aio, "_poll", hold_result):
                 task = asyncio.create_task(reader.next())
                 try:
@@ -174,6 +174,18 @@ class LocalAsyncTests(unittest.IsolatedAsyncioTestCase):
                 finally:
                     ready.set()
             self.assertEqual((await asyncio.wait_for(reader.next(), 2)).seq, 1)
+
+    async def test_ready_replay_skips_worker_and_allows_other_tasks_to_run(self):
+        await self.pool.feed_many([{"index": index} for index in range(128)])
+        async with self.pool.fetch() as reader:
+            seen = []
+            at_turn = []
+            asyncio.get_running_loop().call_soon(lambda: at_turn.append(len(seen)))
+            with patch.object(aio, "_poll", side_effect=AssertionError("ready reads should stay inline")):
+                async for message in reader:
+                    seen.append(message.field("index"))
+            self.assertEqual(seen, list(range(128)))
+            self.assertTrue(0 < at_turn[0] < len(seen))
 
     async def test_retention_gap_survives_cancelled_wait(self):
         async with self.pool.follow() as reader:

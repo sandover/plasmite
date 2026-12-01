@@ -69,6 +69,7 @@ def _configure_unlocked():
             c.c_int,
         ),
         "pls_reader_next": ([c.POINTER(pls_reader_t), c.c_uint64, owner, err], c.c_int),
+        "pls_internal_reader_try_next_view": ([c.POINTER(pls_reader_t), owner, err], c.c_int),
         "pls_internal_pool_feed_view": (
             [c.POINTER(pls_pool_t), c.c_void_p, c.POINTER(pls_feed_options_t), owner, err],
             c.c_int,
@@ -552,6 +553,19 @@ def next_message(address, timeout_ms):
     message, error = c.c_void_p(), c.POINTER(pls_error_t)()
     status = lib.pls_reader_next(
         c.cast(address, c.POINTER(pls_reader_t)), timeout_ms, c.byref(message), c.byref(error)
+    )
+    if status < 0:
+        raise _take_error(error)
+    if status in (2, 3):
+        raise StopIteration
+    return MessageView(message) if status == 1 else None
+
+
+def try_next_message(address):
+    _configure()
+    message, error = c.c_void_p(), c.POINTER(pls_error_t)()
+    status = lib.pls_internal_reader_try_next_view(
+        c.cast(address, c.POINTER(pls_reader_t)), c.byref(message), c.byref(error)
     )
     if status < 0:
         raise _take_error(error)

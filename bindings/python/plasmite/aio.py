@@ -32,7 +32,6 @@ from . import (
     PoolInfo,
     ReadStart,
     Receipt,
-    Reader as _SyncReader,
     UdpClient as _SyncUdpClient,
     UdpPool as _SyncUdpPool,
     UsageError,
@@ -297,7 +296,7 @@ def _open_reader(pool, live, since, after, last, tags, token):
         )
     if status:
         raise _take_error(error)
-    return _SyncReader(ViewStream(_Stream(stream)))
+    return ViewStream(_Stream(stream))
 
 
 _LIB.pls_internal_pool_is_remote.argtypes = [c.POINTER(pls_pool_t)]
@@ -493,9 +492,9 @@ async def _feed_http(pool, value, tags, durability, format):
 def _poll(reader, count):
     try:
         if count == 1:
-            item = reader.next(0)
-            return [] if item is None else [item]
-        return reader._get_many(count, 0)
+            view = reader.next(0)
+            return [] if view is None else [Message(view)]
+        return [Message(view) for view in reader.next_batch(count, sys.maxsize, 0)]
     except StopIteration:
         return _END
 
@@ -582,6 +581,7 @@ class Reader:
         self._pending = None
         self._buffer: deque[Message] = deque()
         self._reading = False
+        self._inline_reads = 0
         self._finalize = weakref.finalize(self, self._state.close)
 
     async def _open(self, pool, udp, live, since, after, last, tags) -> None:
@@ -640,10 +640,25 @@ class Reader:
             messages = result if isinstance(result, list) else [result]
             self._buffer.extend(messages[count:])
             return messages[:count]
+        # A run of immediately ready reads otherwise keeps asyncio from
+        # stepping timers, I/O and other tasks.
+        if self._inline_reads == 64:
+            self._inline_reads = 0
+            await asyncio.sleep(0)
         while not state.closed:
             if state.signal is not None and state.signal.removed:
                 raise NotFoundError(ErrorKind.NOT_FOUND, "pool was removed or replaced")
             if self._pending is None:
+                if count == 1:
+                    try:
+                        view = reader.try_next()
+                    except StopIteration:
+                        state.close()
+                        break
+                    if view is not None:
+                        self._inline_reads += 1
+                        return [Message(view)]
+                self._inline_reads = 0
                 if state.signal is not None:
                     state.signal.prepare()
                 self._pending = asyncio.wrap_future(_workers.submit(_poll, reader, count))

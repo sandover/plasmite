@@ -70,6 +70,7 @@ static int (*stream_next)(pls_reader_t *, uint64_t, size_t, size_t, const pls_me
                           size_t *, pls_error_t **);
 static int (*stream_next_message)(pls_reader_t *, uint64_t, const pls_message_view_t **,
                                   pls_error_t **);
+static int (*stream_try_next)(pls_reader_t *, const pls_message_view_t **, pls_error_t **);
 static int (*builder_finish)(pls_builder_t *, const pls_message_view_t **, pls_error_t **);
 
 static int fail(pls_error_t *error) {
@@ -546,17 +547,7 @@ static PyObject *adopt_owner(PyObject *module, PyObject *arg) {
     return snapshot_from_owner(owner);
 }
 
-static PyObject *next_snapshot(PyObject *module, PyObject *args) {
-    (void)module;
-    unsigned long long address, timeout;
-    if (!PyArg_ParseTuple(args, "KK", &address, &timeout))
-        return NULL;
-    const pls_message_view_t *owner = NULL;
-    pls_error_t *error = NULL;
-    int status;
-    Py_BEGIN_ALLOW_THREADS
-    status = stream_next_message((pls_reader_t *)(uintptr_t)address, timeout, &owner, &error);
-    Py_END_ALLOW_THREADS
+static PyObject *snapshot_result(int status, const pls_message_view_t *owner, pls_error_t *error) {
     if (status < 0) {
         fail(error);
         return NULL;
@@ -568,6 +559,34 @@ static PyObject *next_snapshot(PyObject *module, PyObject *args) {
         return NULL;
     }
     Py_RETURN_NONE;
+}
+
+static PyObject *next_snapshot(PyObject *module, PyObject *args) {
+    (void)module;
+    unsigned long long address, timeout;
+    if (!PyArg_ParseTuple(args, "KK", &address, &timeout))
+        return NULL;
+    const pls_message_view_t *owner = NULL;
+    pls_error_t *error = NULL;
+    int status;
+    Py_BEGIN_ALLOW_THREADS
+    status = stream_next_message((pls_reader_t *)(uintptr_t)address, timeout, &owner, &error);
+    Py_END_ALLOW_THREADS
+    return snapshot_result(status, owner, error);
+}
+
+static PyObject *try_next_snapshot(PyObject *module, PyObject *arg) {
+    (void)module;
+    pls_reader_t *reader = PyLong_AsVoidPtr(arg);
+    if (PyErr_Occurred())
+        return NULL;
+    const pls_message_view_t *owner = NULL;
+    pls_error_t *error = NULL;
+    int status;
+    Py_BEGIN_ALLOW_THREADS
+    status = stream_try_next(reader, &owner, &error);
+    Py_END_ALLOW_THREADS
+    return snapshot_result(status, owner, error);
 }
 
 static PyObject *next_snapshots(PyObject *module, PyObject *args) {
@@ -978,6 +997,7 @@ static PyObject *configure(PyObject *module, PyObject *args) {
     LOAD(append_owner, "pls_internal_pool_feed_view");
     LOAD(stream_next, "pls_internal_view_stream_next");
     LOAD(stream_next_message, "pls_reader_next");
+    LOAD(stream_try_next, "pls_internal_reader_try_next_view");
     configured_interpreter = PyInterpreterState_Get();
     configured_handle = (uintptr_t)address;
     Py_INCREF(library);
@@ -994,6 +1014,7 @@ static PyMethodDef module_methods[] = {{"_configure", configure, METH_VARARGS, N
                                        {"append_receipt", append_python_receipt, METH_VARARGS, NULL},
                                        {"from_bytes", bytes_snapshot, METH_VARARGS, NULL},
                                        {"next_message", next_snapshot, METH_VARARGS, NULL},
+                                       {"try_next_message", try_next_snapshot, METH_O, NULL},
                                        {"next_batch", next_snapshots, METH_VARARGS, NULL},
                                        {NULL}};
 static struct PyModuleDef definition = {PyModuleDef_HEAD_INIT, "_views_native", NULL, -1,
