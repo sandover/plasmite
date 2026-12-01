@@ -127,7 +127,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   finally { quiet.close(); }
   const batchStart = (await labeled.info()).bounds.newest;
   const receipts = await labeled.feedMany([
-    { n: 9223372036854775807n, bytes: Buffer.from([0, 255]) },
+    { n: 9223372036854775807n, bytes: Buffer.from([0, 255]), zero: -0 },
     { n: -9223372036854775808n, bytes: Buffer.from([255, 0]) },
   ], { tags: ['batch'], durability: 'flush' });
   assert.equal(receipts.length, 2);
@@ -143,6 +143,7 @@ test('HTTP views preserve exact values, forwarding, transport limits and retaine
   assert.deepEqual(messages.map(({ seq, time }) => ({ seq, time })), receipts);
   assert.deepEqual(messages.map(message => [message.data.n, [...message.data.bytes]]),
     [[9223372036854775807n, [0, 255]], [-9223372036854775808n, [255, 0]]]);
+  assert.ok(Object.is(messages[0].data.zero, -0));
   assert.ok(messages.every(message => message.meta.source === 'sensor + 東京'));
   await assert.rejects(client.openPool('views', { source: 'bad\nsource' }), { kind: ErrorKind.Usage });
   const child = fetched.data.samples;

@@ -4,7 +4,7 @@ use crate::abi::batches::ViewStreamText as Span;
 use crate::abi::{
     borrow_pool, fail, pls_error, pls_feed_options, pls_feed_receipt, pls_pool, pls_pool_feed_json,
 };
-use crate::abi_builder::commit_builder_receipt;
+use crate::abi_builder::{PreparedInput, commit_builder_receipt, pls_builder};
 use crate::abi_remote::PoolHandle;
 use crate::abi_views::{pls_message_view, publish};
 use crate::core::error::{Error, ErrorKind};
@@ -283,9 +283,15 @@ pub unsafe extern "C" fn pls_go_append_nodes(
     durability: u32,
     out: *mut *const pls_message_view,
     receipt: *mut pls_feed_receipt,
+    pending: *mut *mut pls_builder,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if out.is_null() == receipt.is_null() || (!receipt.is_null() && pool.is_null()) {
+    let outputs =
+        u8::from(!out.is_null()) + u8::from(!receipt.is_null()) + u8::from(!pending.is_null());
+    if outputs != 1
+        || (!receipt.is_null() && pool.is_null())
+        || (!pending.is_null() && !pool.is_null())
+    {
         return fail(error, usage("expected one append result"));
     }
     (|| {
@@ -297,6 +303,23 @@ pub unsafe extern "C" fn pls_go_append_nodes(
         let nodes = unsafe { slice(nodes, count)? };
         let tag_spans = unsafe { slice(tag_spans, tag_count)? };
         let root = input_root(nodes)?;
+        if !pending.is_null() {
+            let tags = unsafe { tags(tag_spans) }?;
+            let prepared = if root.kind == 9 {
+                PreparedInput::View(MessageView::from_text_json(
+                    unsafe { root_json(nodes) }?,
+                    &tags,
+                    None,
+                )?)
+            } else {
+                PreparedInput::Writer(
+                    unsafe { serialize_nodes(nodes, root) }?,
+                    tags.into_iter().map(str::to_owned).collect(),
+                )
+            };
+            unsafe { pending.write(Box::into_raw(Box::new(pls_builder::prepared(prepared)))) };
+            return Ok(0);
+        }
         if !receipt.is_null() && root.kind == 9 {
             // Root MarshalJSON output goes through the explicit JSON feed.
             let json = unsafe { root_json(nodes) }?;

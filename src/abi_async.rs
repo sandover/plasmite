@@ -245,6 +245,7 @@ pub extern "C" fn pls_internal_async_http_feed(
     kind: u32,
     input: *const u8,
     len: usize,
+    owner: *const pls_message_view,
     options: *const pls_feed_options,
     token: u64,
     report: Report,
@@ -261,15 +262,14 @@ pub extern "C" fn pls_internal_async_http_feed(
     let prepared = (|| {
         let feed = parse_feed(options)?;
         match kind {
-            1 => {
+            1 if owner.is_null() => {
                 let bytes = unsafe { feed_input_bytes(input, len, "message") }?;
                 feed.prepare(FeedInput::Json(bytes), pool.source.as_deref())
             }
-            2 | 3 => {
-                let view =
-                    unsafe { crate::abi_views::owner_view(input.cast()) }.ok_or_else(|| {
-                        Error::new(ErrorKind::Usage).with_message("missing message view")
-                    })?;
+            2 | 3 if input.is_null() && len == 0 => {
+                let view = unsafe { crate::abi_views::owner_view(owner) }.ok_or_else(|| {
+                    Error::new(ErrorKind::Usage).with_message("missing message view")
+                })?;
                 Ok((view.clone(), feed.encoded_durability()?))
             }
             _ => Err(Error::new(ErrorKind::Usage).with_message("invalid feed input kind")),

@@ -399,6 +399,7 @@ impl MessageView {
     }
 
     pub(crate) fn stored_json_metadata(&self) -> Option<&[u8]> {
+        self.stored_json_data()?;
         let text = self.text_snapshot();
         text.body[..text.json_data.start]
             .strip_prefix(br#"{"meta":"#)?
@@ -634,47 +635,6 @@ pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error>
 
     let StoredBody { data, meta } = serde_json::from_slice(input).map_err(|_| corrupt())?;
     Ok((meta, data.get().as_bytes()))
-}
-
-/// The Go binding owns an immutable copy of a previously checked snapshot.
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn detached_forward_body(input: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, Error> {
-    let (mut meta, data) = detached_parts(input)?;
-    if meta.sender.take().is_none() {
-        return Ok(std::borrow::Cow::Borrowed(input));
-    }
-    let mut body = begin_text_body(&meta, data.len())?;
-    body.extend_from_slice(data);
-    body.push(b'}');
-    Ok(std::borrow::Cow::Owned(body))
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn detached_forward_request(input: &[u8], durability: &str) -> Result<Vec<u8>, Error> {
-    use super::json::{FeedFields, FeedMetadata, write_feed_fields};
-    let (meta, data) = detached_parts(input)?;
-    let mut request = Vec::with_capacity(input.len() + 32);
-    request.extend_from_slice(br#"{"data":"#);
-    request.extend_from_slice(data);
-    write_feed_fields(
-        &mut request,
-        &FeedFields {
-            tags: meta.tags.iter().map(String::as_str).collect(),
-            source: meta.source.as_deref(),
-            meta: (!meta.types.is_empty()).then_some(FeedMetadata { types: meta.types }),
-            durability: Some(durability),
-        },
-    )?;
-    Ok(request)
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn detached_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error> {
-    let (meta, data) = text_parts(input)?;
-    if let Some(source) = &meta.source {
-        super::validate_source(source)?;
-    }
-    Ok((meta, data))
 }
 
 fn canonical_text_parts(input: &[u8]) -> Result<Option<(StoredMetadata, &[u8])>, Error> {

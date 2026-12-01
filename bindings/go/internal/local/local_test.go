@@ -601,6 +601,69 @@ func TestPoolDescriptionCanBeSetReadAndCleared(t *testing.T) {
 	}
 }
 
+func TestCheckedGoForwardReturnsViewAndReceipt(t *testing.T) {
+	client := newTestClient(t)
+	destination := newTestPool(t, client, "go-forward-destination")
+	ctx := context.Background()
+	// A checked body can originate on the network with both identities.
+	raw := textBody(`{"meta":{"tags":["kept"],"source":"decoder","sender":"server","types":{"/data/blob":"bytes/base64"}},"data":{"blob":"AP8="}}`)
+	owner, err := raw.view(7, 9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked, err := adoptOwner(owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	meta, err := checked.MetaJSON()
+	if err != nil || cap(meta) != len(meta) {
+		t.Fatalf("metadata slice: %s, %v", meta, err)
+	}
+	_ = append(meta, 'x')
+	if !bytes.Equal(checked.text, raw) {
+		t.Fatal("metadata append changed the checked body")
+	}
+	forwarded, err := destination.Feed(checked.message(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := destination.FeedReceipt(checked.message(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if forwarded.Seq()+1 != receipt.Seq {
+		t.Fatalf("receipt sequence: %v", receipt)
+	}
+	reader, err := destination.Fetch()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	for _, expected := range []api.Receipt{{Seq: forwarded.Seq(), Time: forwarded.Time()}, receipt} {
+		message, err := reader.Next(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data struct {
+			Blob []byte `json:"blob"`
+		}
+		if err := message.Decode(&data); err != nil || !bytes.Equal(data.Blob, []byte{0, 255}) ||
+			message.Source() != "decoder" || message.Sender() != "" ||
+			!reflect.DeepEqual(message.Tags(), []string{"kept"}) ||
+			message.Seq() != expected.Seq || !message.Time().Equal(expected.Time) {
+			t.Fatalf("forwarded message %v decoding %v", message, err)
+		}
+	}
+	broken := *checked
+	broken.text = textBody(`{"meta":{"tags":[]},"data":{"n":9223372036854775808}}`)
+	if _, err := destination.FeedReceipt(broken.message(), nil); err == nil {
+		t.Fatal("stored unchecked data")
+	}
+	if _, err := destination.Feed(broken.message(), nil); err == nil {
+		t.Fatal("stored unchecked data")
+	}
+}
+
 func TestHTTPSPoolReference(t *testing.T) {
 	origin := os.Getenv("PLASMITE_TEST_HTTPS_ORIGIN")
 	if origin == "" {

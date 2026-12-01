@@ -1,4 +1,7 @@
 // Private remote-only backend: checked shared core, ordinary JS Proxy protocols.
+const { PlasmiteError } = require('./errors');
+const { ERROR_KIND_VALUES } = require('./mappings');
+const { parseTimeNs } = require('./message');
 const fs = require('node:fs');
 const path = require('node:path');
 const { brotliDecompressSync } = require('node:zlib');
@@ -41,6 +44,7 @@ function error() {
   const w = core().wasm;
   const message = text(w.error_ptr(), w.error_len());
   const kind = w.error_kind();
+  if (kind === ERROR_KIND_VALUES.Io) return new PlasmiteError(message, { kind });
   const result = kind === 2 ? new TypeError(message) : new Error(message);
   result.kind = kind;
   return result;
@@ -246,11 +250,12 @@ function decodeJsonMessage(payload) {
   const pointer = nativePointer(owner);
   const wasm = core().wasm;
   try {
-    return createMessageView(backend(owner), BigInt.asUintN(64, wasm.owner_seq(pointer)),
-      BigInt.asUintN(64, wasm.owner_time(pointer)));
+    const timestamp = parseTimeNs(text(wasm.owner_time_ptr(pointer), wasm.owner_time_len(pointer)));
+    identity(timestamp, 'timestampNs');
+    return createMessageView(backend(owner), BigInt.asUintN(64, wasm.owner_seq(pointer)), timestamp);
   } catch (error) {
     releaseOwner(owner);
-    throw error;
+    throw new PlasmiteError(error.message, { kind: ERROR_KIND_VALUES.Io }, error);
   }
 }
 function encoded(reference) {

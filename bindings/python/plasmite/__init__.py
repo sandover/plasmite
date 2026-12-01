@@ -353,11 +353,11 @@ def _check_abi(lib: CDLL) -> CDLL:
 
 
 _LIB = _load_lib()
-_LIB.pls_internal_pool_feed_many_json_messages.argtypes = [
-    POINTER(pls_pool_t), POINTER(pls_text_t), c_size_t, POINTER(pls_feed_options_t),
+_LIB.pls_internal_pool_feed_many_builders.argtypes = [
+    POINTER(pls_pool_t), POINTER(c_void_p), c_size_t, POINTER(pls_feed_options_t),
     POINTER(_NativeReceipt), POINTER(POINTER(pls_error_t)),
 ]
-_LIB.pls_internal_pool_feed_many_json_messages.restype = c_int
+_LIB.pls_internal_pool_feed_many_builders.restype = c_int
 
 
 DEFAULT_POOL_SIZE_BYTES = 1024 * 1024
@@ -954,28 +954,25 @@ class Pool:
         _require_open(self._ptr, "pool")
         labels = None if tags is None else list(tags)
         policy = _durability_code(durability)
-        bodies = []
+        inputs = []
+        capture = self._backend.capture_batch_builder
         for value in values:
             if not isinstance(value, dict):
                 raise UsageError(ErrorKind.USAGE, "batch values must be objects")
             try:
-                body = _append_native(self._backend.append, None, value, labels, policy)
+                pending = _append_native(capture, None, value, labels, policy)
             except TypeError:
-                body = _append_native(
-                    self._backend.append, None, json.loads(json.dumps(value)), labels, policy
-                )
-            bodies.append(body._json().encode("utf-8"))
-        if not bodies:
+                pending = _append_native(capture, None, json.loads(json.dumps(value)), labels, policy)
+            inputs.append(pending)
+        if not inputs:
             return []
-        spans = (pls_text_t * len(bodies))(
-            *(pls_text_t(body, len(body)) for body in bodies)
-        )
+        builders = (c_void_p * len(inputs))(*(address for address, _ in inputs))
         options = pls_feed_options_t(sizeof(pls_feed_options_t), policy, None, 0)
-        receipts = (_NativeReceipt * len(bodies))()
+        receipts = (_NativeReceipt * len(inputs))()
         error = POINTER(pls_error_t)()
         _require_open(self._ptr, "pool")
-        rc = _LIB.pls_internal_pool_feed_many_json_messages(
-            self._ptr, spans, len(bodies), byref(options), receipts, byref(error),
+        rc = _LIB.pls_internal_pool_feed_many_builders(
+            self._ptr, builders, len(inputs), byref(options), receipts, byref(error),
         )
         if rc != 0:
             raise _take_error(error)

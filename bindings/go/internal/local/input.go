@@ -8,7 +8,6 @@ import "C"
 import (
 	"reflect"
 	"runtime"
-	"unsafe"
 
 	"github.com/sandover/plasmite/bindings/go/v2/api"
 	"github.com/sandover/plasmite/bindings/go/v2/internal/message"
@@ -87,7 +86,7 @@ func (p *Pool) feedJSONView(raw []byte, tags []string, options ...FeedOption) (*
 	return adoptOwner(result.owner)
 }
 
-// FeedMany encodes the entire slice before handing it to the pool.
+// FeedMany captures the entire slice before handing it to the pool.
 func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api.Receipt, error) {
 	items := reflect.ValueOf(values)
 	if items.Kind() != reflect.Array && items.Kind() != reflect.Slice {
@@ -97,19 +96,18 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 	if count == 0 {
 		return []api.Receipt{}, nil
 	}
-	spans := make([]C.pls_text_t, count)
-	bodies := make([][]byte, count)
-	var pinned runtime.Pinner
-	defer pinned.Unpin()
+	builders := make([]*C.pls_builder_t, 0, count)
+	defer func() {
+		for _, builder := range builders {
+			C.pls_builder_free(builder)
+		}
+	}()
 	for index := range count {
-		body, err := encodeBatchValue(items.Index(index), tags)
+		builder, err := captureBatchValue(items.Index(index), tags)
 		if err != nil {
 			return nil, err
 		}
-		pinned.Pin(&body[0])
-		bodies[index] = body
-		spans[index].data = (*C.uint8_t)(unsafe.Pointer(&body[0]))
-		spans[index].len = C.size_t(len(body))
+		builders = append(builders, builder)
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -117,10 +115,9 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 		return nil, closedError("pool")
 	}
 	options := C.pls_feed_options_t{struct_size: C.uint32_t(C.sizeof_pls_feed_options_t), durability: C.uint32_t(durability)}
-	native := make([]C.pls_receipt_t, count)
+	native := make([]C.pls_feed_receipt_t, count)
 	var nativeErr *C.pls_error_t
-	status := C.pls_internal_pool_feed_many_json_messages(p.ptr, &spans[0], C.size_t(count), &options, &native[0], &nativeErr)
-	runtime.KeepAlive(bodies)
+	status := C.pls_internal_pool_feed_many_builders(p.ptr, &builders[0], C.size_t(count), &options, &native[0], &nativeErr)
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
@@ -131,7 +128,7 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 	return receipts, nil
 }
 
-func encodeBatchValue(value reflect.Value, tags []string) ([]byte, error) {
+func captureBatchValue(value reflect.Value, tags []string) (*C.pls_builder_t, error) {
 	var input nativeInput
 	defer input.pin.Unpin()
 	if err := input.collect(value, ^uintptr(0), "", false, 1); err != nil {
@@ -144,16 +141,12 @@ func encodeBatchValue(value reflect.Value, tags []string) ([]byte, error) {
 	if len(input.tags) > 0 {
 		tagSpans = &input.tags[0]
 	}
-	result := C.pls_go_append_input(nil, &input.nodes[0], C.size_t(len(input.nodes)), tagSpans, C.size_t(len(input.tags)), 0, false)
+	result := C.pls_go_capture_input(&input.nodes[0], C.size_t(len(input.nodes)), tagSpans, C.size_t(len(input.tags)))
 	runtime.KeepAlive(input)
 	if result.status != 0 {
 		return nil, fromCError(result.error)
 	}
-	view, err := adoptOwner(result.owner)
-	if err != nil {
-		return nil, err
-	}
-	return view.JSON()
+	return result.builder, nil
 }
 
 func (p *Pool) appendValue(value any, tags []string, receiptOnly bool, options ...FeedOption) (C.pls_go_input_result_t, error) {

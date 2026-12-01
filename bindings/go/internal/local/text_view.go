@@ -94,15 +94,11 @@ func valueLength(value C.pls_view_value_t) C.size_t {
 }
 
 func (p *Pool) forwardText(source *messageView, durability Durability) (*messageView, error) {
-	input, err := source.text.view(source.seq, source.timeNS)
+	input, owner, err := p.forward(source, durability, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer C.pls_message_release(input)
-	owner, err := p.forwardOwner(input, durability)
-	if err != nil {
-		return nil, err
-	}
 	if bool(C.pls_internal_views_share_storage(input, owner)) {
 		defer C.pls_message_release(owner)
 		forwarded := *source
@@ -114,29 +110,26 @@ func (p *Pool) forwardText(source *messageView, durability Durability) (*message
 }
 
 func (p *Pool) forwardReceipt(source *messageView, durability Durability) (api.Receipt, error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.ptr == nil {
-		return api.Receipt{}, closedError("pool")
-	}
-	options := C.pls_feed_options_t{
-		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
-		durability:  C.uint32_t(durability),
-	}
 	var receipt C.pls_feed_receipt_t
-	var nativeErr *C.pls_error_t
-	body := (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(source.text)))
-	if C.pls_go_forward_body(p.ptr, body, C.size_t(len(source.text)), &options, &receipt, &nativeErr) != 0 {
-		return api.Receipt{}, fromCError(nativeErr)
+	input, _, err := p.forward(source, durability, &receipt)
+	if err != nil {
+		return api.Receipt{}, err
 	}
+	C.pls_message_release(input)
 	return makeReceipt(uint64(receipt.seq), uint64(receipt.time)), nil
 }
 
-func (p *Pool) forwardOwner(input *C.pls_message_t, durability Durability) (*C.pls_message_t, error) {
+func (p *Pool) forward(source *messageView, durability Durability, receipt *C.pls_feed_receipt_t) (*C.pls_message_t, *C.pls_message_t, error) {
+	input, err := source.text.view(source.seq, source.timeNS)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ptr == nil {
-		return nil, closedError("pool")
+		C.pls_message_release(input)
+		return nil, nil, closedError("pool")
 	}
 	options := C.pls_feed_options_t{
 		struct_size: C.uint32_t(C.sizeof_pls_feed_options_t),
@@ -144,9 +137,14 @@ func (p *Pool) forwardOwner(input *C.pls_message_t, durability Durability) (*C.p
 	}
 	var owner *C.pls_message_t
 	var nativeErr *C.pls_error_t
-	status := C.pls_pool_feed_view(p.ptr, input, nil, &options, &owner, nil, &nativeErr)
-	if status != 0 {
-		return nil, fromCError(nativeErr)
+	var view **C.pls_message_t
+	if receipt == nil {
+		view = &owner
 	}
-	return owner, nil
+	status := C.pls_pool_feed_view(p.ptr, input, &options, view, receipt, &nativeErr)
+	if status != 0 {
+		C.pls_message_release(input)
+		return nil, nil, fromCError(nativeErr)
+	}
+	return input, owner, nil
 }

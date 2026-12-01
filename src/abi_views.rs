@@ -685,21 +685,17 @@ mod tests {
     }
 }
 
-/// Forward a checked owner or the unchanged bytes of a detached Go snapshot.
+/// Forward a checked owner and optionally publish the resulting view.
 #[unsafe(export_name = "pls_internal_pool_feed_view")]
 pub extern "C" fn pls_pool_feed_view(
     pool: *mut pls_pool,
     source: *const pls_message_view,
-    detached: *const crate::abi_builder::Text,
     options: *const crate::abi::pls_feed_options,
     out: *mut *const pls_message_view,
     receipt: *mut crate::abi::pls_feed_receipt,
     err: *mut *mut pls_error,
 ) -> i32 {
-    if source.is_null() == detached.is_null()
-        || out.is_null() == receipt.is_null()
-        || (!detached.is_null() && receipt.is_null())
-    {
+    if source.is_null() || out.is_null() == receipt.is_null() {
         return fail(err, usage());
     }
     let pool = match borrow_pool(pool, err) {
@@ -708,42 +704,17 @@ pub extern "C" fn pls_pool_feed_view(
     };
     finish(
         (|| {
-            use crate::abi_remote::PoolHandle;
             let feed = crate::abi::parse_feed(options)?;
+            let view = pool.pool.feed_view(&unsafe { &*source }.view, feed)?;
             if !out.is_null() {
-                let source = unsafe { &*source };
-                return publish(pool.pool.feed_view(&source.view, feed)?, out);
+                return publish(view, out);
             }
-            let durability = feed.encoded_durability()?;
-            let result = if let Some(detached) = unsafe { detached.as_ref() } {
-                // Private input contract: Go passes the unchanged bytes of an
-                // owned snapshot. The call borrows them only until it returns.
-                let body = unsafe {
-                    crate::abi::feed_input_bytes(detached.data, detached.len, "snapshot")
-                }?;
-                match &mut pool.pool {
-                    PoolHandle::Local(pool) => {
-                        let body = crate::view::text::detached_forward_body(body)?;
-                        pool.append_prepared_text(&body, durability)?
-                    }
-                    PoolHandle::Remote(pool) => pool.feed_detached_receipt(body, durability)?,
-                }
-            } else {
-                let view = unsafe { &*source }.view.for_feed(None)?;
-                match &mut pool.pool {
-                    PoolHandle::Local(pool) => {
-                        let body = view.text_body().ok_or_else(usage)?;
-                        pool.append_prepared_text(body, durability)?
-                    }
-                    PoolHandle::Remote(pool) => pool.feed_view_receipt(&view, durability)?,
-                }
-            };
             unsafe {
                 receipt.write(crate::abi::pls_feed_receipt {
-                    seq: result.seq,
-                    time: result.time,
-                })
-            };
+                    seq: view.seq,
+                    time: view.time,
+                });
+            }
             Ok(())
         })(),
         err,
@@ -753,6 +724,24 @@ pub extern "C" fn pls_pool_feed_view(
 #[cfg(test)]
 mod forwarding_tests {
     use super::*;
+    #[test]
+    fn detached_go_forward_input_checks_numbers_and_native_bytes_before_owning() {
+        for body in [
+            br#"{"meta":{"tags":[]},"data":{"n":9223372036854775808}}"#.as_slice(),
+            br#"{"meta":{"tags":[],"types":{"/data/blob":"bytes/base64"}},"data":{"blob":"AB=="}}"#,
+        ] {
+            let mut owner = std::ptr::null();
+            let mut err = std::ptr::null_mut();
+            assert_ne!(
+                pls_go_text_view(body.as_ptr(), body.len(), 7, 9, &mut owner, &mut err),
+                0
+            );
+            assert!(owner.is_null());
+            assert!(!err.is_null());
+            crate::abi::pls_error_free(err);
+        }
+    }
+
     #[test]
     fn forwarding_shares_payload_with_fresh_identity_after_pool_close() {
         let dir = tempfile::tempdir().unwrap();
@@ -780,7 +769,6 @@ mod forwarding_tests {
             pls_pool_feed_view(
                 pool,
                 source,
-                std::ptr::null(),
                 std::ptr::null(),
                 &mut forwarded,
                 std::ptr::null_mut(),

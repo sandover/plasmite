@@ -425,9 +425,8 @@ typedef struct pls_view_entry {
 /* New view API: exact integer tokens must fit i64; rejects before publication. */
 int pls_pool_feed_json_view(pls_pool_t *pool, const uint8_t *json, size_t len,
     const pls_feed_options_t *options, const pls_message_view_t **out, pls_error_t **err);
-/* Supply an owner or the Go binding's checked detached body. */
 int pls_pool_feed_view(pls_pool_t *pool, const pls_message_view_t *source,
-    const pls_text_t *detached, const pls_feed_options_t *options, const pls_message_view_t **out,
+    const pls_feed_options_t *options, const pls_message_view_t **out,
     pls_feed_receipt_t *receipt, pls_error_t **err);
 #endif
 void pls_message_retain(const pls_message_view_t *view);
@@ -526,6 +525,10 @@ int pls_pool_feed_builder_view(pls_pool_t *pool, pls_builder_t *builder,
 int pls_internal_pool_feed_builder_receipt(pls_pool_t *pool, pls_builder_t *builder,
     const pls_feed_options_t *options, pls_feed_receipt_t *out, pls_error_t **err,
     bool try_only);
+int pls_internal_pool_feed_many_builders(pls_pool_t *pool, pls_builder_t *const *builders,
+    size_t count, const pls_feed_options_t *options, pls_feed_receipt_t *receipts,
+    pls_error_t **error);
+
 #endif
 /* Copy a checked subtree while the source owner remains alive. SIZE_MAX parent
  * fills an empty data object from a source object and requires NULL key/zero

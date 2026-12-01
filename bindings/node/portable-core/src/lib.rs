@@ -43,6 +43,7 @@ mod abi_views {
     #[allow(non_camel_case_types)]
     pub struct pls_message_view {
         pub view: MessageView,
+        pub stream_time: String,
     }
     #[allow(non_camel_case_types)]
     #[repr(C)]
@@ -134,6 +135,7 @@ fn failure(error: Error) {
     let kind = match error.kind() {
         ErrorKind::Usage => 2,
         ErrorKind::Corrupt => 7,
+        ErrorKind::Io => 8,
         _ => 1,
     };
     *ERROR.lock().unwrap() = (kind, error.to_string().into_bytes());
@@ -203,9 +205,12 @@ pub(crate) unsafe extern "C" fn input_free(ptr: *mut u8, len: usize) {
     }
 }
 fn own(view: view::MessageView) -> *mut Owner {
+    own_with_time(view, String::new())
+}
+fn own_with_time(view: view::MessageView, stream_time: String) -> *mut Owner {
     LIVE_BYTES.fetch_add(view.retained_bytes(), Ordering::Relaxed);
     LIVE_OWNERS.fetch_add(1, Ordering::Relaxed);
-    Box::into_raw(Box::new(Owner { view }))
+    Box::into_raw(Box::new(Owner { view, stream_time }))
 }
 #[unsafe(no_mangle)]
 pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize, json: bool) -> *mut Owner {
@@ -217,7 +222,7 @@ pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize, json: boo
     };
     if json {
         match decode_json(&bytes) {
-            Ok(Some(view)) => own(view),
+            Ok(Some((view, time))) => own_with_time(view, time),
             // An aligned Owner allocation cannot have this address. JavaScript
             // handles small terminal records with its existing exact decoder.
             Ok(None) => std::ptr::dangling_mut::<u8>().cast(),
@@ -231,7 +236,7 @@ pub(crate) unsafe extern "C" fn owner_decode(ptr: *mut u8, len: usize, json: boo
     }
 }
 
-fn decode_json(bytes: &[u8]) -> Result<Option<view::MessageView>, Error> {
+fn decode_json(bytes: &[u8]) -> Result<Option<(view::MessageView, String)>, Error> {
     use serde::Deserialize;
     use serde_json::value::RawValue;
     use std::borrow::Cow;
@@ -246,7 +251,7 @@ fn decode_json(bytes: &[u8]) -> Result<Option<view::MessageView>, Error> {
         #[serde(rename = "type", borrow)]
         kind: Option<Cow<'a, str>>,
     }
-    let invalid = || Error::new(ErrorKind::Corrupt).with_message("invalid HTTP message envelope");
+    let invalid = || Error::new(ErrorKind::Io).with_message("invalid HTTP message envelope");
     let record: Record<'_> =
         serde_json::from_slice(bytes).map_err(|error| invalid().with_source(error))?;
     if matches!(
@@ -256,13 +261,7 @@ fn decode_json(bytes: &[u8]) -> Result<Option<view::MessageView>, Error> {
         return Ok(None);
     }
     let seq = record.seq.filter(|seq| *seq != 0).ok_or_else(invalid)?;
-    let timestamp = time::OffsetDateTime::parse(
-        &record.time.ok_or_else(invalid)?,
-        &time::format_description::well_known::Rfc3339,
-    )
-    .map_err(|error| invalid().with_source(error))?;
-    let ns = u64::try_from(timestamp.unix_timestamp_nanos())
-        .map_err(|error| invalid().with_source(error))?;
+    let timestamp = record.time.ok_or_else(invalid)?.into_owned();
     let meta: interface_wire::MessageMetaWire =
         serde_json::from_str(record.meta.ok_or_else(invalid)?.get())
             .map_err(|error| invalid().with_source(error))?;
@@ -274,7 +273,7 @@ fn decode_json(bytes: &[u8]) -> Result<Option<view::MessageView>, Error> {
         meta.types,
     )?;
     let flags = view.flags;
-    Ok(Some(view.with_identity(seq, ns, flags)))
+    Ok(Some((view.with_identity(seq, 0, flags), timestamp)))
 }
 
 #[unsafe(no_mangle)]
@@ -283,8 +282,14 @@ pub(crate) unsafe extern "C" fn owner_seq(owner: *const Owner) -> u64 {
 }
 
 #[unsafe(no_mangle)]
-pub(crate) unsafe extern "C" fn owner_time(owner: *const Owner) -> u64 {
-    unsafe { (*owner).view.time }
+pub(crate) unsafe extern "C" fn owner_time_ptr(owner: *const Owner) -> *const u8 {
+    unsafe { (*owner).stream_time.as_ptr() }
+}
+
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn owner_time_len(owner: *const Owner) -> usize {
+    let owner = unsafe { &*owner };
+    owner.stream_time.len()
 }
 
 #[unsafe(no_mangle)]

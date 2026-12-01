@@ -18,6 +18,33 @@ test('remote-only import stays lazy and the checked artifact needs no runtime im
     new RemoteClient('http://127.0.0.1:1');`]);
 });
 
+test('portable HTTP records preserve the timestamp parser, I/O errors and terminal controls', () => {
+  const { parseTimeNs } = require('../message');
+  const { ERROR_KIND_VALUES } = require('../mappings');
+  const decode = value => portable.decodeJsonMessage(Buffer.from(JSON.stringify(value)));
+  const frame = { seq: 7, meta: { tags: [] }, data: { value: 2 } };
+  for (const time of [
+    '2026-12-01T11:24:01.123456789Z', '2026-12-01T11:24:01Z',
+    '2026-12-01T11:24:01.5-08:00', '2026-12-01T11:24:01.1234567891z',
+    '1970-01-01T00:00:00.000000000Z',
+  ]) {
+    assert.equal(decode({ ...frame, time }).time, parseTimeNs(time));
+  }
+  for (const time of ['invalid', '2026-12-01T11:24:01', '2026-12-01T11:99:01Z']) {
+    assert.throws(() => parseTimeNs(time));
+    assert.throws(() => decode({ ...frame, time }), { kind: ERROR_KIND_VALUES.Io });
+  }
+  for (const seq of [0, -1, 1.5, 'unexpected', Number.MAX_SAFE_INTEGER + 1]) {
+    assert.throws(() => decode({ ...frame, time: '2026-12-01T11:24:01Z', seq }),
+      { kind: ERROR_KIND_VALUES.Io });
+  }
+  const owners = portable.diagnostics().ownerCount;
+  for (const type of ['complete', 'cutoff', 'error']) {
+    assert.equal(decode({ type }), undefined);
+  }
+  assert.equal(portable.diagnostics().ownerCount, owners);
+});
+
 test('portable proxies keep natural fields, arrays, stable children and explicit copies', async () => {
   const message = await round({ metrics: { power: 42 }, samples: [{ value: 1 }, { value: 2 }], nil: null });
   assert.equal(message.seq, 7);

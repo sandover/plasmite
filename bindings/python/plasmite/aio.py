@@ -452,7 +452,7 @@ _LIB.pls_internal_async_batch_take.restype = c.c_void_p
 _LIB.pls_internal_async_batch_free.argtypes = [c.c_void_p]
 _LIB.pls_internal_async_batch_free.restype = None
 _LIB.pls_internal_async_http_feed.argtypes = [
-    c.POINTER(pls_pool_t), c.c_uint32, c.c_void_p, c.c_size_t,
+    c.POINTER(pls_pool_t), c.c_uint32, c.c_char_p, c.c_size_t, c.c_void_p,
     c.POINTER(pls_feed_options_t), *_job_args,
 ]
 _LIB.pls_internal_async_network_close.argtypes = [c.c_void_p]
@@ -491,16 +491,16 @@ async def _feed_http(pool, value, tags, durability, format):
             # Match the synchronous feed for JSON-compatible subclasses.
             payload, kind = json.dumps(value).encode("utf-8"), 1
     if view is not None:
-        address, length = view._owner_address, 0
+        payload, length, owner = None, 0, view._owner_address
     else:
-        address, length = payload, len(payload)
+        length, owner = len(payload), None
     spans, keepalive = _tag_array([] if tags is None else tags)
     options = pls_feed_options_t(c.sizeof(pls_feed_options_t), int(durability), spans, len(keepalive))
     with pool._lock:
         _require_open(pool._ptr, "pool")
         job = _NetworkJob(
             _LIB.pls_internal_async_http_feed,
-            pool._ptr, kind, address, length, c.byref(options),
+            pool._ptr, kind, payload, length, owner, c.byref(options),
         )
     try:
         return await asyncio.shield(job.future)

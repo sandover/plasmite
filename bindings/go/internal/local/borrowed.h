@@ -28,12 +28,6 @@ typedef struct {
     uint64_t seq, timestamp;
 } pls_go_text_snapshot_t;
 pls_go_text_snapshot_t pls_go_text_snapshot(const pls_message_t *owner);
-/* Keep the span itself on the C stack. Go only passes its pointer-free bytes. */
-static inline int pls_go_forward_body(pls_pool_t *pool, const uint8_t *data, size_t len,
-    const pls_feed_options_t *options, pls_feed_receipt_t *receipt, pls_error_t **err) {
-    const pls_text_t detached = {data, len};
-    return pls_pool_feed_view(pool, NULL, &detached, options, NULL, receipt, err);
-}
 int32_t pls_go_text_view(const uint8_t *body, size_t len, uint64_t seq,
                          uint64_t time, const pls_message_t **out, pls_error_t **err);
 
@@ -48,8 +42,6 @@ static inline pls_go_status_t pls_go_decode_text_result(const pls_message_t *own
  * Kinds 11/12/13 carry packed native-endian i64/f64/u8-bool array snapshots
  * in text; these internal spans never become a second persisted encoding. */
 typedef struct { const uint8_t *data; size_t len; } pls_go_input_span_t;
-int pls_internal_pool_feed_many_json_messages(pls_pool_t *, const pls_text_t *, size_t,
-    const pls_feed_options_t *, pls_receipt_t *, pls_error_t **);
 typedef struct {
     size_t parent;
     uint32_t kind, flags;
@@ -58,20 +50,29 @@ typedef struct {
     pls_go_input_span_t key, text;
 } pls_go_input_node_t;
 
-int pls_go_append_nodes(pls_pool_t *,const pls_go_input_node_t *,size_t,const pls_go_input_span_t *,size_t,uint32_t,const pls_message_view_t **,pls_feed_receipt_t *,pls_error_t **);
+int pls_go_append_nodes(pls_pool_t *,const pls_go_input_node_t *,size_t,const pls_go_input_span_t *,size_t,uint32_t,const pls_message_view_t **,pls_feed_receipt_t *,pls_builder_t **,pls_error_t **);
 typedef struct {
     int status;
     pls_error_t *error;
     const pls_message_view_t *owner;
     pls_feed_receipt_t receipt;
+    pls_builder_t *builder;
 } pls_go_input_result_t;
 static inline pls_go_input_result_t pls_go_append_input(pls_pool_t *pool,const pls_go_input_node_t *nodes,size_t count,const pls_go_input_span_t *tags,size_t tag_count,uint32_t durability,bool receipt_only) {
     pls_go_input_result_t result={0};
     result.status=pls_go_append_nodes(pool,nodes,count,tags,tag_count,durability,
-        receipt_only ? NULL : &result.owner, receipt_only ? &result.receipt : NULL, &result.error);
+        receipt_only ? NULL : &result.owner, receipt_only ? &result.receipt : NULL, NULL, &result.error);
     return result;
 }
 
+
+static inline pls_go_input_result_t pls_go_capture_input(const pls_go_input_node_t *nodes,size_t count,
+    const pls_go_input_span_t *tags,size_t tag_count) {
+    pls_go_input_result_t result={0};
+    result.status=pls_go_append_nodes(NULL,nodes,count,tags,tag_count,0,
+        NULL,NULL,&result.builder,&result.error);
+    return result;
+}
 
 /* Return-by-value adapters keep pointer-free output temporaries off Go's heap. */
 typedef struct { int status; pls_error_t *error; const pls_message_t *owner; pls_go_text_snapshot_t snapshot; } pls_go_view_next_t;

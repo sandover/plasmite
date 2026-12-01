@@ -307,6 +307,44 @@ Stage the release CLI as `plasmite` and the matching client libraries in
 source bindings with the native extension built and run `python3 compare.py`.
 Pass `--count-connections` for the separate socket check.
 
+## End-to-end binding operations on Debian
+
+Six alternating rounds compared `d209f7e3` and `49f2fd61` in an
+uncapped Debian ARM64 Fusion guest with four virtual CPUs. Both clients
+used the same `49f2fd61` server over authenticated loopback HTTPS.
+Local pools used tmpfs. Node 24.22.3, CPython 3.13.5 and Go 1.27.4 ran
+the public interfaces. The workers checked 220,128 messages in measured
+runs. HTTPS and local writes warmed the connection or pool before timing
+and verified the stored data and receipts afterward. The read timings
+include fetch, iteration and its checks. Batch times include every
+32-message call and its receipts.
+
+| Operation | Records | Before, median (range), ms | Four fixes, median (range), ms | Speedup |
+| --- | ---: | ---: | ---: | ---: |
+| Node HTTPS fetch, small, one field | 4,000 | 51.4 (46.1–56.2) | 36.8 (33.7–42.1) | 1.40× |
+| Node HTTPS fetch, 256 fields, one field | 1,400 | 157.7 (149.0–163.7) | 66.6 (63.4–72.5) | 2.37× |
+| Node HTTPS fetch, 256 fields, all fields | 1,400 | 346.6 (341.2–368.9) | 255.6 (253.9–263.4) | 1.36× |
+| Node local `feedMany` | 4,096 | 141.5 (134.1–149.2) | 25.5 (23.8–26.7) | 5.54× |
+| Node HTTPS `feedMany` | 2,048 | 112.2 (101.0–135.7) | 71.8 (68.8–73.9) | 1.56× |
+| Async Python HTTPS feed, small | 500 | 111.6 (104.8–113.5) | 109.9 (108.8–135.8) | 1.02× |
+| Async Python HTTPS feed, 16 KiB bytes | 400 | 112.6 (108.9–114.5) | 107.9 (104.8–110.1) | 1.04× |
+| Go local forward | 4,000 | 10.48 (10.08–11.11) | 7.69 (7.58–8.54) | 1.36× |
+| Go HTTPS forward | 500 | 74.9 (72.4–75.2) | 73.8 (72.2–76.6) | 1.02× |
+
+The best results came from fewer passes through records on the Node
+paths. Most Python HTTPS and Go HTTPS elapsed time remained in the
+complete request path. Small Python feeds improved in three of six
+pairs, and Go HTTPS forwarding in four. Treat those two differences as
+within trial variation. Python's 16 KiB feed improved in all six pairs.
+
+The Go local result above includes the detached fast path that skipped
+checking data again. It describes that revision. The release follow-up
+restores the check.
+
+```sh
+python3 scripts/benchmark_catalog.py restore debian-binding-round-trips four-fixes-49f2fd61 OUTPUT
+```
+
 ## Integration checks
 
 The pre-2.0 owned-view checkpoint passed `just check` and

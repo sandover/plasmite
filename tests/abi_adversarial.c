@@ -189,7 +189,7 @@ int main(int argc, char **argv) {
 
     feed.tags_len = 0;
     const pls_message_view_t *forwarded = NULL;
-    CHECK(pls_pool_feed_view(pool, owned, NULL, &feed, &forwarded, NULL, &err) == 0 &&
+    CHECK(pls_pool_feed_view(pool, owned, &feed, &forwarded, NULL, &err) == 0 &&
           pls_message_seq(forwarded) == 3,
           "a nonnull tag pointer with zero tags allows forwarding");
     pls_message_release(forwarded);

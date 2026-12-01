@@ -71,7 +71,7 @@ def _configure_unlocked():
         "pls_reader_next": ([c.POINTER(pls_reader_t), c.c_uint64, owner, err], c.c_int),
         "pls_internal_reader_try_next_view": ([c.POINTER(pls_reader_t), owner, err], c.c_int),
         "pls_internal_pool_feed_view": (
-            [c.POINTER(pls_pool_t), c.c_void_p, c.c_void_p, c.POINTER(pls_feed_options_t), owner, c.c_void_p, err],
+            [c.POINTER(pls_pool_t), c.c_void_p, c.POINTER(pls_feed_options_t), owner, c.c_void_p, err],
             c.c_int,
         ),
         "pls_builder_copy_value": (
@@ -413,7 +413,21 @@ def _snapshot_input(value, parents, binary):
     )
 
 
-def append(address, data, tags, durability):
+class _PendingBuilder:
+    def __init__(self, pointer):
+        self.pointer = pointer
+
+    def __del__(self):
+        lib.pls_builder_free(self.pointer)
+
+
+def capture_batch_builder(address, data, tags, durability):
+    if address is not None or type(data) is not dict:
+        raise TypeError("a batch builder requires an exact dict")
+    return append(address, data, tags, durability, capture=True)
+
+
+def append(address, data, tags, durability, *, capture=False):
     # ctypes releases the GIL. Freeze mutable inputs before its first crossing.
     _configure()
     pool = c.cast(address, c.POINTER(pls_pool_t))
@@ -421,7 +435,7 @@ def append(address, data, tags, durability):
     if type(data) is MessageView and tags is None:
         if address is None:
             return data
-        _call(lib.pls_internal_pool_feed_view, pool, data._ptr, None, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out), None)
+        _call(lib.pls_internal_pool_feed_view, pool, data._ptr, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out), None)
         return MessageView(out)
     if type(data) is MessageView:
         data = data.data
@@ -468,13 +482,18 @@ def append(address, data, tags, durability):
             )
         else:
             _write_container(builder, root.value, data)
+        if capture:
+            pending = _PendingBuilder(builder)
+            builder = None
+            return pending.pointer.value, pending
         if address is None:
             _call(lib.pls_internal_builder_finish, builder, c.byref(out))
         else:
             _call(lib.pls_internal_pool_feed_builder_view, pool, builder, c.byref(pls_feed_options_t(c.sizeof(pls_feed_options_t), durability)), c.byref(out))
         return MessageView(out)
     finally:
-        lib.pls_builder_free(builder)
+        if builder:
+            lib.pls_builder_free(builder)
 
 
 def _write_container(builder, node, value):

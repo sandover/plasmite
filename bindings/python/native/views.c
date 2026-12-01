@@ -63,7 +63,7 @@ static int (*append_builder_receipt)(pls_pool_t *, pls_builder_t *, const pls_fe
 static void (*builder_free)(pls_builder_t *);
 static int (*copy_value)(pls_builder_t *, size_t, const uint8_t *, size_t, pls_value_ref_t,
                          pls_error_t **);
-static int (*append_owner)(pls_pool_t *, const pls_message_view_t *, const pls_text_t *, const pls_feed_options_t *,
+static int (*append_owner)(pls_pool_t *, const pls_message_view_t *, const pls_feed_options_t *,
                            const pls_message_view_t **, pls_feed_receipt_t *, pls_error_t **);
 
 static int (*stream_next)(pls_reader_t *, uint64_t, size_t, size_t, const pls_message_view_t **,
@@ -823,7 +823,7 @@ static PyObject *receipt_tuple(pls_feed_receipt_t receipt) {
                          (unsigned long long)receipt.time);
 }
 
-static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try_only) {
+static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try_only, bool capture_only) {
     if (!configured_handle) {
         PyErr_SetString(PyExc_RuntimeError, "view backend is not configured");
         return NULL;
@@ -837,6 +837,10 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try
         return NULL;
     if (address != Py_None && !pool) {
         PyErr_SetString(PyExc_ValueError, "null pool handle");
+        return NULL;
+    }
+    if (capture_only && (pool || !PyDict_CheckExact(data))) {
+        PyErr_SetString(PyExc_TypeError, "a batch builder requires an exact dict");
         return NULL;
     }
     if (receipt_only && (!pool || !PyDict_CheckExact(data))) {
@@ -853,7 +857,7 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try
         pls_error_t *error = NULL;
         int rc;
         Py_BEGIN_ALLOW_THREADS
-        rc = append_owner(pool, ((Snapshot *)data)->view, NULL, &options, &view, NULL, &error);
+        rc = append_owner(pool, ((Snapshot *)data)->view, &options, &view, NULL, &error);
         Py_END_ALLOW_THREADS
         if (rc) {
             fail(error);
@@ -914,6 +918,18 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try
             return NULL;
         }
     }
+    if (capture_only) {
+        PyObject *pending = PyCapsule_New(builder, pending_builder_name, free_pending_builder);
+        if (!pending) {
+            builder_free(builder);
+            return NULL;
+        }
+        PyObject *address = PyLong_FromVoidPtr(builder);
+        PyObject *result = address ? PyTuple_Pack(2, address, pending) : NULL;
+        Py_XDECREF(address);
+        Py_DECREF(pending);
+        return result;
+    }
     const pls_message_view_t *view = NULL;
     pls_feed_receipt_t receipt = {0};
     /* Input access has finished; the builder now owns all bytes. */
@@ -950,17 +966,22 @@ static PyObject *append_python_input(PyObject *args, bool receipt_only, bool try
 
 static PyObject *append_python(PyObject *module, PyObject *args) {
     (void)module;
-    return append_python_input(args, false, false);
+    return append_python_input(args, false, false, false);
 }
 
 static PyObject *append_python_receipt(PyObject *module, PyObject *args) {
     (void)module;
-    return append_python_input(args, true, false);
+    return append_python_input(args, true, false, false);
 }
 
 static PyObject *try_append_python_receipt(PyObject *module, PyObject *args) {
     (void)module;
-    return append_python_input(args, true, true);
+    return append_python_input(args, true, true, false);
+}
+
+static PyObject *capture_batch_builder(PyObject *module, PyObject *args) {
+    (void)module;
+    return append_python_input(args, false, false, true);
 }
 
 static PyObject *commit_pending_builder(PyObject *module, PyObject *args) {
@@ -1070,6 +1091,7 @@ static PyMethodDef module_methods[] = {{"_configure", configure, METH_VARARGS, N
                                        {"append_receipt", append_python_receipt, METH_VARARGS, NULL},
                                        {"try_append_receipt", try_append_python_receipt, METH_VARARGS, NULL},
                                        {"commit_pending_builder", commit_pending_builder, METH_VARARGS, NULL},
+                                       {"capture_batch_builder", capture_batch_builder, METH_VARARGS, NULL},
                                        {"from_bytes", bytes_snapshot, METH_VARARGS, NULL},
                                        {"next_message", next_snapshot, METH_VARARGS, NULL},
                                        {"try_next_message", try_next_snapshot, METH_O, NULL},

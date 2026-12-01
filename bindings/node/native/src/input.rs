@@ -56,7 +56,6 @@ type Commit = unsafe extern "C" fn(
 type Forward = unsafe extern "C" fn(
     *mut pls_pool_t,
     *const views::Owner,
-    *const Text,
     *const pls_feed_options_t,
     *mut *const views::Owner,
     *mut pls_feed_receipt_t,
@@ -135,7 +134,6 @@ unsafe extern "C" {
     fn pls_pool_feed_view(
         arg0: *mut pls_pool_t,
         arg1: *const views::Owner,
-        detached: *const Text,
         arg2: *const pls_feed_options_t,
         arg3: *mut *const views::Owner,
         receipt: *mut pls_feed_receipt_t,
@@ -744,7 +742,6 @@ impl Task for AppendTask {
                     (api().forward)(
                         self.handle.ptr,
                         source.pointer(),
-                        ptr::null(),
                         &feed_options,
                         if self.receipt_only {
                             ptr::null_mut()

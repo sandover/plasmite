@@ -54,26 +54,6 @@ pub extern "C" fn pls_pool_feed_many_json(
     )
 }
 
-#[unsafe(no_mangle)]
-pub extern "C" fn pls_internal_pool_feed_many_json_messages(
-    pool: *mut pls_pool,
-    messages: *const ViewStreamText,
-    count: usize,
-    options: *const pls_feed_options,
-    out: *mut pls_feed_receipt,
-    error: *mut *mut pls_error,
-) -> i32 {
-    feed_batch(
-        pool,
-        messages,
-        count,
-        options,
-        out,
-        error,
-        |source, bytes, _| prepare_json_message(bytes, source),
-    )
-}
-
 pub(super) fn prepare_json_message(
     bytes: &[u8],
     source: Option<&str>,

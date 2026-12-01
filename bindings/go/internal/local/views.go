@@ -70,7 +70,8 @@ func (v *messageView) DataJSON() ([]byte, error) { return v.Data().JSON() }
 // MetaJSON borrows immutable bytes for the message metadata decoder.
 func (v *messageView) MetaJSON() ([]byte, error) {
 	if v != nil && v.metaLen != 0 {
-		return v.text[v.metaStart : v.metaStart+v.metaLen], nil
+		end := v.metaStart + v.metaLen
+		return v.text[v.metaStart:end:end], nil
 	}
 	return v.Meta().JSON()
 }

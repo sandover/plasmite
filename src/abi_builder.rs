@@ -20,10 +20,29 @@ use std::sync::Arc;
 #[allow(non_camel_case_types)]
 pub struct pls_builder {
     value: Option<Builder>,
+    #[cfg(not(target_arch = "wasm32"))]
+    prepared: Option<PreparedInput>,
 }
 impl pls_builder {
     pub(crate) fn take_view(&mut self) -> Result<crate::view::MessageView, Error> {
         self.take()?.finish()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn prepared(input: PreparedInput) -> Self {
+        Self {
+            value: None,
+            prepared: Some(input),
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn take_prepared(&mut self) -> Result<PreparedInput, Error> {
+        if let Some(input) = self.prepared.take() {
+            return Ok(input);
+        }
+        let builder = self.take()?;
+        Ok(PreparedInput::Writer(builder.serialize()?, builder.tags))
     }
 
     fn take(&mut self) -> Result<Builder, Error> {
@@ -32,6 +51,43 @@ impl pls_builder {
             .ok_or_else(|| usage("builder already finished"))
     }
 }
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) enum PreparedInput {
+    Writer(JsonWriter, Vec<String>),
+    View(MessageView),
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PreparedInput {
+    fn finish_body(self, source: Option<&str>) -> Result<Vec<u8>, Error> {
+        match self {
+            Self::Writer(writer, tags) => writer.finish_builder_body(tags, source),
+            Self::View(view) => {
+                let view = Self::apply_source(view, source)?;
+                view.encode_text_body()
+            }
+        }
+    }
+
+    fn finish_view(self, source: Option<&str>) -> Result<MessageView, Error> {
+        match self {
+            Self::Writer(writer, tags) => {
+                let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+                writer.finish(&tags, source)
+            }
+            Self::View(view) => Self::apply_source(view, source),
+        }
+    }
+
+    fn apply_source(view: MessageView, source: Option<&str>) -> Result<MessageView, Error> {
+        if let Some(source) = source {
+            view.with_source(source)
+        } else {
+            Ok(view)
+        }
+    }
+}
+
 #[repr(C)]
 pub struct Text {
     pub(crate) data: *const u8,
@@ -278,6 +334,8 @@ pub extern "C" fn pls_builder_new(
                 *data_node = Builder::DATA;
                 *out = Box::into_raw(Box::new(pls_builder {
                     value: Some(builder),
+                    #[cfg(not(target_arch = "wasm32"))]
+                    prepared: None,
                 }));
             }
             Ok(())
@@ -549,29 +607,20 @@ pub extern "C" fn pls_internal_pool_feed_many_builders(
             let input = |pointer: *mut pls_builder| {
                 unsafe { pointer.as_mut() }
                     .ok_or_else(|| usage("missing batch builder"))?
-                    .take()
+                    .take_prepared()
             };
             let result = match &mut pool.pool {
                 PoolHandle::Local(pool) => {
                     let bodies = inputs
                         .iter()
-                        .map(|&pointer| {
-                            let value = input(pointer)?;
-                            value
-                                .serialize()?
-                                .finish_builder_body(value.tags, pool.source.as_deref())
-                        })
+                        .map(|&pointer| input(pointer)?.finish_body(pool.source.as_deref()))
                         .collect::<Result<Vec<_>, Error>>()?;
                     pool.append_prepared_text_batch(&bodies, durability)?
                 }
                 PoolHandle::Remote(pool) => {
                     let views = inputs
                         .iter()
-                        .map(|&pointer| {
-                            let value = input(pointer)?;
-                            let tags = value.tags.iter().map(String::as_str).collect::<Vec<_>>();
-                            value.serialize()?.finish(&tags, pool.source.as_deref())
-                        })
+                        .map(|&pointer| input(pointer)?.finish_view(pool.source.as_deref()))
                         .collect::<Result<Vec<_>, Error>>()?;
                     pool.feed_many_views(&views, durability)?
                 }

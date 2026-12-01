@@ -437,16 +437,6 @@ impl RemotePool {
         self.feed_wire_receipt(&payload)
     }
 
-    pub(crate) fn feed_detached_receipt(
-        &self,
-        body: &[u8],
-        durability: Durability,
-    ) -> ApiResult<FeedReceipt> {
-        let request =
-            crate::view::text::detached_forward_request(body, durability_to_str(durability))?;
-        self.feed_wire_receipt(&request)
-    }
-
     fn feed_wire_receipt(&self, payload: &[u8]) -> ApiResult<FeedReceipt> {
         let url = build_url(&self.base_url, &["pools", &self.pool, "feed"])?;
         self.client.request_json_bytes("POST", &url, Some(payload))
