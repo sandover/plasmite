@@ -1288,6 +1288,12 @@
           "sha256": "7be3632384a55f2f9be78aeecbd482d0656a98f0dd47000d1edb625aaf428f78"
         },
         {
+          "id": "windows-native-image-handoff",
+          "archive": "image-handoff-windows-2026-11-30.tar.gz",
+          "prefix": "windows",
+          "sha256": "6e7f1aec680afeb348a84b67d4a2983b4fa99706a25ee1c1b14c23925ccf0c55"
+        },
+        {
           "id": "model-holdouts",
           "archive": "benchmark-model-holdouts-2026-11-23.tar.gz",
           "prefix": "benchmark-model",

@@ -416,7 +416,7 @@ A separate MSVC smoke verified a 1.3 CLI writer feeding a C reader and a
 2.0 C pair exchanging complete native 256 KiB byte fields. Both tests
 used x64 executables under Windows ARM64 emulation.
 
-### Native image handoff on Mac and Debian
+### Native image handoff
 
 In five paired trials per size and host setting, two local
 Rust processes exchanged native byte fields. The reader checked the
@@ -432,17 +432,21 @@ rejected zero images.
 | Debian ARM64 VM, ext4 | 769 KiB at 5 images/s | 13.3 ms (10.5–15.4) | 10.5 ms (9.9–10.8) |
 | Debian ARM64 VM, limited | 192 KiB at 30 images/s | 7.3 ms (7.0–9.8) | 3.4 ms (2.4–6.9) |
 | Debian ARM64 VM, limited | 769 KiB at 5 images/s | 11.9 ms (8.5–15.2) | 10.9 ms (5.5–14.4) |
+| Windows 11 ARM64 VM, NTFS | 192 KiB at 30 images/s | 54.3 ms (53.5–55.7) | 11.2 ms (8.4–21.8) |
+| Windows 11 ARM64 VM, NTFS | 769 KiB at 5 images/s | 63.3 ms (58.2–72.8) | 22.8 ms (8.7–24.1) |
 
 Times run from the start of feed to the end of the reader's check. The
-table shows the median trial p99 and its range. The runs used release
-builds of 1.3.0 `04db8c01` and 2.0 `e1a4f78f`. Each trial had two
+table shows the median trial p99 and its range. The runs used 1.3.0
+`04db8c01` and 2.0 release builds `e1a4f78f` on Mac and Debian and
+`55158db1` on Windows. The Windows CLI, benchmark workers and Python
+runner all ran natively on ARM64. Each trial had two
 seconds of offered writes. The limited Debian runs used a quarter of
 one core and 512 MiB of memory. Starting the clock at scheduled arrival
 also counts time waiting to start a write. With that clock, the limited
 Debian 769 KiB workload reached a median trial p99 of 14.8 ms in 2.0
 versus 12.0 ms in 1.3.0. One normal Debian 192 KiB trial reached
-73.4 ms in 2.0, with the delay before feed began. Windows measurements,
-memory use and retention remain open.
+73.4 ms in 2.0, with the delay before feed began. Memory use and
+retention remain open.
 
 ### Release scenario coverage
 
@@ -452,13 +456,13 @@ host. “Diagnostic only” covers shorter checks and proxy workloads. Each
 linked report identifies its builds and conditions. Final
 candidate comparisons remain a separate check.
 
-| Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM, x64 emulated | Native Linux x64 runner | Native Windows x64 runner |
+| Scenario | Mac ARM64 | Debian ARM64 VM | Debian ARM64 VM, limited | Windows ARM64 VM | Native Linux x64 runner | Native Windows x64 runner |
 | --- | --- | --- | --- | --- | --- | --- |
-| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
+| Agent team | Diagnostic only, [16 KiB diffs over HTTPS](#16-kib-agent-diffs-over-https) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Missing | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [CLI smoke](#hosted-cli-workload-smoke) |
 | Device hub | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Diagnostic only, [single-reading baseline](#device-hub-baseline) | Missing | Missing | Missing |
-| CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Missing | Diagnostic only, [one run per build and transport](retained-reads.md#windows-x64-under-emulation) | Missing | Missing |
-| Image handoff | Measured on the target, [native 192 and 769 KiB images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Measured on the target, [native images](#native-image-handoff-on-mac-and-debian) | Diagnostic only, [256 KiB workload](#four-representative-live-workloads) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) |
-| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |
+| CI log catch-up | Measured on the target, [local and HTTPS](retained-reads.md#follow-10000-retained-log-records) | Measured on the target, [local and HTTPS](retained-reads.md#the-same-https-workload-on-debian) | Missing | Diagnostic only, [emulated x64 CLI](retained-reads.md#windows-x64-under-emulation) | Missing | Missing |
+| Image handoff | Measured on the target, [192 and 769 KiB images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native images](#native-image-handoff) | Measured on the target, [native ARM64](#native-image-handoff) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [256 KiB CLI smoke](#hosted-cli-workload-smoke) |
+| Fan-in | Measured on the target, [four local writers](#four-representative-live-workloads) | Diagnostic only, [CLI transport matrix](#four-representative-live-workloads) | Diagnostic only, [local fan-in](#four-representative-live-workloads) | Diagnostic only, [emulated x64 CLI](#four-representative-live-workloads) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) | Diagnostic only, [single-writer CLI smoke](#hosted-cli-workload-smoke) |
 
 UDP image handoff at the scenario's payload sizes is unsupported. Tests
 at those sizes use local access or HTTPS. The virtual link checks both
@@ -492,6 +496,7 @@ python3 scripts/benchmark_catalog.py restore local-rust-load windows-c-smoke /tm
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-codec-instructions /tmp/plasmite-instructions
 python3 scripts/benchmark_catalog.py restore local-rust-load mac-native-image-handoff /tmp/plasmite-mac-images
 python3 scripts/benchmark_catalog.py restore local-rust-load debian-native-image-handoff /tmp/plasmite-debian-images
+python3 scripts/benchmark_catalog.py restore local-rust-load windows-native-image-handoff /tmp/plasmite-windows-images
 python3 scripts/benchmark_catalog.py restore local-rust-load hosted-cli-smoke-linux-x64 /tmp/plasmite-linux-x64-smoke
 python3 scripts/benchmark_catalog.py restore local-rust-load hosted-cli-smoke-windows-x64 /tmp/plasmite-windows-x64-smoke
 ```
