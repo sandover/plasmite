@@ -60,23 +60,25 @@ static char **fixture(const char *path, size_t *count) {
     return lines;
 }
 
-#ifdef PLAIN_LEGACY
-
-static void verify_json(const plsm_buf_t *out, uint64_t seq, const char *log, size_t len) {
-    yyjson_doc *document = yyjson_read((const char *)out->data, out->len, 0);
-    require(document != NULL, "could not parse the old JSON message");
+static void verify_json(const uint8_t *bytes, size_t size, uint64_t seq,
+                        const char *log, size_t len) {
+    yyjson_doc *document = yyjson_read((const char *)bytes, size, 0);
+    require(document != NULL, "could not parse the C JSON message");
     yyjson_val *root = yyjson_doc_get_root(document);
     yyjson_val *data = yyjson_obj_get(root, "data");
     yyjson_val *stored = yyjson_obj_get(data, "log");
     yyjson_val *tags = yyjson_obj_get(yyjson_obj_get(root, "meta"), "tags");
     require(yyjson_get_uint(yyjson_obj_get(root, "seq")) == seq &&
-            yyjson_obj_size(data) == 3 && yyjson_arr_size(tags) == 0 &&
+            yyjson_obj_size(data) == 3 && yyjson_is_arr(tags) && yyjson_arr_size(tags) == 0 &&
             yyjson_get_uint(yyjson_obj_get(data, "id")) == seq &&
             yyjson_equals_str(yyjson_obj_get(data, "status"), "ok") &&
-            yyjson_get_len(stored) == len && memcmp(yyjson_get_str(stored), log, len) == 0,
-            "old C loop read different data");
+            yyjson_is_str(stored) && yyjson_get_len(stored) == len &&
+            memcmp(yyjson_get_str(stored), log, len) == 0,
+            "C loop read different data");
     yyjson_doc_free(document);
 }
+
+#ifdef PLAIN_LEGACY
 
 static uint64_t run(const char *pool_path, char **lines, size_t count, int handoff,
                     const char *log, size_t len) {
@@ -102,7 +104,7 @@ static uint64_t run(const char *pool_path, char **lines, size_t count, int hando
             plsm_buf_free(&receipt);
         }
         require(plsm_stream_next(reader, &message, &err) == 1, "read old C message");
-        verify_json(&message, i + 1, log, len);
+        verify_json(message.data, message.len, i + 1, log, len);
         plsm_buf_free(&message);
     }
     if (!handoff) {
@@ -117,32 +119,6 @@ static uint64_t run(const char *pool_path, char **lines, size_t count, int hando
 }
 
 #else
-
-static pls_view_value_t value(pls_value_ref_t ref, const char *key) {
-    pls_view_value_t result = {0};
-    if (key != NULL) {
-        pls_value_ref_t field = {0};
-        require(pls_value_get(ref, (const uint8_t *)key, strlen(key), &field, NULL) == 0,
-                "read C field");
-        ref = field;
-    }
-    require(pls_value_read(ref, &result, NULL) == 0, "read C value");
-    return result;
-}
-
-static void verify_view(const pls_message_t *message, uint64_t seq, const char *log, size_t len) {
-    pls_value_ref_t data = pls_message_data(message);
-    pls_view_value_t object = value(data, NULL);
-    pls_view_value_t id = value(data, "id");
-    pls_view_value_t status = value(data, "status");
-    pls_view_value_t text = value(data, "log");
-    pls_view_value_t tags = value(pls_message_tags(message), NULL);
-    require(pls_message_seq(message) == seq && id.kind == PLS_FIELD_I64 && id.integer == (int64_t)seq &&
-            object.kind == PLS_FIELD_OBJECT && object.len == 3 && tags.kind == PLS_FIELD_ARRAY && tags.len == 0 &&
-            status.kind == PLS_FIELD_STRING && status.len == 2 && memcmp(status.bytes, "ok", 2) == 0 &&
-            text.kind == PLS_FIELD_STRING && text.len == len && memcmp(text.bytes, log, len) == 0,
-            "C loop read different data");
-}
 
 static uint64_t run(const char *pool_path, char **lines, size_t count, int handoff,
                     const char *log, size_t len) {
@@ -164,7 +140,10 @@ static uint64_t run(const char *pool_path, char **lines, size_t count, int hando
         }
         const pls_message_t *message = NULL;
         require(pls_reader_next(reader, 3000, &message, &err) == PLS_READ_MESSAGE, "read C message");
-        verify_view(message, i + 1, log, len);
+        pls_buf_t json = {0};
+        require(pls_message_to_json(message, &json, &err) == 0, "export C JSON message");
+        verify_json(json.data, json.len, i + 1, log, len);
+        pls_buf_free(&json);
         if (handoff) {
             require(receipt.seq == i + 1 && receipt.time == pls_message_time(message),
                     "C write receipt disagrees with the message");
