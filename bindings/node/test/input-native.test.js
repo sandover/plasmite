@@ -50,8 +50,11 @@ test('foreign checked backends import once and preserve exact subtrees', async t
   const source = await feedView(pool, data, { tags: ['source'] });
   const original = messageReference(source).backend;
   let copies = 0;
-  const backend = { ...original, encodedBytes() { copies++; return original.owner.encodedBytes(); } };
-  delete backend.owner;
+  const backend = {
+    dataNode: () => original.dataNode(),
+    materialize: node => original.materialize(node),
+    encodedBytes() { copies++; return original.owner.encodedBytes(); },
+  };
   const foreign = createMessageView(backend, source.seq, source.time);
   const forwarded = await feedView(pool, foreign);
   assert.deepEqual(toNative(forwarded.data), data);

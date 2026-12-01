@@ -170,6 +170,37 @@ loader. Go supports macOS and Linux.
 python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-retained-1577cfaa OUTPUT
 ```
 
+## Node replay with shared view methods
+
+The earlier V8 profile traced much of the small-record gap to building
+and traversing JavaScript views. The plain loop verifies both the JSON
+data and the metadata tags. V8 already parses ordinary `message.data`
+with `JSON.parse`. The binding now shares its getters, proxy handlers
+and native adapter methods across messages. It creates metadata only on
+access and skips the native iterator for an empty array.
+
+The tables above keep the grouped-reader results. This follow-up used
+the same `1577cfaa` native binaries for both 2.0 variants and changed
+only `views.js`. Node 24.22.2 ran on the Mac and Node 24.22.3 ran on
+the uncapped Debian ARM64 guest. Six measured rounds per host checked
+295,200 messages, with each variant taking each position twice.
+
+| Host | Shape | 1.3, ms | 2.0 before, ms | 2.0 with shared methods, ms |
+| --- | --- | ---: | ---: | ---: |
+| Mac | 14,000 small | 69.9 (68.3–70.7) | 144.5 (141.4–149.2) | 102.9 (100.8–107.6) |
+| Debian | 14,000 small | 66.9 (65.2–69.5) | 176.4 (163.0–215.8) | 108.8 (102.5–174.7) |
+| Mac | 2,400 × 16 KiB | 64.2 (59.9–100.7) | 64.5 (60.4–69.4) | 48.5 (47.8–57.6) |
+| Debian | 2,400 × 16 KiB | 62.2 (60.1–70.7) | 69.9 (63.4–80.0) | 54.0 (51.3–59.3) |
+
+Small-record replay took 29% less time on Mac and 38% less on Debian.
+The loop still takes 1.47× and 1.63× as long as 1.3, respectively.
+It still creates a JavaScript message and exposes its immutable
+metadata for each record. Both 16 KiB replay medians now beat 1.3.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-view-cost-2026-12-01 OUTPUT
+```
+
 ## Mac ARM64
 
 Five alternating rounds on a physical Apple M5 Pro used macOS 27.2.1 and

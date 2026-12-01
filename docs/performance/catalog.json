@@ -1446,6 +1446,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-view-cost-2026-12-01",
+          "archive": "plasmite-node-view-cost-2026-12-01.tar.gz",
+          "prefix": "node-view-cost-2026-12-01",
+          "sha256": "7552c31ec4ee5a5ef1c6b81aaa8bc868e310e0809e38bd8ae014511db3042e2f"
+        },
+        {
           "id": "node-retained-profile-1577cfaa",
           "archive": "plasmite-node-retained-profile-1577cfaa.tar.gz",
           "prefix": "node-retained-profile-1577cfaa",

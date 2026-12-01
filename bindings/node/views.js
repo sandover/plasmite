@@ -19,78 +19,135 @@ class Message {
   }
 }
 
-function createMessageView(backend, seq, timestampNs) {
-  let cache;
-  function wrap(value) {
+class ViewHandler {
+  constructor(message, { kind, node, count }) {
+    this.message = message;
+    this.backend = message.backend;
+    this.node = node;
+    this.count = count;
+    this.array = kind === "array";
+    this.indexed = this.array || kind === "bytes";
+  }
+
+  lookup(key) {
+    if (this.indexed) {
+      const index = indexOf(key);
+      return index >= 0 && index < this.count ? this.backend.at(this.node, index) : undefined;
+    }
+    return validKey(key) ? this.backend.lookup(this.node, key) : undefined;
+  }
+
+  get(target, key, receiver) {
+    if (this.indexed && key === "length") return this.count;
+    if (this.indexed && key === Symbol.iterator) {
+      return this.count === 0 ? emptyIterator : (this.iterator ??= iterateView.bind(this));
+    }
+    const item = this.lookup(key);
+    if (item !== undefined) return this.message.wrap(item);
+    return this.array ? Reflect.get(target, key, receiver) : undefined;
+  }
+
+  has(target, key) {
+    if (this.indexed) {
+      const index = indexOf(key);
+      return (index >= 0 && index < this.count) || Reflect.has(target, key);
+    }
+    return (validKey(key) && this.backend.has(this.node, key)) || Reflect.has(target, key);
+  }
+
+  ownKeys() {
+    if (this.indexed) return [...Array.from({ length: this.count }, (_, i) => String(i)), "length"];
+    const keys = this.backend.keys(this.node);
+    return [...keys.filter(k => indexOf(k) >= 0).sort((a, b) => Number(a) - Number(b)),
+      ...keys.filter(k => indexOf(k) < 0)];
+  }
+
+  getOwnPropertyDescriptor(target, key) {
+    const actual = Reflect.getOwnPropertyDescriptor(target, key);
+    if (actual) return actual;
+    const item = this.lookup(key);
+    return item === undefined ? undefined : {
+      value: this.message.wrap(item), enumerable: true, writable: false, configurable: true,
+    };
+  }
+}
+
+Object.assign(ViewHandler.prototype, {
+  set: readonly, defineProperty: readonly, deleteProperty: readonly,
+  setPrototypeOf: readonly, preventExtensions: readonly,
+});
+
+function* emptyIterator() {}
+
+function* iterateView() {
+  for (const item of this.backend.iterate(this.node)) yield this.message.wrap(item);
+}
+
+class MessageReference {
+  constructor(backend) {
+    this.backend = backend;
+    this.cache = undefined;
+    this.root = undefined;
+    this.dataNode = undefined;
+    this.meta = undefined;
+    this.decoded = undefined;
+  }
+
+  wrap(value) {
     if (value === null || typeof value !== "object") return value;
-    cache ??= new Map();
-    const prior = cache.get(value.node)?.deref();
+    this.cache ??= new Map();
+    const prior = this.cache.get(value.node)?.deref();
     if (prior) return prior;
-    const array = value.kind === "array";
-    const bytes = value.kind === "bytes";
-    const target = array ? [] : Object.create(null);
-    if (array || bytes) Object.defineProperty(target, "length", { value: value.count, writable: false });
-    const lookup = key => {
-      if (!validKey(key)) return undefined;
-      if (array || bytes) {
-        const index = indexOf(key);
-        return index >= 0 && index < value.count ? backend.at(value.node, index) : undefined;
-      }
-      return backend.lookup(value.node, key);
-    };
-    const iterator = function* () {
-      for (const item of backend.iterate(value.node)) yield wrap(item);
-    };
-    const proxy = new Proxy(target, {
-      get(target, key, receiver) {
-        if ((array || bytes) && key === "length") return value.count;
-        if ((array || bytes) && key === Symbol.iterator) return iterator;
-        const item = lookup(key);
-        if (item !== undefined) return wrap(item);
-        return array ? Reflect.get(target, key, receiver) : undefined;
-      },
-      has(target, key) {
-        if (array || bytes) {
-          const index = indexOf(key);
-          return (index >= 0 && index < value.count) || Reflect.has(target, key);
-        }
-        return (validKey(key) && backend.has(value.node, key)) || Reflect.has(target, key);
-      },
-      ownKeys() {
-        if (array || bytes) return [...Array.from({ length: value.count }, (_, i) => String(i)), "length"];
-        const keys = backend.keys(value.node);
-        return [...keys.filter(k => indexOf(k) >= 0).sort((a, b) => Number(a) - Number(b)),
-          ...keys.filter(k => indexOf(k) < 0)];
-      },
-      getOwnPropertyDescriptor(target, key) {
-        const actual = Reflect.getOwnPropertyDescriptor(target, key);
-        if (actual) return actual;
-        const item = lookup(key);
-        return item === undefined ? undefined : { value: wrap(item), enumerable: true, writable: false, configurable: true };
-      },
-      set: readonly, defineProperty: readonly, deleteProperty: readonly,
-      setPrototypeOf: readonly, preventExtensions: readonly,
-    });
-    refs.set(proxy, { backend, node: value.node });
-    cache.set(value.node, new WeakRef(proxy));
+    const proxy = this.createView(value);
+    this.cache.set(value.node, new WeakRef(proxy));
     return proxy;
   }
-  let root, dataNode, metaNode;
-  const lookupRoot = key => {
-    root ??= backend.root();
-    return backend.lookup(root.node, key);
-  };
-  const data = () => dataNode ??= backend.dataNode ? { node: backend.dataNode() } : lookupRoot("data");
-  let decoded;
-  const message = Object.freeze({
+
+  createView(value) {
+    const handler = new ViewHandler(this, value);
+    const target = handler.array ? [] : Object.create(null);
+    if (handler.indexed) Object.defineProperty(target, "length", { value: handler.count, writable: false });
+    const proxy = new Proxy(target, handler);
+    refs.set(proxy, handler);
+    return proxy;
+  }
+
+  lookupRoot(key) {
+    this.root ??= this.backend.root();
+    return this.backend.lookup(this.root.node, key);
+  }
+
+  data() {
+    return this.dataNode ??= this.backend.dataNode ? { node: this.backend.dataNode() } : this.lookupRoot("data");
+  }
+}
+
+const messageProperties = {
+  data: {
+    enumerable: true,
+    get() {
+      const ref = messages.get(this);
+      return ref.decoded ??= ref.backend.materialize(ref.data().node);
+    },
+  },
+  meta: {
+    enumerable: true,
+    get() {
+      const ref = messages.get(this);
+      return ref.meta ??= ref.createView(ref.lookupRoot("meta"));
+    },
+  },
+};
+
+function createMessageView(backend, seq, timestampNs) {
+  const message = {
     __proto__: Message.prototype,
     seq: normalizeMessageSeq(seq),
     time: timestampNs,
-    get data() { return decoded ??= backend.materialize(data().node); },
-    get meta() { return wrap(metaNode ??= lookupRoot("meta")); },
-  });
-  messages.set(message, { backend, data, wrap });
-  return message;
+  };
+  Object.defineProperties(message, messageProperties);
+  messages.set(message, new MessageReference(backend));
+  return Object.freeze(message);
 }
 
 function field(message, key) {
@@ -136,13 +193,14 @@ function markBytes(backend, value, path, types) {
 }
 
 function messageEnvelope(value) {
-  const { backend, data } = messages.get(value);
+  const ref = messages.get(value);
+  const { backend } = ref;
   const tags = refs.get(value.meta.tags);
   const meta = { tags: JSON.parse(backend.json(tags.node)) };
   if (value.meta.sender !== undefined) meta.sender = value.meta.sender;
   if (value.meta.source !== undefined) meta.source = value.meta.source;
   const types = Object.create(null);
-  const node = data().node;
+  const node = ref.data().node;
   markBytes(backend, { kind: "object", node }, "/data", types);
   if (Object.keys(types).length) meta.types = types;
   const payload = JSON.parse(backend.json(node), (_, item, context) => {
@@ -171,23 +229,24 @@ function toJson(value) {
 }
 
 const parseJson = JSON.parse;
+class NativeBackend {
+  constructor(owner) { this.owner = owner; }
+  dataNode() { return this.owner.dataNode(); }
+  root() { return this.owner.root(); }
+  lookup(node, key) { return this.owner.lookup(node, key); }
+  at(node, index) { return this.owner.at(node, index); }
+  has(node, key) { return this.owner.has(node, key); }
+  keys(node) { return this.owner.keys(node); }
+  materialize(node) { return this.owner.materialize(node, parseJson); }
+  json(node) { return this.owner.json(node); }
+  *iterate(node) {
+    const cursor = this.owner.cursor(node);
+    for (let value = cursor.nextValue(); value !== undefined; value = cursor.nextValue()) yield value;
+  }
+}
+
 function createNativeMessage(owner) {
-  const backend = {
-    owner,
-    dataNode: () => owner.dataNode(),
-    root: () => owner.root(),
-    lookup: (node, key) => owner.lookup(node, key),
-    at: (node, index) => owner.at(node, index),
-    has: (node, key) => owner.has(node, key),
-    keys: node => owner.keys(node),
-    materialize: node => owner.materialize(node, parseJson),
-    json: node => owner.json(node),
-    *iterate(node) {
-      const cursor = owner.cursor(node);
-      for (let value = cursor.nextValue(); value !== undefined; value = cursor.nextValue()) yield value;
-    },
-  };
-  return createMessageView(backend, owner.seq, owner.time);
+  return createMessageView(new NativeBackend(owner), owner.seq, owner.time);
 }
 
 const valueReference = value => refs.get(value);
