@@ -7,6 +7,33 @@ five writes per second. The result includes server idle CPU and p99 time
 from feed to the last reader. Use `--idle-seconds 35` to sample quiet
 readers across several follow renewals.
 
+## 2.0 operating envelope
+
+The 2.0 targets are p95 at or below 50 ms for each short call and 100 ms
+from feed to the last matching watcher. The shared test holds 1,032 readers
+across ten pools, with one additional stalled follower and 1 KiB messages.
+The table shows the highest tested rate at which each host served every
+short call, delivered every matching message and met both p95 targets.
+Each result comes from two 12-second trials per connection shape.
+
+| Test host | Shared HTTP/2 | Separate HTTP/1.1 |
+| --- | ---: | ---: |
+| Mac ARM64 | 100 writes/s | 100 writes/s |
+| Linux native x64 CI guest | 100 writes/s | 20 writes/s |
+| Windows native x64 CI guest | 20 writes/s | 20 writes/s |
+
+Linux shared HTTP/2 at 100 writes/s reached every matching watcher at p95
+in 13.28–13.69 ms. Its slowest short-call p95 was 18.01–18.63 ms. Linux
+with separate connections committed about 90–92 writes/s when offered 100.
+Windows shared HTTP/2 at that offer took 1.12–1.23 seconds at last-reader
+p95. With separate connections, Windows committed about 56 writes/s and
+its slowest short-call p95 exceeded 200 ms. A follow-up can locate the
+Windows saturation point between the tested rates.
+
+The HTTPS listener admits up to 2,048 connections on hosts with enough
+descriptors. Each HTTP listener has 1,536 live-read slots and three
+separate 64-slot limits for shorter work. [Serving limits](../../record/serving.md)
+
 ## Short Mac check on the release candidate
 
 The optimized `92715c6` build admitted 1,000 MCP Events streams, 16 HTTP
@@ -39,11 +66,11 @@ first. Each trial took 30 samples per short request type under each condition.
 | Shared HTTP/2 | 100 | 6.14–6.29 ms | 3.02–3.32 ms (1.21–1.85×) | 2.56–2.59 ms (1.49–1.54×) |
 | Separate HTTP/1.1 | 100 | 7.27–7.50 ms | 5.64–5.78 ms (2.32–2.65×) | 5.35–5.58 ms (2.47–2.70×) |
 
-Feed p95 stayed within twice idle throughout. Shared HTTP/2 met the p95
-target for all short calls at 100 writes/s in both trials. Its 20-write
-fetch crossed twice idle in one trial. Separate HTTP/1.1 fetch exceeded
-twice idle at both rates. MCP info exceeded it at 100 writes/s in both
-trials. The two measured rates leave the short-call ceiling open.
+Against the original relative target, feed p95 stayed within twice idle
+throughout. Shared HTTP/2 kept all short calls within twice idle at 100
+writes/s in both trials. Its 20-write fetch crossed twice idle in one
+trial. Separate HTTP/1.1 fetch exceeded twice idle at both rates. MCP info
+exceeded it at 100 writes/s in both trials.
 
 Idle watchers used 29 threads and 44 descriptors with shared connections,
 and 46 to 53 threads and 1,055 descriptors with separate connections.
@@ -325,6 +352,16 @@ Linux was 0.59% of one core on shared HTTP/2 and 0.47% on separate HTTP/1.1.
 Windows measured 0.00% at the sampler's resolution and 0.10%, respectively.
 In those samples Linux held 44 or 1,054 descriptors, and Windows held 293
 or 1,335 handles. See the raw counts for the resource costs at each level.
+
+With 1,032 watchers, idle RSS rose by 8.8–9.2 MiB on Linux and
+10.4–11.6 MiB on Windows over shared HTTP/2.
+With separate HTTP/1.1 connections it rose by 33.2–33.5 MiB and
+41.0–41.8 MiB. These increases compare the same server before and after
+opening the readers. After an extra agent call and opening one stalled
+follower, RSS rose another 10.4–18.1 MiB on Linux and 2.4–2.5 MiB on
+Windows with shared connections, or 24.5–26.5 MiB and 3.6–4.8 MiB with
+separate connections. These samples include the work that fills the stalled
+reader's connection.
 
 ### A single reader
 

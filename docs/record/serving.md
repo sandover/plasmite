@@ -164,14 +164,20 @@ The HTTPS listener accepts up to 2,048 connections, including connections that h
 - The server closes a TLS handshake after 5 seconds, waits at most 10 seconds for HTTP/1.1 headers, and times out a request body after 30 seconds without data.
 - It pings HTTP/2 clients every 15 seconds and closes connections that fail to answer within 10 seconds. Idle connections that answer still count toward the limit.
 - Each HTTP listener admits up to 1,536 live reads across HTTP follows, MCP follow calls and MCP event streams. Live reads share one waiter per watched pool file. Each listener separately allows 64 finite fetches, 64 ordinary MCP calls and 64 short storage operations at a time.
+- A finite fetch, ordinary MCP call or short storage operation waits up to two seconds for its own slot before returning `Busy`. Live reads return `Busy` as soon as their slots fill.
 - A read has 30 seconds to open, a finite fetch has 30 seconds per response, and an HTTP follow ends if its output stalls for 30 seconds.
 - The OAuth authorization page allows 30 requests per minute per TCP source address. Each source can hold 32 pending approvals, with up to 8 for the same client. A reverse proxy shares one source address among its clients.
 
 On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
 
-The [watcher capacity results](../performance/watcher-capacity/README.md)
-show delivery, idle resource use, and short-request latency with 1,032
-live reads on Mac and native Linux and Windows x64.
+With 1,032 live reads across ten pools and one stalled follower, all three
+test hosts sustained 20 writes/s and met the p95 targets of 50 ms for
+short calls and 100 ms to the last matching watcher. The Mac also met
+both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1
+connections. The Linux x64 guest did so with shared HTTP/2. The Windows
+x64 guest fell behind at 100 writes/s. See the full results for the
+tested message size, resource use and connection mix.
+[Watcher capacity results](../performance/watcher-capacity/README.md)
 
 Put an Internet-facing server behind a proxy or firewall that also limits connection rates.
 
