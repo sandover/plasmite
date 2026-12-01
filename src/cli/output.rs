@@ -119,12 +119,33 @@ pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
         }
         return stdout.flush().map_err(stdout_error);
     }
-    let mut output = Vec::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
-    for line in lines {
-        output.extend_from_slice(line);
-        output.push(b'\n');
+    #[cfg(target_os = "linux")]
+    {
+        let mut slices: Vec<_> = lines
+            .iter()
+            .flat_map(|line| [io::IoSlice::new(line), io::IoSlice::new(b"\n")])
+            .collect();
+        let mut pending = slices.as_mut_slice();
+        let mut stdout = io::stdout().lock();
+        while !pending.is_empty() {
+            match stdout.write_vectored(pending) {
+                Ok(0) => return Err(stdout_error(io::Error::from(io::ErrorKind::WriteZero))),
+                Ok(count) => io::IoSlice::advance_slices(&mut pending, count),
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => return Err(stdout_error(error)),
+            }
+        }
+        stdout.flush().map_err(stdout_error)
     }
-    write_stdout(&output)
+    #[cfg(not(target_os = "linux"))]
+    {
+        let mut output = Vec::with_capacity(lines.iter().map(|line| line.len() + 1).sum());
+        for line in lines {
+            output.extend_from_slice(line);
+            output.push(b'\n');
+        }
+        write_stdout(&output)
+    }
 }
 
 pub(crate) fn emit_output(value: Value, mode: OutputMode) -> Result<(), Error> {

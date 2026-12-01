@@ -1335,6 +1335,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "cli-vectored-write-debian",
+          "archive": "plasmite-cli-vectored-write-2026-11-30.tar.gz",
+          "prefix": "cli-vectored-write",
+          "sha256": "7b97defb8c416ad55a4114f6072e8026513bbed8cbdf4e8ed995a5b1055aae5c"
+        },
+        {
           "id": "https-gzip-probe-debian",
           "archive": "plasmite-https-gzip-2026-11-30.tar.gz",
           "prefix": "https-gzip",

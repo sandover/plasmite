@@ -33,6 +33,18 @@ records the three executable hashes and the exact payload size. Run
 `bench_retained_reads.py` with `--surface cli --lane fetch-time`, 4,096 seed
 records and depth, and five repeats for each transport and payload size.
 
+### Linux CLI output
+
+The follow-up kept the same 4,096 verified 16 KiB records and alternated
+five rounds on Debian. Writing the existing message buffers together
+reduced the drain median from 163.0 ms (156.6–168.1) to 147.9 ms
+(146.0–152.1). The 1.3.0 median was 123.4 ms (119.5–132.3).
+The Linux pipe suite passed, including a downstream reader closing
+during a large write. A native profile of the remaining gap is still open.
+
+Restore the exact overlay and samples with
+`python3 scripts/benchmark_catalog.py restore retained-reads cli-vectored-write-debian PATH`.
+
 ## Gzip probe for finite HTTPS catch-up
 
 A disposable build enabled gzip on successful finite fetches. The Debian
