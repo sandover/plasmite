@@ -729,6 +729,12 @@
       ],
       "datasets": [
         {
+          "id": "native-feed-receipts",
+          "archive": "plasmite-python-receipts-2026-11-30.tar.gz",
+          "prefix": "python-receipts",
+          "sha256": "dd56c53348b21358ffe0be78d68cba75edf599a0739f1d641ce91e21cc33f615"
+        },
+        {
           "id": "historical-samples",
           "archive": "plasmite-historical-raw-samples.tar.gz",
           "prefix": "owned-views-python",

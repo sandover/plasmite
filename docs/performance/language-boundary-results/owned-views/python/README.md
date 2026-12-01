@@ -5,6 +5,32 @@ Selected fields and unchanged forwarding avoid a complete Python object tree.
 Native containers can win repeated lookups and full-object work. The ctypes
 fallback preserves the API with extra boundary and buffer costs.
 
+## Native receipt without a message view
+
+The local native builder now writes its checked JSON and returns the receipt
+without constructing a read view. The comparison used `fbdd976b` and the
+same source with the receipt change. Both sides used optimized builds and
+the same 196,992-byte PNG. The test verifies the stored Python bytes and
+matches their sequence and time to the receipt.
+
+| Host | Before | Receipt path | Median paired gain |
+| --- | ---: | ---: | ---: |
+| Debian ARM64 Fusion VM | 2,152/s | 3,749/s | 74% (66–83%) |
+| macOS ARM64 Apple M5 Pro | 2,777/s | 3,776/s | 36% (35–37%) |
+
+Each row contains seven alternating pairs. A fresh seven-pair comparison
+with 1.3 recorded a 43% gap on Debian and 45% on macOS. The 1.3 worker
+checks the encoded Lite3 snapshot. The 2.0 worker checks the decoded PNG
+and receipt, so the two reader paths do different work.
+
+Separate Debian instrumented runs measured 315 µs per publish before the
+change and 154 µs after it. Reading the patched pool still took 106 µs
+inside the native call. The profile identifies the read as a remaining
+cost in this handoff. It records time inside the native call as a whole.
+
+Restore the patch, workers, profiles and samples with
+`python3 scripts/benchmark_catalog.py restore owned-views-python native-feed-receipts PATH`.
+
 ## Native extension results
 
 Median times in microseconds:
