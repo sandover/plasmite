@@ -1840,3 +1840,19 @@
 {"version":1,"task_id":"IH3ZKY","kind":"result","at":"2026-12-01T18:30:38.771827Z","agent":"codex","text":"Windows 300 small handoffs: 493→46 ms. Local and HTTPS bursts each checked all 4,096 records and receipts.","file":{"path":"docs/performance/plain-loops.md","sha256":"31078cec331275bbeff7d3018b62020f8aec1a79345477cc90bd09eab5da9f2b","mtime":"2026-12-01T18:30:38.666099906Z","git_commit":"37495991ccb5ba67737edf16ec652dbecaa33987"}}
 {"version":1,"task_id":"IH3ZKY","kind":"done","at":"2026-12-01T18:30:38.817306Z","agent":"codex"}
 {"version":1,"task_id":"EWJOWM","kind":"claim","at":"2026-12-01T18:30:38.845345Z","agent":"codex"}
+{"version":1,"task_id":"EWJOWM","kind":"result","at":"2026-12-01T18:42:34.603658Z","agent":"codex","text":"Windows matched agent and fan-in trials delivered every record. Hosted MCP checked all 2,400 deliveries.","file":{"path":"docs/performance/2.0-decision.md","sha256":"549ed5d30a5e093a9f912e7496717e7fc2e913a42ffdf2d1d3a7d3c33dcd0e0b","mtime":"2026-12-01T18:42:33.28725292Z","git_commit":"a7f337f5f573c61a6fc4695253c8f60645e4812a"}}
+{"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-12-01T18:43:46.643918Z","text":"Full local release gate passed on clean a7f337f5, including the rebuilt Node tarballs and Python wheels. Cargo cleaned."}
+{"version":1,"task_id":"RJB3FA","kind":"created","at":"2026-12-01T18:45:25.512134Z"}
+{"version":1,"task_id":"AIATQJ","kind":"created","at":"2026-12-01T18:45:25.543405Z"}
+{"version":1,"task_id":"EYEM2V","kind":"created","at":"2026-12-01T18:45:25.572417Z"}
+{"version":1,"task_id":"GSZGND","kind":"created","at":"2026-12-01T18:45:25.599763Z"}
+{"version":1,"task_id":"YNNRSA","kind":"created","at":"2026-12-01T18:45:25.627212Z"}
+{"version":1,"task_id":"RJB3FA","kind":"claim","at":"2026-12-01T18:47:42.712345Z","agent":"codex"}
+{"version":1,"task_id":"AIATQJ","kind":"claim","at":"2026-12-01T18:47:42.74603Z","agent":"codex"}
+{"version":1,"task_id":"GSZGND","kind":"claim","at":"2026-12-01T18:47:42.775311Z","agent":"codex"}
+{"version":1,"task_id":"YNNRSA","kind":"claim","at":"2026-12-01T18:47:42.803018Z","agent":"codex"}
+{"version":1,"task_id":"RJB3FA","kind":"result","at":"2026-12-01T18:47:42.828332Z","agent":"codex","text":"80dc2902 tests that overwriting sequence 2 after returning 1 raises RetentionGap. Read-ahead would hide it."}
+{"version":1,"task_id":"RJB3FA","kind":"result","at":"2026-12-01T18:54:26.581375Z","agent":"codex","text":"Brandon approved delivering the copied prefix and reporting the first uncopied loss. Both overwrite orders pass."}
+{"version":1,"task_id":"AIATQJ","kind":"result","at":"2026-12-01T18:54:26.607625Z","agent":"codex","text":"Node info and description updates succeed during a timed seek. Replaced pool and cancellation tests pass."}
+{"version":1,"task_id":"AIATQJ","kind":"done","at":"2026-12-01T18:54:26.636147Z","agent":"codex"}
+{"version":1,"task_id":"YNNRSA","kind":"result","at":"2026-12-01T18:54:26.66596Z","agent":"codex","text":"Local JSON receipts, Go snapshot rules, paused MCP, duplicate data, UDP retries and input capture are covered.","file":{"path":"docs/record/architecture.md","sha256":"31a5d34f5ed2c32129f5b7b92d4660f67f5eb6e0b6e7d36fcc55acd5780d55ed","mtime":"2026-12-01T18:53:23.593502146Z","git_commit":"18257b33a033b4096797628eb4335ec99d20d2ee"}}
