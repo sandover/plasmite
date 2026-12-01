@@ -31,20 +31,31 @@ impl io::Read for Reader {
         if output.is_empty() {
             return Ok(0);
         }
+        use io::BufRead;
+        let count = self.fill_buf()?.read(output)?;
+        self.consume(count);
+        Ok(count)
+    }
+}
+
+impl io::BufRead for Reader {
+    fn fill_buf(&mut self) -> io::Result<&[u8]> {
         while self.buffered.is_empty() {
             let result = self
                 .chunks
                 .get_mut()
                 .map_err(|_| io::Error::other("stream channel poisoned"))?
                 .recv();
-            let Ok(chunk) = result else { return Ok(0) };
+            let Ok(chunk) = result else { return Ok(&[]) };
             self.buffered = chunk?;
             // Let the network task fetch the next chunk while this one decodes.
             let _ = self.consumed.try_send(());
         }
-        let count = output.len().min(self.buffered.len());
-        self.buffered.copy_to_slice(&mut output[..count]);
-        Ok(count)
+        Ok(&self.buffered)
+    }
+
+    fn consume(&mut self, count: usize) {
+        self.buffered.advance(count);
     }
 }
 

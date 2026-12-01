@@ -18,7 +18,7 @@ use crate::interface_wire::{
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
-use std::io::{BufRead, BufReader, Read};
+use std::io::{BufRead, Read};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -36,7 +36,7 @@ const MAX_REMOTE_RESPONSE_BYTES: usize = 256 * 1024 * 1024;
 use url::{Host, Url};
 
 type ApiResult<T> = Result<T, Error>;
-type TailReader = BufReader<Box<dyn Read + Send + Sync>>;
+type TailReader = Box<dyn BufRead + Send + Sync>;
 
 #[derive(Clone)]
 pub struct RemoteClient {
@@ -889,7 +889,7 @@ mod tests {
     use crate::api::PoolRef;
     use crate::core::error::ErrorKind;
     use crate::core::pool::PoolOptions;
-    use std::io::{BufReader, Cursor};
+    use std::io::Cursor;
 
     #[test]
     fn normalize_base_url_strips_path() {
@@ -953,9 +953,7 @@ mod tests {
 
     #[test]
     fn jsonl_line_reader_enforces_limit() {
-        let mut reader: Option<TailReader> = Some(BufReader::new(Box::new(Cursor::new(
-            b"123\n1234\n".to_vec(),
-        ))));
+        let mut reader: Option<TailReader> = Some(Box::new(Cursor::new(b"123\n1234\n")));
         assert_eq!(
             read_jsonl_line(&mut reader, 4).expect("line"),
             Some("123\n".into())

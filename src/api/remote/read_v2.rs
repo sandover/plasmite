@@ -205,7 +205,7 @@ impl Stream {
             cancellable_read::open(url, "application/jsonl", key, self.selection.cancel.clone())?
         {
             self.opened(body.incarnation.clone())?;
-            self.reader = Some(BufReader::new(Box::new(body)));
+            self.reader = Some(Box::new(body));
         }
         Ok(())
     }
@@ -483,7 +483,7 @@ pub(super) fn request_result_v2(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
+    use std::io::{BufReader, Write};
     use std::net::TcpListener;
 
     fn responses<const N: usize, B: AsRef<[u8]> + Send + 'static>(

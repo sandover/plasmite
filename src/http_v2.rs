@@ -506,13 +506,13 @@ impl ReadWorker {
     }
 }
 
-fn append_record(batch: &mut Vec<u8>, mut record: Vec<u8>) {
-    record.push(b'\n');
+fn append_record(batch: &mut Vec<u8>, record: Vec<u8>) {
     if batch.is_empty() {
         *batch = record;
     } else {
         batch.extend_from_slice(&record);
     }
+    batch.push(b'\n');
 }
 
 fn encode_control(record: Value) -> Bytes {
