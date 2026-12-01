@@ -146,6 +146,11 @@ fn check_plasmite_abi(_exports: napi::JsObject) -> napi::Result<()> {
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn pls_abi_major() -> u32;
+    fn pls_internal_reader_try_next_view(
+        stream: *mut pls_reader_t,
+        out: *mut *const views::Owner,
+        error: *mut *mut pls_error_t,
+    ) -> i32;
     #[link_name = "pls_internal_view_stream_next"]
     fn pls_view_stream_next(
         stream: *mut pls_reader_t,
@@ -1061,19 +1066,33 @@ impl Stream {
         }
     }
 
-    #[napi(ts_return_type = "Promise<StreamWait>")]
+    #[napi(ts_return_type = "StreamWait | Promise<StreamWait>")]
     pub fn next_json_wait(
         &self,
         env: Env,
         timeout_ms: Either<u32, BigInt>,
-    ) -> Result<napi::JsObject> {
-        schedule_stream_read(
-            env,
-            stream_read(&self.state)?,
-            to_u64(timeout_ms, "timeout_ms")?,
-            1,
-            &self.state,
-        )
+    ) -> Result<Either<StreamWait, napi::JsObject>> {
+        let timeout_ms = to_u64(timeout_ms, "timeout_ms")?;
+        let read = stream_read(&self.state)?;
+        let mut task = StreamReadTask {
+            read,
+            timeout_ms,
+            count: 1,
+        };
+        if let StreamPointer::View(ptr) = task.read.handle.pointer {
+            let mut owner = ptr::null();
+            let mut error = ptr::null_mut();
+            let status = unsafe { pls_internal_reader_try_next_view(ptr, &mut owner, &mut error) };
+            if status != 0 {
+                let output = StreamReadOutput {
+                    status,
+                    bytes: (status == 1).then(|| StreamPayload::View(views::Owned::new(owner))),
+                    error: error as usize,
+                };
+                return task.resolve(env, output).map(Either::A);
+            }
+        }
+        schedule_stream_read(env, task.read, timeout_ms, 1, &self.state).map(Either::B)
     }
 
     #[napi(ts_return_type = "Promise<StreamWait>")]

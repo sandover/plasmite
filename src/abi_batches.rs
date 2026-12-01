@@ -142,6 +142,39 @@ fn feed_batch(
 }
 
 #[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_reader_try_next_view(
+    stream: *mut pls_reader,
+    out: *mut *const pls_message_view,
+    error: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("output is null"),
+        );
+    }
+    let stream = match borrow_stream(stream, error) {
+        Ok(stream) => stream,
+        Err(code) => return code,
+    };
+    let Ok(mut reader) = stream.state.try_lock() else {
+        return 0;
+    };
+    let StreamState::Local { pool, state } = &mut *reader else {
+        return 0;
+    };
+    match state.try_next_view(pool) {
+        Ok(TailOutcome::Item(view)) => {
+            publish(view, out).map_or_else(|err| fail(error, err), |()| 1)
+        }
+        Ok(TailOutcome::WaitExpired) => 0,
+        Ok(TailOutcome::Finished) => 2,
+        Ok(TailOutcome::Cancelled) => 3,
+        Err(err) => fail(error, err),
+    }
+}
+
+#[unsafe(no_mangle)]
 pub extern "C" fn pls_reader_next_many(
     stream: *mut pls_reader,
     timeout_ms: u64,

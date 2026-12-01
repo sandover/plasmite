@@ -848,6 +848,49 @@ impl TailState {
         )
     }
 
+    /// An optional local shortcut. The normal read handles scans and retries.
+    pub(crate) fn try_next_view(
+        &mut self,
+        pool: &Pool,
+    ) -> Result<TailOutcome<crate::view::MessageView>, Error> {
+        if let Some(error) = &self.failure {
+            return Err((**error).clone());
+        }
+        if self.terminated {
+            return Ok(TailOutcome::Finished);
+        }
+        if self.cancelled() {
+            return Ok(TailOutcome::Cancelled);
+        }
+        let Some(expected) = self.expected_seq.filter(|_| self.tags.is_empty()) else {
+            return Ok(TailOutcome::WaitExpired);
+        };
+        if self.upper.is_some_and(|upper| expected > upper) {
+            return Ok(TailOutcome::WaitExpired);
+        }
+        // Bound checksum, copy and view work on the caller's event loop.
+        const INLINE_BYTES: usize = 16 * 1024;
+        let result = (|| {
+            let Some(frame) = self
+                .cursor
+                .try_next_snapshot(pool, expected, INLINE_BYTES)?
+            else {
+                return Ok(TailOutcome::WaitExpired);
+            };
+            let view = frame.into_view()?;
+            self.advance(expected);
+            Ok(TailOutcome::Item(view))
+        })();
+        self.remember_failure(&result);
+        result
+    }
+
+    fn advance(&mut self, seq: u64) {
+        self.expected_seq = seq.checked_add(1);
+        // Sequence space cannot advance after the last u64 value.
+        self.terminated = seq == u64::MAX || self.upper == Some(seq);
+    }
+
     pub(super) fn next_wait_current<T>(
         &mut self,
         pool: &Pool,
@@ -880,13 +923,17 @@ impl TailState {
             return Err((**error).clone());
         }
         let result = self.poll_cursor(wait, max_bytes, acquire, select);
+        self.remember_failure(&result);
+        result
+    }
+
+    fn remember_failure<T>(&mut self, result: &Result<T, Error>) {
         // A bad wait or too-small batch budget leaves the reader usable.
-        if let Err(error) = &result
+        if let Err(error) = result
             && error.kind() != ErrorKind::Usage
         {
             self.failure = Some(Box::new(error.clone()));
         }
-        result
     }
 
     fn poll_cursor<T>(
@@ -944,9 +991,7 @@ impl TailState {
                             "next frame needs {bytes} encoded bytes, above batch budget {limit}"
                         )));
                     }
-                    self.expected_seq = seq.checked_add(1);
-                    // Sequence space cannot advance after the last u64 value.
-                    self.terminated = seq == u64::MAX || self.upper == Some(seq);
+                    self.advance(seq);
                     if let Some(item) = item {
                         return Ok(TailOutcome::Item(item));
                     }
@@ -1841,6 +1886,38 @@ mod tests {
                 .unwrap(),
             TailOutcome::Finished
         ));
+    }
+
+    #[test]
+    fn inline_read_defers_without_advancing_when_pool_is_locked() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().join("inline.plasmite");
+        let pool = batch_pool(&path);
+        let mut state = pool.read_state(Read::since(Since::Seq(1)), false).unwrap();
+
+        let snapshot = pool.read_lock().unwrap();
+        assert!(matches!(
+            state.try_next_view(&pool).unwrap(),
+            TailOutcome::WaitExpired
+        ));
+        drop(snapshot);
+
+        let writer = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(path)
+            .unwrap();
+        writer.lock().unwrap();
+        assert!(matches!(
+            state.try_next_view(&pool).unwrap(),
+            TailOutcome::WaitExpired
+        ));
+        writer.unlock().unwrap();
+
+        let TailOutcome::Item(message) = state.try_next_view(&pool).unwrap() else {
+            panic!("first record should still be ready");
+        };
+        assert_eq!(message.seq, 1);
     }
 
     #[test]

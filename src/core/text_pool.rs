@@ -954,6 +954,16 @@ pub(crate) fn read_frame(
     offset: usize,
     check_body: bool,
 ) -> Result<ReadResult<'_>, Error> {
+    read_frame_with_limit(raw, header, offset, check_body, usize::MAX)
+}
+
+pub(crate) fn read_frame_with_limit(
+    raw: &[u8],
+    header: PoolHeader,
+    offset: usize,
+    check_body: bool,
+    max_bytes: usize,
+) -> Result<ReadResult<'_>, Error> {
     let ring = header.ring_offset as usize;
     if offset >= header.ring_size as usize || !offset.is_multiple_of(64) {
         return Ok(ReadResult::FellBehind);
@@ -980,6 +990,9 @@ pub(crate) fn read_frame(
     let width = frame_len(len)
         .filter(|&width| width <= end - start)
         .ok_or_else(|| corrupt("plaintext record exceeds ring bounds"))?;
+    if len > max_bytes {
+        return Ok(ReadResult::TooLarge);
+    }
     let record_end = start + width;
     let line_start = record_end - 1 - len;
     let payload = &raw[line_start..record_end - 1];

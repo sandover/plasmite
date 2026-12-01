@@ -20,6 +20,7 @@ const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, fee
 
 const path = require("node:path");
 const os = require("node:os");
+const { setImmediate: yieldToEventLoop } = require("node:timers/promises");
 
 const PLATFORM_DIRS = Object.freeze({
   linux: Object.freeze({ x64: "linux-x64", arm64: "linux-arm64" }),
@@ -376,6 +377,7 @@ class Reader {
     this._stream = stream;
     this._signal = signal;
     this._reading = false;
+    this._inlineReads = 0;
     this._abort = () => this.close();
     if (signal?.aborted) this.close();
     else signal?.addEventListener("abort", this._abort, { once: true });
@@ -410,10 +412,18 @@ class Reader {
     this._reading = true;
     try {
       const wait = timeoutMs === undefined ? UINT64_MAX : BigInt(waitMs);
+      // Awaiting ready values only drains microtasks. Give timers and I/O a
+      // turn during a long replay, before taking another record.
+      if (this._inlineReads === 64) {
+        this._inlineReads = 0;
+        await yieldToEventLoop();
+      }
       while (this._stream) {
-        const result = count === undefined
-          ? await stream.nextJsonWait(wait)
-          : await stream.nextManyWait(wait, count);
+        const pending = count === undefined
+          ? stream.nextJsonWait(wait)
+          : stream.nextManyWait(wait, count);
+        this._inlineReads = pending.status === 1 ? this._inlineReads + 1 : 0;
+        const result = await pending;
         if (!this._stream || result.status === 2 || result.status === 3) break;
         if (result.status === 1) {
           const value = count === undefined

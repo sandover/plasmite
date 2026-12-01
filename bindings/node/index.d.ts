@@ -99,7 +99,7 @@ export declare class Pool {
 }
 export declare class Stream {
   nextJson(): Buffer | null
-  nextJsonWait(timeoutMs: number | bigint): Promise<StreamWait>
+  nextJsonWait(timeoutMs: number | bigint): StreamWait | Promise<StreamWait>
   nextManyWait(timeoutMs: number | bigint, count: number): Promise<StreamWait>
   cancel(): void
   close(): void

@@ -223,6 +223,14 @@ Cancelling one read leaves the other readers waiting.
 
 Rust and C readers share the reader state in `api/message.rs`. Rust readers borrow their pool; C streams own an independently opened pool, serialize their reader state and expose a separate atomic cancellation signal, so callers keep handles until active reads finish. Node workers share ownership through an active read, so closing a JavaScript wrapper cancels without freeing a worker's handle. A bounded wait can expire without ending the reader or losing its position.
 
+For a single unfiltered local read, Node tries to take the reader and pool
+locks immediately. It can return one ready record of up to 16 KiB from the
+current cursor position on the JavaScript thread. If the lock is busy or the
+read needs to wait, filter, seek or handle a larger record, Node hands it to
+a worker with the same cursor position. A zero message timeout alone cannot
+bound lock waits or scan work. During a run of ready records, the reader gives
+the event loop a turn every 64 records so timers and I/O can keep running.
+
 ## Transports
 
 Every transport adapts requests into the same core calls. Network code and delivery policy stay outside `src/core`. Core helpers such as the native file-identity check serve every adapter and carry no transport state. A future transport must be another adapter, never a second correctness engine.

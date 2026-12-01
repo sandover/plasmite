@@ -110,7 +110,7 @@ impl Cursor {
         let header = pool.header_locked()?;
         self.seek_expected_locked(pool, header, expected)?;
         loop {
-            match self.next_view_at_header(pool, header, expected)? {
+            match self.next_view_at_header(pool, header, expected, usize::MAX)? {
                 CursorViewResult::Message(frame) => {
                     if expected.is_none_or(|expected| frame.seq >= expected) {
                         return Ok(CursorResult::Message(frame.into_owned()));
@@ -118,6 +118,7 @@ impl Cursor {
                 }
                 CursorViewResult::WouldBlock => return Ok(CursorResult::WouldBlock),
                 CursorViewResult::FellBehind => return Ok(CursorResult::FellBehind),
+                CursorViewResult::TooLarge => unreachable!("unlimited read"),
             }
         }
     }
@@ -145,7 +146,7 @@ impl Cursor {
         self.seek_expected_locked(pool, header, minimum_seq)?;
         loop {
             let checkpoint = self.clone();
-            match self.next_view_at_header(pool, header, minimum_seq)? {
+            match self.next_view_at_header(pool, header, minimum_seq, usize::MAX)? {
                 CursorViewResult::Message(frame) => {
                     // Older records never cross this stream's requested boundary.
                     // Check their frame headers, then skip without copying payloads.
@@ -163,8 +164,35 @@ impl Cursor {
                 }
                 CursorViewResult::WouldBlock => return Ok(CursorResult::WouldBlock),
                 CursorViewResult::FellBehind => return Ok(CursorResult::FellBehind),
+                CursorViewResult::TooLarge => unreachable!("unlimited read"),
             }
         }
+    }
+
+    /// Try the current position without seeking, retrying or reading a large body.
+    pub(crate) fn try_next_snapshot(
+        &mut self,
+        pool: &Pool,
+        expected: u64,
+        max_bytes: usize,
+    ) -> Result<Option<FrameRef>, Error> {
+        let Some(_lock) = pool.try_read_lock() else {
+            return Ok(None);
+        };
+        let header = pool.header_locked()?;
+        // A cursor with no position starts at the oldest retained record.
+        if !self.started && expected > header.oldest_seq {
+            return Ok(None);
+        }
+        let mut trial = self.clone();
+        if let CursorViewResult::Message(frame) =
+            trial.next_view_at_header(pool, header, Some(expected), max_bytes)?
+            && frame.seq == expected
+        {
+            *self = trial;
+            return Ok(Some(frame.into_owned()));
+        }
+        Ok(None)
     }
 
     /// Fix the search range at opening and release the lock between chunks.
@@ -244,6 +272,7 @@ impl Cursor {
         pool: &'p Pool,
         header: PoolHeader,
         expected: Option<u64>,
+        max_bytes: usize,
     ) -> Result<CursorViewResult<'p>, Error> {
         if let Some(expected) = expected
             && expected < header.oldest_seq
@@ -298,8 +327,16 @@ impl Cursor {
         }
 
         loop {
-            let read = pool.read_frame_locked(header, self.next_off, true)?;
+            let read = super::text_pool::read_frame_with_limit(
+                pool.mmap(),
+                header,
+                self.next_off,
+                true,
+                max_bytes,
+            )
+            .map_err(|err| err.with_path(pool.path()))?;
             match read {
+                ReadResult::TooLarge => return Ok(CursorViewResult::TooLarge),
                 ReadResult::Wrap => {
                     if self.next_off == 0 {
                         return Err(pool.malformed_frame_error(self.next_off));
@@ -345,6 +382,7 @@ impl Cursor {
 }
 
 enum CursorViewResult<'a> {
+    TooLarge,
     Message(FrameView<'a>),
     WouldBlock,
     FellBehind,
@@ -357,6 +395,7 @@ impl Default for Cursor {
 }
 
 pub(crate) enum ReadResult<'a> {
+    TooLarge,
     Message {
         frame: FrameView<'a>,
         next_off: usize,

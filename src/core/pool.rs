@@ -648,6 +648,16 @@ impl Pool {
         })
     }
 
+    pub(crate) fn try_read_lock(&self) -> Option<ReadLock<'_>> {
+        let snapshot = self.snapshot_lock.try_lock().ok()?;
+        // The regular read handles both contention and reporting errors.
+        self.file.try_lock_shared().ok()?;
+        Some(ReadLock {
+            file: &self.file,
+            _snapshot: snapshot,
+        })
+    }
+
     /// Fail if the path no longer names this opened pool instance.
     pub fn check_current_path(&self) -> Result<(), Error> {
         require_current_path(&self.file, &self.path)
@@ -899,6 +909,7 @@ impl Pool {
                 crate::core::cursor::ReadResult::FellBehind => {
                     return Err(self.malformed_frame_error(offset));
                 }
+                crate::core::cursor::ReadResult::TooLarge => unreachable!("unlimited read"),
             }
         }
     }

@@ -447,6 +447,23 @@ test("worker waits preserve position and close keeps an active handle alive", as
   });
 });
 
+test("a ready small record reads inline around a large record sent to the worker", async () => {
+  await withPoolAsync("inline-read", async ({ pool }) => {
+    await pool.feed({ value: 1 });
+    await pool.feed({ value: "x".repeat(32768) });
+    await pool.feed({ value: 3 });
+    await using reader = await pool.fetch({ since: 1 });
+    const first = reader._stream.nextJsonWait(0);
+    assert.equal(first.status, 1);
+    assert.equal(first.view.seq, 1n);
+    const large = reader._stream.nextJsonWait(0);
+    assert.ok(large instanceof Promise);
+    assert.equal((await large).view.seq, 2n);
+    assert.equal(reader._stream.nextJsonWait(0).view.seq, 3n);
+    assert.deepEqual(await reader.next(), { done: true, value: undefined });
+  });
+});
+
 test("local readers reject a sequence outside the safe number range", async () => {
   await withPoolAsync("last-sequence", async ({ pool }) => {
     await feedForTest(pool, { last: true });

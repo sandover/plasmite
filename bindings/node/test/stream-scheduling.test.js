@@ -157,11 +157,11 @@ test('UDP loop exit and reader-level abort close the native subscription', async
   }
 });
 
-test('a stream reuses one completion resource across reads', async () => {
+test('a stream reuses one completion resource across worker reads', async () => {
   const { createHook } = require('node:async_hooks');
   await fixture(async pool => {
-    for (let i = 0; i < 3; i++) await pool.feed({ value: i });
-    const stream = (await pool.fetch({ since: 1n }))._stream;
+    for (let i = 0; i < 3; i++) await pool.feed({ value: i }, { tags: ['keep'] });
+    const stream = (await pool.fetch({ since: 1n, tags: ['keep'] }))._stream;
     let resources = 0;
     const hook = createHook({ init(id, type) { if (type === 'plasmite:stream') resources++; } }).enable();
     try {
@@ -169,6 +169,21 @@ test('a stream reuses one completion resource across reads', async () => {
       assert.equal((await stream.nextJsonWait(0)).status, 2);
       assert.equal(resources, 1);
     } finally { hook.disable(); stream.close(); }
+  });
+});
+
+test('a retained replay allows an event-loop turn before it finishes', async () => {
+  await fixture(async pool => {
+    await pool.feedMany(Array.from({ length: 256 }, (_, value) => ({ value })));
+    let count = 0;
+    let countAtTurn;
+    const reader = await pool.fetch();
+    const turn = setImmediate(() => { countAtTurn = count; });
+    try {
+      for await (const message of reader) assert.equal(message.field('value'), count++);
+      assert.equal(count, 256);
+      assert.ok(countAtTurn > 0 && countAtTurn < count);
+    } finally { clearImmediate(turn); reader.close(); }
   });
 });
 
