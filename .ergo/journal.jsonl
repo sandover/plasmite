@@ -1934,3 +1934,7 @@
 {"version":1,"task_id":"W46LPI","kind":"open","at":"2026-12-02T01:37:42.394333Z","text":"Resume the Debian rehearsal with the signed-in Codex client and a Node-only environment."}
 {"version":1,"task_id":"W46LPI","kind":"claim","at":"2026-12-02T01:37:42.424868Z","agent":"codex"}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:37:49.99634Z","agent":"codex","text":"Brandon decided (Dec 1): this rehearsal blocks publishing 2.0."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:41:23.847567Z","agent":"codex","text":"Codex 0.166.0 chose npx. Chrome returned Checks finished; the app event appeared live and a separate fetch matched it."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:41:23.875559Z","agent":"codex","text":"Both scratch MCP configs loaded in Codex; each stdio runner fetched its app event from the same pool as the page."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:41:23.900864Z","agent":"codex","text":"The Node pass used the verified local npm cache. Login shells also saw the later everyday install; the agent used npx."}
+{"version":1,"task_id":"W46LPI","kind":"block","at":"2026-12-02T01:41:23.925953Z","agent":"codex","text":"Both runner paths reached review. Claude is signed out, and the page’s optional install and boot choices are pending."}

@@ -2625,3 +2625,4 @@
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-02T01:37:42.394333Z","data":{"id":"W46LPI","state":"todo","ts":"2026-12-02T01:37:42.394333Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-02T01:37:42.424868Z","data":{"id":"W46LPI","agent_id":"codex","ts":"2026-12-02T01:37:42.424868Z"}},{"type":"state","ts":"2026-12-02T01:37:42.424868Z","data":{"id":"W46LPI","state":"doing","ts":"2026-12-02T01:37:42.424868Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"link","ts":"2026-12-02T01:37:49.971321Z","data":{"from_id":"KL3GBM","to_id":"W46LPI","type":"depends"}}]}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-12-02T01:41:23.925953Z","data":{"id":"W46LPI","ts":"2026-12-02T01:41:23.925953Z"}},{"type":"state","ts":"2026-12-02T01:41:23.925953Z","data":{"id":"W46LPI","state":"blocked","ts":"2026-12-02T01:41:23.925953Z"}}]}
