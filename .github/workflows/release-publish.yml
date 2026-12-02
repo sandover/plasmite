@@ -354,7 +354,7 @@ jobs:
 
           ## Install
 
-          ### Homebrew (macOS and Linux)
+          ### Homebrew (macOS and Linux x64)
           \`\`\`bash
           brew install sandover/tap/plasmite
           \`\`\`

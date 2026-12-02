@@ -4,66 +4,37 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-### Plasmite 2.0
+## [2.0.0] - 2026-12-01
 
-**Plasmite 2.0 brings the same three operations to the CLI, every language library, HTTP and agent tools.** Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. New pools use plaintext. If you use 1.x scripts, libraries or a shared server, start with the [upgrade guide](docs/record/upgrading-2.0.md).
+Plasmite 2.0 gives programs, agents, and devices the same three operations everywhere. Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. Pools now store readable JSON on disk.
 
-#### Read and write the same way everywhere
+**Upgrading from 1.x?** Export any history you want to keep with 1.3, then import it into a new 2.0 pool. Upgrade HTTP clients and servers together. The [upgrade guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/upgrading-2.0.md) covers command replacements, library updates, and signing in again.
 
-- **Choose where a read starts.** `follow` waits for the next new message by default. `fetch` starts at the oldest retained message and stops at the latest one present when it opened. Both accept a sequence, time, duration or recent count, and both filter by tags. Save the last sequence you handled and pass it as `after` to resume. If a local or HTTP reader falls behind, it reports the first missing sequence and the oldest one the pool still holds.
-- **Connect commands with ordinary pipes.** Feed accepts JSON and marked YAML objects or forwards a complete message, keeping its data and tags and assigning a new sequence and time. Capture command output with `feed --input-format lines`, read history with `fetch`, or wait for one matching message with `follow --one`. The [CLI migration table](docs/record/upgrading-2.0.md#commands) maps the retired commands and flags.
-- **See messages at a glance.** Run `plasmite` to list your pools. In a terminal, `follow`, `fetch` and `duplex` show one message per line. Pipes carry complete JSON messages. You can also pipe a request into `duplex` and keep reading replies after the input ends.
+### Read, write, and recover messages
 
-#### Share pools with people and agents
+- **Inspect a pool with ordinary tools.** A stopped pool exposes its retained JSON messages to tools like `grep` and `jq`. The documented file format and independent reader let you verify and recover retained messages. JSON keeps signed 64-bit integers exact and carries byte fields with explicit type information. [Pool file format](https://github.com/sandover/plasmite/blob/v2.0.0/spec/plaintext/v1/SPEC.md)
+- **Resume where you left off.** Start by sequence, time, or recent count, and filter by tags. Save the last sequence you handled and pass it as `after`. Local and HTTPS readers report the missing range if the pool has overwritten messages. [Reading and resuming](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cli.md#reading)
+- **Connect ordinary commands and libraries.** The terminal shows one compact line per message. Pipes carry complete JSON, including tags and typed bytes, so you can forward a message without reconstructing it. Local and HTTPS writes return a sequence and time. You can validate and commit a whole batch over either path. [CLI guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cli.md) · [API examples](https://github.com/sandover/plasmite/blob/v2.0.0/docs/api-examples.md)
 
-- **Tell readers what a pool carries and who wrote a message.** Add a description and sample message with `pool create --about` and `--example`, and update them with `pool describe`. Give someone a read-only key to let them list and read served pools. On writes made with a key, the server records the key's name in `meta.sender`.
-- **Keep an HTTP follow open while the pool is quiet.** An HTTP follow can wait indefinitely for the next message. The server closes a stalled stream if the client leaves its output queue full. Plasmite clients also resume a finite fetch that hits the server's time limit, using its original end position and pool identity.
-- **Connect current and existing Model Context Protocol (MCP) clients.** Plasmite supports revisions `2025-11-25` and `2026-07-28` locally and over HTTPS. The MCP tools now use `plasmite_feed`, `plasmite_follow` and `plasmite_fetch`, and reads return a position for the next call. Reads omit timestamps by default and writes return only the sequence and time, so agents spend fewer tokens on each exchange. Clients can offer the `coordinate` and `catch_up` prompts as commands. [Plasmite for agents](docs/agents.md)
-- **Wake an OpenCode agent when a message arrives.** The MCP Events beta can [start a turn in OpenCode 2.3.2](docs/agents.md#start-a-turn-from-a-pool-event-in-opencode) when a message matches the requested tags. The agent can fetch the message by sequence. Event streams can resume from a saved position while the pool retains the messages. The [client checks](docs/validation/mcp-wake-up.md#mcp-events-beta) record which hosts can use this feature.
-- **Keep UDP useful for fire-and-forget senders.** A send returns once the operating system accepts the datagram. Followers deliver received datagrams in arrival order, including late arrivals and duplicates. A server-confirmed retention gap names the first missing sequence and the first one still held.
-- **Connect a serial device.** On macOS and Linux, `bridge` stores readings from a serial port in one pool and sends new messages from a command pool back to the device. UDP senders and serial devices can both send raw bytes, which the hub stores as a byte field. [Device examples](docs/cookbook.md#connect-a-sensor-over-serial)
+### Share pools with agents and devices
 
-#### Use one message type in every library
+- **Give agents a shared inbox and a progress page.** The MCP tools support the same feed, follow, and fetch model, with tag filters and a position to resume from. The browser can show what an agent is doing, accept answers, and display the first live event from the app. OpenCode can also start a turn from a matching pool message through the MCP Events beta. [Agent setup guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/setup-with-an-agent.md) · [Agent coordination and event support](https://github.com/sandover/plasmite/blob/v2.0.0/docs/agents.md)
+- **Share a pool with a person or a program.** Add a description and sample message. Give readers read-only access, or let a writer post under a named key. HTTPS keeps quiet follows open, and the server records the key name on authenticated writes. Devices and libraries can set a separate source label. [Serving guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/serving.md)
+- **Connect small devices over UDP or serial.** UDP devices can send JSON or raw bytes with no storage acknowledgment. A serial bridge on macOS and Linux can collect readings into one pool and send commands from another. [Device recipes](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cookbook.md#collect-sensor-readings-over-udp)
 
-- **Keep, inspect or forward a message.** Rust, C, Go, Python and Node use one owned message type for reads. Keep a message after the reader closes, inspect its sequence, time or tags before decoding its data, or forward it to another pool. Message times have nanosecond precision.
-- **Send one message or commit a batch.** Local and HTTPS feeds return the committed sequence and time. A batch validates every entry before publishing and returns its receipts in input order. A batch reader waits for one message and returns available messages up to its limit. [Batch behavior](spec/v2/SPEC.md#common-operations)
-- **Use Plasmite in an asyncio application.** Python's `plasmite.aio` gives local, HTTPS and UDP pools the same message and read options through async calls and iteration. A local pool can serve multiple waiting readers through one native wait. [Python guide](bindings/python/README.md#async-python)
-- **Get faster Python field access from the wheel.** The CPython wheels include a native extension for reading message fields. PyPy and free-threaded CPython use the same API through the fallback wheel. [Python distribution](docs/record/distribution.md#language-notes)
-- **Use standard Go versioning and context deadlines.** Import the `/v2` module to pin the new API. Pass a context to each read and decode directly into a struct with the fields you need. Go programs can import the API package without cgo, and local and UDP clients use the native SDK. [Go guide](bindings/go/README.md)
-- **Connect from Node.js over HTTP without a native add-on.** The npm package includes a WebAssembly backend for the HTTP client and pairs the native add-on with its matching library for local pools and UDP. Node readers leave room for other callbacks during replay. Sequence numbers use safe integers, and times and byte offsets use `bigint`. [Install and platform guide](docs/record/distribution.md)
-- **Install native builds on Linux and Windows ARM64.** Use the PyPI or npm packages for the bindings and bundled CLI, or download the CLI and C SDK archive. Linux ARM64 needs glibc 2.35 or newer. [Install matrix](docs/record/distribution.md#install-matrix)
+### Use it from your language and platform
 
-#### Live delivery with less idle work
+- **Keep a message and read only what you need.** Rust, C, Go, Python, and Node return messages that outlive the reader. Inspect metadata or one field without decoding the whole payload, or forward the message to another pool. Python has an asyncio API, Go supports context deadlines, and Node can connect over HTTP without a native add-on. [API reference](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/vocabulary.md)
+- **Run without a global install.** Use `uvx plasmite` or `npx -y plasmite`. Linux and Windows ARM64 now have native Python and npm packages with a bundled CLI, plus downloadable CLI and C SDK archives. Linux ARM64 requires glibc 2.35 or newer. [Install options](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/distribution.md#install-matrix)
 
-Local writers wake waiting readers on Linux, Windows and macOS 14.4 or newer. On Windows, sixteen idle CLI followers used 0.31% of a core in the measured run, down from 2.37% in 1.3. [Local wake-up measurements](docs/performance/language-boundary-results/wakeups/README.md) · [Windows replay and idle results](docs/performance/language-interfaces.md#feed-and-replay-changes)
+### Performance differences when upgrading from 1.3
 
-The server shares wake-ups across HTTP, MCP and UDP readers. The HTTPS tests delivered every matching message to more than 1,000 readers at 20 writes per second. At 100 writes per second, Windows x64 fell behind. [Server capacity results](docs/performance/watcher-capacity/README.md)
+- **Live delivery takes less idle work.** Local writers wake waiting readers on Linux, Windows, and macOS 14.4 or newer. In one Windows VM comparison, sixteen idle CLI followers used 0.31% of a core, down from 2.37%. HTTPS delivered every matching message to more than 1,000 readers at 20 writes per second in the tested workload. Windows x64 fell behind at 100 writes per second. [Live delivery measurements](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/language-boundary-results/wakeups/README.md) · [Server capacity](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/watcher-capacity/README.md)
+- **Some workloads have trade-offs.** The measured Node replay of 14,000 small, untagged messages took 24% longer on macOS and 41% longer on the Debian ARM64 VM. A same-size plaintext pool held about 25% fewer of the test PNGs, and saturated Python image handoffs processed about 22% fewer images per second. On the quarter-core Debian VM, replaying 10,000 HTTPS logs took 5.11 s with the verifier sharing the quota and 1.40 s with it on another CPU. [Replay and constrained-host measurements](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/language-interfaces.md#feed-and-replay-changes) · [Image workload](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/2.0-decision.md#misses-and-recommended-responses)
 
-#### Performance differences when upgrading from 1.3
+### Compatibility changes
 
-- **Retained reads.** Node took 24% longer on macOS and 41% longer on the Debian ARM64 VM to check 14,000 small messages. Local CLI, Rust and Go replay ran close to 1.3 in the measured runs. [Replay and feed results](docs/performance/language-interfaces.md#feed-and-replay-changes)
-- **Small CPU quotas.** On the quarter-core Debian VM, replaying 10,000 HTTPS logs took 1.40 s with the verifier on a separate CPU and 5.11 s with both sharing the quota. [Constrained-host results](docs/performance/language-interfaces.md#capped-production-scenarios)
-- **Python image handoffs.** A same-size pool held about 25% fewer of the measured PNGs. At saturation, Python handed off about 22% fewer 192 KiB PNGs per second on the Mac and Debian ARM64 VM. [Image workload](docs/performance/2.0-decision.md#misses-and-recommended-responses)
-- **Device batches.** Batching eight readings at 400 readings per second can add up to 17.5 ms before the hub receives the batch. [Device workload](docs/performance/local-load.md)
-
-[Performance overview](docs/performance/README.md)
-
-#### Removed
-
-- Binary pools, direct reads of 1.x pool files, and Lite3 input and output. [Export and import pool history](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
-- The `tap` command; the `--where`, `--retry`, `--retry-delay`, `--replay`, `--errors skip`, `-f/--file`, `--create-size` and `--data-only` options; and `duplex --me` and `--echo-self`. [Command replacements](docs/record/upgrading-2.0.md#commands)
-- Skipping lost messages. Reads always report a retention gap, so the 1.x gap settings (`--quiet-drops`, `--no-notify`, `gap_policy`, `error_on_gap` and `errorOnGap`) are gone. [Library replacements](docs/record/upgrading-2.0.md#library-calls)
-- Library replay calls and the `max_messages` and `timeout_ms` read options. To replay history, read it with `fetch` and pace it with your own timer. [Control playback timing](docs/record/upgrading-2.0.md#control-playback-timing)
-- Token-based serving, including `serve --token`, `serve init` and `serve check`. Shared servers use named access keys. [Set up a shared server](docs/record/serving.md)
-- The `plasmite mcp SERVER_URL` bridge. Point your MCP client at the server's HTTPS `/mcp` endpoint. [Connect an AI client](docs/record/serving.md#connect-an-ai-client)
-- The `PLASMITE_ACCESS_HOME` and `PLASMITE_LIB_DIR` environment overrides. [Update client settings](docs/record/upgrading-2.0.md#remove-environment-overrides)
-
-#### What to change when upgrading
-
-- **Readers stay tied to their original pool.** A local or resumed HTTP read reports when the name points to a replacement file. The browser resets to the new pool's history. Clients also agree on the default pool directory and handle native Windows paths consistently. If 1.x put your pool under a fallback directory, use the [upgrade guide to find it](docs/record/upgrading-2.0.md#default-pools-stay-in-the-users-home-directory).
-- **Read stored numbers accurately.** JSON feeds reject bare integers outside the signed 64-bit range. JSON output preserves the stored number spelling. [Numeric limits](spec/v2/SPEC.md#limits)
-- **Upgrade HTTP clients and servers together.** Pool routes now live under `/pools` and responses carry `Plasmite-Version: 2`. Remove both `--max-tail-*` flags from foreground startup commands. For an installed service, rerun `serve install` with the new executable to rewrite the startup command using its saved settings. Windows service updates restore the previous installation if the replacement fails. [Server upgrade instructions](docs/record/upgrading-2.0.md#update-server-startup-commands)
-- **Sign in again and update native clients.** After upgrading, browser users sign in again. New HTTPS MCP sign-ins require a client that supports Client ID Metadata Documents. If you used Dynamic Client Registration, sign in again with your existing access key. Go imports move to `/v2`, and C programs need to rebuild against the 2.0 header and native library. Python, Go and the Node add-on check the library's major version when they load it. [MCP migration](docs/record/upgrading-2.0.md#migrate-mcp-clients) · [Native library versions](docs/record/distribution.md#native-library-versions)
+2.0 removes binary pools, direct reads of 1.x pools, and Lite3 input and output. The `tap` command and several legacy read, replay, and server flags are gone. Go imports move to `/v2`, C callers need to rebuild against the 2.0 SDK, and old environment overrides need to come out of startup scripts. See the [upgrade guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/upgrading-2.0.md) for the full list and the export and import procedure.
 
 ## [1.3.0] - 2026-11-10
 
