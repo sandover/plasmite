@@ -1648,7 +1648,7 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
             "Set up Plasmite for this project",
             "Read the Plasmite setup guide at https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md. \
              Keep the existing MCP registration and mark the connect step skipped. \
-             Use the guide's major-pinned runner for any CLI step, including starting a local server if needed. \
+             Use the guide's runner for any CLI step, including starting a local server if needed. \
              Use the project's package manager to add Plasmite to the app. Open the onboarding pool page so the person can watch.\n\
              Follow the guide's plan, step and question message shapes. If this MCP server can write to the same local pool the browser uses, report through plasmite_feed. \
              On that route, wait for an answer with plasmite_follow using since set to the question's seq, tags [\"answer:<seq>\"], count 1 and a bounded timeout_ms. \
@@ -3505,7 +3505,7 @@ mod tests {
             "plasmite_feed",
             "answer:<seq>",
             "plasmite_follow",
-            "major-pinned runner",
+            "Use the guide's runner",
             "same local pool the browser uses",
             "use the local runner to report and wait",
         ] {

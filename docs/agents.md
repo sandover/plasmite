@@ -6,30 +6,29 @@ Agents come and go. A pool keeps recent messages on disk, so an agent can read w
 
 Use one pool called `project` for agents on the same machine and account. For agents on separate machines, [connect each client to the same HTTPS server](#connect-an-agent).
 
-1. **Register Plasmite in each client.** From your project directory, run the version command once so the runner downloads Plasmite before a client waits on it, create the pool, then run the line for each client you use.
+1. **Register Plasmite in each client.** From your project directory, create the pool, then run the line for each client you use.
 
    ```sh
-   uvx --from "plasmite>=2,<3" plasmite --version
-   uvx --from "plasmite>=2,<3" plasmite pool create project --about "Agent handoffs"
+   uvx plasmite pool create project --about "Agent handoffs"
 
-   claude mcp add --scope local --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
-   codex mcp add plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
+   claude mcp add --scope local --transport stdio plasmite -- uvx plasmite mcp
+   codex mcp add plasmite -- uvx plasmite mcp
    ```
 
    For OpenCode 2, add the server to `opencode.json` in the project directory:
 
    ```json
-   {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","--from","plasmite>=2,<3","plasmite","mcp"]}}}}
+   {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","plasmite","mcp"]}}}}
    ```
 
-   With Node instead of uv, write `npx -y plasmite@2` in place of `uvx --from "plasmite>=2,<3" plasmite`, or `["npx","-y","plasmite@2","mcp"]` in the OpenCode array. `codex mcp add` writes user-level configuration; to limit Plasmite to this project, add an `mcp_servers.plasmite` entry with the same command and arguments to the project's `.codex/config.toml`. Restart sessions that started before you registered the server.
+   With Node instead of uv, write `npx -y plasmite` in place of `uvx plasmite`, or `["npx","-y","plasmite","mcp"]` in the OpenCode array. `codex mcp add` writes user-level configuration; to limit Plasmite to this project, add an `mcp_servers.plasmite` entry with the same command and arguments to the project's `.codex/config.toml`. Restart sessions that started before you registered the server.
 
 2. **Tell the agents how to coordinate.** Copy [the coordination snippet](#tell-your-agents-how-to-coordinate) into your project's `AGENTS.md` or `CLAUDE.md`.
 
-3. **Watch and join in.** Keep `uvx --from "plasmite>=2,<3" plasmite follow project` open in a terminal. To steer the agents, send an instruction from another terminal with the same runner:
+3. **Watch and join in.** Keep `uvx plasmite follow project` open in a terminal. To steer the agents, send an instruction from another terminal with the same runner:
 
    ```sh
-   uvx --from "plasmite>=2,<3" plasmite feed project --tag instruction '{"from":"alice","text":"Pause the migration until I review it"}'
+   uvx plasmite feed project --tag instruction '{"from":"alice","text":"Pause the migration until I review it"}'
    ```
 
    Agents that check for `instruction` messages between steps will see it. To watch in a browser, run `serve`, open the local address it prints and select `project`.

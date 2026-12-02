@@ -53,7 +53,7 @@ uvx plasmite mcp
 npx -y plasmite mcp
 ```
 
-Replace `mcp` with any command. The first run downloads the package, which can take longer than an MCP client waits for startup; if the client times out, run any command once beforehand. To stay on 2.x, use `uvx --from "plasmite>=2,<3" plasmite` or `npx -y plasmite@2`.
+Replace `mcp` with any command. The first run downloads the package, which can take longer than an MCP client waits for startup; if the client times out, run any command once beforehand. If a cache or global install runs an older version, use `uvx plasmite@latest` or `npx -y plasmite@latest`.
 
 Without uv or npm, download your platform's archive and `sha256sums.txt` from the [GitHub release](https://github.com/sandover/plasmite/releases), check the checksum, extract the archive, and run `bin/plasmite`. The [Linux ARM](#install-the-linux-arm-sdk) and [Windows ARM64](#install-the-windows-arm64-sdk) sections show the commands. Windows x64 has no archive, so use a package runner there.
 
