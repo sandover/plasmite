@@ -120,7 +120,7 @@ Every read packet starts with a 24-byte header. Its first byte is zero, which ca
 
 A DATA body is the stored message line in UTF-8, including its final LF, with the sequence number and time in its envelope. It can hold up to 65,483 bytes. A client validates the message before using it.
 
-Every other body is one JSON object with no unknown or duplicate fields, and a control packet never exceeds 4,096 bytes. Both sides reject unknown opcodes, a nonzero byte 7, malformed fields, and packets from an unexpected endpoint or subscription ID.
+A CLOSE packet consists of the header alone. SUBSCRIBE, CHALLENGE, PROGRESS, SKIP and ERROR each carry one JSON object with no unknown or duplicate fields. A control packet never exceeds 4,096 bytes. Both sides reject unknown opcodes, a nonzero byte 7, malformed fields, and packets from an unexpected endpoint or subscription ID.
 
 To keep the server from amplifying spoofed traffic, a client pads its first SUBSCRIBE with trailing JSON whitespace to at least 256 bytes, and until the client proves it can receive replies, no server reply is longer than the packet that caused it.
 
@@ -160,7 +160,7 @@ The `start` kind picks the first record when the read opens:
 - `new` starts after the newest record for a live read, and at the oldest retained record for a finite one.
 - `last` starts N records before the end, up to what the pool holds. Zero starts at the next unwritten sequence.
 - `since` starts at the first retained record whose time is at or after `value`. `ago` does the same, measuring back from the server's clock when the read opens. Either kind starts after the newest record when no record qualifies. The start is set once, and later records can carry earlier times.
-- `sequence` starts at `value`, reporting any part of the range the pool has already dropped. Zero means the oldest retained record, which client libraries send for `oldest`; explicit sequences are positive. An empty pool starts at 1.
+- `sequence` starts at `value`. Client libraries send zero for `oldest`, which selects the oldest retained record or sequence 1 if none remain. A positive value below the oldest retained sequence returns `RetentionGap`. A value past the next unwritten sequence returns `Usage`. A value equal to the next unwritten sequence starts there.
 
 A finite read stops at the newest record when it opened, and a live read keeps going. Client libraries map their [read selections](../../v2/SPEC.md#reads) onto these kinds, and filter tags themselves after each DATA arrives.
 

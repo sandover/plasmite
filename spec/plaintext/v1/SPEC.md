@@ -126,7 +126,7 @@ The message line is one JSON object with four fields, in this order:
   - `types` (optional): an object that marks byte values. Each key is a JSON Pointer under `/data`, and each value is `bytes/base64`. The value at that pointer is a string of canonical, padded Base64. An unmarked string is always just a string.
 - `data`: an object holding the application's payload.
 
-Numbers keep their exact meaning. Integers fit in signed 64 bits, other numbers are finite binary64 values, and negative zero stays negative zero. The message has at most 31 nested containers, counting `data`. `seq`, `time`, `meta`, `data` and the fields of `meta` each appear exactly once. Inside `data`, a repeated object key keeps its last value. A reader rejects invalid UTF-8, unpaired surrogate escapes and NUL characters in object keys.
+Numbers keep their exact meaning. Integers fit in signed 64 bits, other numbers are finite binary64 values, and negative zero stays negative zero. The message has at most 31 nested containers, counting `data`. The message contains exactly one of each of `seq`, `time`, `meta` and `data`. Within `meta`, `tags` appears exactly once and `sender`, `source` and `types` each appear at most once. Inside `data`, a repeated object key keeps its last value. A reader rejects invalid UTF-8, unpaired surrogate escapes and NUL characters in object keys.
 
 ## Checksums
 
