@@ -148,7 +148,7 @@ func TestOpenFileAndUDPOptions(t *testing.T) {
 	if _, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/events", plasmite.Create); !errors.Is(err, plasmite.ErrUsage) {
 		t.Fatalf("UDP open with creation returned %v", err)
 	}
-	udp, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/does-not-exist")
+	udp, err := plasmite.Open(ctx, "udp://127.0.0.1:9701/does-not-exist", plasmite.Source("gateway"))
 	if err != nil {
 		t.Fatal(err)
 	}

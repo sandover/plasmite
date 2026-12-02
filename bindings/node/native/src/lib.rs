@@ -300,9 +300,10 @@ unsafe extern "C" {
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_udp_client_free(client: *mut pls_udp_client_t);
-    fn pls_udp_client_open_pool(
+    fn pls_internal_udp_client_open_pool(
         client: *mut pls_udp_client_t,
         pool_name: *const c_char,
+        source: *const c_char,
         out_pool: *mut *mut pls_udp_pool_t,
         out_err: *mut *mut pls_error_t,
     ) -> c_int;
@@ -329,6 +330,7 @@ unsafe extern "C" {
     fn pls_internal_udp_pool_feed_view(
         pool: *mut pls_udp_pool_t,
         owner: *const views::Owner,
+        apply_source: bool,
         err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_udp_follow_cancel(follow: *mut pls_udp_follow_t);
@@ -1477,13 +1479,29 @@ impl UdpClient {
     }
 
     #[napi(js_name = "openPool")]
-    pub fn open_pool(&self, env: Env, pool_name: String) -> Result<UdpPool> {
+    pub fn open_pool(
+        &self,
+        env: Env,
+        pool_name: String,
+        source: Option<String>,
+    ) -> Result<UdpPool> {
         let pool_name = CString::new(pool_name)
             .map_err(|_| Error::new(Status::InvalidArg, "pool_name contains NUL"))?;
         let mut out = ptr::null_mut();
         let mut err = ptr::null_mut();
-        let rc =
-            unsafe { pls_udp_client_open_pool(self.ptr, pool_name.as_ptr(), &mut out, &mut err) };
+        let source = source
+            .map(CString::new)
+            .transpose()
+            .map_err(|_| Error::new(Status::InvalidArg, "source contains NUL"))?;
+        let rc = unsafe {
+            pls_internal_udp_client_open_pool(
+                self.ptr,
+                pool_name.as_ptr(),
+                source.as_ref().map_or(ptr::null(), |value| value.as_ptr()),
+                &mut out,
+                &mut err,
+            )
+        };
         if rc != 0 {
             return Err(take_error(env, err)?);
         }
@@ -1543,10 +1561,12 @@ impl UdpPool {
 #[napi]
 impl UdpPool {
     #[napi]
-    pub fn feed_view(&self, env: Env, view: &views::NativeView) -> Result<()> {
+    pub fn feed_view(&self, env: Env, view: &views::NativeView, apply_source: bool) -> Result<()> {
         let pool = self.pool_ptr()?;
         let mut err = ptr::null_mut();
-        if unsafe { pls_internal_udp_pool_feed_view(pool, view.pointer(), &mut err) } != 0 {
+        if unsafe { pls_internal_udp_pool_feed_view(pool, view.pointer(), apply_source, &mut err) }
+            != 0
+        {
             return Err(take_error(env, err)?);
         }
         Ok(())

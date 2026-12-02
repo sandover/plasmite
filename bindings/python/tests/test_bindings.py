@@ -744,8 +744,12 @@ class BindingTests(unittest.TestCase):
                             self.fail("server did not become ready")
                         time.sleep(0.02)
 
+                    source_case = json.loads((REPO_ROOT / "tests/fixtures/conformance/udp-source.json").read_text(encoding="utf8"))
                     with UdpClient(f"udp://127.0.0.1:{port}") as udp_client:
-                        with udp_client.open("udp-sdk", source="sensor-8") as udp_pool:
+                        for source in source_case["invalid_sources"]:
+                            with self.assertRaises(plasmite.UsageError):
+                                udp_client.open("udp-sdk", source=source)
+                        with udp_client.open("udp-sdk", source=source_case["source"]) as udp_pool:
                             with udp_pool.follow(since=original.seq + 1) as follow:
                                 self.assertIsNone(
                                     udp_pool.feed({"origin": "json", "value": 8}, ["sensor"])
@@ -754,7 +758,7 @@ class BindingTests(unittest.TestCase):
                                 self.assertIsInstance(json_message, Message)
                                 self.assertEqual(json_message.data, {"origin": "json", "value": 8})
                                 self.assertEqual(json_message.tags, ["sensor"])
-                                self.assertEqual(json_message.source, "sensor-8")
+                                self.assertEqual(json_message.source, source_case["source"])
                                 json_time = get_message(local_pool, json_message.seq).time
                                 self.assertEqual(json_message.time, json_time)
                                 self.assertGreater(json_message.time, 1 << 53)
@@ -780,7 +784,7 @@ class BindingTests(unittest.TestCase):
                                         udp_pool.feed(f'{{"id":{number}}}'.encode(), format="json")
                                 udp_pool.feed(b"\x00\xff", format="raw")
                                 labeled = follow.next(wait=5)
-                                self.assertEqual(labeled.source, "sensor-8")
+                                self.assertEqual(labeled.source, source_case["source"])
                                 self.assertEqual(labeled.data["bytes"], b"\x00\xff")
                                 with udp_client.open("udp-sdk") as raw_pool:
                                     raw_pool.feed(b"\xfe\x01", format="raw")

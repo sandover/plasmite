@@ -9,6 +9,7 @@ from ctypes import (
     POINTER,
     Structure,
     byref,
+    c_bool,
     c_char_p,
     c_int,
     c_size_t,
@@ -492,7 +493,7 @@ _LIB.pls_internal_udp_pool_feed_device.argtypes = [
 ]
 _LIB.pls_internal_udp_pool_feed_device.restype = c_int
 _LIB.pls_internal_udp_pool_feed_view.argtypes = [
-    POINTER(pls_udp_pool_t), c_void_p, POINTER(POINTER(pls_error_t)),
+    POINTER(pls_udp_pool_t), c_void_p, c_bool, POINTER(POINTER(pls_error_t)),
 ]
 _LIB.pls_internal_udp_pool_feed_view.restype = c_int
 _LIB.pls_udp_follow_next_view.argtypes = [
@@ -1276,7 +1277,7 @@ class UdpPool:
             owner = view._owner_address
             error = POINTER(pls_error_t)()
             _require_open(self._ptr, "UDP pool")
-            if _LIB.pls_internal_udp_pool_feed_view(self._ptr, owner, byref(error)) != 0:
+            if _LIB.pls_internal_udp_pool_feed_view(self._ptr, owner, False, byref(error)) != 0:
                 raise _take_error(error)
             return
         payload = value if format == "json" else json.dumps(value).encode("utf-8")

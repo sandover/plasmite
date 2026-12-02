@@ -1,6 +1,7 @@
 #define PLS_INTERNAL_ABI
 #include "plasmite.h"
-int pls_internal_udp_pool_feed_view(pls_udp_pool_t *, const pls_message_t *, pls_error_t **);
+int pls_internal_udp_client_open_pool(pls_udp_client_t *, const char *, const char *, pls_udp_pool_t **, pls_error_t **);
+int pls_internal_udp_pool_feed_view(pls_udp_pool_t *, const pls_message_t *, bool, pls_error_t **);
 typedef struct {
     int status;
     pls_error_t *error;

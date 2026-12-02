@@ -501,9 +501,11 @@ class UdpClient {
     }
   }
 
-  openPool(poolName) {
+  openPool(poolName, { source } = {}) {
+    try { validateSource(source); }
+    catch (err) { throw usageError(err.message); }
     try {
-      return new UdpPool(this._inner.openPool(poolName));
+      return new UdpPool(this._inner.openPool(poolName, source));
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -535,7 +537,7 @@ class UdpPool {
       else {
         const owner = forwarded ? nativeOwner(forwarded.backend)
           : native.nativeViewFromBytes(require("./portable").encodeMessage(value, tags));
-        this._inner.feedView(owner);
+        this._inner.feedView(owner, !forwarded);
       }
     } catch (err) {
       throw err instanceof InputShapeError ? usageError(err.message) : wrapNativeError(err);
@@ -783,9 +785,8 @@ function openRemotePool(ref, { create = false, token, source } = {}) {
   }
   if (create) throw usageError("UDP does not create pools");
   if (token !== undefined) throw usageError("UDP does not use access tokens");
-  if (source !== undefined) throw usageError("pool source defaults require local or HTTP access");
   const client = new UdpClient(`udp://${url.host}`);
-  try { return client.openPool(pool); }
+  try { return client.openPool(pool, { source }); }
   finally { client.close(); }
 }
 

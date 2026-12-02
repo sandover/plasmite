@@ -98,7 +98,7 @@ A local or HTTPS feed returns a `Receipt` with `Seq` and `Time`. `pool.Feed(ctx,
 
 Messages stay valid after the reader closes or the pool overwrites the record. `message.Seq()`, `message.Time()` and `message.Tags()` read the envelope without decoding the data. `message.Time()` has nanosecond precision. `message.Data()` returns the JSON object, `message.Decode(&value)` decodes it into a Go type, including native byte fields into `[]byte`, and `message.JSON()` returns the full envelope.
 
-Give `Feed` a `Message` to forward its data, tags and declared source. The destination assigns its own sequence and time. Open a local or HTTPS pool with `plasmite.Source("kitchen-pi")` to label the messages that handle writes. `message.Source()` returns that label, and `message.Sender()` returns the access key name a server records for writes made with a key.
+Give `Feed` a `Message` to forward its data, tags and declared source. The destination assigns its own sequence and time. Open a pool with `plasmite.Source("kitchen-pi")` to label the messages that handle writes. `message.Source()` returns that label, and `message.Sender()` returns the access key name a server records for writes made with a key.
 
 ## Batches
 
@@ -110,7 +110,7 @@ Use `pool.FeedMany(ctx, values, opts...)` on a local or HTTPS pool. Plasmite val
 
 To use a pool on a shared server, connect once with `plasmite access connect https://pools.example.net:9743`, then open the pool by URL, such as `https://pools.example.net:9743/sensors`.
 
-For an existing UDP pool, open `udp://127.0.0.1:9701/sensors`. UDP can't create or inspect pools. A send returns a zero receipt because the socket can't confirm a commit. `Next` yields messages in arrival order, including duplicates and late arrivals. Use `NextEvent` to also see skip notices and progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery, and the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) cover pool sizes, message sizes and transport capacity.
+For an existing UDP pool, open `udp://127.0.0.1:9701/sensors`. The same `plasmite.Source` option applies to new UDP feeds. UDP can't create or inspect pools. A send returns a zero receipt because the socket can't confirm a commit. `Next` yields messages in arrival order, including duplicates and late arrivals. Use `NextEvent` to also see skip notices and progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery, and the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) cover pool sizes, message sizes and transport capacity.
 
 ## Pool descriptions
 

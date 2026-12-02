@@ -132,9 +132,6 @@ func openUDP(ref string, options []OpenOption) (*Pool, error) {
 	if config.Create {
 		return nil, api.InvalidArgumentError("UDP cannot create a pool")
 	}
-	if config.Source != nil {
-		return nil, api.InvalidArgumentError("UDP does not support a source option")
-	}
 	address, err := url.Parse(ref)
 	if err != nil || address.Hostname() == "" || address.Port() == "" ||
 		address.User != nil || address.RawQuery != "" || address.ForceQuery || address.Fragment != "" {
@@ -149,7 +146,7 @@ func openUDP(ref string, options []OpenOption) (*Pool, error) {
 		return nil, err
 	}
 	defer client.Close()
-	unreliable, err := client.OpenPool(pool)
+	unreliable, err := client.OpenPoolWithSource(pool, config.Source)
 	if err != nil {
 		return nil, err
 	}

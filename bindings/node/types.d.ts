@@ -158,7 +158,7 @@ export type UdpEvent<T = unknown> =
 
 export class UdpClient {
   constructor(endpoint: string)
-  openPool(poolName: string): UdpPool
+  openPool(poolName: string, options?: { source?: string }): UdpPool
   close(): void
   [Symbol.dispose](): void
 }

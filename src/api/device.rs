@@ -87,7 +87,10 @@ pub fn decode_feed(
     }
 }
 
-pub(super) fn encode_feed(view: &MessageView) -> Result<Vec<u8>, Error> {
+pub(super) fn encode_feed(
+    view: &MessageView,
+    default_source: Option<&str>,
+) -> Result<Vec<u8>, Error> {
     view.validate_feed_tags()?;
     #[derive(Serialize)]
     struct Body<'a> {
@@ -109,7 +112,7 @@ pub(super) fn encode_feed(view: &MessageView) -> Result<Vec<u8>, Error> {
         serde_json::from_slice(json).map_err(|error| invalid_feed().with_source(error))?;
     let meta = Metadata {
         types: view.json_byte_types()?,
-        source: view.source().map(str::to_owned),
+        source: view.source().or(default_source).map(str::to_owned),
     };
     serde_json::to_vec(&Body {
         data,
@@ -140,7 +143,7 @@ mod tests {
     #[test]
     fn accepts_bytes_and_declared_source_and_rejects_other_feed_metadata() {
         let raw = decode_feed(b"\x00\x00\xff", Some("serial"), &["imu".into()]).unwrap();
-        let packet = encode_feed(&raw).unwrap();
+        let packet = encode_feed(&raw, None).unwrap();
         let copy = decode_feed(&packet, Some("fallback"), &[]).unwrap();
         assert_eq!(copy.source(), Some("serial"));
         assert_eq!(copy.tags().unwrap(), ["imu"]);

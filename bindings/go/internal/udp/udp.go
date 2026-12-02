@@ -79,6 +79,10 @@ func NewClient(endpoint string) (*Client, error) {
 }
 
 func (c *Client) OpenPool(name string) (*Pool, error) {
+	return c.OpenPoolWithSource(name, nil)
+}
+
+func (c *Client) OpenPoolWithSource(name string, source *string) (*Pool, error) {
 	if c == nil {
 		return nil, closedError("UDP client")
 	}
@@ -92,9 +96,17 @@ func (c *Client) OpenPool(name string) (*Pool, error) {
 	}
 	cName := C.CString(name)
 	defer C.free(unsafe.Pointer(cName))
+	var cSource *C.char
+	if source != nil {
+		if strings.ContainsRune(*source, '\x00') {
+			return nil, invalidArgument("source cannot contain NUL")
+		}
+		cSource = C.CString(*source)
+		defer C.free(unsafe.Pointer(cSource))
+	}
 	var out *C.pls_udp_pool_t
 	var cErr *C.pls_error_t
-	if rc := C.pls_udp_client_open_pool(c.ptr, cName, &out, &cErr); rc != 0 {
+	if rc := C.pls_internal_udp_client_open_pool(c.ptr, cName, cSource, &out, &cErr); rc != 0 {
 		return nil, fromCError(cErr)
 	}
 	return &Pool{ptr: out}, nil
@@ -182,7 +194,7 @@ func (p *Pool) forwardMessage(input *api.Message, opts ...api.FeedOption) error 
 		return closedError("UDP pool")
 	}
 	var nativeErr *C.pls_error_t
-	if C.pls_internal_udp_pool_feed_view(p.ptr, view, &nativeErr) != 0 {
+	if C.pls_internal_udp_pool_feed_view(p.ptr, view, false, &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
 	return nil

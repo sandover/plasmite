@@ -3,6 +3,7 @@ package udp
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -144,7 +145,23 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 		t.Fatalf("open UDP client: %v", err)
 	}
 	t.Cleanup(udpClient.Close)
-	udpPool, err := udpClient.OpenPool("udp-sdk")
+	contents, err := os.ReadFile(filepath.Join(repoRoot, "tests", "fixtures", "conformance", "udp-source.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sourceCase struct {
+		Source         string   `json:"source"`
+		InvalidSources []string `json:"invalid_sources"`
+	}
+	if err := json.Unmarshal(contents, &sourceCase); err != nil {
+		t.Fatal(err)
+	}
+	for _, source := range sourceCase.InvalidSources {
+		if _, err := udpClient.OpenPoolWithSource("udp-sdk", &source); !isUsage(err) {
+			t.Fatalf("open with invalid source %q returned %v", source, err)
+		}
+	}
+	udpPool, err := udpClient.OpenPoolWithSource("udp-sdk", &sourceCase.Source)
 	if err != nil {
 		t.Fatalf("open UDP pool: %v", err)
 	}
@@ -169,6 +186,15 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 	if got := fromJSON.Tags(); len(got) != 1 || got[0] != "sensor" {
 		t.Fatalf("unexpected JSON tags: %#v", got)
 	}
+	if got := fromJSON.Source(); got != sourceCase.Source {
+		t.Fatalf("unexpected JSON source: %q", got)
+	}
+	if err := udpPool.Feed(map[string]int{"value": 9}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := nextFrame(t, follow).Message.Source(); got != sourceCase.Source {
+		t.Fatalf("unexpected typed input source: %q", got)
+	}
 	storedJSON, err := fetchStored(localPool, fromJSON.Seq())
 	if err != nil {
 		t.Fatalf("read stored JSON message: %v", err)
@@ -191,7 +217,8 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 	if err := original.Decode(&originalData); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(data, originalData) || !reflect.DeepEqual(forwarded.Tags(), original.Tags()) {
+	if !reflect.DeepEqual(data, originalData) || !reflect.DeepEqual(forwarded.Tags(), original.Tags()) ||
+		forwarded.Source() != original.Source() {
 		t.Fatal("forwarded record differs from source")
 	}
 	exported, err := forwarded.JSON()
@@ -346,7 +373,7 @@ func repositoryRoot(t *testing.T) string {
 	if !ok {
 		t.Fatal("could not locate test source")
 	}
-	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../../.."))
+	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../../../.."))
 	return root
 }
 

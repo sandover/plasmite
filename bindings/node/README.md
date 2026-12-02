@@ -98,7 +98,7 @@ Forwarding gives a message a new sequence and time in the destination pool. To c
 
 `message.data` decodes once and caches an ordinary JavaScript object. Edits to that object leave the stored message intact. Plasmite reads large stored integers as `bigint` and accepts `Buffer` or `Uint8Array` values inside objects. In TypeScript, `fetch<Reading>()` declares the expected payload shape. For encoded-field access, import `field`, `toNative` or `toJson` from `plasmite/advanced`.
 
-Open a pool with `{ source: "sensor-a" }` to label the messages that handle writes to a local or HTTPS pool.
+Open a pool with `{ source: "sensor-a" }` to label the messages that handle writes to a local, HTTPS, or UDP pool.
 
 ## Batches
 

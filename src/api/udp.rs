@@ -43,6 +43,7 @@ struct UdpClientInner {
 pub struct UdpPool {
     client: UdpClient,
     name: String,
+    source: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -116,6 +117,17 @@ impl UdpClient {
 
     /// Validate a pool reference locally. This does not check whether the pool exists.
     pub fn open_pool(&self, pool_ref: &PoolRef) -> Result<UdpPool, Error> {
+        self.open_pool_with_source(pool_ref, None)
+    }
+
+    pub(crate) fn open_pool_with_source(
+        &self,
+        pool_ref: &PoolRef,
+        source: Option<String>,
+    ) -> Result<UdpPool, Error> {
+        if let Some(source) = &source {
+            crate::view::validate_source(source)?;
+        }
         let name = match pool_ref {
             PoolRef::Name(name) => name.clone(),
             PoolRef::Path(_) => {
@@ -136,6 +148,7 @@ impl UdpClient {
         Ok(UdpPool {
             client: self.clone(),
             name,
+            source,
         })
     }
 }
@@ -163,7 +176,7 @@ impl UdpPool {
         input: impl Into<super::FeedInput<'a>>,
         options: super::Feed,
     ) -> Result<(), Error> {
-        let (view, durability) = options.prepare(input.into(), None)?;
+        let (view, durability) = options.prepare(input.into(), self.source.as_deref())?;
         self.feed_prepared(&view, durability)
     }
 
@@ -173,8 +186,18 @@ impl UdpPool {
         view: &crate::view::MessageView,
         durability: super::Durability,
     ) -> Result<(), Error> {
+        self.feed_view(view, durability, false)
+    }
+
+    pub(crate) fn feed_view(
+        &self,
+        view: &crate::view::MessageView,
+        durability: super::Durability,
+        apply_source: bool,
+    ) -> Result<(), Error> {
         check_udp_durability(durability)?;
-        self.send_payload(&super::device::encode_feed(view)?)
+        let source = self.source.as_deref().filter(|_| apply_source);
+        self.send_payload(&super::device::encode_feed(view, source)?)
     }
 
     pub(crate) fn send_payload(&self, document: &[u8]) -> Result<(), Error> {

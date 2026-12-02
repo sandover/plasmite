@@ -931,7 +931,7 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
 
   const localClient = new Client(poolDir);
   localClient.createPool("udp-sdk", DEFAULT_POOL_SIZE_BYTES).close();
-  const localPool = await localClient.openPool("udp-sdk", { source: "sensor-雪" });
+  const localPool = await localClient.openPool("udp-sdk", { source: "original-sensor" });
   const original = await feedAndRead(localPool, { origin: "sensor", value: 7 }, { tags: ["source"] });
   const server = childProcess.spawn(
     binary,
@@ -958,7 +958,6 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
   server.stderr.setEncoding("utf8");
   server.stderr.on("data", (chunk) => { serverError += chunk; });
 
-  let udpClient;
   let udpPool;
   let follow;
   try {
@@ -973,8 +972,14 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
       await new Promise((resolve) => setTimeout(resolve, 20));
     }
 
-    udpClient = new UdpClient(`udp://127.0.0.1:${port}`);
-    udpPool = udpClient.openPool("udp-sdk");
+    const sourceCase = JSON.parse(fs.readFileSync(
+      path.join(repoRoot, "tests/fixtures/conformance/udp-source.json"), "utf8",
+    ));
+    const ref = `udp://127.0.0.1:${port}/udp-sdk`;
+    for (const source of sourceCase.invalid_sources) {
+      await assert.rejects(localClient.openPool(ref, { source }), { kind: ErrorKind.Usage });
+    }
+    udpPool = await localClient.openPool(ref, { source: sourceCase.source });
     follow = await udpPool.follow({ after: original.seq });
 
     let payloadReads = 0;
@@ -994,17 +999,23 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
     assert.deepEqual(jsonEvent.message.data.bytes, Buffer.from([0, 255]));
     assert.ok(Object.is(jsonEvent.message.data.negativeZero, -0));
     assert.deepEqual(jsonEvent.message.meta.tags, ["sensor"]);
+    assert.equal(jsonEvent.message.meta.source, sourceCase.source);
     const jsonTime = parseMessage(localPool._getJson(jsonEvent.seq)).time;
     assert.equal(jsonEvent.time, jsonTime);
     assert.ok(jsonEvent.time > (1n << 53n));
     assert.equal(parseMessage(localPool._getJson(jsonEvent.seq)).data.value, 8);
+
+    assert.equal(await udpPool.feed(Buffer.from('{"value":9}'), { format: "json" }), null);
+    const explicitEvent = await nextUdpFrame(follow);
+    assert.equal(explicitEvent.message.data.value, 9);
+    assert.equal(explicitEvent.message.meta.source, sourceCase.source);
 
     assert.equal(await udpPool.feed(original), null);
     const forwardedEvent = await nextUdpFrame(follow);
     assert.equal(forwardedEvent.message.data.origin, "sensor");
     assert.equal(forwardedEvent.message.data.value, 7);
     assert.deepEqual(forwardedEvent.message.meta.tags, ["source"]);
-    assert.equal(forwardedEvent.message.meta.source, "sensor-雪");
+    assert.equal(forwardedEvent.message.meta.source, "original-sensor");
     assert.equal(parseMessage(localPool._getJson(forwardedEvent.seq)).data.value, 7);
 
     const largeStart = (1n << 53n) + 1n;
@@ -1047,7 +1058,6 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
   } finally {
     if (follow) follow.close();
     if (udpPool) udpPool.close();
-    if (udpClient) udpClient.close();
     localPool.close();
     localClient.close();
     if (server.exitCode === null) {

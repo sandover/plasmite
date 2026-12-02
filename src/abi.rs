@@ -431,6 +431,17 @@ pub extern "C" fn pls_udp_client_open_pool(
     out_pool: *mut *mut pls_udp_pool,
     out_err: *mut *mut pls_error,
 ) -> i32 {
+    pls_internal_udp_client_open_pool(client, pool_name, ptr::null(), out_pool, out_err)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_udp_client_open_pool(
+    client: *mut pls_udp_client,
+    pool_name: *const c_char,
+    source: *const c_char,
+    out_pool: *mut *mut pls_udp_pool,
+    out_err: *mut *mut pls_error,
+) -> i32 {
     if out_pool.is_null() {
         return fail(
             out_err,
@@ -447,9 +458,17 @@ pub extern "C" fn pls_udp_client_open_pool(
         Ok(pool_name) => pool_name,
         Err(err) => return fail(out_err, err),
     };
+    let source = if source.is_null() {
+        None
+    } else {
+        match parse_utf8_cstr(source, "source") {
+            Ok(source) => Some(source),
+            Err(err) => return fail(out_err, err),
+        }
+    };
     let pool = match unsafe { &*client }
         .client
-        .open_pool(&PoolRef::name(pool_name))
+        .open_pool_with_source(&PoolRef::name(pool_name), source)
     {
         Ok(pool) => pool,
         Err(err) => return fail(out_err, err),
@@ -1490,7 +1509,7 @@ pub extern "C" fn pls_udp_pool_feed_json(
         let (durability, tags) = feed_arguments(options)?;
         let view =
             crate::view::MessageView::from_text_json(bytes, &tags.unwrap_or_default(), None)?;
-        pool.pool.feed_prepared(&view, durability)
+        pool.pool.feed_view(&view, durability, true)
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
 }
@@ -1518,6 +1537,7 @@ pub extern "C" fn pls_internal_udp_pool_feed_device(
 pub extern "C" fn pls_internal_udp_pool_feed_view(
     pool: *mut pls_udp_pool,
     owner: *const crate::abi_views::pls_message_view,
+    apply_source: bool,
     error: *mut *mut pls_error,
 ) -> i32 {
     let result = (|| {
@@ -1525,7 +1545,7 @@ pub extern "C" fn pls_internal_udp_pool_feed_view(
             .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
         let view = unsafe { crate::abi_views::owner_view(owner) }
             .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP message is null"))?;
-        pool.pool.feed_prepared(view, Durability::Fast)
+        pool.pool.feed_view(view, Durability::Fast, apply_source)
     })();
     result.map_or_else(|err| fail(error, err), |()| 0)
 }

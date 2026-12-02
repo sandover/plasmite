@@ -168,6 +168,29 @@ fn send_live_follow_retains_original_attachment_and_real_identity() -> TestResul
     Ok(())
 }
 #[test]
+fn pool_handle_applies_the_shared_udp_source_rules() -> TestResult {
+    let server = Server::start(true, 64)?;
+    let reference = format!("udp://{}/events", server.address);
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("fixtures/conformance/udp-source.json"))?;
+    for source in cases["invalid_sources"].as_array().unwrap() {
+        let result = plasmite::Pool::options()
+            .source(source.as_str().unwrap())
+            .open(reference.as_str());
+        assert!(matches!(result, Err(err) if err.kind() == ErrorKind::Usage));
+    }
+    let source = cases["source"].as_str().unwrap();
+    let pool = plasmite::Pool::options()
+        .source(source)
+        .open(reference.as_str())?;
+    let udp = server.udp()?;
+    let mut stream = udp.follow(Read::new())?;
+    assert!(pool.feed(&json!({"reading": 42}))?.is_none());
+    assert_eq!(frame(&mut stream)?.source(), Some(source));
+    Ok(())
+}
+
+#[test]
 fn localhost_uses_ipv4_and_explicit_ipv6_supports_udp_feed_and_follow() -> TestResult {
     let ipv4 = Server::start(true, 64)?;
     let local = UdpClient::new(format!("udp://localhost:{}", ipv4.address.port()))?
