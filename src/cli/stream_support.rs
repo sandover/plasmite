@@ -58,6 +58,80 @@ fn stdout_closed() -> bool {
     false
 }
 
+#[cfg(target_os = "macos")]
+struct PipeWatch {
+    // Closing this end wakes the helper when follow finishes on its own.
+    stop: Option<std::os::unix::net::UnixStream>,
+    worker: Option<std::thread::JoinHandle<()>>,
+    cancel: std::sync::Arc<plasmite::api::internal::CancelSignal>,
+}
+
+#[cfg(target_os = "macos")]
+impl PipeWatch {
+    fn start() -> Option<Self> {
+        use std::os::fd::AsRawFd;
+        use std::os::unix::net::UnixStream;
+        use std::sync::Arc;
+
+        let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // Only pipes can use this poll unambiguously. A socket peer can close
+        // its write side while it continues to consume stdout.
+        if unsafe { libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) } != 0
+            || unsafe { stat.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFIFO
+        {
+            return None;
+        }
+        let (stop, input) = UnixStream::pair().ok()?;
+        let cancel = Arc::new(plasmite::api::internal::CancelSignal::default());
+        let wake = Arc::clone(&cancel);
+        let worker = std::thread::Builder::new()
+            .name("plasmite-pipe".into())
+            .spawn(move || {
+                let mut descriptors = [
+                    libc::pollfd {
+                        fd: input.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    },
+                    libc::pollfd {
+                        fd: libc::STDOUT_FILENO,
+                        events: libc::POLLHUP | libc::POLLERR,
+                        revents: 0,
+                    },
+                ];
+                loop {
+                    // The stop endpoint stays owned by this thread through poll.
+                    let ready = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) };
+                    if ready < 0
+                        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                    {
+                        continue;
+                    }
+                    if descriptors[0].revents == 0 {
+                        wake.cancel();
+                    }
+                    break;
+                }
+            })
+            .ok()?;
+        Some(Self {
+            stop: Some(stop),
+            worker: Some(worker),
+            cancel,
+        })
+    }
+}
+
+#[cfg(target_os = "macos")]
+impl Drop for PipeWatch {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
 fn report_read_gap(
     error: Error,
     args: &super::stream::FollowArgs,
@@ -80,12 +154,23 @@ pub(super) fn follow_local(
     use plasmite::api::ReadStatus;
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
+    #[cfg(target_os = "macos")]
+    let pipe = if watch { PipeWatch::start() } else { None };
+    #[cfg(target_os = "macos")]
+    let watch = watch && pipe.is_none();
     let deadline = args
         .timeout
         .and_then(|duration| Instant::now().checked_add(duration));
     loop {
         let result = (|| {
-            let mut reader = pool.follow(options)?;
+            let reader = pool.follow(options)?;
+            #[cfg(target_os = "macos")]
+            let reader = if let Some(pipe) = &pipe {
+                reader.with_cli_cancel(pipe.cancel.clone())
+            } else {
+                reader
+            };
+            let mut reader = reader;
             signal();
             let lookback = args.last.is_some() || args.since.is_some();
             let batch_size = if lookback && deadline.is_none() {

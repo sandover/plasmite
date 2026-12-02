@@ -289,6 +289,8 @@ unsafe extern "C" {
         err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_reader_cancel(stream: *mut pls_reader_t);
+    #[cfg(target_os = "macos")]
+    fn pls_internal_pool_is_remote(pool: *const pls_pool_t) -> bool;
     fn pls_reader_free(stream: *mut pls_reader_t);
 
     fn pls_buf_free(buf: *mut pls_buf_t);
@@ -895,6 +897,8 @@ enum StreamPointer {
 
 struct StreamHandle {
     pointer: StreamPointer,
+    #[cfg(target_os = "macos")]
+    local: bool,
     reading: std::sync::atomic::AtomicBool,
     cancelled: std::sync::atomic::AtomicBool,
     finished: std::sync::atomic::AtomicBool,
@@ -995,7 +999,11 @@ impl OpenReaderTask {
             StreamPointer::Json(out)
         };
         Ok(Stream {
-            state: stream_state(pointer),
+            state: stream_state(
+                pointer,
+                #[cfg(target_os = "macos")]
+                !unsafe { pls_internal_pool_is_remote(self.handle.ptr) },
+            ),
         })
     }
 }
@@ -1034,10 +1042,15 @@ fn resolve_reader(env: Env, output: std::result::Result<Stream, FeedFailure>) ->
     }
 }
 
-fn stream_state(pointer: StreamPointer) -> std::sync::Mutex<StreamState> {
+fn stream_state(
+    pointer: StreamPointer,
+    #[cfg(target_os = "macos")] local: bool,
+) -> std::sync::Mutex<StreamState> {
     std::sync::Mutex::new(StreamState {
         handle: Some(Arc::new(StreamHandle {
             pointer,
+            #[cfg(target_os = "macos")]
+            local,
             reading: std::sync::atomic::AtomicBool::new(false),
             cancelled: std::sync::atomic::AtomicBool::new(false),
             finished: std::sync::atomic::AtomicBool::new(false),
@@ -1294,6 +1307,14 @@ fn schedule_stream_read(
         probe,
         Box::new(move |slice_ms| {
             let (_, task) = state.as_mut().expect("pending read");
+            // Keep the ready probe nonblocking. After it, the local C reader
+            // owns the full deadline and wakes promptly on cancellation.
+            #[cfg(target_os = "macos")]
+            let slice_ms = if slice_ms != 0 && task.read.handle.local {
+                u64::MAX
+            } else {
+                slice_ms
+            };
             let cancelled = task
                 .read
                 .handle
@@ -1697,7 +1718,11 @@ impl Task for UdpFollowTask {
         }
         let follow = std::mem::replace(&mut output.follow, 0);
         Ok(UdpFollow {
-            state: stream_state(StreamPointer::Udp(follow as *mut pls_udp_follow_t)),
+            state: stream_state(
+                StreamPointer::Udp(follow as *mut pls_udp_follow_t),
+                #[cfg(target_os = "macos")]
+                false,
+            ),
         })
     }
 }

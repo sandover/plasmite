@@ -704,7 +704,7 @@ impl Pool {
             ahead: VecDeque::new(),
             tags: read.tags,
             cancel: read.cancel,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             cancel_signal: None,
             notify: notify.then(|| open_for_pool(self)).flatten(),
             expected_seq: first,
@@ -800,7 +800,7 @@ pub(crate) struct TailState {
     ahead: Ahead,
     tags: Vec<String>,
     cancel: Option<Arc<AtomicBool>>,
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     cancel_signal: Option<Arc<crate::core::notify::CancelSignal>>,
     notify: Option<NotifyHandle>,
     expected_seq: Option<u64>,
@@ -860,11 +860,15 @@ impl<'a> TailReader<'a> {
 }
 
 impl TailState {
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     pub(crate) fn with_cancel_signal(
         mut self,
         signal: Arc<crate::core::notify::CancelSignal>,
     ) -> Self {
+        #[cfg(target_os = "macos")]
+        if let Some(notify) = &self.notify {
+            notify.bind_cancel(&signal);
+        }
         self.cancel = Some(signal.flag());
         self.cancel_signal = Some(signal);
         self
@@ -1106,10 +1110,8 @@ impl TailState {
                     }
                     let poll_interval = Duration::from_millis(50);
                     if let Some(notify) = &mut self.notify {
-                        #[cfg(any(target_os = "linux", windows))]
+                        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         let wakeable = self.cancel_signal.is_some();
-                        #[cfg(target_os = "macos")]
-                        let wakeable = false;
                         #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                         let interval =
                             if notify.uses_progress() && (self.cancel.is_none() || wakeable) {
@@ -1123,7 +1125,7 @@ impl TailState {
                         match notify.wait_for_generation(
                             self.cursor.observed_generation(),
                             wait_for,
-                            #[cfg(any(target_os = "linux", windows))]
+                            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
                             self.cancel_signal.as_deref(),
                         ) {
                             Ok(WaitOutcome::Signaled) | Ok(WaitOutcome::TimedOut) => continue,
@@ -1380,6 +1382,13 @@ impl TailState {
 }
 
 impl Follow<'_> {
+    #[cfg(target_os = "macos")]
+    #[doc(hidden)]
+    pub fn with_cli_cancel(mut self, signal: Arc<crate::core::notify::CancelSignal>) -> Self {
+        self.0.state = self.0.state.with_cancel_signal(signal);
+        self
+    }
+
     #[doc(hidden)]
     pub fn next_cli_json(&mut self, wait: Option<Duration>) -> Result<ReadStatus<Vec<u8>>, Error> {
         match wait {

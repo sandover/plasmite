@@ -1263,10 +1263,10 @@ fn local_read_state(
     live: bool,
     cancel: &Arc<CancelSignal>,
 ) -> Result<StreamState, Error> {
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
     let options = options.cancel(cancel.flag());
     let state = pool.read_state(options, live)?;
-    #[cfg(any(target_os = "linux", windows))]
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     let state = state.with_cancel_signal(cancel.clone());
     Ok(StreamState::Local {
         pool: Arc::new(pool),

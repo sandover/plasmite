@@ -9,6 +9,8 @@ use crate::core::notify::open_for_path as core_open_for_path;
 use crate::core::notify::{NotifyError, WaitOutcome};
 use crate::core::pool::{Pool, ProgressWatch};
 use std::path::Path;
+#[cfg(target_os = "macos")]
+use std::sync::Arc;
 use std::time::Duration;
 
 mod shared;
@@ -26,6 +28,9 @@ enum Source {
     #[cfg(not(any(target_os = "linux", windows)))]
     Semaphore(crate::core::notify::PoolSemaphore),
     Progress {
+        #[cfg(target_os = "macos")]
+        watch: Arc<ProgressWatch>,
+        #[cfg(not(target_os = "macos"))]
         watch: ProgressWatch,
         observed: u64,
     },
@@ -49,6 +54,13 @@ impl NotifyHandle {
         matches!(self.inner, Source::Progress { .. })
     }
 
+    #[cfg(target_os = "macos")]
+    pub(crate) fn bind_cancel(&self, cancel: &crate::core::notify::CancelSignal) {
+        if let Source::Progress { watch, .. } = &self.inner {
+            cancel.bind(watch);
+        }
+    }
+
     pub fn wait(&mut self, timeout: Duration) -> NotifyWait {
         let observed = match &self.inner {
             Source::Progress { observed, .. } => *observed,
@@ -58,7 +70,7 @@ impl NotifyHandle {
         match self.wait_for_generation(
             observed,
             timeout,
-            #[cfg(any(target_os = "linux", windows))]
+            #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             None,
         ) {
             Ok(WaitOutcome::Signaled) => NotifyWait::Signaled,
@@ -71,7 +83,7 @@ impl NotifyHandle {
         &mut self,
         expected: u64,
         timeout: Duration,
-        #[cfg(any(target_os = "linux", windows))] cancel: Option<
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))] cancel: Option<
             &crate::core::notify::CancelSignal,
         >,
     ) -> Result<WaitOutcome, NotifyError> {
@@ -79,6 +91,13 @@ impl NotifyHandle {
             #[cfg(not(any(target_os = "linux", windows)))]
             Source::Semaphore(semaphore) => semaphore.wait(timeout),
             Source::Progress { watch, observed } => {
+                #[cfg(target_os = "macos")]
+                let result = if let Some(cancel) = cancel {
+                    cancel.wait(watch, expected, timeout)
+                } else {
+                    watch.wait(expected, timeout)
+                };
+                #[cfg(not(target_os = "macos"))]
                 let result = watch.wait(
                     expected,
                     timeout,
@@ -98,6 +117,8 @@ pub fn open_for_pool(pool: &Pool) -> Option<NotifyHandle> {
     if crate::core::notify::shared_address_available() {
         let watch = pool.progress_watch().ok()?;
         let observed = watch.generation();
+        #[cfg(target_os = "macos")]
+        let watch = Arc::new(watch);
         Some(NotifyHandle {
             inner: Source::Progress { watch, observed },
         })

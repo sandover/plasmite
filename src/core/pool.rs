@@ -1132,6 +1132,7 @@ impl Pool {
     }
 }
 
+#[cfg_attr(target_os = "macos", derive(Debug))]
 pub(crate) struct ProgressWatch {
     mmap: MmapMut,
     #[cfg(windows)]
@@ -1166,6 +1167,11 @@ impl ProgressWatch {
             text_pool::hint_word(&self.mmap).load(Ordering::Acquire)
                 == text_pool::hint_bits(expected)
         })
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn wake(&self) {
+        notify::wake_sequence(text_pool::hint_word(&self.mmap));
     }
 
     #[cfg(target_os = "macos")]

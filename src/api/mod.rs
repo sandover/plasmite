@@ -25,6 +25,8 @@ pub mod internal {
     #[cfg(unix)]
     pub use super::serial::{SerialDecoder, SerialEvent, encode_command as encode_serial_command};
     pub use super::udp::{UdpPoolTransport, validate_pool_name as validate_udp_pool_name};
+    #[cfg(target_os = "macos")]
+    pub use crate::core::notify::CancelSignal;
 }
 
 #[cfg(unix)]

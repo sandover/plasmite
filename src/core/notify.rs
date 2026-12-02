@@ -21,10 +21,13 @@ pub(crate) const FLAG_CHECK: Duration = Duration::from_millis(50);
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(crate) const RECOVERY_CHECK: Duration = Duration::from_secs(1);
 
-/// Bindings own the cancellation operation, so they can wake a parked local
+/// Callers own the cancellation operation, so they can wake a parked local
 /// reader. The flag also serves remote readers and older notification backends.
 #[derive(Debug, Default)]
-pub(crate) struct CancelSignal {
+#[doc(hidden)]
+pub struct CancelSignal {
+    #[cfg(target_os = "macos")]
+    address: std::sync::OnceLock<Arc<ArmedWait>>,
     flag: Arc<std::sync::atomic::AtomicBool>,
     #[cfg(target_os = "linux")]
     event: std::sync::atomic::AtomicU32,
@@ -37,7 +40,30 @@ impl CancelSignal {
         Arc::clone(&self.flag)
     }
 
-    pub(crate) fn cancel(&self) {
+    pub fn cancel(&self) {
+        #[cfg(target_os = "macos")]
+        if !self.flag.swap(true, Ordering::SeqCst)
+            && let Some(wait) = self.address.get()
+            && wait.armed.load(Ordering::SeqCst)
+        {
+            wait.watch.wake();
+            if wait.armed.load(Ordering::Acquire) {
+                // The first wake can beat the park. Retry off the caller's thread
+                // until this reader leaves its wait, even if it was descheduled.
+                let wait = Arc::clone(wait);
+                let _ = std::thread::Builder::new()
+                    .name("plasmite-cancel".into())
+                    .spawn(move || {
+                        while wait.armed.load(Ordering::Acquire) {
+                            std::thread::sleep(Duration::from_micros(250));
+                            if wait.armed.load(Ordering::Acquire) {
+                                wait.watch.wake();
+                            }
+                        }
+                    });
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
         self.flag.store(true, Ordering::Release);
         #[cfg(target_os = "linux")]
         linux::cancel(&self.event);
@@ -46,6 +72,43 @@ impl CancelSignal {
             windows::signal(event);
         }
     }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn bind(&self, watch: &Arc<super::pool::ProgressWatch>) {
+        self.address.get_or_init(|| {
+            Arc::new(ArmedWait {
+                watch: watch.clone(),
+                armed: std::sync::atomic::AtomicBool::new(false),
+            })
+        });
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn wait(
+        &self,
+        watch: &super::pool::ProgressWatch,
+        expected: u64,
+        timeout: Duration,
+    ) -> Result<WaitOutcome, NotifyError> {
+        let armed = &self.address.get().expect("bound pool wait").armed;
+        // Either cancellation sees an armed reader, or the reader sees the
+        // cancelled flag before parking. Sequential consistency orders the pair.
+        armed.store(true, Ordering::SeqCst);
+        let result = if self.flag.load(Ordering::SeqCst) {
+            Ok(WaitOutcome::Signaled)
+        } else {
+            watch.wait(expected, timeout)
+        };
+        armed.store(false, Ordering::Release);
+        result
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[derive(Debug)]
+struct ArmedWait {
+    watch: Arc<super::pool::ProgressWatch>,
+    armed: std::sync::atomic::AtomicBool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -147,3 +210,34 @@ fn map_notify_error_with(err: io::Error) -> NotifyError {
 mod semaphore;
 #[cfg(not(any(target_os = "linux", windows)))]
 pub(crate) use semaphore::{PoolSemaphore, open_for_path, pool_semaphore_name, post_for_name};
+
+#[cfg(all(test, target_os = "macos"))]
+mod macos_tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_retries_a_wake_that_arrives_before_park() {
+        if unsafe { plasmite_address_wait_available() } == 0 {
+            return;
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let pool = crate::api::Pool::create(
+            temp.path().join("wake.plasmite"),
+            crate::api::PoolOptions::new(65536),
+        )
+        .unwrap();
+        let watch = Arc::new(pool.progress_watch().unwrap());
+        let signal = CancelSignal::default();
+        signal.bind(&watch);
+        let armed = &signal.address.get().unwrap().armed;
+
+        // Stop after the waiter arms and checks cancellation, but before it parks.
+        let expected = watch.generation();
+        armed.store(true, Ordering::SeqCst);
+        assert!(!signal.flag.load(Ordering::SeqCst));
+        signal.cancel();
+        let result = watch.wait(expected, Duration::from_millis(500));
+        armed.store(false, Ordering::Release);
+        assert_eq!(result.unwrap(), WaitOutcome::Signaled);
+    }
+}
