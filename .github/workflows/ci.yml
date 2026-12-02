@@ -160,7 +160,7 @@ jobs:
               - 'scripts/node_pack_smoke.sh'
               - 'scripts/node_remote_only_smoke.sh'
               - 'docs/record/vocabulary.md'
-              - 'justfile'
+              - 'Justfile'
               - '.github/workflows/ci.yml'
 
   check:

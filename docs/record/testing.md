@@ -7,12 +7,12 @@ Run the cheapest check that covers your change while you work, then widen the ne
 | When | Command | What it adds |
 | --- | --- | --- |
 | While editing | `cargo check`, then `cargo test --lib <name>` or `cargo test --test <target> <name>` | The one module or target that covers the change. |
-| Before every push | `just check` | The repository file-size check, `cargo fmt`, Clippy with warnings denied, the Rust tests, the plaintext crash and torn-snapshot probes, the standalone Python and Go pool readers, the benchmark-harness and dev-server script tests, version alignment, release-target checks and yyjson integrity. Pull requests run the same command. |
+| Before every push | `just check` | The repository file-size check, `cargo fmt --all --check`, Clippy with warnings denied, the Rust tests, the plaintext crash and torn-snapshot probes, the standalone Python and Go pool readers, the benchmark-harness and dev-server script tests, version alignment, release-target checks and yyjson integrity. Pull requests run the same command. |
 | When a change touches bindings, the C ABI, packaging or cookbook examples | `just integration` | The OSC example, cookbook examples, C ABI smoke and misuse checks, all binding suites, the native-library contract smoke, cross-language artifact checks and the browser UI smoke. Needs Go, Node, Python and `uv`. |
 | Before merging, tagging or publishing | `just release-gate` | `check` plus `integration`, a release build of the shared library and the Python wheel install smoke. CI runs it on main and on a schedule, on Linux and macOS. |
 | Before a release | `just audit` | RustSec advisories, using a database kept under `.scratch/`. `just release-check` runs `release-gate` and `audit` together. |
 
-`just check` runs `cargo clean` first when `target/` has grown past 2 GB.
+Run `just fmt` to apply Rust formatting. `just check` reports formatting differences and leaves the source alone. Before compiling, it runs `cargo clean` when `target/` has grown past 2 GB.
 
 For local checks, install `just`, `jq`, Python 3, Go and the Rust and C toolchains from the [build guide](../building.md). Run `npm ci` in `bindings/node` before the integration checks. Install `cargo-audit` before `just audit`, and give it network access to refresh the advisory database.
 

@@ -10,6 +10,10 @@ default:
 fmt:
 	cargo fmt --all
 
+# Report Rust formatting differences without rewriting source.
+fmt-check:
+	cargo fmt --all --check
+
 # Lint Rust code with warnings denied.
 clippy:
 	cargo clippy --all-targets -- -D warnings
@@ -119,7 +123,7 @@ repo-files:
 	python3 scripts/check_repo_files.py
 
 # Core, deterministic checks for every local change and pull request.
-check: _trim-target repo-files fmt clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-yyjson
+check: fmt-check _trim-target repo-files clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-yyjson
 
 # Cargo never removes builds that newer ones replace, so target/ grows without bound.
 # A clean build is about 1 GB and takes under a minute, so past 2 GB start over.
