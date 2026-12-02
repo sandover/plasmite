@@ -1,12 +1,12 @@
 # Plasmite API examples
 
-Each example on this page does the same job in a different interface, so you can compare them or copy the one you need. CI runs every example as written. For the full API, see the [Rust](../README-crate.md), [Python](../bindings/python/README.md), [Node](../bindings/node/README.md) and [Go](../bindings/go/README.md) guides and the [C header](../include/plasmite.h).
+Each example on this page does the same job in a different interface: the CLI, Rust, Python, Node, Go and C all use the same verbs, read options and message fields, so you can compare them or copy the one you need. CI runs every example as written. [Names across interfaces](record/vocabulary.md) lists the equivalents side by side. For the full API, see the [Rust](../README-crate.md), [Python](../bindings/python/README.md), [Node](../bindings/node/README.md) and [Go](../bindings/go/README.md) guides and the [C header](../include/plasmite.h).
 
 ## Open, resume and wait
 
 Each example prints three messages. It feeds `hello` (sequence 1) and reads it. It feeds `resumed` (2) and reads it by resuming after sequence 1. Then it waits for a message tagged `reply`: a 10 ms wait comes back empty, an untagged message (3) passes by, and the tagged reply (4) arrives within the 2-second limit.
 
-A real application stores its checkpoint, the sequence of the last message it finished handling, and passes it as `after` when it restarts. `after N` starts at sequence N+1; `since N`, which MCP readers pass with a saved `next_seq`, starts at N. These examples keep the checkpoint in memory.
+A real application saves a checkpoint, the sequence of the last message it finished handling, and resumes with `after` that checkpoint when it restarts. These examples keep the checkpoint in memory. `after N` starts at sequence N+1, while `since N` starts at N itself, which suits MCP readers that save the `next_seq` a read returns.
 
 ### CLI
 

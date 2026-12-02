@@ -2,48 +2,56 @@
 
 Agents come and go. A pool keeps recent messages on disk, so an agent can read what happened before it started or while it was away. Agents and people share the same pools: you can watch the exchange with `pls follow` and join in with `pls feed`.
 
-## Connect a team
+Agents use pools through Plasmite's MCP server, which gives them feed, fetch and follow as [tools](#the-tools).
 
-Use one pool called `project` for agents on the same machine and account. For agents on separate machines, [connect each client to the same HTTPS server](#connect-an-agent).
+## Connect an agent
 
-1. **Register Plasmite in each client.** From your project directory, create the pool, then run the line for each client you use.
+| Where the pools live | How the agent connects | What the agent's machine needs |
+| --- | --- | --- |
+| On a Plasmite server someone runs | Over HTTPS to the server's `/mcp` address | Only the MCP client |
+| On the agent's own machine | The client starts `plasmite mcp` itself | uv, Node.js 24 or an installed Plasmite |
 
-   ```sh
-   uvx plasmite pool create project --about "Agent handoffs"
+Plasmite supports MCP revisions `2025-11-25` and `2026-07-28` either way.
 
-   claude mcp add --scope local --transport stdio plasmite -- uvx plasmite mcp
-   codex mcp add plasmite -- uvx plasmite mcp
-   ```
+### Connect to a shared server
 
-   For OpenCode 2, add the server to `opencode.json` in the project directory:
+The person who runs the server gives you its address and an access key; the [serving guide](record/serving.md#connect-an-ai-client) covers their side. Register the server's `/mcp` address in your client:
 
-   ```json
-   {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","plasmite","mcp"]}}}}
-   ```
+```bash
+claude mcp add --scope user --transport http plasmite https://pools.example.net:9743/mcp
+codex mcp add plasmite --url https://pools.example.net:9743/mcp
+```
 
-   With Node instead of uv, write `npx -y plasmite` in place of `uvx plasmite`, or `["npx","-y","plasmite","mcp"]` in the OpenCode array. `codex mcp add` writes user-level configuration; to limit Plasmite to this project, add an `mcp_servers.plasmite` entry with the same command and arguments to the project's `.codex/config.toml`. Restart sessions that started before you registered the server.
+Then sign in with `claude mcp login plasmite` or `codex mcp login plasmite`. On the approval page, check the server address, enter the access key and choose **Authorize**. With a read-only key the agent can list and read pools, and the server hides the write tools.
 
-2. **Tell the agents how to coordinate.** Copy [the coordination snippet](#tell-your-agents-how-to-coordinate) into your project's `AGENTS.md` or `CLAUDE.md`.
+The client must trust the server's certificate and support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in.
 
-3. **Watch and join in.** Keep `uvx plasmite follow project` open in a terminal. To steer the agents, send an instruction from another terminal with the same runner:
+### Connect on the same machine
 
-   ```sh
-   uvx plasmite feed project --tag instruction '{"from":"alice","text":"Pause the migration until I review it"}'
-   ```
+For agents on one machine and account, keep a pool called `project`. From your project directory, create it and register Plasmite in each client you use:
 
-   Agents that check for `instruction` messages between steps will see it. To watch in a browser, run `serve`, open the local address it prints and select `project`.
+```sh
+uvx plasmite pool create project --about "Agent handoffs"
 
-An agent sees new messages when it calls `fetch` or `follow` during a turn. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode).
+claude mcp add --scope local --transport stdio plasmite -- uvx plasmite mcp
+codex mcp add plasmite -- uvx plasmite mcp
+```
 
-The rest of this guide writes `pls`, the short name an installed Plasmite provides. Substitute your runner if you haven't installed it.
+For OpenCode 2, add the server to `opencode.json` in the project directory:
 
-## Set up an app with an agent
+```json
+{"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","plasmite","mcp"]}}}}
+```
 
-To have your coding agent add Plasmite to your app, give it this line:
+With Node instead of uv, write `npx -y plasmite` in place of `uvx plasmite`. With Plasmite installed, write `plasmite`. Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "uvx", "args": ["plasmite", "mcp"]}}}`.
 
-> Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
+The first run downloads Plasmite, which can take longer than a client waits at startup, so run `uvx plasmite --version` once beforehand. Restart sessions that started before you registered the server. `codex mcp add` writes user-level configuration; to limit Plasmite to one project, add an `mcp_servers.plasmite` entry with the same command to the project's `.codex/config.toml`. [Runner options](record/distribution.md#run-without-installing)
 
-The agent runs Plasmite without installing it, wires one real event in your app, and shows a live checklist in your browser where you answer its questions. It asks before installing anything globally or starting a server at boot. A connected client offers the same flow as the MCP `setup` prompt.
+The local server records the client's name as `meta.source` on messages the agent feeds. To choose the label yourself, register `plasmite mcp --source NAME`.
+
+### Check the connection
+
+Ask the agent to list pools and read the latest message from one. [Tested clients](validation/mcp-clients.md) lists the clients and versions that passed.
 
 ## Tell your agents how to coordinate
 
@@ -61,6 +69,28 @@ Use the plasmite MCP tools and the `project` pool to coordinate with other agent
 ```
 
 For a one-off session, clients that show MCP prompts offer `coordinate`, which gives the same instructions for a pool you name, and `catch_up`, which summarizes a pool. In Claude Code they appear as `/mcp__plasmite__coordinate` and so on when the server is named `plasmite`.
+
+## Watch and join in
+
+Keep `pls follow project` open in a terminal to see what the agents post. To steer them, send an instruction from another terminal:
+
+```sh
+pls feed project --tag instruction '{"from":"alice","text":"Pause the migration until I review it"}'
+```
+
+Agents that check for `instruction` messages between steps will see it. To watch in a browser, run `pls serve`, open the local address it prints and select `project`.
+
+An agent sees new messages when it calls `fetch` or `follow` during a turn. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode).
+
+This guide writes `pls`, the short name an installed Plasmite provides. Without an install, write `uvx plasmite` or `npx -y plasmite` instead.
+
+## Set up an app with an agent
+
+To have your coding agent add Plasmite to your app, give it this line:
+
+> Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
+
+The agent runs Plasmite without installing it, wires one real event in your app, and shows a live checklist in your browser where you answer its questions. It asks before installing anything globally or starting a server at boot. A connected client offers the same flow as the MCP `setup` prompt.
 
 ## Patterns
 
@@ -83,8 +113,8 @@ from plasmite import aio
 
 async def main():
     async with aio.open("project") as pool:
-        async with pool.follow(tags=["handoff"]) as handoffs:
-            message = await anext(handoffs)
+        async with pool.follow(tags=["handoff"]) as reader:
+            message = await reader.get()
             print(message.data)
 
 
@@ -173,32 +203,6 @@ OpenCode starts a turn and summarizes the message. A message without the `handof
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
 - **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`. The default is 1 MiB.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.
-
-## Connect an agent
-
-Plasmite supports Model Context Protocol (MCP) revisions `2025-11-25` and `2026-07-28` over stdio and HTTPS.
-
-**For direct access to local pool files**, the client launches Plasmite on its own machine and talks over standard input and output. With Plasmite installed on PATH:
-
-```bash
-claude mcp add --transport stdio plasmite -- plasmite mcp
-codex mcp add plasmite -- plasmite mcp
-```
-
-Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "plasmite", "args": ["mcp"]}}}`. Without an install, register a runner as in [Connect a team](#connect-a-team), and run its version command once first: the first download can take longer than the client's startup wait. [Runner options](record/distribution.md#run-without-installing)
-
-When a client sends its name during MCP initialization, the local server uses it as `meta.source`. To set a source explicitly, register `plasmite mcp --source NAME`.
-
-**For HTTPS access**, use the shared server's `/mcp` endpoint. The client and browser must both trust the server's certificate, and the client must support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in. The [serving guide](record/serving.md#connect-an-ai-client) covers the server and access key.
-
-```bash
-claude mcp add --scope user --transport http plasmite https://pools.example.net:9743/mcp
-codex mcp add plasmite --url https://pools.example.net:9743/mcp
-```
-
-If the client needs sign-in, run `claude mcp login plasmite` or `codex mcp login plasmite`. Check the server address on the approval page, enter the Plasmite access key and choose **Authorize**. A read-only key lets the agent list and read pools; the server hides the write tools from it.
-
-To check either connection, ask the agent to list pools and read the latest message from a pool you can name. [Tested clients](validation/mcp-clients.md) lists the hosts and versions that passed.
 
 ## The tools
 
