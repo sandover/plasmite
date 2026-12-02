@@ -1,30 +1,30 @@
 # Share pools across machines
 
-Plasmite shares a directory of pools over HTTPS. The owner runs the server and gives each recipient an address and an access key. Recipients use the command line, a browser, or a Model Context Protocol (MCP) client such as Claude Code or Codex CLI.
+`plasmite serve` shares one directory of pools with other machines. The owner runs the server and gives each recipient an HTTPS address and an access key. Recipients then use the pools from the command line, a library, a browser or a Model Context Protocol (MCP) client such as Claude Code or Codex CLI.
 
-## What you expose
+## How a server works
 
-- **An access key covers the served directory.** A full-access key can list, read, feed, create and delete every pool, including pools you create later. A read-only key can list and read the same pools. To share fewer pools, serve a separate directory.
-- **The local listener needs no credentials.** It binds `127.0.0.1:9700`, and every OS user who can reach that port can read and change pools and create access keys. Run the server on a host or container whose local users you trust with the whole directory, and never forward this port through a proxy.
-- **The remote HTTPS listener binds all IPv4 interfaces by default.** It listens on `0.0.0.0` at the server URL's port (`9743` with no URL, `443` for a URL without a port). Use `--remote-bind` to choose an address, including an IPv6 address.
-- **UDP has no authentication or encryption.** `--udp` lets any sender that reaches the socket feed every pool; `--udp-follow` also lets it read them. UDP stays off until you enable it.
+One server process serves one pool directory, through up to three listeners:
 
-## Contents
+| Listener | Default address | Who can use it | Credentials |
+| --- | --- | --- | --- |
+| Local HTTP | `127.0.0.1:9700` | Processes on the server machine: pool use and access administration | None |
+| Remote HTTPS | `0.0.0.0:9743`, every IPv4 interface | Recipients with an access key, a browser session or an MCP grant | Access key |
+| UDP | Off; `127.0.0.1:9701` when enabled | Devices that send readings, and readers when you allow them | None |
 
-- [Share your first pool](#share-your-first-pool)
-- [Open pools in a browser](#open-pools-in-a-browser)
-- [Manage access](#manage-access)
-- [Deploy a server](#deploy-a-server)
-- [Send and read over UDP](#send-and-read-over-udp)
-- [Connect an AI client](#connect-an-ai-client)
-- [Troubleshoot a connection](#troubleshoot-a-connection)
-- [Reference](#reference)
+Three rules follow from this design:
+
+- **A key opens the whole directory.** A full-access key can list, read, feed, create and delete every pool in the directory, including pools created later. A read-only key can list and read them. To share fewer pools, serve a separate directory.
+- **Anyone who can reach the local listener has full control.** Every OS user on the server machine can read and change pools and create keys through port `9700`. Run the server on a machine whose local users you trust with the directory, and never forward that port through a proxy or tunnel.
+- **UDP checks nothing.** Any sender that reaches the UDP listener can feed every pool, and with `--udp-follow` can read them too. Enable it only on a trusted network.
+
+Each access key also carries the public key of the server's certificate. That lets the command line and libraries trust a certificate Plasmite generated, with no setup. Browsers and MCP clients don't read the access key, so they need a certificate they trust by other means; [Open pools in a browser](#open-pools-in-a-browser) and [Connect an AI client](#connect-an-ai-client) explain the options.
 
 ## Share your first pool
 
-Install Plasmite 2.0 on the server and on each recipient machine. The server rejects the 1.x HTTP pool protocol. The commands below work in macOS and Linux shells and in Windows PowerShell. See [distribution](distribution.md) for installation options.
+Install Plasmite 2.0 on the server and on each recipient machine; 2.0 servers reject 1.x clients. The commands below work in macOS and Linux shells and in Windows PowerShell. [Install options](distribution.md)
 
-Choose a hostname or IP address the recipient can reach, and replace `pools.example.net` in every command with it. Set up DNS if you use a hostname, and let recipients reach TCP port `9743` through your network and firewall. Keep the local administration port `9700` private.
+Replace `pools.example.net` in every command with a hostname or IP address the recipient can reach. If you use a hostname, set up DNS for it. Open TCP port `9743` to recipients through your network and firewall, and keep port `9700` closed.
 
 ### 1. Owner: create a pool and start the server
 
@@ -33,17 +33,17 @@ plasmite --dir ./shared pool create chat
 plasmite --dir ./shared serve https://pools.example.net:9743
 ```
 
-Keep this terminal running. Plasmite generates a server certificate and keeps it, with its private access state, in the pool directory. The access key carries the certificate's public key, so native clients trust the generated certificate without further setup.
+Keep this terminal running. On first start, Plasmite generates a certificate for the address you gave and stores it, with the server's other private state, in the pool directory.
 
 ### 2. Owner: invite the recipient
 
-In another terminal on the server machine, from the same working directory:
+In another terminal on the server machine, from the same directory:
 
 ```console
 plasmite --dir ./shared access invite laptop
 ```
 
-The command prints the key. Send the recipient the HTTPS address and key through a private channel. Treat the key as a password: keep it out of command arguments, URLs, screenshots and logs. Give each recipient a named key so you can revoke that recipient alone.
+The command prints a key named `laptop`. Send the recipient the HTTPS address and the key through a private channel. Treat the key as a password: keep it out of command arguments, URLs, screenshots and logs. Give each person or agent its own key, so you can revoke one without affecting the others.
 
 ### 3. Recipient: save the connection
 
@@ -51,9 +51,7 @@ The command prints the key. Send the recipient the HTTPS address and key through
 plasmite access connect https://pools.example.net:9743
 ```
 
-Paste the key at the hidden prompt. Plasmite checks the server's name, certificate validity and public key before it sends the access secret, then saves the connection for your OS account.
-
-On macOS and Windows, an interactive terminal also offers browser trust setup. You can decline it and keep the native connection; see [Open pools in a browser](#open-pools-in-a-browser).
+Paste the key at the hidden prompt. Plasmite checks the server's name, certificate dates and public key before it sends the key's secret, then saves the connection for your OS account. On macOS and Windows, it also offers to set up browser trust; you can decline and still use the command line.
 
 ### 4. Recipient: send and read a message
 
@@ -62,65 +60,70 @@ echo '{"text":"hello from the laptop"}' | plasmite feed https://pools.example.ne
 plasmite follow https://pools.example.net:9743/chat --last 1
 ```
 
-`follow` shows the message, then waits for more; press Ctrl+C to stop it. The owner can read the same message locally with `plasmite --dir ./shared follow chat --last 1`.
-
-Every later `feed`, `fetch`, `follow` and `duplex` command that names a pool at this address uses the saved connection.
+`follow` prints the message and waits for more; press Ctrl+C to stop. From now on, `feed`, `fetch`, `follow` and `duplex` use the saved connection for any pool at this address. The owner sees the same message with `plasmite --dir ./shared follow chat --last 1`.
 
 ## Open pools in a browser
 
-The browser must trust the server certificate before it can show the login page. Choose the setup that matches your server:
+A browser shows the login page only after it trusts the server's certificate. Choose the setup that matches the server:
 
 | Server certificate | Recipient setup |
 | --- | --- |
-| A certificate the browser already trusts | Open the HTTPS address and enter the access key. No Plasmite installation needed. |
-| A Plasmite-generated certificate on macOS or Windows | Run `access connect` in an interactive terminal and approve its browser trust step. |
-| A Plasmite-generated certificate on Linux | Ask the owner to [serve with a trusted certificate](#use-a-trusted-certificate). Plasmite cannot install browser trust on Linux. |
+| One the browser already trusts | Open the HTTPS address and enter the access key. The recipient needs no Plasmite install. |
+| Generated by Plasmite, recipient on macOS or Windows | Run `access connect` in an interactive terminal and accept its browser trust step. |
+| Generated by Plasmite, recipient on Linux | Plasmite can't install browser trust on Linux. Ask the owner to [use a trusted certificate](#use-a-trusted-certificate). |
 
-For Plasmite's browser trust setup:
+To set up browser trust on macOS or Windows:
 
-1. Run `plasmite access connect https://pools.example.net:9743` and enter the key. Run it again if you declined browser setup earlier.
-2. Review the address, certificate fingerprint, names, expiry and trust scope that Plasmite shows. Answer `y` to the browser trust prompt.
-3. Approve the operating system's certificate prompt. On Windows, use a signed-in interactive terminal so Windows can show the prompt.
-4. Plasmite opens the HTTPS address. Enter the access key, open `chat`, and use Feed to send a message if the key allows writes.
+1. Run `plasmite access connect https://pools.example.net:9743` and enter the key. Run it again if you declined browser setup before.
+2. Check the address, certificate fingerprint, names, expiry and trust scope that Plasmite shows, then answer `y`.
+3. Approve the operating system's certificate prompt. On Windows, use a terminal in a signed-in desktop session so Windows can show the prompt.
+4. Plasmite opens the HTTPS address. Enter the access key and open `chat`.
 
-The browser keeps a private session for later visits. Sign out to end it; the key stays valid until the owner revokes it.
+The browser keeps you signed in for later visits. Signing out ends that browser session; the key stays valid until the owner revokes it.
 
-### What the browser shows
-
-The pool list lists every pool in the served directory. Open one to see its latest messages, one line each, with new messages added as they arrive. Click a line to see the whole message and the `plasmite fetch` command that reads it; filter lines by text or tag; and use Feed to send JSON or plain text. The map draws each pool's ring buffer as a spiral, so you can see how full each pool is and where its newest message sits. If someone replaces a pool you are watching, the page switches to the new pool's history and says so.
-
-On the server machine, open `http://127.0.0.1:9700/ui` for the pool list or `http://127.0.0.1:9700/ui/map` for the map. The local map also shows, for each pool, the live browser, HTTP and MCP readers and, on macOS and Linux, local processes that hold the pool file open.
+The page lists every pool in the directory. Open one to see its latest messages, one line each, as they arrive. Click a line to see the whole message and the `plasmite fetch` command that reads it, filter by text or tag, and send JSON or plain text with Feed when the key allows writes. The map draws each pool's ring buffer as a spiral, showing how full it is and where the newest message sits. On the server machine, `http://127.0.0.1:9700/ui` opens the same pages without a key, and its map also shows each pool's live readers and, on macOS and Linux, the local processes holding the pool file open.
 
 ### What browser trust changes
 
-On macOS, Plasmite installs the exact server certificate in your login keychain for SSL. On Windows, it installs the certificate in your account's Root store. Chrome and Safari on macOS, and Chrome and Edge on Windows, support this setup. Other applications that use those OS stores may also trust the certificate, and browser or device policy can still reject it.
+On macOS, Plasmite adds the exact server certificate to your login keychain, trusted for SSL. On Windows, it adds the certificate to your account's Root store. Chrome and Safari on macOS and Chrome and Edge on Windows work with this setup. Other applications that use those stores may also trust the certificate, and browser or device policy can still reject it.
 
-The native connection trusts the server's public key; browser setup trusts the exact certificate. A renewed certificate needs fresh browser approval even when it keeps the same public key.
+Browser trust covers one exact certificate, while the command line trusts the server's public key. When the owner renews the certificate, approve it again in the browser, even if the public key didn't change.
 
-To remove browser trust, find the certificate's SHA-256 fingerprint with `access status`, then remove that entry:
+To remove browser trust, look up the certificate's SHA-256 fingerprint with `access status`, then remove it:
 
 ```console
 plasmite access status https://pools.example.net:9743
 plasmite access untrust CERTIFICATE_SHA256
 ```
 
-Keep the fingerprint if you may need to remove trust after the certificate changes. Removal works while the server is offline and leaves native credentials saved. Windows shows an approval dialog; macOS may ask for approval. Close open server tabs, or restart the browser, before you check that removal worked, because open connections can keep their earlier trust.
+Note the fingerprint before the certificate changes if you may want to remove it later. Removal works while the server is offline and keeps your command-line connection. Windows always asks for approval and macOS may. Close open server tabs or restart the browser before you confirm that removal worked, because open connections can keep the old trust.
+
+## Connect an AI client
+
+The server offers MCP at `https://pools.example.net:9743/mcp`. An MCP client on the recipient's machine connects there with nothing from Plasmite installed. It needs two things:
+
+- **A certificate it trusts.** MCP clients don't read the access key, so they can't rely on it to trust a Plasmite-generated certificate. [Use a trusted certificate](#use-a-trusted-certificate).
+- **Client ID Metadata Document (CIMD) support.** The client signs in through a browser approval page, where the recipient enters an access key.
+
+Give the recipient the `/mcp` address and a [named access key](#2-owner-invite-the-recipient), then point them to [the agent guide](../agents.md#connect-an-agent) for each client's command.
+
+The approval page shows the client's metadata hostname and callback address. Plasmite fetches the metadata itself, only from public HTTPS hosts on port 443, checks the certificate and follows no redirects. A client that can renew its credentials keeps access while its callback stays registered and its key stays active. Changing the server's address requires a new approval, and revoking the key ends the client's access.
 
 ## Manage access
 
-### Owner: list and revoke keys
+### Owner: invite, list and revoke keys
 
-On the server machine, open `http://127.0.0.1:9700/access` to invite clients, list keys and revoke access. The same controls work from the command line while the server runs:
+On the server machine, `http://127.0.0.1:9700/access` lets you invite recipients, list keys and revoke them. The command line does the same while the server runs:
 
 ```console
-plasmite --dir ./shared access invite laptop --read-only
+plasmite --dir ./shared access invite dashboard --read-only
 plasmite --dir ./shared access keys
 plasmite --dir ./shared access revoke KEY_ID
 ```
 
-`access keys` lists each key's ID, mode and last use since the server started. The server records the key name in `meta.sender` on every message that key writes, so give each person or agent its own key.
+`access keys` lists each key's ID, mode and last use since the server started. The server writes the key's name into `meta.sender` on every message that key feeds, so readers can tell who sent what.
 
-`access revoke KEY_ID` ends that key's native, browser and MCP access and survives restarts; other keys keep working. It closes the key's open streams and cancels its MCP waits. Bytes already sent can still arrive, and a write the server already accepted can still finish.
+`access revoke` ends one key's command-line, browser and MCP access, and the revocation survives restarts. It closes the key's open streams and cancels its waiting MCP calls. Data already in flight can still arrive, and a write the server already accepted still completes.
 
 ### Recipient: check and remove saved connections
 
@@ -130,47 +133,57 @@ plasmite access status https://pools.example.net:9743
 plasmite access disconnect https://pools.example.net:9743
 ```
 
-`access list` shows this OS account's saved servers without contacting them. `access status` checks one server: whether this account saved credentials, whether it can reach the server, and whether the server accepts the key. It exits nonzero when the server is unreachable or rejects the key. `access disconnect` forgets the saved connection, even while the server is offline; it does not revoke the key on the server.
+`access list` shows the servers this OS account has saved, without contacting them. `access status` checks one server: whether this account has saved credentials, whether the server answers, and whether it accepts the key. It exits nonzero when the server is unreachable or rejects the key.
 
-| Action | Where | Effect |
+Four actions end access in different places:
+
+| Action | Run on | Effect |
 | --- | --- | --- |
 | Sign out | Recipient's browser | Ends that browser session. |
-| `access disconnect SERVER_URL` | Recipient's machine | Removes this OS account's saved connection. Works offline. |
-| `access untrust CERTIFICATE_SHA256` | Recipient's machine | Removes that exact browser trust entry and keeps the native connection. Works offline. |
-| `access revoke KEY_ID` | Owner's machine | Ends access everywhere the key works. |
+| `access disconnect SERVER_URL` | Recipient's machine | Forgets this account's saved connection. Works offline. The key stays valid. |
+| `access untrust CERTIFICATE_SHA256` | Recipient's machine | Removes browser trust for that certificate and keeps the command-line connection. Works offline. |
+| `access revoke KEY_ID` | Owner's machine | Ends the key's access everywhere. |
 
 ### Recover lost keys and connections
 
-If you lose a saved connection, run `access connect` again with the same key. A failed check or save keeps the existing credential. If you lose the key, ask the owner for a new one; the server stores only a verifier and cannot recover the original. The owner can then revoke the old key.
+If you lose a saved connection, run `access connect` again with the same key; a failed attempt leaves the existing connection in place. If you lose the key, ask the owner for a new one and to revoke the old one. The server stores only a verifier, so nobody can recover the original key.
 
-If an `invite` response gets lost, list the keys, revoke the new entry, and invite again. If a `revoke` response gets lost, check the key list before you retry. Review access after you restore server state from a backup.
+If an `invite` reply gets lost, list the keys, revoke the new one and invite again. If a `revoke` reply gets lost, list the keys before you retry. After you restore server state from a backup, check the key list, because the backup brings back any key revoked since.
 
-## Deploy a server
+## Send and read over UDP
 
-### Choose listeners and addresses
+UDP suits a sender that can tolerate a lost, duplicated or reordered message, such as a sensor that reports every second. `--udp` adds a UDP listener to the server:
 
-| Listener | Default | Purpose |
-| --- | --- | --- |
-| Local HTTP | `127.0.0.1:9700` | Pool use and access administration for trusted local processes. No credentials. |
-| Remote HTTPS | `0.0.0.0:9743` when no server URL sets the port | Pool use through access keys, browser sessions or MCP authorization. |
-| UDP | Off; `127.0.0.1:9701` when enabled | `--udp` accepts input; `--udp-follow` also serves follow. No credentials. |
+```console
+plasmite --dir ./shared pool create sensors
+plasmite --dir ./shared serve --udp
+plasmite feed udp://127.0.0.1:9701/sensors '{"temp_c": 21.4}'
+```
 
-The positional `SERVER` URL names the HTTPS origin recipients use: scheme, hostname or IP, and port, with no pool path. It must match the certificate's name and the address your network routes to the server. It also sets the certificate names and the remote listener's port (443 when the URL has no port). Its hostname never selects a bind interface.
+Bare `--udp` listens on `127.0.0.1:9701`, so only the server machine can send. To accept devices on your network, pass an address, such as `--udp=0.0.0.0:9701` or the server's LAN address, and limit which devices can reach it. A device can send [JSON](../cookbook.md#send-json-without-plasmite-on-the-device) or [raw bytes](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device) with no Plasmite code. A UDP sender gets no confirmation that the server stored its message; use HTTPS when you need that or need authentication.
 
-`--bind` moves the local listener, which must stay on loopback. `--remote-bind` takes a numeric IP and port (bracket an IPv6 address) and overrides the URL's port, for example to bind one interface or to sit behind a proxy that uses a different backend port.
+`--udp-follow` also lets UDP clients read, with `fetch`, `follow` or `duplex` on a `udp://HOST:PORT/POOL` address. Anyone who can reach the listener can then read every pool. [UDP limits](#udp-limits)
 
-Put an Internet-facing server behind a proxy or firewall that also limits connection rates. See [HTTP limits and capacity](#http-limits-and-capacity) for sizing.
+## Run a server
+
+### Choose addresses
+
+The `SERVER` URL you pass to `serve`, such as `https://pools.example.net:9743`, is the address recipients use. It has a scheme, a hostname or IP, and a port, with no pool path. Plasmite puts its hostname in the generated certificate and listens on its port, or 443 when the URL has no port. The hostname doesn't choose a network interface; the HTTPS listener binds every IPv4 interface.
+
+To listen on one interface, pass `--remote-bind` with a numeric IP and port, with brackets around an IPv6 address. It also overrides the URL's port, for example behind a proxy that forwards to a different port. `--bind` moves the local listener, which must stay on a loopback address.
+
+An Internet-facing server belongs behind a proxy or firewall that limits connection rates. [HTTP limits](#http-limits)
 
 ### Start a server at boot
 
-`serve install` registers and starts a service that the operating system can launch at boot, once the storage and network it needs are available. Linux needs systemd. On macOS Plasmite registers a system LaunchDaemon. Windows uses the Service Control Manager.
+`serve install` registers the server as a service that starts at boot, once its storage and network are available. Linux uses systemd, macOS a system LaunchDaemon and Windows the Service Control Manager.
 
 ```console
 plasmite --dir ./shared serve install https://pools.example.net:9743
 plasmite serve status --all
 ```
 
-On Linux and macOS, the service runs as the account that owns the pool directory; Plasmite may ask for administrator approval to register it. On Windows, it runs as an automatic service under a virtual account for that pool, `NT SERVICE\net.plasmite.<hash>`. The administrator who owns the pool approves install, update and uninstall through User Account Control (UAC), and Plasmite stores no login password. Saved client connections stay private to the account that saved them.
+On Linux and macOS, the service runs as the account that owns the pool directory, and registering it may ask for administrator approval. On Windows, it runs under a virtual account for that pool, `NT SERVICE\net.plasmite.<hash>`, and the owner approves install, update and uninstall through User Account Control. Plasmite stores no login password. Saved client connections stay private to the account that saved them.
 
 Manage the installed service with:
 
@@ -182,80 +195,64 @@ plasmite --dir /srv/shared serve restart
 plasmite --dir /srv/shared serve uninstall
 ```
 
-Use an absolute `--dir` when you run these from another working directory. They act on the installed service and never on a foreground server. `stop` leaves startup at boot enabled. `uninstall` stops the service and removes startup without deleting pools, keys or certificates.
+Pass an absolute `--dir` when you run these from another directory. They act only on the installed service, never on a server running in a terminal. `stop` keeps the service starting at boot. `uninstall` stops it and removes it from boot without deleting pools, keys or certificates.
 
-On Windows, let automatic crash recovery finish before stopping the service. If you start it manually and then stop it while a crash restart is pending, the Service Control Manager can start it again when the delay expires. [Microsoft's service restart documentation](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-changeserviceconfig2w#remarks)
+To change settings, run `serve install` again with the new options. Run with no options, it keeps the saved settings, installs the current Plasmite executable and starts the service, so the same command upgrades Plasmite. The saved listener addresses persist until you pass `--remote-bind`; a new `SERVER` URL changes the address recipients use but keeps the listener's port. An installed server also keeps its UDP settings: `--udp` and `--udp-follow` turn them on, `--no-udp-follow` stops UDP reads, and `--no-udp` turns UDP off.
 
-To change settings, run `serve install` again with the new options. With no options it keeps the saved settings, installs the current Plasmite executable and starts the service, so the same command upgrades Plasmite. The saved listener addresses persist until you pass `--remote-bind`; a new `SERVER` URL changes the advertised address but keeps the saved listener port. On Windows, a failed update restores the previous service. If that restore also fails, the error names the recovery files; finish the recovery in an administrator terminal before you install again.
+On Windows, a failed update restores the previous service. If that restore fails too, the error names the recovery files; finish the recovery in an administrator terminal before you install again. Let automatic crash recovery finish before you stop the service: if you stop it while a crash restart is pending, Windows can start it again when the delay ends. [Windows service restarts](https://learn.microsoft.com/en-us/windows/win32/api/winsvc/nf-winsvc-changeserviceconfig2w#remarks)
 
-The service starts before sign-in only if it can reach the pool directory and network at boot:
+The service starts before anyone signs in only if it can reach the pool directory and network:
 
-- An encrypted or removable volume that unlocks or mounts after sign-in delays startup. On a FileVault Mac, someone must unlock the startup disk before macOS boots.
-- On Windows, enable Tailscale's unattended mode if clients need tailnet access before sign-in. On Linux, the `tailscaled` system service can run without a login. On macOS, the GUI client needs a user session. See [Tailscale's startup guidance](https://tailscale.com/docs/how-to/run-unattended).
-- To test startup before sign-in, reboot with the owner signed out. A service restart does not test it.
+- An encrypted or removable volume that unlocks or mounts at sign-in delays startup. A FileVault Mac needs someone to unlock the startup disk first.
+- For tailnet access before sign-in, enable Tailscale's unattended mode on Windows. On Linux, the `tailscaled` system service runs without a login. On macOS, the Tailscale app needs a signed-in user. [Tailscale's startup guidance](https://tailscale.com/docs/how-to/run-unattended)
+- To test it, reboot with the owner signed out. Restarting the service doesn't test startup at boot.
 
-#### Check server status
+### Check server status
 
-`plasmite serve status` lists the Plasmite servers running for your OS user, across all pool directories, with each one's directory and local and remote addresses. `serve status --all` adds installed servers that stopped or failed. `--dir` does not narrow either list.
+`plasmite serve status` lists the Plasmite servers running for your OS user in any pool directory, with each one's directory and local and remote addresses. `serve status --all` adds installed servers that are stopped or failed. `--dir` doesn't narrow either list.
 
-With `--format json`, each row has `pool_dir`, `pid`, `local_url` and `remote_url`; `remote_url` is `null` when the server has no client-facing HTTPS address. `--all` rows also have `managed`, `startup`, `state` (`running`, `starting`, `stopped` or `failed`), `problem` and the saved `setup`. A stopped row has a `null` PID, and its addresses describe saved settings.
+With `--format json`, each row has `pool_dir`, `pid`, `local_url` and `remote_url`, which is `null` when the server has no HTTPS address. Rows from `--all` also have `managed`, `startup`, `state` (`running`, `starting`, `stopped` or `failed`), `problem` and the saved `setup`. A stopped server has a `null` PID, and its addresses show its saved settings.
 
-`serve logs` shows the installed server's output. If the service fails before the server starts, check the service manager itself; on Windows, Event Viewer's Application log records early errors under the `Plasmite` source.
+`serve logs` shows the installed server's output. If the service fails before the server starts, check the service manager. On Windows, the Application log in Event Viewer records early errors under the source `Plasmite`.
 
 ### Use a trusted certificate
 
-Browsers and AI clients need a certificate they already trust. Use a DNS name that reaches the server and get a certificate for it from an issuer your recipients trust; its Subject Alternative Name must cover that name. Keep the private key on the server:
+Browsers and MCP clients need a certificate they already trust. Get one from an issuer your recipients trust, for a DNS name that reaches the server and appears in the certificate's Subject Alternative Name. Keep the private key on the server:
 
 ```console
 plasmite --dir ./shared serve https://pools.example.net:9743 --tls-cert /secure/path/fullchain.pem --tls-key /secure/path/privkey.pem
 ```
 
-From a recipient machine, check the server and its MCP discovery with certificate verification on. In Windows PowerShell, type `curl.exe` instead of `curl`.
+From a recipient machine, check the server and its MCP discovery with certificate checks on. In Windows PowerShell, type `curl.exe` instead of `curl`.
 
 ```console
 curl --fail --show-error https://pools.example.net:9743/healthz
 curl --fail --show-error https://pools.example.net:9743/.well-known/oauth-protected-resource/mcp
 ```
 
-For recipients to install browser trust for a certificate you supply, it must be a restricted server certificate: critical Basic Constraints `CA:false`, digital-signature use without `keyCertSign`, server-authentication use, and a DNS or IP name.
+Plasmite's browser trust setup accepts a certificate you supply only if it can't sign other certificates: critical Basic Constraints `CA:false`, digital-signature use without `keyCertSign`, server-authentication use, and a DNS or IP name.
 
-#### Serve behind an HTTPS proxy
+### Serve behind an HTTPS proxy
 
-If a proxy terminates TLS and presents its own certificate, pass that certificate with `--front-cert`; new access keys then identify the proxy's public key. Configure the proxy to verify Plasmite's backend certificate, to forward only the remote listener, and to preserve the client's `Host` header. Browser writes check `Origin` against `Host`, and `X-Forwarded-Host` does not count.
+If a proxy terminates TLS with its own certificate, pass that certificate with `--front-cert`, so new access keys carry the proxy's public key. Configure the proxy to verify Plasmite's certificate, to forward only the remote listener, and to keep the client's `Host` header: browser writes check `Origin` against `Host` and ignore `X-Forwarded-Host`.
 
-The server state keeps the `--front-cert` pin after you drop the flag. Before you switch to direct TLS, set the frontend identity to the certificate clients will see, issue keys for it, and check native access before you revoke the old keys.
+The server remembers the `--front-cert` setting after you drop the flag. Before switching to direct TLS, set the front certificate to the one clients will see, issue keys for it, check that the command line connects, and then revoke the old keys.
 
 ### Change the certificate or address
 
-Renew a certificate you supply before it expires. An installed Windows service keeps private copies, so run `serve install --tls-cert PATH --tls-key PATH` with the renewed files, plus `--front-cert PATH` behind a terminating proxy. Foreground servers and installed macOS and Linux services read their configured files at each start. The generated certificate keeps its public key across restarts.
+Renew a certificate you supply before it expires. Servers in a terminal and installed macOS and Linux services read the certificate files at each start. An installed Windows service keeps its own copies, so run `serve install --tls-cert PATH --tls-key PATH` with the renewed files, plus `--front-cert PATH` behind a terminating proxy. A generated certificate keeps its public key across restarts.
 
-| Change | Recipient action |
+| Change | What recipients do |
 | --- | --- |
-| New certificate, same public key | Native keys keep working. Approve the new certificate again if you used Plasmite's browser trust setup. |
-| Different public key | The owner issues new keys; native recipients connect again. Old keys stay valid until the owner revokes them. |
-| Different HTTPS address | Connect to the new address. The same key works only if the public key still matches. Authorize MCP clients again. |
+| New certificate, same public key | Keys keep working. Approve the new certificate again in the browser if you set up browser trust. |
+| Different public key | The owner issues new keys, and recipients connect again. Old keys work until the owner revokes them. |
+| Different HTTPS address | Connect to the new address. A key still works if the public key didn't change. Approve MCP clients again. |
 
-A certificate change does not end browser sessions or MCP grants. Revoke old keys to end their access.
-
-### Protect server and client state
-
-The server keeps its identity, key records, browser sessions and MCP grants in `.plasmite-serve` inside the pool directory; on Windows, the installed service keeps its logs there too. Protect that directory and its backups: restoring an older copy restores any access revoked since.
-
-On Windows, use a file system with access control lists, such as NTFS. Plasmite restricts private state to your account, SYSTEM, administrators and the installed service's virtual account. It refuses state with unsafe permissions, hard links, junctions or other reparse points, and it may record the names of the pool path's parent folders so Windows can stop them from moving while the server runs.
-
-Plasmite stores saved client connections in these directories.
-
-| Platform | Directory |
-| --- | --- |
-| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/plasmite` |
-| macOS | `~/Library/Application Support/Plasmite` |
-| Windows | `%APPDATA%\Plasmite`, with credentials encrypted for your account |
-
-If Plasmite reports unsafe permissions, it names the directory and prints the repair command. On Linux and macOS, run `chmod 700` on that directory. On Windows, run the PowerShell command from the error, as the account that uses the saved connections; it gives your account, SYSTEM and Administrators access and turns off inherited access. If the path is a symlink or junction, restore the real directory first.
+A certificate change doesn't end browser sessions or MCP access. Revoke old keys to end it.
 
 ### Use Tailscale
 
-Install and connect Tailscale on both machines. Find the owner's numeric tailnet IP and full MagicDNS name in the Tailscale client and use them in place of the examples below; keep the same full name and port in every Plasmite command. [MagicDNS](https://tailscale.com/docs/features/magicdns) resolves machine names; it does not find Plasmite pools.
+Install and connect Tailscale on both machines. Find the owner's tailnet IP and full MagicDNS name in the Tailscale app, use them in place of the examples below, and keep the same name and port in every Plasmite command. MagicDNS resolves machine names; it doesn't find pools.
 
 Bind the HTTPS listener to the tailnet interface only:
 
@@ -263,42 +260,34 @@ Bind the HTTPS listener to the tailnet interface only:
 plasmite --dir ./shared serve https://node.tail123.ts.net:9743 --remote-bind 100.101.102.103:9743
 ```
 
-Invite and connect recipients using the tailnet address. For IPv6, bind an address such as `[fd7a:115c:a1e0::abcd]:9743`. The tailnet must allow the port, and recipients still need a named access key for the pool directory. Native clients can use the generated certificate. Browser access needs browser trust, and MCP also needs trust in the client itself. [Invite recipients](#share-your-first-pool) · [Browser trust](#open-pools-in-a-browser) · [MCP trust](#connect-an-ai-client)
+For IPv6, bind an address such as `[fd7a:115c:a1e0::abcd]:9743`. The tailnet's access rules must allow the port, and recipients still need an access key. The command line works with the generated certificate; browsers and MCP clients need trust as described above.
 
-If you cannot bind the tailnet interface, a [raw TCP Serve forwarder](https://tailscale.com/docs/reference/tailscale-cli/serve) keeps Plasmite's TLS intact:
+If you can't bind the tailnet interface, forward raw TCP with [`tailscale serve`](https://tailscale.com/docs/reference/tailscale-cli/serve), which leaves Plasmite's TLS intact:
 
 ```console
 plasmite --dir ./shared serve https://node.tail123.ts.net:9743 --remote-bind 127.0.0.1:9743
 tailscale serve --tcp=9743 tcp://127.0.0.1:9743
 ```
 
-Run `tailscale serve` in a separate terminal and press Ctrl+C there to stop forwarding. Plasmite presents its own certificate through this route. If you add `--bg` for a persistent route, remove it with `tailscale serve --tcp=9743 --bg off`. Revoke the Plasmite key to end application access.
+Run `tailscale serve` in its own terminal and press Ctrl+C there to stop forwarding. If you add `--bg` to keep the route, remove it later with `tailscale serve --tcp=9743 --bg off`. A `tailscale serve` route that terminates HTTPS counts as a proxy: follow [Serve behind an HTTPS proxy](#serve-behind-an-https-proxy). Never forward port `9700`. [Funnel](https://tailscale.com/docs/features/tailscale-funnel) publishes a service to the Internet and needs its own review.
 
-Never forward the local port `9700`. [Funnel](https://tailscale.com/docs/features/tailscale-funnel) publishes a service to the Internet and needs its own review. A Serve setup that terminates HTTPS must pin the frontend certificate, verify backend TLS and preserve `Host`. Before you rely on a tailnet deployment, connect, feed, follow and revoke from a recipient. [Platform validation](../validation/README.md) lists what Plasmite's own checks covered.
+Before you rely on a tailnet setup, connect, feed, follow and revoke from a recipient machine. [Platform checks](../validation/README.md) lists what Plasmite's own tests covered.
 
-If a Tailscale connection fails, see [Troubleshoot a connection](#troubleshoot-a-connection).
+### Protect server and client state
 
-## Send and read over UDP
+The server keeps its certificate, key records, browser sessions and MCP grants in `.plasmite-serve` inside the pool directory, and on Windows the installed service writes its logs there too. Protect that directory and its backups: restoring an old copy brings back any access revoked since.
 
-Use UDP when a sender can live with a message being lost, duplicated or reordered, such as frequent sensor readings. `--udp` adds a listener to the same server and directory:
+On Windows, keep it on a file system with access control lists, such as NTFS. Plasmite limits private state to your account, SYSTEM, Administrators and the service's virtual account. It refuses state with unsafe permissions, hard links, junctions or other reparse points. It may record the pool path's parent folders so Windows can stop them from moving while the server runs.
 
-```console
-plasmite --dir ./shared pool create sensors
-plasmite --dir ./shared serve --udp
-plasmite feed udp://127.0.0.1:9701/sensors '{"temp_c": 21.4}'
-```
+Recipients' saved connections live in:
 
-Bare `--udp` listens on `127.0.0.1:9701`. Use `--udp=IP:PORT` to bind another numeric address. The listener checks no credentials. Bind it on a trusted network and limit which devices can reach it. Use HTTPS when you need authentication or a receipt confirming the server stored a message.
+| Platform | Directory |
+| --- | --- |
+| Linux | `${XDG_CONFIG_HOME:-$HOME/.config}/plasmite` |
+| macOS | `~/Library/Application Support/Plasmite` |
+| Windows | `%APPDATA%\Plasmite`, with credentials encrypted for your account |
 
-Devices can send [JSON](../cookbook.md#send-json-without-plasmite-on-the-device) or [raw bytes](../cookbook.md#send-raw-bytes-without-plasmite-on-the-device). To read over UDP too, start the server with `--udp-follow` and use `udp://HOST:PORT/POOL` with `fetch`, `follow` or `duplex`. Anyone who can reach that listener can read every pool it serves. [UDP limits](#udp-limits)
-
-An installed server keeps its UDP settings through restarts and updates. Enable input with `serve install --udp` and reads with `serve install --udp-follow`. `serve install --no-udp-follow` withdraws reads and keeps input; `serve install --no-udp` removes both.
-
-## Connect an AI client
-
-A shared server exposes MCP at its HTTPS `/mcp` endpoint. [Deploy a certificate](#use-a-trusted-certificate) that both the client and browser trust. Give the recipient the endpoint URL and a [named access key](#share-your-first-pool), then send them to the [agent setup guide](../agents.md#connect-an-agent).
-
-The approval page shows the client metadata hostname and the callback. Plasmite fetches client metadata directly from public HTTPS hosts on port 443 and checks the certificate. It follows no redirects and loads no remote images on the approval page. Clients that support credential renewal can refresh while the callback stays registered and the access key stays active. Changing the server address requires fresh approval. Revoking the access key also ends its MCP grants.
+If Plasmite reports unsafe permissions, it names the directory and prints a fix. On Linux and macOS, run `chmod 700` on that directory. On Windows, run the PowerShell command from the error as the account that uses the connections; it gives that account, SYSTEM and Administrators access and turns off inherited access. If the path is a symlink or junction, restore the real directory first.
 
 ## Troubleshoot a connection
 
@@ -308,46 +297,41 @@ Start with:
 plasmite access status https://pools.example.net:9743
 ```
 
-The report answers three questions: did this OS account save credentials, can it reach the server, and does the server accept its key? On macOS and Windows it also reports the certificate's browser trust state and fingerprint.
+It reports whether this OS account saved credentials, whether the server answers, and whether the server accepts the key. On macOS and Windows it also reports browser trust and the certificate fingerprint.
 
 | Symptom | What to check or do |
 | --- | --- |
-| Server unreachable | Check the hostname, port, running server and firewall route. With Tailscale, use `tailscale ping` and check the tailnet rules. |
+| Server unreachable | Check the hostname, port, that the server is running, and the firewall. With Tailscale, run `tailscale ping` and check the tailnet's access rules. |
 | No saved credentials | Run `access connect` as the OS account that runs the command. |
-| Key rejected | Ask the owner to check `access keys` for revocation and confirm the key belongs to this server. |
-| Certificate name, expiry or public-key mismatch | Check the exact address and ask the owner to fix the certificate or issue a key for its new public key. Keep verification on. |
-| Native access works; browser rejects the certificate | Reconnect in an interactive terminal and complete browser trust setup, or serve a certificate the browser already trusts. Check expiry and device policy. |
-| Browser works; MCP fails before login | The AI client needs certificate trust too. Serve a certificate both trust. |
-| Server reachable outside the tailnet | Check `--remote-bind`. The default HTTPS listener binds every IPv4 interface. |
-| Access survives a Tailscale disconnect | Check for another network route to the listener. Revoke the Plasmite key to withdraw access. |
-| Browser setup fails or you decline it | The native connection still works. Retry in a signed-in interactive terminal. |
-| Windows reports unsafe state permissions | Use NTFS and inspect the named directory. Keep Plasmite's private ownership and permissions. |
+| Key rejected | Ask the owner to check `access keys` for a revoked key, and confirm the key came from this server. |
+| Certificate name, expiry or public key doesn't match | Check the exact address. Ask the owner to fix the certificate or issue a key for its new public key. Keep certificate checks on. |
+| Command line works, browser rejects the certificate | Run `access connect` in an interactive terminal and finish browser setup, or ask the owner to use a trusted certificate. Check expiry and device policy. |
+| Browser setup fails or you declined it | The command line still works. Retry in a terminal in a signed-in desktop session. |
+| Browser works, MCP fails before sign-in | The MCP client needs to trust the certificate too. Use a certificate both trust. |
+| Server reachable from outside the tailnet | Check `--remote-bind`. By default the HTTPS listener binds every IPv4 interface. |
+| Access continues after leaving Tailscale | Look for another network route to the listener. Revoke the key to end access. |
+| Windows reports unsafe permissions | Use NTFS and check the named directory. Keep the private ownership and permissions Plasmite set. |
 
 ## Reference
 
-Run `plasmite serve --help` and `plasmite access --help` for every option. See the [CLI guide](../cli.md) for pool addresses and output, and the [contract](../../spec/v2/SPEC.md) for [HTTP](../../spec/v2/SPEC.md#http) and [MCP](../../spec/v2/SPEC.md#mcp) behavior.
+`plasmite serve --help` and `plasmite access --help` list every option. The [CLI guide](../cli.md) covers pool addresses and output, and the [specification](../../spec/v2/SPEC.md) defines [HTTP](../../spec/v2/SPEC.md#http) and [MCP](../../spec/v2/SPEC.md#mcp) behavior.
 
 ### Start a server from a script
 
-A script that starts a foreground server can pass `plasmite serve --ready-file PATH`. After all listeners start, Plasmite writes the bound HTTPS address there as plain `host:port` text, with brackets around an IPv6 address. Use a new path for each run. If Plasmite cannot write the file, it shuts down and reports the error.
+A script that runs a server in the foreground can pass `--ready-file PATH`. Once every listener is up, Plasmite writes the HTTPS address there as plain `host:port` text, with brackets around an IPv6 address. Use a new path for each run. If Plasmite can't write the file, it shuts down and reports the error.
 
-### HTTP limits and capacity
+### HTTP limits
 
-The HTTPS listener accepts up to 2,048 connections, including connections that have yet to authenticate. An HTTP/1.1 event stream occupies a connection for its lifetime. Its agent can use a second connection to fetch a message while the stream stays open. HTTP/2 can carry both requests on one connection.
+- **Connections:** the HTTPS listener accepts up to 2,048, counting connections that haven't signed in yet and idle connections. On Unix, the server raises its open-file limit toward 4,096 when the system allows, and uses at most half the available file descriptors for connections.
+- **Live reads:** each HTTP listener allows 1,536 at once, across HTTP follows, MCP follow calls and MCP event streams. Over HTTP/1.1, each live read holds a connection open, so a client that also fetches needs a second connection. HTTP/2 carries both on one.
+- **Other requests:** each listener runs up to 64 finite fetches, 64 other MCP calls and 64 short storage operations at once. These wait up to two seconds for a slot before returning `Busy`; a live read returns `Busy` as soon as the limit is full.
+- **Timeouts:** 5 seconds for the TLS handshake, 10 seconds for HTTP/1.1 headers, and 30 seconds of silence in a request body. A read has 30 seconds to open and a finite fetch 30 seconds per response, and a follow ends if its output stalls for 30 seconds. HTTP/2 clients get a ping every 15 seconds and are closed if they don't answer within 10.
+- **Sign-in:** the MCP approval page allows 30 requests per minute from each TCP source address, and each source can hold 32 pending approvals, 8 of them for one client. Behind a proxy, all clients share the proxy's address.
 
-- The server closes a TLS handshake after 5 seconds, waits at most 10 seconds for HTTP/1.1 headers, and times out a request body after 30 seconds without data.
-- It pings HTTP/2 clients every 15 seconds and closes connections that fail to answer within 10 seconds. Idle connections that answer still count toward the limit.
-- Each HTTP listener admits up to 1,536 live reads across HTTP follows, MCP follow calls and MCP event streams. Live reads share one waiter per watched pool file. Each listener separately allows 64 finite fetches, 64 ordinary MCP calls and 64 short storage operations at a time.
-- A finite fetch, ordinary MCP call or short storage operation waits up to two seconds for its own slot before returning `Busy`. Live reads return `Busy` as soon as their slots fill.
-- A read has 30 seconds to open, a finite fetch has 30 seconds per response, and an HTTP follow ends if its output stalls for 30 seconds.
-- The OAuth authorization page allows 30 requests per minute per TCP source address. Each source can hold 32 pending approvals, with up to 8 for the same client. A reverse proxy shares one source address among its clients.
-
-On Unix, the server raises its soft open-file limit toward 4,096 when the hard limit allows it. The HTTPS listener uses at most half the available descriptors so files and other sockets can still open.
-
-With 1,032 live reads across ten pools and one stalled follower, all three test hosts sustained 20 writes/s and met the p95 targets of 50 ms for short calls and 100 ms to the last matching watcher. The Mac also met both targets at 100 writes/s with shared HTTP/2 or separate HTTP/1.1 connections. The Linux x64 guest did so with shared HTTP/2. The Windows x64 guest fell behind at 100 writes/s. See the full results for the tested message size, resource use and connection mix. [Watcher capacity results](../performance/watcher-capacity/README.md)
+[Watcher capacity](../performance/watcher-capacity/README.md) measures how many live readers a server keeps up with.
 
 ### UDP limits
 
-Each datagram carries one feed and must fit in 65,507 bytes, including the pool name. The hub stores raw bytes in `data.bytes`. Device JSON carries tags at the top level. Use `meta.source` for the device’s label and `meta.types` for marked byte fields. The listener discards datagrams with any other metadata key, including `meta.sender`.
+Each datagram carries one message and must fit in 65,507 bytes, including the pool name. The server stores raw bytes in `data.bytes`. JSON from a device carries tags at the top level and may set `meta.source` for the device's label and `meta.types` for byte fields; the server discards datagrams with any other metadata, including `meta.sender`.
 
-UDP readers receive messages in arrival order, including late messages and duplicates. A fetch can finish with messages still in flight. A feed can fit on the wire and grow past the limit as a JSON reply. The server counts it as an oversized skip. The UDP listener checks that a client can receive replies before starting a subscription, admits up to 64 subscriptions independently of HTTP, and keeps slow followers from holding up input. [Device wire protocol](../../spec/udp/v2/SPEC.md#subscription-lifecycle)
+UDP readers get messages in the order they arrived, including late messages and duplicates, and a fetch can finish while messages are still in flight. A message small enough to send can still grow past the limit once encoded as a JSON reply; the server counts it as skipped for size. Before starting a subscription, the server checks that the client can receive replies. It allows 64 UDP subscriptions, separate from the HTTP limits, and a slow reader can't hold up incoming messages. [Device wire protocol](../../spec/udp/v2/SPEC.md#subscription-lifecycle)
