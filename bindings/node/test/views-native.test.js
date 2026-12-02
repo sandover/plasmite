@@ -212,6 +212,19 @@ test('native byte views preserve bytes and export independent mutable buffers', 
 });
 
 
+test('large payload strings retain every code point across the native conversion', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-text-'));
+  const client = new Client(dir), pool = client.createPool('strings', 1024 * 1024);
+  t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  for (const text of ['a'.repeat(1023), 'é'.repeat(512), '東京🚀\0'.repeat(1000),
+    'x'.repeat(8192), 'x'.repeat(8192) + '🚀']) {
+    const { seq } = await pool.feed({ text });
+    const message = await pool._getView(BigInt(seq));
+    assert.equal(message.data.text, text);
+    assert.equal(field(message, 'text'), text);
+  }
+});
+
 test('native conversion preserves stored key order and exact scalar semantics', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-conversion-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);

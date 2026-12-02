@@ -1522,6 +1522,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-large-payload-strings-mac-2026-12-02",
+          "archive": "node-large-payload-strings-mac-2026-12-02.tar.gz",
+          "prefix": "node-large-payload-strings-mac-2026-12-02",
+          "sha256": "28896c64002c19e0c2b4379c9e8a81d5a12634ca826b7853471821486587bc83"
+        },
+        {
           "id": "node-replay-getters-utf8-mac-2026-12-02",
           "archive": "node-replay-getters-utf8-mac-2026-12-02.tar.gz",
           "prefix": "node-replay-getters-utf8-mac-2026-12-02",

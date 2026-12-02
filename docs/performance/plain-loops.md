@@ -155,6 +155,44 @@ comparisons, metadata-only and payload-only reads, and a 16 KiB payload.
 python3 scripts/benchmark_catalog.py restore plain-loops node-replay-getters-utf8-mac-2026-12-02 OUTPUT
 ```
 
+### Large strings in Node message data
+
+An 8 KiB ASCII string in the payload already replayed faster in 2.0 than
+in 1.3. Dense non-ASCII strings took longer. Sampling the checked replay
+loop on macOS located the extra work in V8's UTF-8 decoder when the native
+binding returned a payload field. On strings of at least 1,024 UTF-8 bytes,
+the local candidate copies ASCII directly into a one-byte JavaScript string.
+For non-ASCII text it uses `encoding_rs` to convert the snapshot's checked
+bytes to UTF-16 before passing them to V8.
+
+Twelve rounds on a physical M5 Pro Mac with Node 26.13.0 compared published
+1.3.0, the local release build at `4ecd47ee`, and the candidate. Each message
+carried two short tags and a text field inside an object. Each process
+checked every sequence, payload and tag. The table gives median elapsed
+milliseconds (minimum–maximum). All six build orders ran twice.
+
+| Payload text | Messages | 1.3.0, ms | 2.0 before, ms | Candidate, ms |
+| --- | ---: | ---: | ---: | ---: |
+| 8 KiB ASCII | 2,000 | 34.1 (33.6–37.1) | 28.4 (27.3–31.4) | 28.4 (26.8–30.5) |
+| 8 KiB Japanese | 2,000 | 41.4 (41.1–45.8) | 54.7 (53.4–64.5) | 27.3 (27.0–29.2) |
+| 8 KiB emoji | 2,000 | 41.4 (39.8–45.2) | 58.1 (56.0–61.7) | 31.6 (29.7–35.8) |
+| 8 KiB accented Latin | 2,000 | 42.4 (41.1–52.1) | 60.2 (58.1–68.7) | 33.4 (30.8–41.6) |
+| 8 KiB ASCII ending in one emoji | 2,000 | 40.8 (40.2–50.5) | 38.0 (30.5–39.3) | 36.8 (29.5–40.8) |
+| 256 KiB Japanese | 160 | 68.4 (65.6–75.3) | 105.6 (101.6–112.0) | 33.3 (31.7–35.8) |
+| 1 MiB ASCII | 48 | 55.3 (54.7–64.3) | 28.7 (28.0–30.5) | 28.2 (27.4–30.0) |
+
+Short tag lists, early exit from a list with an 8 KiB tag, and reading only
+metadata had overlapping timing ranges with the previous build. The archive
+also covers mixed scripts, escaped text and the conversion threshold. For
+long non-ASCII text the conversion uses a temporary buffer of up to two bytes
+per input byte. In eight separate runs of the 256 KiB Japanese workload,
+median peak process memory was 337 MiB before and
+336 MiB after, including the reference fixture.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-large-payload-strings-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader closes or the pool overwrites the record. A read now takes the snapshot and its metadata location in one call across the Go and native boundary. When callers ask for tags, Go decodes the metadata from its existing copy. The JSON writer now serializes checked data directly, preserving sorted keys, the last value of a repeated key, and native byte fields as Base64. `Data()` still returns a copy the caller can modify.

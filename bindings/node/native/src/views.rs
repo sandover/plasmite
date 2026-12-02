@@ -20,6 +20,11 @@ struct Value {
     bytes: *const u8,
     len: usize,
 }
+// The checked snapshot owns the string bytes for the duration of the copy.
+fn utf8_string(env: Env, value: Value) -> Result<JsString> {
+    unsafe { env.create_string_from_c_char(value.bytes.cast(), value.len) }
+}
+
 #[repr(C)]
 #[derive(Clone, Copy)]
 struct Entry {
@@ -223,7 +228,7 @@ impl NativeView {
             if tag.len > 256 {
                 return Ok(None);
             }
-            self.scalar(env, tag)?
+            utf8_string(env, tag)?.into_unknown()
         } else {
             env.create_uint32(count as u32)?.into_unknown()
         };
@@ -242,9 +247,20 @@ impl NativeView {
             }
             3 => env.create_double(value.integer as f64)?.into_unknown(),
             4 => env.create_double(value.real)?.into_unknown(),
-            // The checked snapshot owns this UTF-8 span for the call.
-            5 => unsafe { env.create_string_from_c_char(value.bytes.cast(), value.len) }?
-                .into_unknown(),
+            5 if value.len >= 1024 => {
+                // The snapshot parser validated the string and keeps it alive for this call.
+                let bytes = unsafe { std::slice::from_raw_parts(value.bytes, value.len) };
+                if bytes.is_ascii() {
+                    env.create_string_latin1(bytes)?
+                } else {
+                    let text = unsafe { std::str::from_utf8_unchecked(bytes) };
+                    let mut units = vec![0; bytes.len()];
+                    let len = encoding_rs::mem::convert_str_to_utf16(text, &mut units);
+                    env.create_string_utf16(&units[..len])?
+                }
+                .into_unknown()
+            }
+            5 => utf8_string(env, value)?.into_unknown(),
             _ => return Err(Error::from_reason("unsupported view scalar")),
         })
     }
