@@ -95,6 +95,36 @@ test('default metadata survives forwarding and leaves tagged messages independen
   assert.throws(() => plain.meta.tags.push('changed'), TypeError);
 });
 
+test('single-tag views preserve descriptors, detached iteration and native copies', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-single-tag-'));
+  const client = new Client(dir), pool = client.createPool('views', 65536);
+  t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  const labels = ['sensor "東"', 'x'.repeat(257)];
+  for (const tag of labels) await pool.feed({ value: 1 }, { tags: [tag] });
+  const reader = await pool.fetch();
+  const messages = await reader.readMany({ max: 2 });
+  reader.close();
+  for (const [i, message] of messages.entries()) {
+    const { meta } = message;
+    const { tags } = meta;
+    assert.equal(Object.getPrototypeOf(meta), null);
+    assert.deepEqual(Object.keys(meta), ['tags']);
+    assert.equal(Object.getOwnPropertyDescriptor(meta, 'tags').value, tags);
+    assert.deepEqual(Object.getOwnPropertyDescriptor(tags, '0'),
+      { value: labels[i], enumerable: true, writable: false, configurable: true });
+    assert.equal(Object.getOwnPropertyDescriptor(tags, 'length').writable, false);
+    const iterate = tags[Symbol.iterator];
+    assert.equal(iterate, tags[Symbol.iterator]);
+    assert.deepEqual([...iterate()], [labels[i]]);
+    assert.throws(() => tags.push('changed'), TypeError);
+    assert.throws(() => Object.defineProperty(meta, 'tags', { value: [] }), TypeError);
+    assert.deepEqual(JSON.parse(message.json).meta, { tags: [labels[i]] });
+    assert.deepEqual(toNative(meta), { tags: [labels[i]] });
+    const { seq } = await pool.feed({ meta, tags });
+    assert.deepEqual((await pool._getView(BigInt(seq))).data, { meta: { tags: [labels[i]] }, tags: [labels[i]] });
+  }
+});
+
 test('queued reads retain their pool after close', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-view-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);

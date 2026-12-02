@@ -303,6 +303,44 @@ on macOS.
 python3 scripts/benchmark_catalog.py restore plain-loops node-replay-views-mac-2026-12-02 OUTPUT
 ```
 
+### Node replay with one tag
+
+On the same Mac, the release-profile Node add-on now replays 14,000 small
+messages with one tag in 62.5 ms, down from 76.2 ms. Version 1.3.0 took
+69.6 ms. Giving every message a different tag also beat 1.3. The two 2.0
+builds used the same core library and build profile. Each sample started a
+fresh Node 26.13.0 process and checked every sequence, payload and tag.
+The table gives median milliseconds and the range across 12 balanced rounds.
+
+| Tags per message | 1.3.0 | 2.0 before | 2.0 after |
+| --- | ---: | ---: | ---: |
+| One, same tag | 69.6 (68.4–71.8) | 76.2 (71.4–91.2) | 62.5 (61.4–74.6) |
+| One, different tag on every message | 72.3 (70.3–94.2) | 81.3 (73.6–113.8) | 65.2 (62.3–78.2) |
+| None | 66.6 (65.6–69.1) | 44.1 (42.6–45.7) | 43.8 (43.0–58.4) |
+| Two | 74.4 (73.5–76.3) | 90.9 (89.3–94.7) | 90.6 (89.2–92.1) |
+
+Version 1.3 built an ordinary JavaScript tag array when it parsed the message.
+In 2.0, reading `message.meta`, looking up `tags`, and iterating the array
+each called the native add-on. The first two calls also built
+descriptors for JavaScript views. In six runs of the old release build over
+the same tagged pool, checking sequence and data alone took 40 ms. Adding a
+metadata access brought the median to 58 ms. The full check took 77 ms.
+
+When the only visible metadata field holds one tag of up to 256 UTF-8 bytes,
+the add-on returns the tag and both native node locations in one call.
+JavaScript reads the tag from a read-only array. Forwarding the metadata or
+the array uses the original snapshot. Longer tags stay lazy, so inspecting
+metadata alone can avoid copying a long string.
+
+The earlier 108 ms result used the development-profile add-on. In a separate
+six-round comparison under that profile, the repeated-tag median fell from
+120.5 to 107.1 ms, and 1.3 took 75.5 ms. The release profile is the one the
+packaging workflow now uses. Both comparisons cover local replay on macOS.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-one-tag-replay-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader

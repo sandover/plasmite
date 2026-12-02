@@ -154,7 +154,7 @@ impl NativeView {
         let allocation = self.owner.1.as_ref().unwrap_or(&self.owner).clone();
         Owned(pointer, Some(allocation))
     }
-    fn lookup_key(&self, env: Env, parent: ValueRef, key: &str) -> Result<JsUnknown> {
+    fn child(&self, env: Env, parent: ValueRef, key: &str) -> Result<ValueRef> {
         let mut out = ValueRef {
             owner: ptr::null(),
             offset: 0,
@@ -163,11 +163,18 @@ impl NativeView {
         if unsafe { pls_value_get(parent, key.as_ptr(), key.len(), &mut out, &mut err) } != 0 {
             return Err(take_error(env, err)?);
         }
-        if out.owner.is_null() {
-            Ok(env.get_undefined()?.into_unknown())
-        } else {
-            self.descriptor(env, out)
+        Ok(out)
+    }
+    fn element(&self, env: Env, parent: ValueRef, index: u32) -> Result<ValueRef> {
+        let mut out = ValueRef {
+            owner: ptr::null(),
+            offset: 0,
+        };
+        let mut err = ptr::null_mut();
+        if unsafe { pls_value_index(parent, index, &mut out, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
         }
+        Ok(out)
     }
     fn read(&self, env: Env, node: u32) -> Result<Value> {
         let mut value = Value::default();
@@ -178,6 +185,9 @@ impl NativeView {
         Ok(value)
     }
     fn descriptor(&self, env: Env, reference: ValueRef) -> Result<JsUnknown> {
+        if reference.owner.is_null() {
+            return Ok(env.get_undefined()?.into_unknown());
+        }
         let value = self.read(env, reference.offset as u32)?;
         if value.kind < 6 {
             return self.scalar(env, value);
@@ -196,6 +206,28 @@ impl NativeView {
             object.set_named_property("count", value.len as u32)?;
         }
         Ok(object.into_unknown())
+    }
+    fn single_tag_fields(&self, env: Env, meta: ValueRef) -> Result<Option<JsObject>> {
+        // Checked metadata always contains tags. Any other visible field needs
+        // the regular object view so callers can still inspect it.
+        if self.read(env, meta.offset as u32)?.len != 1 {
+            return Ok(None);
+        }
+        let tags = self.child(env, meta, "tags")?;
+        if self.read(env, tags.offset as u32)?.len != 1 {
+            return Ok(None);
+        }
+        let first = self.element(env, tags, 0)?;
+        let tag = self.read(env, first.offset as u32)?;
+        // Keep long strings lazy when the caller only inspects metadata.
+        if tag.len > 256 {
+            return Ok(None);
+        }
+        let mut fields = env.create_array_with_length(3)?;
+        fields.set_element(0, env.create_uint32(meta.offset as u32)?)?;
+        fields.set_element(1, env.create_uint32(tags.offset as u32)?)?;
+        fields.set_element(2, self.scalar(env, tag)?)?;
+        Ok(Some(fields))
     }
     fn scalar(&self, env: Env, value: Value) -> Result<JsUnknown> {
         Ok(match value.kind {
@@ -313,7 +345,13 @@ impl NativeView {
                 return Ok(env.get_null()?.into_unknown());
             }
         }
-        self.lookup_key(env, unsafe { pls_view_root(self.owner.0) }, "meta")
+        let meta = self.child(env, unsafe { pls_view_root(self.owner.0) }, "meta")?;
+        if share_default == Some(true)
+            && let Some(fields) = self.single_tag_fields(env, meta)?
+        {
+            return Ok(fields.into_unknown());
+        }
+        self.descriptor(env, meta)
     }
     #[napi(getter)]
     pub fn seq(&self) -> BigInt {
@@ -325,28 +363,11 @@ impl NativeView {
     }
     #[napi]
     pub fn lookup(&self, env: Env, node: u32, key: String) -> Result<JsUnknown> {
-        self.lookup_key(env, self.reference(node), &key)
+        self.descriptor(env, self.child(env, self.reference(node), &key)?)
     }
     #[napi]
     pub fn has(&self, env: Env, node: u32, key: String) -> Result<bool> {
-        let mut out = ValueRef {
-            owner: ptr::null(),
-            offset: 0,
-        };
-        let mut err = ptr::null_mut();
-        if unsafe {
-            pls_value_get(
-                self.reference(node),
-                key.as_ptr(),
-                key.len(),
-                &mut out,
-                &mut err,
-            )
-        } != 0
-        {
-            return Err(take_error(env, err)?);
-        }
-        Ok(!out.owner.is_null())
+        Ok(!self.child(env, self.reference(node), &key)?.owner.is_null())
     }
     #[napi]
     pub fn at(&self, env: Env, node: u32, index: u32) -> Result<JsUnknown> {
@@ -359,15 +380,7 @@ impl NativeView {
                 .create_uint32(unsafe { *value.bytes.add(index as usize) } as u32)?
                 .into_unknown());
         }
-        let mut out = ValueRef {
-            owner: ptr::null(),
-            offset: 0,
-        };
-        let mut err = ptr::null_mut();
-        if unsafe { pls_value_index(self.reference(node), index, &mut out, &mut err) } != 0 {
-            return Err(take_error(env, err)?);
-        }
-        self.descriptor(env, out)
+        self.descriptor(env, self.element(env, self.reference(node), index)?)
     }
     #[napi]
     pub fn keys(&self, env: Env, node: u32) -> Result<Vec<String>> {

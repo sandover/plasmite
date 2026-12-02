@@ -76,10 +76,11 @@ class ViewHandler {
   }
 }
 
-Object.assign(ViewHandler.prototype, {
+const readonlyTraps = {
   set: readonly, defineProperty: readonly, deleteProperty: readonly,
   setPrototypeOf: readonly, preventExtensions: readonly,
-});
+};
+Object.assign(ViewHandler.prototype, readonlyTraps);
 
 class MetadataHandler extends ViewHandler {
   value(key) {
@@ -88,6 +89,27 @@ class MetadataHandler extends ViewHandler {
     return super.value(key);
   }
 }
+
+// These two containers already have their values in JS. Keep the same
+// property descriptors and mutation errors as the lazy native views.
+const readonlyFields = {
+  ...readonlyTraps,
+  getOwnPropertyDescriptor(target, key) {
+    const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
+    if (descriptor) descriptor.writable = false;
+    return descriptor;
+  },
+};
+
+function* singleTagIterator(tag) { yield tag; }
+
+class TagArrayHandler {
+  get(target, key, receiver) {
+    if (key === Symbol.iterator) return this.iterator ??= singleTagIterator.bind(undefined, target[0]);
+    return Reflect.get(target, key, receiver);
+  }
+}
+Object.assign(TagArrayHandler.prototype, readonlyFields);
 
 function* emptyIterator() {}
 
@@ -261,7 +283,17 @@ class NativeBackend {
   dataNode() { return this.owner.dataNode(); }
   metadataView(message) {
     const descriptor = this.owner.metadata(this.defaultMetadata !== undefined);
-    return descriptor === null ? this.defaultMetadata() : message.createView(descriptor, MetadataHandler);
+    if (descriptor === null) return this.defaultMetadata();
+    if (Array.isArray(descriptor)) {
+      const [node, tagsNode, tag] = descriptor;
+      const target = Object.defineProperty([tag], "length", { writable: false });
+      const tags = new Proxy(target, new TagArrayHandler());
+      const meta = new Proxy({ __proto__: null, tags }, readonlyFields);
+      refs.set(tags, { backend: this, node: tagsNode });
+      refs.set(meta, { backend: this, node });
+      return meta;
+    }
+    return message.createView(descriptor, MetadataHandler);
   }
   lookup(node, key) { return this.owner.lookup(node, key); }
   at(node, index) { return this.owner.at(node, index); }
