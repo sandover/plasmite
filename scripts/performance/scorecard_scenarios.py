@@ -2,6 +2,7 @@
 
 import argparse
 from contextlib import ExitStack
+from dataclasses import replace
 import json
 from pathlib import Path
 import random
@@ -20,6 +21,10 @@ from performance.load_schedule import reading
 
 HERE = Path(__file__).resolve().parent
 WAIT_SECONDS = 10
+BULK_BATCH = 64
+RUST_SINGLE = "Rust one message at a time"
+RUST_BATCH = "Rust feed and follow in batches of 64"
+CLI_PIPE = "CLI peak sustained pipe feed and follow"
 IMAGE_FIXTURE = HERE / "fixtures" / "scorecard-image.json"
 
 
@@ -95,28 +100,33 @@ def capacity_trials(builds, directory, smoke):
                        "oldest": first, "newest": limit, "retained": limit - first + 1}
 
 
-def bulk_trial(build, surface, source, count):
+def bulk_trial(build, method, source, count):
     with tempfile.TemporaryDirectory(prefix="plasmite-bulk-") as scratch, ExitStack() as stack:
         pool = Path(scratch) / "bulk.plasmite"
         load.create(build, pool, 64 << 20)
         cli = build.drivers["cli"]
-        if surface == "CLI":
+        if method == CLI_PIPE:
             subprocess.run([*cli.command, "warmup", pool], check=True, timeout=10)
             first = 2
         else:
             first = 1
-        driver = build.drivers[surface.lower()]
+        driver = cli if method == CLI_PIPE else build.drivers["rust"]
+        batch = method == RUST_BATCH
+        if batch:
+            driver = replace(driver, environment={**driver.environment, "PLASMITE_BENCH_BATCH": "1"})
         reader = load.start_worker(stack, driver, "read", pool, "reader", count, target=pool.as_posix())
         load.await_ready([reader])
         last = first + count - 1
         began = time.time_ns()
-        if surface == "CLI":
+        if method == CLI_PIPE:
             command = [build.cli, "feed", pool, "--format", "json", "--input-format", "json"]
             receipts = subprocess.run(command, input=source.read_bytes(), stdout=subprocess.PIPE,
                                       check=True, timeout=60).stdout
         else:
-            subprocess.run([*driver.command, "capacity-fill", pool.as_posix(), "json",
-                            FIXTURE, str(first), str(last)], check=True, timeout=60)
+            command = [*driver.command, "capacity-fill", pool.as_posix(), "json", FIXTURE, str(first), str(last)]
+            if batch:
+                command.append(str(BULK_BATCH))
+            subprocess.run(command, check=True, timeout=60)
         feed_finished = time.time_ns()
         subprocess.run([*cli.command, "finish", pool], check=True, timeout=10)
         observed = reader.finish(time.monotonic() + 15)
@@ -124,7 +134,7 @@ def bulk_trial(build, surface, source, count):
         expected = list(range(first, last + 1))
         if observed["error"] or [event[:2] for event in observed["verified"]] != [[n, n] for n in expected]:
             raise ValueError("bulk reader did not check every expected message")
-        if surface == "CLI" and [json.loads(line)["seq"] for line in receipts.splitlines()] != expected:
+        if method == CLI_PIPE and [json.loads(line)["seq"] for line in receipts.splitlines()] != expected:
             raise ValueError("CLI bulk feed did not acknowledge every expected sequence")
         checked = max(event[2] for event in observed["verified"])
         elapsed = max(feed_finished, checked) - began
@@ -141,12 +151,15 @@ def bulk_trials(builds, rounds, smoke):
         with source.open("w", encoding="utf-8") as stream:
             for sequence in range(2, count + 2):
                 stream.write(json.dumps(reading(sequence), separators=(",", ":")) + "\n")
-        for surface in ("Rust", "CLI"):
+        for method in (RUST_SINGLE, RUST_BATCH, CLI_PIPE):
             for index in range(rounds):
                 for build in builds if index % 2 == 0 else reversed(builds):
-                    yield {"build": build.name, "surface": surface, "round": index,
-                           "fixture_sha256": file_hash(source if surface == "CLI" else FIXTURE),
-                           **bulk_trial(build, surface, source, count)}
+                    trial = {"build": build.name, "method": method, "round": index,
+                             "fixture_sha256": file_hash(source if method == CLI_PIPE else FIXTURE)}
+                    if method == RUST_BATCH and build.pool_format == "binary":
+                        yield {**trial, "reason": "1.x has no Rust batch API"}
+                        continue
+                    yield {**trial, **bulk_trial(build, method, source, count)}
 
 
 def cpu_readers(psutil, workers, surface):

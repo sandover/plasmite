@@ -5,7 +5,8 @@ from io import StringIO
 import unittest
 from types import SimpleNamespace
 
-from bench_scorecard import change, display, parse_args, row, summarize, table
+from bench_local_load import validate
+from bench_scorecard import LIVE, change, display, live_workload, parse_args, row, summarize, table
 from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
 
@@ -32,10 +33,16 @@ class ScorecardTests(unittest.TestCase):
             for value in values
         )
         self.assertEqual(rows[0]["builds"]["baseline"], {"median": 5, "min": 3, "max": 7, "n": 3})
-        self.assertIn("-60.0%", table(rows))
-        self.assertEqual(change({"median": 0}, {"median": 5}), "—")
+        self.assertIn("2.5× faster", table(rows))
+        self.assertEqual(change({"median": 0}, {"median": 5}, "ms"), "Rose from zero")
+        self.assertEqual(change({"median": 100}, {"median": 53}, "messages/s"), "47% slower")
+        self.assertEqual(change({"median": 50}, {"median": 100}, "s"), "100% longer")
+        self.assertEqual(change({"median": 59_850}, {"median": 126_700}, "messages/s"), "2.1× faster")
+        self.assertEqual(change({"median": 1_826}, {"median": 3_173}, "messages retained"), "1.74× as many")
         self.assertEqual(display({"median": 12458, "min": 1.2, "max": 13500, "n": 3}),
                          "12,458 [1.2–13,500], n=3")
+        self.assertEqual(display({"median": 0.1276, "min": 0.1228, "max": 0.1316, "n": 3}),
+                         "0.13 [0.12–0.13], n=3")
 
     def test_unavailable_does_not_become_zero(self):
         rows = summarize([row("rate", "messages/s", "baseline", reason="No released native addon"),
@@ -57,6 +64,13 @@ class ScorecardTests(unittest.TestCase):
         cases = fixtures()
         self.assertTrue(cases["192 KiB PNG"][1].startswith(b"\x89PNG"))
         self.assertTrue(275 <= len(cases["agent handoff"][1]) <= 325)
+
+    def test_live_workloads_use_a_valid_quiet_rate(self):
+        for name in LIVE:
+            for smoke in (False, True):
+                with self.subTest(name=name, smoke=smoke):
+                    validate(live_workload(name, smoke))
+        self.assertEqual(live_workload("latency", False)["rates"], [5])
 
 
 if __name__ == "__main__":

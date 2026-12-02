@@ -11,6 +11,9 @@ from threading import Thread
 from time import perf_counter_ns, sleep
 
 
+PACE_NS = 100_000_000
+
+
 def message(identifier):
     return {"id": identifier, "device": "roof", "reading": 21}
 
@@ -20,15 +23,33 @@ def call(cli, *args, environment, input=None):
                                    text=True, encoding="utf-8", timeout=60)
 
 
-def echo(link, count):
-    samples = []
+def paced_ticks(count):
+    deadline = perf_counter_ns() + 2 * PACE_NS
     for _ in range(count):
-        began = perf_counter_ns()
+        sleep(max(0, deadline - perf_counter_ns()) / 1e9)
+        yield perf_counter_ns()
+        deadline += PACE_NS
+
+
+def echo(link, count):
+    replies = []
+
+    def collect():
+        for _ in range(count):
+            if link.recv(1) != b"e":
+                return
+            replies.append(perf_counter_ns())
+
+    receiving = Thread(target=collect, daemon=True)
+    receiving.start()
+    starts = []
+    for began in paced_ticks(count):
+        starts.append(began)
         link.sendall(b"e")
-        if link.recv(1) != b"e":
-            raise ValueError("incorrect TCP echo")
-        samples.append(perf_counter_ns() - began)
-    return {"samples_ns": samples}
+    receiving.join(timeout=10)
+    if len(replies) != count:
+        raise ValueError("incorrect or incomplete TCP echo")
+    return {"samples_ns": [end - start for start, end in zip(starts, replies)]}
 
 
 def delivery(options, env, link):
@@ -51,13 +72,10 @@ def delivery(options, env, link):
         try:
             # A line period longer than the 1.3 poll interval gives the
             # follower a chance to park again before each write.
-            deadline = perf_counter_ns() + 200_000_000
-            for identifier in range(count):
-                sleep(max(0, deadline - perf_counter_ns()) / 1e9)
-                starts[identifier] = perf_counter_ns()
+            for identifier, began in enumerate(paced_ticks(count)):
+                starts[identifier] = began
                 writer.stdin.write(json.dumps(message(identifier)) + "\n")
                 writer.stdin.flush()
-                deadline += 100_000_000
             writer.stdin.close()
             if writer.wait(timeout=10):
                 raise ValueError("LAN feed failed")

@@ -353,6 +353,25 @@ fn main() {
         let first: u64 = args[5].parse().unwrap();
         let last: u64 = args[6].parse().unwrap();
         if args[1] == "capacity-fill" {
+            if let Some(size) = args.get(7) {
+                let size: usize = size.parse().unwrap();
+                let Fixture::Json(data) = fixture else {
+                    panic!("the throughput batch expects JSON");
+                };
+                for start in (first..=last).step_by(size) {
+                    let end = last.min(start + size as u64 - 1);
+                    let values: Vec<_> = (start..=end)
+                        .map(|id| {
+                            let mut value = data.clone();
+                            value["id"] = id.into();
+                            value
+                        })
+                        .collect();
+                    let receipts = local::feed_json_batch(&pool, &values).unwrap();
+                    assert!(receipts.into_iter().eq(start..=end));
+                }
+                return;
+            }
             for id in first..=last {
                 let sequence = match &mut fixture {
                     Fixture::Json(data) => {

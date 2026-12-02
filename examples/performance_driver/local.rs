@@ -91,6 +91,12 @@ pub fn feed_batch(pool: &Pool, ids: &[u64], bytes: &[u8], flush: bool) -> Result
         .map_err(|error| error.to_string())
 }
 
+pub fn feed_json_batch(pool: &Pool, values: &[Value]) -> Result<Vec<u64>, String> {
+    pool.feed_many(values)
+        .map(|receipts| receipts.into_iter().map(|receipt| receipt.seq()).collect())
+        .map_err(|error| error.to_string())
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BinaryRead<'a> {

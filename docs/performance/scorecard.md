@@ -24,9 +24,9 @@ Use `--unavailable baseline node 'No native 1.3 npm addon for Linux ARM64'` to r
 
 | Scenario | What it measures and checks |
 | --- | --- |
-| `bulk` | One Rust or CLI producer sends small JSON as fast as it can. A live reader checks every sequence and payload. The CLI producer receives JSON lines through a pipe into `pls feed`. |
+| `bulk` | One Rust or CLI producer sends small JSON as fast as it can. A live reader checks every sequence and payload. Rust runs one message at a time and, when the API allows it, in batches of 64. The CLI receives JSON lines through a pipe into `pls feed`. |
 | `loops` | Single feeds with checked reads and retained replay across language bindings. The report puts Python and Node ahead of C and Go. Python and Node also report timed feed and read calls separately. |
-| `latency` | One CLI writer sends at 250 messages per second. The reader checks every committed message. p50 and p95 start when the feed begins and end after the reader's check. |
+| `latency` | One CLI writer sends five messages per second. The reader checks every committed message. p50 and p95 start when the feed begins and end after the reader's check. |
 | `agent-team`, `agent-team-https` | Sixteen readers receive and check each handoff. HTTPS runs on loopback. |
 | `device-hub`, `fan-in`, `image-handoff` | Four device writers, four fan-in writers and readers, and a writer sending image-sized byte fields. Results count checked messages and show any scheduled writes that never committed. |
 | `logs-local`, `logs-https` | One CLI reads and checks 10,000 retained 16 KiB lines, then receives a live line. The headline stops at the last retained record. |
@@ -35,7 +35,7 @@ Use `--unavailable baseline node 'No native 1.3 npm addon for Linux ARM64'` to r
 | `mcp-stdio`, `mcp-https` | Feed and fetch one checked record per tool call on a running server. Both builds use MCP 2025-11-25. Pass `--mcp-client-id` with the benchmark's [public client metadata URL](transport-comparison.md) to authorize 2.x over HTTPS. |
 | `capacity` | A writer fills each pool until records roll out. The reader checks every retained record and compares the same-size pools for readings, agent handoffs, 1 KiB JSON, 16 KiB text, and PNGs. |
 | `idle` | Start one or sixteen CLI, Python, or Node readers on a quiet pool. Measure each reader's user and system CPU for ten seconds, then check that every reader receives the next message. |
-| `lan` | Over a physical network, compare bare TCP echo, HTTPS and UDP delivery, and HTTPS catch-up for a full 1 MiB pool. The sender times its feed through the acknowledgement sent after the other Mac checks the record, on one clock. UDP includes loss, duplicates and reordering. |
+| `lan` | Over a physical network, compare bare TCP echo, HTTPS and UDP delivery, and HTTPS catch-up for a full 1 MiB pool. Echo runs once per round at the same ten messages per second as delivery. The sender times its feed through the acknowledgement sent after the other Mac checks the record, on one clock. UDP includes loss, duplicates and reordering. |
 
 For `lan`, run on the serving Mac with `--lan-ssh PEER --lan-bind PRIVATE_IPV4 --lan-link 'Wi-Fi on both Macs'`. The SSH peer must be a second Mac of the same architecture with Python 3 and working key-based login. The harness copies the two CLIs into a temporary directory on the peer and removes them afterward. Add `--lan-ssh-config PATH` when the peer uses a dedicated SSH configuration. A single-host run reports a LAN gap. Physical ARM board measurements need a board and stay separate from VM measurements.
 

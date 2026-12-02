@@ -147,6 +147,10 @@ pub fn feed_batch(
     Err("1.3 does not support batches".into())
 }
 
+pub fn feed_json_batch(_pool: &Pool, _values: &[Value]) -> Result<Vec<u64>, String> {
+    Err("1.3 does not support batches".into())
+}
+
 pub type Batch = Vec<()>;
 
 pub fn next_batch(_reader: &mut Reader<'_>, _buffer: &mut Batch) -> Result<usize, String> {

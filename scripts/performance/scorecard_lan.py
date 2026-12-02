@@ -117,13 +117,7 @@ def trial(args, build, ssh, peer_cli):
         key = json.loads(cli_call([*command, "access", "invite", "wifi-scorecard",
                                   "--format", "json"]))["access_key"]
         pool = pools / "live.plasmite"
-        with listener_for(address) as listener:
-            config = {"cli": peer_cli, "host": address, "port": listener.getsockname()[1], "count": count}
-            replies, _, thread, errors = call_peer(ssh, {"echo": config}, listener)
-            thread.join(timeout=3)
-            if errors or thread.is_alive():
-                raise ValueError(f"TCP echo peer failed: {errors}")
-            yield {**replies[0], "metric": METRICS[0]}
+        config = {"cli": peer_cli, "host": address, "count": count}
         for transport, metric in zip(("https", "udp"), METRICS[1:3], strict=True):
             create(bind, pool, 1 << 20)
             cli_call([bind.cli, "feed", pool, '{"warmup":true}'])
@@ -181,20 +175,37 @@ def trial(args, build, ssh, peer_cli):
         yield {**json.loads(outcome.stdout), "metric": METRICS[3]}
 
 
+def echo_trial(args, ssh):
+    with listener_for(args.lan_bind) as listener:
+        config = {"host": args.lan_bind, "port": listener.getsockname()[1],
+                  "count": 5 if args.smoke else 30}
+        replies, _, thread, errors = call_peer(ssh, {"echo": config}, listener)
+        thread.join(timeout=3)
+        if errors or thread.is_alive():
+            raise ValueError(f"TCP echo peer failed: {errors}")
+    return {**replies[0], "metric": METRICS[0]}
+
+
+def percentiles(sample):
+    values = sample["samples_ns"]
+    if not values:
+        return {"reason": "No message acknowledgement reached the sender"}
+    return {"p50_ns": median(values),
+            "p95_ns": quantiles(values, n=20, method="inclusive")[-1] if len(values) > 1 else values[0]}
+
+
 def lan_trials(builds, args):
     if not args.lan_ssh:
+        yield {"build": "network", "metric": METRICS[0], "reason": "No second LAN host supplied"}
         for build in builds:
-            for metric in METRICS:
+            for metric in METRICS[1:]:
                 yield {"build": build.label, "metric": metric, "reason": "No second LAN host supplied"}
         return
     with staged_peer(args, builds) as (ssh, paths, peer):
         for index in range(args.rounds):
+            echo = echo_trial(args, ssh)
+            yield {"build": "network", "round": index, "peer": peer, **echo, **percentiles(echo)}
             for build in builds if index % 2 == 0 else reversed(builds):
                 for sample in trial(args, build, ssh, paths[build.label]):
-                    result = {"build": build.label, "round": index, "peer": peer, **sample}
-                    if values := sample["samples_ns"]:
-                        result["p50_ns"] = median(values)
-                        result["p95_ns"] = quantiles(values, n=20, method="inclusive")[-1] if len(values) > 1 else values[0]
-                    else:
-                        result["reason"] = "No message acknowledgement reached the sender"
-                    yield result
+                    yield {"build": build.label, "round": index, "peer": peer, **sample,
+                           **percentiles(sample)}
