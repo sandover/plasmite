@@ -341,6 +341,49 @@ packaging workflow now uses. Both comparisons cover local replay on macOS.
 python3 scripts/benchmark_catalog.py restore plain-loops node-one-tag-replay-mac-2026-12-02 OUTPUT
 ```
 
+### Why Node replay slows down with multiple tags
+
+Version 1.3 parses and freezes a JavaScript tag array as it reads each message.
+Version 2.0 defers that work. When the caller spreads a list of two or more
+tags, the binding creates views for metadata and tags, opens a native cursor,
+and requests each string separately. The cursor buffers up to 16 native node
+references. JavaScript still calls `nextValue()` for each tag and once more
+to detect the end. Separate counters on two, eight and seventeen tags confirmed
+6, 12 and 21 tag-related JavaScript-to-add-on calls per message.
+
+On the M5 Pro Mac, six rounds of Node 26.13.0 replayed 14,000 small messages
+per sample. Each comparison used a fresh process and the same seeded pool for
+its file format. All probes checked sequence and payload. The first three rows
+deliberately stop before checking tag contents. Times are median milliseconds
+with minimum and maximum in parentheses.
+
+| Work on a two-tag message | Published 1.3 | 2.0 release build at `51fc4df5` |
+| --- | ---: | ---: |
+| Check payload and sequence | 72.0 (71.6–72.4) | 40.6 (40.3–41.0) |
+| Also access metadata | 72.3 (71.9–73.4) | 54.2 (52.3–60.1) |
+| Also read tag count | 72.3 (71.9–73.4) | 68.8 (67.8–69.6) |
+| Check all tags using the ordinary loop | 75.6 (73.7–82.3) | 91.9 (90.7–93.3) |
+| Spread the array in both versions and check it | 74.5 (74.0–77.1) | 92.6 (90.7–94.2) |
+
+Using the 2.0 advanced binding's `toNative(message.meta.tags)` still created
+both views. It copied the tag array in a single add-on call and checked the
+same strings in 76.0 ms (75.0–77.2). Copying by index also bypassed the cursor
+and took 76.8 ms (76.3–79.9). The difference between these checks and ordinary
+iteration includes cursor setup, JavaScript generators and per-tag calls.
+
+| Tags | 1.3 ordinary loop | 2.0 ordinary loop | 2.0 bulk conversion |
+| ---: | ---: | ---: | ---: |
+| 8 | 92.3 (91.9–93.2) | 104.6 (103.5–109.4) | 93.4 (92.5–94.5) |
+| 17 | 121.1 (120.5–122.3) | 124.0 (123.1–127.7) | 109.1 (108.3–114.5) |
+
+The gap narrowed with longer lists on this host because 1.3 paid more to
+parse longer envelopes up front. These results cover short tag strings and
+local retained replay.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-multi-tag-diagnosis-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader
