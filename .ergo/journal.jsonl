@@ -1997,3 +1997,6 @@
 {"version":1,"task_id":"CPHBSZ","kind":"claim","at":"2026-12-02T18:56:21.599464Z","agent":"codex"}
 {"version":1,"task_id":"5EKXV4","kind":"claim","at":"2026-12-02T18:56:21.63988Z","agent":"codex"}
 {"version":1,"task_id":"BOGJIP","kind":"created","at":"2026-12-02T19:13:16.520407Z"}
+{"version":1,"task_id":"BOGJIP","kind":"claim","at":"2026-12-02T19:13:35.445038Z","agent":"codex"}
+{"version":1,"task_id":"5EKXV4","kind":"done","at":"2026-12-02T19:19:15.826794Z","agent":"codex","text":"Three matched rounds across the M5 Pro Mac and M3 MacBook Air are in release-scorecard-2.0.0/mac. The network, HTTPS, and UDP use 10 messages/s. The paced TCP p95 was 141 ms; 2.0 reached 137 ms HTTPS and 139 ms UDP. Restore verified."}
+{"version":1,"task_id":"BOGJIP","kind":"done","at":"2026-12-02T19:20:51.612486Z","agent":"codex","text":"The full Mac run keeps its other scenarios. Reruns at five local writes/s, with single and batch Rust, and with same-paced Wi-Fi echo are cataloged in release-scorecard-2.0.0/mac. Local p95 51.21 to 0.48 ms, Rust 127,438 single and 540,713 batched messages/s, paced TCP echo p95 141 ms. just check and the formatting tests passed."}
