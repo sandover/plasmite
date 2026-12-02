@@ -1516,6 +1516,18 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-replay-views-mac-2026-12-02",
+          "archive": "node-replay-views-mac-2026-12-02.tar.gz",
+          "prefix": "node-replay-views-mac-2026-12-02",
+          "sha256": "bc12ad58a0c9c84dac1f7837c6c15b72e71e58827c6ec49991e86952e94147f5"
+        },
+        {
+          "id": "node-small-replay-mac-2026-12-02",
+          "archive": "node-small-replay-mac-2026-12-02.tar.gz",
+          "prefix": "node-small-replay-mac-2026-12-02",
+          "sha256": "b77969919243afccadf835da0f17b4775985a80fba81d2efd99df5286d08f584"
+        },
+        {
           "id": "node-metadata-compatibility-2026-12-01",
           "archive": "plasmite-node-metadata-compatibility-2026-12-01.tar.gz",
           "prefix": "node-metadata-compatibility-2026-12-01",

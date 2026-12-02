@@ -78,6 +78,23 @@ test('native views retain exact values and independent snapshot lifetime', async
   assert.equal(first.data.metrics.power, 42);
 });
 
+test('default metadata survives forwarding and leaves tagged messages independent', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-meta-'));
+  const client = new Client(dir), pool = client.createPool('views', 65536);
+  t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  await pool.feed({ id: 1 });
+  await pool.feed({ id: 2 }, { tags: ['other'] });
+  const reader = await pool.fetch();
+  const [plain, tagged] = await reader.readMany({ max: 2 });
+  reader.close();
+  assert.deepEqual(JSON.parse(plain.json).meta, { tags: [] });
+  assert.deepEqual(toNative(tagged.meta), { tags: ['other'] });
+  await pool.feed({ copied: plain.meta, tags: plain.meta.tags });
+  const copy = await pool._getView(3n);
+  assert.deepEqual(copy.data, { copied: { tags: [] }, tags: [] });
+  assert.throws(() => plain.meta.tags.push('changed'), TypeError);
+});
+
 test('queued reads retain their pool after close', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-native-view-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);

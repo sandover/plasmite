@@ -267,6 +267,42 @@ python3 scripts/benchmark_catalog.py restore plain-loops node-direct-metadata-20
 The [single-feed and ready-read follow-up](language-interfaces.md#node-single-feeds-and-ready-reads-on-macos)
 measures the one-call payload getter, singleton tag reads, and one-item batches.
 
+### Small Node replay after the 2.0.0 release
+
+On a physical Apple M5 Pro Mac, replaying 14,000 small untagged messages took
+69 ms with the fix, down from 122 ms with 2.0.0. Version 1.3.0 took 68 ms.
+All three 2.0 candidates used the same add-on build profile. The ordinary
+`for await` loop checked the sequence, full payload and tags of every record.
+Node 26.13.0 ran each sample in a fresh process against the same seeded pool
+for its file format. The table gives median milliseconds and the range across
+ten balanced rounds.
+
+| Cumulative change | 14,000 small, no tags | 14,000 small, one tag | 2,400 × 16 KiB, no tags |
+| --- | ---: | ---: | ---: |
+| Published 1.3.0 | 67.8 (66.7–79.2) | 71.3 (70.5–75.6) | 61.7 (60.0–62.5) |
+| Published 2.0.0 | 121.5 (116.1–128.2) | 128.1 (126.5–141.4) | 51.1 (49.9–56.2) |
+| Reuse the read-only view for default metadata | 100.5 (98.4–109.4) | 129.1 (127.3–145.5) | 47.9 (47.0–52.0) |
+| Let V8 parse short payloads it can represent exactly | 81.6 (81.1–87.8) | 112.0 (107.8–117.4) | 47.6 (46.6–49.9) |
+| Cache the tag array directly on its metadata view | 69.1 (68.2–79.1) | 108.4 (106.6–117.9) | 46.4 (44.0–48.3) |
+
+Reading `message.meta.tags` used to create a metadata view and a tag array
+view for each record, even when all records had identical default metadata.
+Native messages with exactly `{"tags":[]}` now share one read-only view backed
+by its own small snapshot. Each metadata view keeps its tag array after the
+first lookup. Messages with a tag, source, sender or byte-field annotation
+use their own metadata.
+
+For short objects, the add-on also used to define each payload property
+separately. V8 now parses eligible objects up to 256 bytes in one call.
+Plasmite still uses its checked values for byte fields and integers outside
+JavaScript's exact range. The tagged loop took 15% less time than 2.0.0
+and still took 52% longer than 1.3.0. These measurements cover local replay
+on macOS.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-replay-views-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader

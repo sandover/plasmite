@@ -313,8 +313,19 @@ pub unsafe extern "C" fn pls_internal_message_native_json(
         return std::ptr::null();
     }
     unsafe { *len = 0 };
-    let Some(data) = (unsafe { owner_view(owner) }).and_then(|view| view.native_json_data(v8_safe))
-    else {
+    let Some(view) = (unsafe { owner_view(owner) }) else {
+        return std::ptr::null();
+    };
+    // V8 also wins on short objects: parsing once avoids a native property
+    // definition per field. Keep large strings on the checked-tree path.
+    let data = view.native_json_data(v8_safe).or_else(|| {
+        if v8_safe && view.json_native_safe() {
+            view.stored_json_data().filter(|data| data.len() <= 256)
+        } else {
+            None
+        }
+    });
+    let Some(data) = data else {
         return std::ptr::null();
     };
     unsafe { *len = data.len() };

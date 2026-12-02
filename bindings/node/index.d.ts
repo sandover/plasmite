@@ -63,7 +63,7 @@ export declare class NativeAppendTarget {
 export declare class NativeView {
   encodedBytes(): Buffer
   dataNode(): number
-  metadata(): unknown
+  metadata(shareDefault?: boolean | undefined | null): unknown
   get seq(): bigint
   get time(): bigint
   lookup(node: number, key: string): unknown

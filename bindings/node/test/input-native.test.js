@@ -326,7 +326,7 @@ test('BigInt serializer getters observe primitive receivers and raw JSON stays e
   await assert.rejects(pool.feed({ value: JSON.rawJSON('1') }), /explicit JSON/);
 });
 
-test('native owners report backing capacity and copy small JSON objects directly', async t => {
+test('native owners report backing capacity and let V8 parse small, exact JSON payloads', async t => {
   const { pool } = fixture(t);
   const view = await feedView(pool, { text: 'x'.repeat(65536) });
   const owner = messageReference(view).backend.owner;
@@ -339,7 +339,10 @@ test('native owners report backing capacity and copy small JSON objects directly
   const node = messageReference(jsonView).data().node;
   let calls = 0;
   assert.deepEqual(jsonOwner.materialize(node, text => { calls++; return JSON.parse(text); }), { value: 3 });
-  assert.equal(calls, 0);
+  assert.equal(calls, 1);
+  const exact = await pool._inner.prepareAppend(0).json('{"value":9223372036854775807}', []);
+  assert.deepEqual(exact.materialize(undefined, () => assert.fail('V8 would round this integer')),
+    { value: 9223372036854775807n });
 });
 
 

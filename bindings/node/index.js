@@ -15,7 +15,7 @@ const { PlasmiteError } = require("./errors");
 const { parsePoolInfo, normalizeMessageSeq } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind, mapDurability } = require("./mappings");
 
-const { Message, createNativeMessage: ownedMessage, messageReference, valueReference } = require("./views");
+const { Message, createNativeMessage, messageReference, valueReference } = require("./views");
 const { snapshotTags, configureNativeInput, nativeOwner, captureNativeInput, feedBytes, InputShapeError, validateSource } = require("./input");
 
 const path = require("node:path");
@@ -84,6 +84,18 @@ try {
   nativeLoadError = err;
 }
 configureNativeInput(native?.nativeViewFromBytes, native?.NativeView);
+
+// Give shared metadata its own tiny snapshot so retaining it never pins a user's payload.
+let emptyMetadata;
+function defaultMetadata() {
+  return emptyMetadata ??= createNativeMessage(
+    native.nativeViewFromBytes(Buffer.from('{"meta":{"tags":[]},"data":{}}')),
+  ).meta;
+}
+
+function ownedMessage(owner) {
+  return createNativeMessage(owner, defaultMetadata);
+}
 
 const Durability = native ? native.Durability : Object.freeze({ Fast: 0, Flush: 1 });
 const ErrorKind = native ? native.ErrorKind : ERROR_KIND_VALUES;

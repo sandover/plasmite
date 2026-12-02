@@ -37,13 +37,17 @@ class ViewHandler {
     return validKey(key) ? this.backend.lookup(this.node, key) : undefined;
   }
 
+  value(key) {
+    return this.message.wrap(this.lookup(key));
+  }
+
   get(target, key, receiver) {
     if (this.indexed && key === "length") return this.count;
     if (this.indexed && key === Symbol.iterator) {
       return this.count === 0 ? emptyIterator : (this.iterator ??= iterateView.bind(this));
     }
-    const item = this.lookup(key);
-    if (item !== undefined) return this.message.wrap(item);
+    const item = this.value(key);
+    if (item !== undefined) return item;
     return this.array ? Reflect.get(target, key, receiver) : undefined;
   }
 
@@ -65,9 +69,9 @@ class ViewHandler {
   getOwnPropertyDescriptor(target, key) {
     const actual = Reflect.getOwnPropertyDescriptor(target, key);
     if (actual) return actual;
-    const item = this.lookup(key);
+    const item = this.value(key);
     return item === undefined ? undefined : {
-      value: this.message.wrap(item), enumerable: true, writable: false, configurable: true,
+      value: item, enumerable: true, writable: false, configurable: true,
     };
   }
 }
@@ -76,6 +80,14 @@ Object.assign(ViewHandler.prototype, {
   set: readonly, defineProperty: readonly, deleteProperty: readonly,
   setPrototypeOf: readonly, preventExtensions: readonly,
 });
+
+class MetadataHandler extends ViewHandler {
+  value(key) {
+    // Every metadata object owns one tag array. Its view needs no node-to-view map.
+    if (key === "tags") return this.tags ??= this.message.createView(this.lookup(key));
+    return super.value(key);
+  }
+}
 
 function* emptyIterator() {}
 
@@ -107,8 +119,8 @@ class MessageReference {
     return proxy;
   }
 
-  createView(value) {
-    const handler = new ViewHandler(this, value);
+  createView(value, Handler = ViewHandler) {
+    const handler = new Handler(this, value);
     const target = handler.array ? [] : Object.create(null);
     if (handler.indexed) Object.defineProperty(target, "length", { value: handler.count, writable: false });
     const proxy = new Proxy(target, handler);
@@ -144,9 +156,9 @@ const messageProperties = {
     enumerable: true,
     get() {
       const ref = messages.get(this);
-      return ref.meta ??= ref.createView(
-        ref.backend.metadata ? ref.backend.metadata() : ref.lookupRoot("meta"),
-      );
+      return ref.meta ??= ref.backend.metadataView
+        ? ref.backend.metadataView(ref)
+        : ref.createView(ref.lookupRoot("meta"), MetadataHandler);
     },
   },
 };
@@ -208,7 +220,7 @@ function messageEnvelope(value) {
   const ref = messages.get(value);
   const { backend } = ref;
   const tags = refs.get(value.meta.tags);
-  const meta = { tags: JSON.parse(backend.json(tags.node)) };
+  const meta = { tags: JSON.parse(tags.backend.json(tags.node)) };
   if (value.meta.sender !== undefined) meta.sender = value.meta.sender;
   if (value.meta.source !== undefined) meta.source = value.meta.source;
   const types = Object.create(null);
@@ -242,9 +254,15 @@ function toJson(value) {
 
 const parseJson = JSON.parse;
 class NativeBackend {
-  constructor(owner) { this.owner = owner; }
+  constructor(owner, defaultMetadata) {
+    this.owner = owner;
+    this.defaultMetadata = defaultMetadata;
+  }
   dataNode() { return this.owner.dataNode(); }
-  metadata() { return this.owner.metadata(); }
+  metadataView(message) {
+    const descriptor = this.owner.metadata(this.defaultMetadata !== undefined);
+    return descriptor === null ? this.defaultMetadata() : message.createView(descriptor, MetadataHandler);
+  }
   lookup(node, key) { return this.owner.lookup(node, key); }
   at(node, index) { return this.owner.at(node, index); }
   has(node, key) { return this.owner.has(node, key); }
@@ -258,8 +276,8 @@ class NativeBackend {
   }
 }
 
-function createNativeMessage(owner) {
-  return createMessageView(new NativeBackend(owner), owner.seq, owner.time);
+function createNativeMessage(owner, defaultMetadata) {
+  return createMessageView(new NativeBackend(owner, defaultMetadata), owner.seq, owner.time);
 }
 
 const valueReference = value => refs.get(value);

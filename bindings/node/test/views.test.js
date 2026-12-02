@@ -159,6 +159,8 @@ test('fixed root descriptors stay lazy and never repeat immutable lookups', () =
   assert.deepEqual(fields, ['data', 'meta']);
   const tags = meta.tags;
   assert.equal(meta.tags, tags);
+  assert.equal(Object.getOwnPropertyDescriptor(meta, 'tags').value, tags);
+  assert.deepEqual(fields, ['data', 'meta', 'tags']);
   const iterate = tags[Symbol.iterator];
   backend.iterate = () => { throw new Error('one item needs no cursor'); };
   assert.deepEqual([...iterate()], ['sensor']);

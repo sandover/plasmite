@@ -304,7 +304,15 @@ impl NativeView {
         unsafe { pls_message_data(self.owner.0).offset as u32 }
     }
     #[napi]
-    pub fn metadata(&self, env: Env) -> Result<JsUnknown> {
+    pub fn metadata(&self, env: Env, share_default: Option<bool>) -> Result<JsUnknown> {
+        if share_default == Some(true) {
+            let mut len = 0;
+            let bytes = unsafe { pls_internal_view_snapshot(self.owner.0, &mut len) };
+            let body = unsafe { std::slice::from_raw_parts(bytes, len) };
+            if body.starts_with(br#"{"meta":{"tags":[]},"data":"#) {
+                return Ok(env.get_null()?.into_unknown());
+            }
+        }
         self.lookup_key(env, unsafe { pls_view_root(self.owner.0) }, "meta")
     }
     #[napi(getter)]
