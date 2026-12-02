@@ -1924,3 +1924,8 @@
 {"version":1,"task_id":"SG2MLB","kind":"done","at":"2026-12-02T01:18:08.077666Z","text":"Done before publishing at Brandon's request (Dec 1): docs, the setup script and the MCP setup prompt use uvx plasmite and npx -y plasmite. The setup script checks --version and falls back to @latest for a stale cache. package_runner_smoke.py keeps exact versions because it tests a specific release."}
 {"version":1,"task_id":"473WRH","kind":"result","at":"2026-12-02T01:18:34.714903Z","text":"Guide now uses plain uvx/npx with an @latest fallback; still needs 2.0 on PyPI and npm."}
 {"version":1,"task_id":"W46LPI","kind":"created","at":"2026-12-02T01:18:34.741135Z"}
+{"version":1,"task_id":"W46LPI","kind":"claim","at":"2026-12-02T01:22:13.748065Z","agent":"codex"}
+{"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-12-02T01:30:50.736872Z","text":"Full CI 46785013128 and seven-platform no-tag release build 46785017246 passed on 5027e03d."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.765116Z","agent":"codex","text":"Debian ARM64 used 2.0 wheels via uv find-links and the npm tarball via a loopback registry. Both short commands worked."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.791183Z","agent":"codex","text":"Codex 0.166.0 used the local guide. Chrome showed the Python build event live and returned two page answers."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.819103Z","agent":"codex","text":"The guide now covers blocked server discovery and project MCP config. Final page choices and Claude sign-in are pending."}
