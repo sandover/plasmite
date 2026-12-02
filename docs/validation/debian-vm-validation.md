@@ -83,7 +83,7 @@ cleared its cache, a fetch from copies of the backing files found only the
 seed in the `fast` pool and both records in the `flush` pool. LazyFS aborted
 during teardown after the checks passed and the filesystem was unmounted.
 These checks exercise dropped and mixed persisted writes. See the [format
-specification](../../spec/plaintext/v1/SPEC.md#recover-without-reusing-sequence-numbers)
+specification](../../spec/plaintext/v1/SPEC.md#how-writers-publish)
 for the pool's durability contract.
 
 ## Build and environment
