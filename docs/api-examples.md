@@ -6,7 +6,7 @@ Each example on this page does the same job in a different interface, so you can
 
 Each example prints three messages. It feeds `hello` (sequence 1) and reads it. It feeds `resumed` (2) and reads it by resuming after sequence 1. Then it waits for a message tagged `reply`: a 10 ms wait comes back empty, an untagged message (3) passes by, and the tagged reply (4) arrives within the 2-second limit.
 
-A real application stores its checkpoint, the sequence of the last message it finished handling, and passes it as `after` when it restarts. These examples keep the checkpoint in memory.
+A real application stores its checkpoint, the sequence of the last message it finished handling, and passes it as `after` when it restarts. `after N` starts at sequence N+1; `since N`, which MCP readers pass with a saved `next_seq`, starts at N. These examples keep the checkpoint in memory.
 
 ### CLI
 

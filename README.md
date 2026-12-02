@@ -77,17 +77,17 @@ printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 127.0.0.1 9701   # termin
 pls follow sensors --since oldest                                      # prints a line like 12:30:55  #1  {"temp_c":21.4}, then waits
 ```
 
-UDP has no authentication and can drop datagrams, so use it on a trusted network. Serial devices connect through `pls bridge`. The [wire protocol](spec/udp/v2/SPEC.md) specifies both formats for writing a device-side sender.
+Bare `--udp` listens only on `127.0.0.1`; use `--udp=IP:PORT` to accept devices on your network. UDP has no authentication and can drop datagrams, so use it on a trusted network. Serial devices connect through `pls bridge` on macOS and Linux. The [wire protocol](spec/udp/v2/SPEC.md) specifies both formats for writing a device-side sender.
 
 ### Run Plasmite on the device
 
-A Linux board can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 has native packages. Raspberry Pi hardware support and the 32-bit ARMv7 build remain in preview. [Raspberry Pi setup](docs/record/distribution.md#raspberry-pi-and-linux-armv7)
+A Linux board can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 has release archives and native Python and npm packages. Raspberry Pi hardware support and the 32-bit ARMv7 build remain in preview. [Raspberry Pi setup](docs/record/distribution.md#raspberry-pi-and-linux-armv7)
 
 The [cookbook](docs/cookbook.md#collect-sensor-readings-over-udp) has recipes for sensors, serial links and running a collector at boot.
 
 ## Using pools
 
-Each pool is a plaintext file, `~/.plasmite/pools/NAME.plasmite` by default, with size fixed at creation time. Writers append under a file lock, overwriting the oldest messages when the pool is full. Readers don't mutate the pool at all. Readers get awakened by the OS, so idle readers cost almost nothing.
+Each pool is a plaintext file, `~/.plasmite/pools/NAME.plasmite` by default, with size fixed at creation time. You can read it with `grep` or `jq`. Writers append under a file lock, overwriting the oldest messages when the pool is full. Readers don't mutate the pool at all. Readers get awakened by the OS, so idle readers cost almost nothing.
 
 Messages have these fields:
 
@@ -117,9 +117,9 @@ The APIs and the CLI all use the same verbs. Python:
 import plasmite
 
 with plasmite.open("jobs", create=True) as pool:
-    with pool.follow(tags=["ci"]) as live:
+    with pool.follow(tags=["ci"]) as reader:
         pool.feed({"task": "build", "status": "done"}, tags=["ci"])
-        print(next(live).data)  # {'task': 'build', 'status': 'done'}
+        print(reader.get().data)  # {'task': 'build', 'status': 'done'}
 ```
 
 Node:
@@ -127,32 +127,28 @@ Node:
 ```js
 import { openPool } from "plasmite";
 
-const pool = await openPool("jobs", { create: true });
-const live = await pool.follow({ tags: ["ci"] });
+await using pool = await openPool("jobs", { create: true });
+await using reader = await pool.follow({ tags: ["ci"] });
 await pool.feed({ task: "build", status: "done" }, { tags: ["ci"] });
-console.log((await live.next()).value.data);  // { task: 'build', status: 'done' }
-await live.return();
-pool.close();
+console.log((await reader.read()).data);  // { task: 'build', status: 'done' }
 ```
 
-Rust, Go and C use the same names in their own style. Python also has an asyncio API. [Library guides](#learn-more)
+Rust, Go and C use the same names in their own style, and Python also has an asyncio API. Binary fields arrive as native bytes in every library. [API examples](docs/api-examples.md)
 
-The libraries expose binary fields as native bytes. In JSON, those fields use Base64 and carry a type marker in `meta.types`.
-
-To share a pool, replace `pools.example.net` with the hostname readers will use. Use the same HTTPS address on both machines. [Serving guide](docs/record/serving.md)
+To share a pool with another machine, serve it over HTTPS and give the reader a key. [Serving guide](docs/record/serving.md)
 
 - On the server, run `pls pool create channel`, then `pls serve https://pools.example.net:9743`.
 - In another server terminal, run `pls access invite laptop` and share the key privately.
 - On the reader's machine, run `pls access connect https://pools.example.net:9743` and paste the key at the prompt.
 - Run `pls follow https://pools.example.net:9743/channel` to wait for messages.
 
-The pool file is plain text, so you can inspect it with `grep` or `jq`. Use `pls fetch a` for the retained messages in sequence order. To forward new messages as they arrive, run `pls follow a | pls feed b --create`. To copy retained history into a fresh pool, see the [replay recipe](docs/cookbook.md#save-history-to-a-file-and-replay-it).
+Commands compose with pipes. `pls follow a | pls feed b --create` forwards new messages from one pool to another, and the [cookbook](docs/cookbook.md) has recipes for replay, logs and sensors.
 
 ## Guarantees and limits
 
 - **Order.** The pool assigns each message a sequence number. Local and HTTPS readers see messages in that order. UDP readers see datagrams in arrival order.
 - **Retention gaps.** A local or HTTPS read reports when the pool overwrites unread messages. It gives the first missing sequence and where to continue. UDP can lose datagrams silently.
-- **Committed writes.** A successful local or HTTPS feed returns once the message is in the pool. Choose flush durability to wait for the storage flush before the receipt. A UDP send only confirms that the operating system accepted the datagram.
+- **Committed writes.** A successful local or HTTPS feed returns once the message is in the pool. With `--durability flush` (`durability="flush"` in the libraries), the receipt also waits for the storage flush. A UDP send only confirms that the operating system accepted the datagram.
 - **Stable for 2.x.** The file format, wire protocols and APIs follow semantic versioning, and a [written specification](spec/v2/SPEC.md) defines them. Crash and damaged-file tests cover the format on macOS, Linux and Windows. Two independent readers, written from the spec alone, read the same pools Plasmite does.
 
 Plasmite suits recent, shared history: coordination, telemetry, logs, handoffs. Plasmite is *not* intended for:
@@ -189,8 +185,6 @@ Python and Node packages bundle the CLI and native library for macOS, Linux and 
 Upgrading from 1.x? See the [2.0 upgrade guide](docs/record/upgrading-2.0.md).
 
 ## Learn more
-
-`pls --help` lists every command, and `pls COMMAND --help` lists its options.
 
 - [Plasmite for agents](docs/agents.md): connecting clients, handoff patterns and instructions for `AGENTS.md`.
 - [Cookbook](docs/cookbook.md): recipes for CI gates, logs, sensors, replay and more.

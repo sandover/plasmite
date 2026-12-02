@@ -1,5 +1,7 @@
 # Upgrade to Plasmite 2.0
 
+This guide copies a 1.x pool's messages into 2.0. The [2.0.0 release notes](../../CHANGELOG.md#upgrading-from-1x) list the other changes: removed commands and options, library updates and server changes.
+
 ## Open a new pool for 2.0
 
 Plasmite 2.0 cannot open a 1.x pool. To keep its messages, stop writes to the old pool and use [`uvx`](https://docs.astral.sh/uv/getting-started/installation/) to run both versions before upgrading your usual install. In this Bash or Zsh example, replace `./old` with your current pool directory, `events` with your pool name, and `64M` with a size large enough to hold the history.

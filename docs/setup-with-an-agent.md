@@ -8,7 +8,7 @@ Tell the person in chat that you are preparing the runner. Choose one way to run
 
 1. `uvx plasmite` if the machine has uv and a compatible wheel.
 2. `npx -y plasmite` if the machine has Node.js 24 or newer and the matching native package.
-3. Otherwise, the absolute path to `bin/plasmite` or `bin/plasmite.exe` in a release SDK extracted into the person's cache directory. Verify the archive checksum before you extract it. [Runner and archive instructions](record/distribution.md#run-without-installing)
+3. Otherwise, the absolute path to `bin/plasmite` or `bin/plasmite.exe` in a release SDK extracted where the distribution guide puts it. Verify the archive checksum before you extract it. [Runner and archive instructions](record/distribution.md#run-without-installing)
 
 Run `<plasmite> --version` first and confirm it prints 2.x. If it prints an older version from a cache or a global install, use `uvx plasmite@latest` or `npx -y plasmite@latest` instead. If Plasmite 2 isn't available for this machine, tell the person in chat which package or SDK they need, and stop. Leave the person's PATH and global installs alone.
 
@@ -43,7 +43,7 @@ Replace both `<seq>` placeholders with the question's sequence. Starting at the 
 
 **Connect the coding agent.** Check the client's existing MCP configuration and add Plasmite through the same runner. On the uv route, Claude Code takes `claude mcp add --scope local --transport stdio plasmite -- uvx plasmite mcp`. For a Codex project with project-local configuration, add an `mcp_servers.plasmite` entry to `.codex/config.toml` with `command = "uvx"` and `args = ["plasmite", "mcp"]`. On the Node route, replace `uvx plasmite` with `npx -y plasmite`. When using a custom pool directory, put `--dir` and the absolute path before `mcp`. If the client prevents you from writing its project config, give the person the project-local command or snippet. Ask before you change a client's user-level configuration. Tell the person whether the client needs a restart, and keep reporting through the runner for the rest of this turn.
 
-**Wire the app.** Add Plasmite with the project's dependency manager, for example `uv add plasmite`, `npm i plasmite`, `cargo add plasmite` or the [Go module with its matching SDK](record/distribution.md#install-matrix). A shell project calls the runner. Create the app's pool with `<plasmite> pool create <app-pool> --about "<what the pool carries>"` and change the chosen code path to feed an event.
+**Wire the app.** Add Plasmite with the project's dependency manager, for example `uv add plasmite`, `npm install plasmite`, `cargo add plasmite` or the [Go module with its matching SDK](record/distribution.md#install-matrix). A shell project calls the runner. Create the app's pool with `<plasmite> pool create <app-pool> --about "<what the pool carries>"` and change the chosen code path to feed an event.
 
 **Watch the app send a message.** Post a `verify` update with `"status":"in_progress"` and `"pool":"<app-pool>"`, so the page shows that pool's new messages live. Run the app's real path once, then check the message with `<plasmite> fetch <app-pool> --last 1` from a separate process. Ask the person, "Do you see your app's message on this page?" A "no" fails the step: check the pool directory, the app's result and the browser's connection before you retry.
 

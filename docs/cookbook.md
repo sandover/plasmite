@@ -153,7 +153,7 @@ printf 'sensors\0{"data":{"temp_c":21.4},"tags":["sensor"]}' | nc -u -w1 127.0.0
 plasmite fetch sensors --last 1
 ```
 
-Use the collector's address and port when sending from another machine. For device code, send the same bytes in one UDP datagram. [Wire format](../spec/udp/v2/SPEC.md#feed-messages)
+To accept readings from other machines, start the collector with `--udp=0.0.0.0:9701` or the host's network address, and send to that address. For device code, send the same bytes in one UDP datagram. [Wire format](../spec/udp/v2/SPEC.md#feed-messages)
 
 ### Send raw bytes without Plasmite on the device
 
@@ -229,7 +229,7 @@ plasmite follow project --since "$q" --tag "answer:$q" --one | jq -r .data.text
 Whoever answers tags the reply with the question's sequence number:
 
 ```bash
-plasmite feed project --tag answer:41 '{"from": "alice", "text": "9743"}'
+plasmite feed project --tag "answer:$q" '{"from": "alice", "text": "9743"}'
 ```
 
 The `answer:<seq>` tag gives each question its own reply channel, so `--one` returns this question's answer and nothing else. Starting at the question's sequence catches a reply that landed before you began waiting. Agents use the same pattern through MCP; see [Ask and wait for an answer](agents.md#ask-and-wait-for-an-answer).
