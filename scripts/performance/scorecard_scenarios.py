@@ -141,6 +141,8 @@ def bulk_trial(build, method, source, count):
         if elapsed <= 0:
             raise ValueError("bulk clock did not advance")
         return {"verified": count, "elapsed_ns": elapsed,
+                "feed_elapsed_ns": feed_finished - began, "reader_elapsed_ns": checked - began,
+                "reader_cpu_ns": observed.get("cpu_ns"),
                 "first_seq": first, "last_seq": last}
 
 

@@ -324,6 +324,10 @@ def change(baseline, candidate, unit):
     if not baseline or not candidate or "median" not in baseline or "median" not in candidate:
         return "—"
     before, after = baseline["median"], candidate["median"]
+    if unit == "% of one core per reader" and (not before or not after):
+        if not before and not after:
+            return "No CPU time recorded"
+        return "No baseline CPU time recorded" if not before else "No candidate CPU time recorded"
     if before == after:
         return "Same"
     if not before:

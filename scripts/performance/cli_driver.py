@@ -8,6 +8,7 @@ import signal
 import subprocess
 import sys
 from threading import Event, Thread
+from time import process_time_ns
 
 if __package__:
     from .load_schedule import Clock, fixture_payload, write_results
@@ -107,6 +108,7 @@ def follow_through_pipe(cli, legacy, path, clock, ready, payload):
             Thread(target=stop_when_requested, daemon=True).start()
         ready.touch()
         error = ""
+        cpu_start = process_time_ns()
         while (message := next_message(process)) is not None:
             data = message["data"]
             if data == WARMUP and datagram_read:
@@ -120,7 +122,8 @@ def follow_through_pipe(cli, legacy, path, clock, ready, payload):
         else:
             if not stopping.is_set():
                 error = "CLI follow ended before the observation window closed"
-        return {"verified": verified, "error": error}, "cli_start_to_first_warmup_receipt_ns", first_receipt_ns
+        result = {"verified": verified, "error": error, "cpu_ns": process_time_ns() - cpu_start}
+        return result, "cli_start_to_first_warmup_receipt_ns", first_receipt_ns
 
 
 def terminate(_signal, _frame):

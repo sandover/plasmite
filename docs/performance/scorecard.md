@@ -40,3 +40,5 @@ Use `--unavailable baseline node 'No native 1.3 npm addon for Linux ARM64'` to r
 For `lan`, run on the serving Mac with `--lan-ssh PEER --lan-bind PRIVATE_IPV4 --lan-link 'Wi-Fi on both Macs'`. The SSH peer must be a second Mac of the same architecture with Python 3 and working key-based login. The harness copies the two CLIs into a temporary directory on the peer and removes them afterward. Add `--lan-ssh-config PATH` when the peer uses a dedicated SSH configuration. A single-host run reports a LAN gap. Physical ARM board measurements need a board and stay separate from VM measurements.
 
 Keep the generated `summary.json`, `summary.md`, and raw samples together. Archive them in the evidence store and record their checksum in the catalog. [Recording and restoring samples](benchmarking.md)
+
+In `bulk.jsonl`, the feed exit and last reader check mark the two ends of the timed work. The later of the two sets the reported rate. The reader also records its own CPU time. A zero in the idle CPU table means the process's CPU counter registered no time during the observation window.
