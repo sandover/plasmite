@@ -138,6 +138,14 @@ class ConsoleCliTests(unittest.TestCase):
                 replace.assert_called_once_with(str(bundled), [str(bundled), *args[1:]])
                 run.assert_not_called()
 
+    @unittest.skipUnless(os.name == "nt", "Windows process exit codes")
+    def test_windows_launcher_preserves_the_native_interrupt_status(self) -> None:
+        bundled = self.windows_executable("bundled")
+        status = 0xC000013A
+        with mock.patch.object(cli, "_bundled_cli_path", return_value=bundled), \
+                mock.patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], status)):
+            self.assertEqual(cli.main(), -1073741510)
+
     def test_system_sdk_fallback_forwards_arguments(self) -> None:
         sdk = self.executable("sdk", b"\x7fELFnative-sdk")
         args = [str(self.root / "wrapper"), "version", "--format", "json"]

@@ -91,7 +91,10 @@ def main() -> int:
         signals = (signal.SIGINT, signal.SIGBREAK)
         previous = {event: signal.signal(event, lambda *_: None) for event in signals}
         try:
-            return subprocess.run(argv, check=False).returncode
+            status = subprocess.run(argv, check=False).returncode
+            # CPython passes sys.exit's value through a signed C long on
+            # Windows. Preserve the OS status bits, including Ctrl-C.
+            return status - 0x100000000 if status >= 0x80000000 else status
         finally:
             for event, handler in previous.items():
                 signal.signal(event, handler)
