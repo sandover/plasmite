@@ -91,11 +91,16 @@ const readonlyTraps = {
 Object.assign(ViewHandler.prototype, readonlyTraps);
 
 class MetadataHandler extends ViewHandler {
+  constructor(message, descriptor) {
+    super(message, descriptor);
+    this.tagDescriptor = descriptor.tags;
+  }
+
   value(key) {
     // Every metadata object owns one tag array. Its view needs no node-to-view map.
     if (key === "tags") {
       if (this.tags === undefined) {
-        const tags = this.lookup(key);
+        const tags = this.tagDescriptor ?? this.lookup(key);
         const Handler = this.backend instanceof NativeBackend && tags.count > 1
           ? NativeTagsHandler : ViewHandler;
         this.tags = this.message.createView(tags, Handler);
@@ -298,6 +303,10 @@ class NativeBackend {
     if (descriptor === null) return this.defaultMetadata();
     if (Array.isArray(descriptor)) {
       const [node, tagsNode, tag] = descriptor;
+      if (typeof tag === "number") {
+        const tags = { kind: "array", node: tagsNode, count: tag };
+        return message.createView({ kind: "object", node, tags }, MetadataHandler);
+      }
       const target = Object.defineProperty([tag], "length", { writable: false });
       const tags = new Proxy(target, new TagArrayHandler());
       const meta = new Proxy({ __proto__: null, tags }, readonlyFields);

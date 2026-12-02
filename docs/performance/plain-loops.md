@@ -443,6 +443,41 @@ build and tag count.
 python3 scripts/benchmark_catalog.py restore plain-loops node-multi-tag-head-to-head-mac-2026-12-02 OUTPUT
 ```
 
+### Reuse the tag lookup on Node replay
+
+When opening metadata that contains only tags, the 2.0 add-on already found
+the tag array and read its length to check for a single tag. For two or more
+tags it discarded both results. Reading `message.meta.tags` then repeated
+the native lookup. The add-on now passes the array location and length to
+JavaScript on the first call. A counter on a two-tag message confirmed that
+setup dropped from two native calls to one. Iterating the two strings still
+takes one further call, and reading only metadata leaves the strings untouched.
+
+On the same M5 Pro host and checked 14,000-message fixture, eight alternating
+rounds against the previous local build at `115527b9` reduced median two-tag
+replay from 80.3 to 71.0 ms. Reading only metadata took 54.5 and 53.7 ms.
+Payload-only replay took 41.9 and 42.0 ms. In a separate trial, copying the
+two strings up front increased metadata-only time from 53.3 to 59.0 ms.
+
+Twelve alternating rounds then compared the local release build directly
+with the published 1.3.0 package. Times are median milliseconds
+(minimum–maximum) for full replay. The local build won every pair.
+
+| Tags per message | 1.3.0, ms | Local 2.0, ms | Reduction in elapsed time |
+| ---: | ---: | ---: | ---: |
+| 2 | 75.7 (73.8–84.4) | 71.4 (70.2–77.8) | 5.7% |
+| 8 | 97.6 (94.7–123.3) | 87.1 (78.1–118.4) | 10.8% |
+| 17 | 127.1 (121.2–137.8) | 92.2 (86.6–105.0) | 27.4% |
+
+The archive includes empty and single tags, indexing, early exit, repeated
+iteration, large payloads, long lists and strings, and metadata with a source
+field. The source and long-single-tag controls varied between runs. Repeating them
+with the build order reversed showed no consistent slowdown.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-tag-location-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader

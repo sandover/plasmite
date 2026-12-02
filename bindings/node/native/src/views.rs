@@ -208,26 +208,29 @@ impl NativeView {
         }
         Ok(object.into_unknown())
     }
-    fn single_tag_fields(&self, env: Env, meta: ValueRef) -> Result<Option<JsObject>> {
+    fn tag_fields(&self, env: Env, meta: ValueRef) -> Result<Option<JsObject>> {
         // Checked metadata always contains tags. Any other visible field needs
         // the regular object view so callers can still inspect it.
         if self.read(env, meta.offset as u32)?.len != 1 {
             return Ok(None);
         }
         let tags = self.child(env, meta, "tags")?;
-        if self.read(env, tags.offset as u32)?.len != 1 {
-            return Ok(None);
-        }
-        let first = self.element(env, tags, 0)?;
-        let tag = self.read(env, first.offset as u32)?;
-        // Keep long strings lazy when the caller only inspects metadata.
-        if tag.len > 256 {
-            return Ok(None);
-        }
+        let count = self.read(env, tags.offset as u32)?.len;
+        let tag_or_count = if count == 1 {
+            let first = self.element(env, tags, 0)?;
+            let tag = self.read(env, first.offset as u32)?;
+            // Keep long strings lazy when the caller only inspects metadata.
+            if tag.len > 256 {
+                return Ok(None);
+            }
+            self.scalar(env, tag)?
+        } else {
+            env.create_uint32(count as u32)?.into_unknown()
+        };
         let mut fields = env.create_array_with_length(3)?;
         fields.set_element(0, env.create_uint32(meta.offset as u32)?)?;
         fields.set_element(1, env.create_uint32(tags.offset as u32)?)?;
-        fields.set_element(2, self.scalar(env, tag)?)?;
+        fields.set_element(2, tag_or_count)?;
         Ok(Some(fields))
     }
     fn scalar(&self, env: Env, value: Value) -> Result<JsUnknown> {
@@ -348,7 +351,7 @@ impl NativeView {
         }
         let meta = self.child(env, unsafe { pls_view_root(self.owner.0) }, "meta")?;
         if share_default == Some(true)
-            && let Some(fields) = self.single_tag_fields(env, meta)?
+            && let Some(fields) = self.tag_fields(env, meta)?
         {
             return Ok(fields.into_unknown());
         }

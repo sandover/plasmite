@@ -130,8 +130,8 @@ test('multi-tag iteration reads compact metadata once and streams oversized list
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-tag-iterator-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);
   t.after(() => { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  const labels = ['roof', 'sensor "東"', 'roof'];
-  for (const [expected, compact] of [[labels, true], [[...labels, 'x'.repeat(8192)], false]]) {
+  const labels = ['roof', 'sensor "東"'];
+  for (const [expected, compact] of [[labels, true], [[...labels, 'roof'], true], [[...labels, 'x'.repeat(8192)], false]]) {
     const { seq } = await pool.feed({ tags: ['payload', 'array'], reading: 42 }, { tags: expected });
     const message = await pool._getView(BigInt(seq));
     const owner = messageReference(message).backend.owner;
@@ -143,6 +143,11 @@ test('multi-tag iteration reads compact metadata once and streams oversized list
       return cursor;
     } });
     assert.deepEqual([...field(message, 'tags')], ['payload', 'array']);
+    const lookup = owner.lookup.bind(owner);
+    Object.defineProperty(owner, 'lookup', { value(node, key) {
+      assert.notEqual(key, 'tags', 'opening metadata already located its tag array');
+      return lookup(node, key);
+    } });
     const tags = message.meta.tags;
     assert.equal(tags.length, expected.length);
     assert.equal(tags[0], expected[0]);
