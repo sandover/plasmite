@@ -309,7 +309,9 @@ def display(sample):
         return "—"
     if "reason" in sample:
         return sample["reason"].replace("|", "\\|").replace("\n", " ")
-    return f'{sample["median"]:,.4g} [{sample["min"]:,.4g}–{sample["max"]:,.4g}], n={sample["n"]}'
+    median, low, high = (f"{value:,.0f}" if abs(value) >= 1_000 else f"{value:,.4g}"
+                         for value in (sample["median"], sample["min"], sample["max"]))
+    return f'{median} [{low}–{high}], n={sample["n"]}'
 
 
 def table(rows):

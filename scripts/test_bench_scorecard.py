@@ -5,7 +5,7 @@ from io import StringIO
 import unittest
 from types import SimpleNamespace
 
-from bench_scorecard import change, parse_args, row, summarize, table
+from bench_scorecard import change, display, parse_args, row, summarize, table
 from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
 
@@ -34,6 +34,8 @@ class ScorecardTests(unittest.TestCase):
         self.assertEqual(rows[0]["builds"]["baseline"], {"median": 5, "min": 3, "max": 7, "n": 3})
         self.assertIn("-60.0%", table(rows))
         self.assertEqual(change({"median": 0}, {"median": 5}), "—")
+        self.assertEqual(display({"median": 12458, "min": 1.2, "max": 13500, "n": 3}),
+                         "12,458 [1.2–13,500], n=3")
 
     def test_unavailable_does_not_become_zero(self):
         rows = summarize([row("rate", "messages/s", "baseline", reason="No released native addon"),

@@ -3,14 +3,14 @@
 Run the scorecard to compare two builds on the same host. The report starts with the fastest sustained feed and read rate, waiting-reader latency, quiet CPU cost, and retained history per pool. The detail tables show the median, the observed range, and the number of matched rounds.
 
 ```bash
-uv run --no-project --with psutil python -B scripts/bench_scorecard.py \
+uv run --no-project --python 3.12 --with psutil python -B scripts/bench_scorecard.py \
   --baseline v1.3.0 /path/to/baseline-release \
   --candidate v2.0.0 /path/to/candidate-release \
   --host 'Physical Mac, Apple M5 Pro, macOS, APFS' \
   --output .scratch/scorecard-mac
 ```
 
-Use a new output directory. Add `--scenario capacity` to run one scenario, or list several by repeating the option. `--smoke --rounds 1` shrinks the workload to check the setup. Label a guest as a VM, with its architecture, CPU and memory limits, and filesystem. Run the measurements without competing builds or benchmarks on the host.
+Use Python 3.11 or newer and a new output directory. Add `--scenario capacity` to run one scenario, or list several by repeating the option. `--smoke --rounds 1` shrinks the workload to check the setup. Label a guest as a VM, with its architecture, CPU and memory limits, and filesystem. Run the measurements without competing builds or benchmarks on the host.
 
 ## Build inputs
 
