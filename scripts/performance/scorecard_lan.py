@@ -101,11 +101,11 @@ def call_peer(ssh, request, listener, follow=None):
     return [json.loads(line) for line in result.stdout.splitlines()], observed, thread, send_errors
 
 
-def trial(args, build, ssh, peer_cli):
+def trial(args, build, ssh, peer_cli, directory):
     address = args.lan_bind
     count = 5 if args.smoke else 30
     bind = LiveBuild.from_args(build.runner_args()[1:])
-    with tempfile.TemporaryDirectory(prefix="plasmite-lan-") as scratch, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="plasmite-lan-", dir=directory) as scratch, ExitStack() as stack:
         with socket.socket() as reserved:
             reserved.bind((address, 0))
             https_port = reserved.getsockname()[1]
@@ -194,7 +194,7 @@ def percentiles(sample):
             "p95_ns": quantiles(values, n=20, method="inclusive")[-1] if len(values) > 1 else values[0]}
 
 
-def lan_trials(builds, args):
+def lan_trials(builds, args, output):
     if not args.lan_ssh:
         yield {"build": "network", "metric": METRICS[0], "reason": "No second LAN host supplied"}
         for build in builds:
@@ -206,6 +206,6 @@ def lan_trials(builds, args):
             echo = echo_trial(args, ssh)
             yield {"build": "network", "round": index, "peer": peer, **echo, **percentiles(echo)}
             for build in builds if index % 2 == 0 else reversed(builds):
-                for sample in trial(args, build, ssh, paths[build.label]):
+                for sample in trial(args, build, ssh, paths[build.label], output):
                     yield {"build": build.label, "round": index, "peer": peer, **sample,
                            **percentiles(sample)}

@@ -124,7 +124,7 @@ def parse_args(argv):
 
 
 def invoke(output, name, script, *options):
-    command = [sys.executable, "-B", HERE / script, *options]
+    command = [sys.executable, "-B", HERE / script, *options, "--temp-dir", output]
     command = list(map(str, command))
     with (output / f"{name}.log").open("w", encoding="utf-8") as log:
         print(shlex.join(command), file=log, flush=True)
@@ -257,7 +257,7 @@ def pool_scenario(output, builds, args, name):
         print(json.dumps({"builds": {build.name: build.evidence() for build in live_builds}}), file=raw)
         if name == "bulk":
             rates = defaultdict(lambda: defaultdict(list))
-            for trial in bulk_trials(live_builds, args.rounds, args.smoke):
+            for trial in bulk_trials(live_builds, args.rounds, args.smoke, output):
                 print(json.dumps(trial), file=raw)
                 build, method = trial["build"], trial["method"]
                 rate = trial["verified"] * 1e9 / trial["elapsed_ns"] if "verified" in trial else None
@@ -279,7 +279,7 @@ def pool_scenario(output, builds, args, name):
             except ImportError as error:
                 raise ValueError("idle uses psutil; run with uv run --with psutil") from error
             print(json.dumps({"cpu_sampler": f"psutil {psutil.__version__}"}), file=raw)
-            for trial in idle_trials(live_builds, builds, args.rounds, args.smoke, unavailable):
+            for trial in idle_trials(live_builds, builds, args.rounds, args.smoke, unavailable, output):
                 print(json.dumps(trial), file=raw)
                 yield row(f'Quiet {trial["surface"].upper()} reader, {trial["readers"]} waiting',
                           "% of one core per reader", trial["build"], trial.get("core_percent_per_reader"),
@@ -288,7 +288,7 @@ def pool_scenario(output, builds, args, name):
 
 def calls(output, builds, args, name):
     with (output / f"{name}.jsonl").open("x", encoding="utf-8", buffering=1) as raw:
-        trials = lan_trials(builds, args) if name == "lan" else call_trials(builds, args, name)
+        trials = lan_trials(builds, args, output) if name == "lan" else call_trials(builds, args, name, output)
         for trial in trials:
             print(json.dumps(trial), file=raw)
             for percentile in (50, 95):

@@ -157,12 +157,12 @@ def mcp_samples(build, tool, count, transport):
     return results
 
 
-def call_trials(builds, args, name):
+def call_trials(builds, args, name, output):
     count = 3 if args.smoke else 50
     unavailable = {(label, surface): reason for label, surface, reason in args.unavailable}
     for index in range(args.rounds):
         for build in builds if index % 2 == 0 else reversed(builds):
-            with tempfile.TemporaryDirectory(prefix="plasmite-call-") as scratch:
+            with tempfile.TemporaryDirectory(prefix="plasmite-call-", dir=output) as scratch:
                 directory = Path(scratch)
                 if name == "runner-start":
                     results = runner_samples(build, directory, args.network, unavailable)

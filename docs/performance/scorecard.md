@@ -12,6 +12,8 @@ uv run --no-project --python 3.12 --with psutil python -B scripts/bench_scorecar
 
 Use Python 3.11 or newer and a new output directory. Add `--scenario capacity` to run one scenario, or list several by repeating the option. `--smoke --rounds 1` shrinks the workload to check the setup. Label a guest as a VM, with its architecture, CPU and memory limits, and filesystem. Run the measurements without competing builds or benchmarks on the host.
 
+The runner creates temporary fixtures and pools inside the output directory. Put it on the filesystem you want to measure.
+
 ## Build inputs
 
 Give each build its own directory with the release CLI and shared library at the top level. Add the matching Python package under `python/plasmite` and the npm package under `node`. Use the release packages where the platform has them. If you build from a tag, record the source commit in `revision.txt`. The runner records the CLI version and checksum.

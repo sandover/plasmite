@@ -2,11 +2,14 @@
 
 from contextlib import redirect_stderr
 from io import StringIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from types import SimpleNamespace
+from unittest.mock import patch
 
 from bench_local_load import validate
-from bench_scorecard import LIVE, change, display, live_workload, parse_args, row, summarize, table
+from bench_scorecard import LIVE, change, display, invoke, live_workload, parse_args, row, summarize, table
 from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
 
@@ -74,6 +77,11 @@ class ScorecardTests(unittest.TestCase):
                 with self.subTest(name=name, smoke=smoke):
                     validate(live_workload(name, smoke))
         self.assertEqual(live_workload("latency", False)["rates"], [5])
+
+    def test_workload_uses_the_results_filesystem_for_its_pools(self):
+        with TemporaryDirectory() as directory, patch("bench_scorecard.subprocess.run") as run:
+            invoke(Path(directory), "logs", "bench_retained_reads.py")
+        self.assertEqual(run.call_args.args[0][-2:], ["--temp-dir", directory])
 
 
 if __name__ == "__main__":

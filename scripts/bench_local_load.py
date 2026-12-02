@@ -468,7 +468,7 @@ def check_windows_rust_clock(driver):
         raise ValueError("Rust and Python monotonic clock samples do not agree")
 
 
-def measure(build, workload, writer_count, reader_count, rate, layout, clock):
+def measure(build, workload, writer_count, reader_count, rate, layout, clock, temp_dir=None):
     seconds = workload["seconds"]
     writer_driver = build.drivers[workload["writers"]["language"]]
     reader_driver = build.drivers[workload["readers"]["language"]]
@@ -477,7 +477,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout, clock):
     transports = {writer_transport, reader_transport}
     datagram_send = writer_transport == "udp"
     datagram_read = reader_transport == "udp"
-    with tempfile.TemporaryDirectory(prefix="plasmite-load-") as scratch, ExitStack() as children:
+    with tempfile.TemporaryDirectory(prefix="plasmite-load-", dir=temp_dir) as scratch, ExitStack() as children:
         pool_directory = Path(scratch)
         fixture = {
             "PLASMITE_BENCH_FIXTURE": workload["fixture"],
@@ -597,6 +597,7 @@ def main():
                         action="append", default=[])
     parser.add_argument("--host", required=True, help="physical or VM host and filesystem description")
     parser.add_argument("--output", type=Path, required=True, help="new gzip JSONL sample file")
+    parser.add_argument("--temp-dir", type=Path, help="parent directory for temporary pool files")
     parser.add_argument("--repeat", type=int, default=3)
     parser.add_argument("--layout", choices=["single", "neighbor", "split", "quiet"],
                         default="single")
@@ -674,7 +675,7 @@ def main():
                                   "languages": unsupported_fixtures}
                     else:
                         result = {"status": "measured",
-                                  **measure(build, workload, writers, readers, rate, args.layout, clock)}
+                                  **measure(build, workload, writers, readers, rate, args.layout, clock, args.temp_dir)}
                     sample = {"build": build.name, "repeat": repeat, "writers": writers,
                               "readers_per_pool": readers, "offered_per_second": rate,
                               "layout": args.layout, "clock": clock, **result}

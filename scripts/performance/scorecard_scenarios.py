@@ -101,7 +101,7 @@ def capacity_trials(builds, directory, smoke):
 
 
 def bulk_trial(build, method, source, count):
-    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-") as scratch, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-", dir=source.parent) as scratch, ExitStack() as stack:
         pool = Path(scratch) / "bulk.plasmite"
         load.create(build, pool, 64 << 20)
         cli = build.drivers["cli"]
@@ -146,9 +146,9 @@ def bulk_trial(build, method, source, count):
                 "first_seq": first, "last_seq": last}
 
 
-def bulk_trials(builds, rounds, smoke):
+def bulk_trials(builds, rounds, smoke, directory):
     count = 50 if smoke else 100_000
-    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-fixture-") as scratch:
+    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-fixture-", dir=directory) as scratch:
         source = Path(scratch) / "messages.jsonl"
         with source.open("w", encoding="utf-8") as stream:
             for sequence in range(2, count + 2):
@@ -179,10 +179,10 @@ def cpu_ns(process):
     return round((cpu.user + cpu.system) * 1e9)
 
 
-def idle_trial(build, surface, readers, duration):
+def idle_trial(build, surface, readers, duration, directory):
     import psutil
 
-    with tempfile.TemporaryDirectory(prefix="plasmite-idle-") as scratch, ExitStack() as stack:
+    with tempfile.TemporaryDirectory(prefix="plasmite-idle-", dir=directory) as scratch, ExitStack() as stack:
         pool = Path(scratch) / "quiet.plasmite"
         load.create(build, pool, 1 << 20)
         cli = build.drivers["cli"]
@@ -216,7 +216,7 @@ def idle_trial(build, surface, readers, duration):
                 "core_percent_total": sum(samples) * 100 / elapsed}
 
 
-def idle_trials(builds, inputs, rounds, smoke, unavailable):
+def idle_trials(builds, inputs, rounds, smoke, unavailable, directory):
     node = shutil.which("node")
     for build, source in zip(builds, inputs, strict=True):
         load.attach_drivers(
@@ -234,4 +234,4 @@ def idle_trials(builds, inputs, rounds, smoke, unavailable):
                     if reason:
                         yield {**trial, "reason": reason}
                         continue
-                    yield {**trial, **idle_trial(build, surface, readers, 0.5 if smoke else WAIT_SECONDS)}
+                    yield {**trial, **idle_trial(build, surface, readers, 0.5 if smoke else WAIT_SECONDS, directory)}

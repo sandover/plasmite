@@ -324,6 +324,7 @@ def main():
                         action="append", required=True)
     parser.add_argument("--host", required=True)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--temp-dir", type=Path, help="parent directory for the temporary pools and fixture")
     parser.add_argument("--workload", type=Path, help="load a versioned catch-up profile")
     parser.add_argument("--transport", choices=("local", "https"), default="local")
     parser.add_argument("--surface", choices=SURFACES, action="append")
@@ -354,8 +355,8 @@ def main():
     text = (line * (args.log_bytes // len(line) + 1))[:args.log_bytes].decode(errors="ignore")
     text += " " * (args.log_bytes - len(text.encode()))
     pool_bytes = max(32 << 20, args.seed_records * max(32768, args.log_bytes * 2))
-    with tempfile.TemporaryDirectory(prefix="plasmite-retained-") as scratch, tempfile.TemporaryFile(
-        mode="w+", encoding="utf-8"
+    with tempfile.TemporaryDirectory(prefix="plasmite-retained-", dir=args.temp_dir) as scratch, tempfile.TemporaryFile(
+        mode="w+", encoding="utf-8", dir=scratch
     ) as fixture, args.output.open("x") as output, ExitStack() as servers:
         directory = Path(scratch)
         text_path = directory / "payload.txt"
