@@ -58,12 +58,13 @@ def runner_samples(build, directory, network, unavailable):
     results = []
     for runner in ("uvx", "npx"):
         version = build.version.split()[-1]
-        if reason := unavailable.get((build.label, runner)):
-            results.append({"metric": runner, "reason": reason})
-            continue
         executable = shutil.which(runner + (".cmd" if runner == "npx" and os.name == "nt" else ""))
+        reason = unavailable.get((build.label, runner))
         if not executable:
-            results.append({"metric": runner, "reason": f"{runner} is not installed on the host"})
+            reason = reason or f"{runner} is not installed on the host"
+        if reason:
+            results.extend({"metric": f"{runner} {state} start", "cache": state, "reason": reason}
+                           for state in ("cold", "warm"))
             continue
         runner_version = cli_call([executable, "--version"])
         environment = {**os.environ,

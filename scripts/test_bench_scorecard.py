@@ -3,8 +3,10 @@
 from contextlib import redirect_stderr
 from io import StringIO
 import unittest
+from types import SimpleNamespace
 
 from bench_scorecard import change, parse_args, row, summarize, table
+from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
 
 
@@ -39,6 +41,15 @@ class ScorecardTests(unittest.TestCase):
         markdown = table(rows)
         self.assertIn("No released native addon", markdown)
         self.assertIn("—", markdown)
+
+    def test_unavailable_runner_keeps_its_cold_and_warm_rows(self):
+        build = SimpleNamespace(label="baseline", version="plasmite 1.3.0")
+        unavailable = {("baseline", "uvx"): "No wheel", ("baseline", "npx"): "No CLI"}
+        rows = runner_samples(build, None, None, unavailable)
+        self.assertEqual([(result["metric"], result["reason"]) for result in rows], [
+            ("uvx cold start", "No wheel"), ("uvx warm start", "No wheel"),
+            ("npx cold start", "No CLI"), ("npx warm start", "No CLI"),
+        ])
 
     def test_capacity_fixture(self):
         cases = fixtures()
