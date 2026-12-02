@@ -43,4 +43,4 @@ For `lan`, run on the serving Mac with `--lan-ssh PEER --lan-bind PRIVATE_IPV4 -
 
 Keep the generated `summary.json`, `summary.md`, and raw samples together. Archive them in the evidence store and record their checksum in the catalog. [Recording and restoring samples](benchmarking.md)
 
-In `bulk.jsonl`, the feed exit and last reader check mark the two ends of the timed work. The later of the two sets the reported rate. The reader also records its own CPU time. A zero in the idle CPU table means the process's CPU counter registered no time during the observation window.
+In `bulk.jsonl`, the feed exit and last reader check mark the two ends of the timed work. The later of the two sets the reported rate. The reader also records its own CPU time. A zero median in the idle CPU table means the process counters recorded zero CPU time in at least half the observation windows.

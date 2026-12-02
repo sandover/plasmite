@@ -25,6 +25,12 @@
           "sha256": "c71ea5c64e931ff755790aedce794168260efc080bfb380ad1de5321c4379166"
         },
         {
+          "id": "debian-arm64",
+          "archive": "plasmite-release-scorecard-2.0.0-debian-ext4-2026-12-02.tar.gz",
+          "prefix": "debian-ext4",
+          "sha256": "35bafb3e7244a0193d1722f3b4ea6c82f0c013427df34198308f2a6e6bd1dc5d"
+        },
+        {
           "id": "windows-arm64",
           "archive": "plasmite-release-scorecard-2.0.0-windows-2026-12-02.tar.gz",
           "prefix": "windows-results",
