@@ -106,11 +106,11 @@ export declare class Stream {
 }
 export declare class UdpClient {
   constructor(endpoint: string)
-  openPool(poolName: string): UdpPool
+  openPool(poolName: string, source?: string | undefined | null): UdpPool
   close(): void
 }
 export declare class UdpPool {
-  feedView(view: NativeView): void
+  feedView(view: NativeView, applySource: boolean): void
   feedJson(payload: Buffer, tags: Array<string>, durability: Durability): void
   follow(startKind: number, startValue: number | bigint, live: boolean, tags: Array<string>): Promise<UdpFollow>
   close(): void
