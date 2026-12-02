@@ -1938,3 +1938,5 @@
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:41:23.875559Z","agent":"codex","text":"Both scratch MCP configs loaded in Codex; each stdio runner fetched its app event from the same pool as the page."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:41:23.900864Z","agent":"codex","text":"The Node pass used the verified local npm cache. Login shells also saw the later everyday install; the agent used npx."}
 {"version":1,"task_id":"W46LPI","kind":"block","at":"2026-12-02T01:41:23.925953Z","agent":"codex","text":"Both runner paths reached review. Claude is signed out, and the page’s optional install and boot choices are pending."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:44:20.41771Z","text":"Scope decision, Dec 1: defer the Claude Code pass. The Codex rehearsals cover both uvx and npx."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:44:20.445978Z","text":"Fresh Debian scratch caches resolved both plain runner commands to candidate 2.0.0, with no Plasmite executable on PATH."}
