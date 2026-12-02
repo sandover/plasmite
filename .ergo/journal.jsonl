@@ -1898,3 +1898,7 @@
 {"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-12-01T23:43:54.972959Z","text":"e9246a9a requires Windows ARM64 SDK, wheel, and npm tests and verifies the SDK archive before promotion."}
 {"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-12-01T23:43:54.998469Z","text":"Local macOS release gate and audit passed for e9246a9a. The integrated ARM64 matrix awaits a tagged build."}
 {"version":1,"task_id":"KL3GBM","kind":"result","at":"2026-12-01T23:43:55.023617Z","text":"Official Linux and Windows ARM64 delivery is wired for 2.0. Release and publication remain pending."}
+{"version":1,"task_id":"WLXN34","kind":"result","at":"2026-12-02T00:17:19.000085Z","text":"Native Linux ARM64 release packaging passed on e9246a9a and d09c11ab. Actions runs 46773085919 and 46774207840."}
+{"version":1,"task_id":"RWE6IH","kind":"result","at":"2026-12-02T00:17:19.026333Z","text":"Native Windows ARM64 release packaging passed on e9246a9a and d09c11ab. Actions runs 46773085919 and 46774207840."}
+{"version":1,"task_id":"T2QQ6P","kind":"result","at":"2026-12-02T00:17:19.050946Z","text":"Full CI 46774204119 and the seven-platform no-tag release dry run 46774207840 passed on d09c11ab."}
+{"version":1,"task_id":"KL3GBM","kind":"result","at":"2026-12-02T00:17:19.074224Z","text":"Build-only dry run 46774207840 produced all 20 artifacts. No public 2.0 tag or registry publication."}
