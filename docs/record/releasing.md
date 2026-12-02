@@ -11,7 +11,7 @@ A release ships one reviewed commit through GitHub SDK archives, crates.io, npm,
 - For hot-path or storage changes, compare benchmarks against the previous release on the same host. Routine patches need no benchmark.
 - Commit and push the complete candidate before tagging. Never move a release tag.
 - Track failed gates in Ergo under `Release blockers: <release_target>`. A failed or incomplete required gate blocks the release.
-- Record the target, source commit, build and publish run IDs and evidence, so recovery resumes the intended release instead of whichever workflow ran last.
+- Record the target, source commit, and build and publish run IDs on the release's Ergo task, so recovery resumes the intended release instead of whichever workflow ran last.
 
 ## Support tiers
 
