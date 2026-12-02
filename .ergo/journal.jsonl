@@ -1907,3 +1907,15 @@
 {"version":1,"task_id":"NRKP7J","kind":"created","at":"2026-12-02T00:58:16.857685Z"}
 {"version":1,"task_id":"B4AMP6","kind":"created","at":"2026-12-02T00:58:16.884915Z"}
 {"version":1,"task_id":"TORAIS","kind":"created","at":"2026-12-02T00:58:16.913543Z"}
+{"version":1,"task_id":"6GW6H5","kind":"claim","at":"2026-12-02T00:59:50.811394Z","agent":"codex"}
+{"version":1,"task_id":"DO6574","kind":"claim","at":"2026-12-02T00:59:50.840225Z","agent":"codex"}
+{"version":1,"task_id":"B4AMP6","kind":"claim","at":"2026-12-02T00:59:50.869996Z","agent":"codex"}
+{"version":1,"task_id":"TORAIS","kind":"claim","at":"2026-12-02T00:59:50.897396Z","agent":"codex"}
+{"version":1,"task_id":"NRKP7J","kind":"open","at":"2026-12-02T00:59:50.923966Z","text":"Keep Python support and add Go and Node support."}
+{"version":1,"task_id":"NRKP7J","kind":"claim","at":"2026-12-02T00:59:50.951901Z","agent":"codex"}
+{"version":1,"task_id":"4RH22L","kind":"created","at":"2026-12-02T01:03:50.104713Z"}
+{"version":1,"task_id":"6GW6H5","kind":"done","at":"2026-12-02T01:09:53.26615Z","agent":"codex","text":"An unformatted test file failed just check with a diff and stayed intact. CI invokes the same recipe."}
+{"version":1,"task_id":"DO6574","kind":"done","at":"2026-12-02T01:09:53.296559Z","agent":"codex","text":"Specified source, sender, and source via sender. All three compact-rendering tests passed."}
+{"version":1,"task_id":"NRKP7J","kind":"done","at":"2026-12-02T01:09:53.323725Z","agent":"codex","text":"Go and Node label new UDP writes. Rust, Go, Node and Python passed the shared source cases."}
+{"version":1,"task_id":"B4AMP6","kind":"done","at":"2026-12-02T01:09:53.352973Z","agent":"codex","text":"Archived recovery evidence, kept compatibility rules in architecture, and moved JSON measurement to draft 4RH22L."}
+{"version":1,"task_id":"TORAIS","kind":"done","at":"2026-12-02T01:09:53.384767Z","agent":"codex","text":"Finished all five doc fixes and replaced the three developer variables with explicit arguments."}
