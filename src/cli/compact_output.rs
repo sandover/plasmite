@@ -186,6 +186,23 @@ mod tests {
     }
 
     #[test]
+    fn shows_source_alone_or_via_sender() {
+        let now = OffsetDateTime::parse("2026-11-20T12:00:00Z", &Rfc3339).unwrap();
+        let mut message = json!({
+            "time": "2026-11-20T12:00:00Z",
+            "seq": 1,
+            "meta": {"source": "sensor-a"},
+            "data": {"temp_c": 21}
+        });
+        let text = render(&message, now, None, false);
+        assert!(text.ends_with("  #1  sensor-a  {\"temp_c\":21}\n"));
+
+        message["meta"]["sender"] = json!("gateway");
+        let text = render(&message, now, None, false);
+        assert!(text.ends_with("  #1  sensor-a via gateway  {\"temp_c\":21}\n"));
+    }
+
+    #[test]
     fn clips_to_display_columns_without_splitting_utf8() {
         let now = OffsetDateTime::parse("2026-11-20T12:00:00Z", &Rfc3339).unwrap();
         let message = json!({
