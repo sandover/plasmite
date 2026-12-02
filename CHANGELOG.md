@@ -10,33 +10,13 @@ All notable changes to this project will be documented in this file.
 
 ## Highlights
 
-### Plaintext pools
-
-Pools are now plaintext files of JSON messages, replacing 1.x's binary format, so you can read them with `grep`, `jq` or any text tool. [Specification of the format.](https://github.com/sandover/plasmite/blob/main/spec/plaintext/v1/SPEC.md)
-
-### Faster for most workloads
-
-Compared with 1.3, most workloads see lower latency, higher throughput, and lower CPU use. Waiting on a message takes negligible CPU. [Comparison with 1.3](https://github.com/sandover/plasmite/blob/main/docs/performance/2.0-vs-1.3.md)
-
-### Share a pool with a key
-
-Sharing a pool over HTTPS is now based on keys: create a key on the server and give it to the remote user. Access can be read-only, and can be revoked. Each key's name is recorded on the messages written with it. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
-
-### MCP access with nothing to install
-
-When you serve pools, other people's agents can use them -- even without installing Plasmite. Give them the server's address and an access key, and their MCP client connects over HTTPS. [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
-
-### UDP and serial devices without Plasmite installed
-
-A device can send messages as plain UDP datagrams, in JSON or raw bytes, without Plasmite installed on the device. For a device on a USB serial or UART line, the new `pls bridge` command runs on the computer it's plugged into: it stores the device's readings in one pool and sends messages from a second pool back to the device as commands. It runs on macOS and Linux. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
-
-### One API across languages
-
-The CLI, Rust, C, Go, Python and Node now use the same verbs, read options and message fields, so code reads alike in every language. Python gains an asyncio API, and Go reads accept context deadlines. [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md)
-
-### More platforms
-
-Native Python and npm packages now cover macOS, Linux and Windows on both x64 and ARM64, with the CLI bundled. Release archives add Linux ARM64 and Windows ARM64, plus a preview build for 32-bit Raspberry Pis. [Install options](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md#install-matrix)
+* **Upgraded API**: Across all languages (C, Rust, Go, Node, Python) the API is [more consistent, more idiomatic, and more functional](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md).
+* **Plaintext Pools**: [Text is the universal interface](https://scale.com/blog/text-universal-interface). For the long term, I feel it’s important for pools to be transparent, portable, recoverable, non-proprietary. So in 2.0, pools are still ring buffers, but they are [ring buffers of JSON](https://github.com/sandover/plasmite/blob/main/spec/plaintext/v1/SPEC.md) that you can ply with tools like `grep` and `jq`. Typical JSON messages also take less space than in 1.x’s Lite3 format, so a pool holds about twice as many small messages. (Base64 can, on the other hand, inflate a bit more.) And JSON parsing is so well optimized that 2.0 actually ends up with better...
+* **Performance**: Plasmite is faster now for most workloads, with lower latency (from 50ms to under 1ms), lower CPU, lower memory, message await that is almost free, and much higher throughput in many cases. [Comparison with 1.3](https://github.com/sandover/plasmite/blob/main/docs/performance/2.0-vs-1.3.md)
+* **Agent-friendly**: Plasmite 2.0 is a great tool for agents to (transparently) coordinate, with an improved MCP server, a better MCP onboarding experience, and no need for MCP clients to install Plasmite.  Note: MCP clients will get more capable as harnesses implement the latest MCP spec, which lets a new message wake up an agent. [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
+* **Simpler security**: Secure pool serving via HTTPS is now based on keys: create a key on the server and hand it to a remote user, one user at a time. Remote access now can be read-only; and is revokable. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
+* **UDP mode**: if guaranteed and orderly delivery matters less, you can do UDP. Bonus: UDP senders don’t need Plasmite installed; they can send plain UDP datagrams, in JSON or raw bytes. There’s also a new serial bridge for devices on a USB or UART line. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
+* **More platforms**: native Python and npm packages for macOS, Linux and Windows on both x64 and ARM64, release builds for Linux ARM64 and Windows ARM64, and a preview build for 32-bit Raspberry Pis. [Install options](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md#install-matrix)
 
 ## Upgrading from 1.x
 
