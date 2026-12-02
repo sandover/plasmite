@@ -84,7 +84,7 @@ if ! [[ "$MESSAGES" =~ ^[1-9][0-9]*$ ]]; then
   exit 2
 fi
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 OUT_ROOT="$ROOT/.scratch/release/bench-compare-${BASE_TAG}-$(date +%Y%m%d-%H%M%S)"
 BASE_WORKTREE="$OUT_ROOT/base-worktree"
 TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"

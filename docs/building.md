@@ -87,7 +87,7 @@ export PKG_CONFIG_PATH=/path/to/sdk/lib/pkgconfig
 pkg-config --cflags --libs plasmite
 ```
 
-`scripts/build_release_artifacts.sh <target-triple> [--static]` builds the native artifacts once per target. The release workflow packages the SDK, Python wheels and Node native assets from that output for the channels each target supports. [Releasing](record/releasing.md) and the [release runbook](../skills/plasmite-release-manager/SKILL.md) cover publication. [Distribution](record/distribution.md) lists the channels and what each platform needs.
+`scripts/build_release_artifacts.sh <target-triple> [--static]` builds the native artifacts once per target. The release workflow packages the SDK, Python wheels and Node native assets from that output for the channels each target supports. [Releasing](record/releasing.md) covers publication. [Distribution](record/distribution.md) lists the channels and what each platform needs.
 
 To check a Linux x86_64 wheel against the glibc 2.35 baseline, build the SDK on that baseline and run:
 

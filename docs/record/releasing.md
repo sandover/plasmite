@@ -1,17 +1,115 @@
 # Releasing Plasmite
 
-This document sets release and compatibility policy and explains why. The [release runbook](../../skills/plasmite-release-manager/SKILL.md) owns the commands, their order and recovery steps.
+A release turns one reviewed commit into packages on every channel: GitHub SDK archives, crates.io, npm, PyPI, Homebrew and the Go module, all at one version. Two workflows do the heavy work. Pushing a `vX.Y.Z` tag runs `release.yml`, which builds and smoke-tests every target in `release/targets.json` with a pinned Rust toolchain and publishes nothing. Dispatching `release-publish.yml` takes that build, checks it, and publishes it. A maintainer handles the steps around them: the candidate, the tag, the Homebrew tap, the Go tag and the delivery checks.
 
-## Release contract
+Keeping build and publish apart means a failed publish, such as an expired registry token, can resume from the verified build instead of rebuilding.
 
-A release ships one reviewed commit through GitHub SDK archives, crates.io, npm, PyPI, Homebrew and the Go module. They share one version. `release/targets.json` defines the native target matrix. [Distribution](distribution.md) describes the channels and prerequisites.
+## Rules
 
-- Honor the requested review boundary and any publication hold.
-- Before tagging, require `just release-gate`, a current `just audit`, and a passing `ci.yml` run for the exact release commit.
-- For hot-path or storage changes, compare benchmarks against the previous release on the same host. Routine patches need no benchmark.
-- Commit and push the complete candidate before tagging. Never move a release tag.
-- Track failed gates in Ergo under `Release blockers: <release_target>`. A failed or incomplete required gate blocks the release.
-- Record the target, source commit, and build and publish run IDs on the release's Ergo task, so recovery resumes the intended release instead of whichever workflow ran last.
+- **Ship what was reviewed.** Every artifact comes from one commit that passed CI. A change after that point makes a new candidate.
+- **Stop when unsure.** A failed or missing check, or a registry state you can't explain, stops the release until you understand it. Track each blocker in Ergo under an epic named `Release blockers: <target>`.
+- **Never change what users may have.** Don't move a tag, overwrite a published version or replace a release asset; published URLs and checksums depend on them. Fix forward with a new version.
+- **A release is done when every channel passes.** One registry succeeding or failing says nothing about the others.
+- **Record as you go.** Put the target, source commit and each run's ID on the release's Ergo task with `ergo result`, so anyone can resume from those facts instead of the newest workflow run.
+- **Act only when authorized.** Honor any review or publication hold, and push, tag or publish only when the person running the release has approved that step.
+
+## Release steps
+
+Before you start, note the target (`vX.Y.Z`), the previous release tag, and whether this is a dry run or a live release.
+
+### 1. Prepare the candidate
+
+1. Check `gh auth status`, and keep a clean checkout of `../homebrew-tap` beside this one.
+2. Read the diff since the previous release and finish the changelog (see [Release notes](#release-notes)). Give the release its date and add an empty `[Unreleased]` heading above it. The publish workflow uses that section as the release notes and adds install instructions.
+3. Run `bash scripts/bump_version.sh <version>`, then `bash scripts/check-version-alignment.sh`.
+4. Run `just release-gate` and `just audit`. For hot-path or storage changes, compare against the previous release on the same host as [benchmarking](../performance/benchmarking.md) describes; routine patches need no benchmark.
+5. A local dry run stops here. Otherwise commit and push the candidate with a clean working tree, then wait for CI on that exact commit:
+
+   ```bash
+   release_sha="$(git rev-parse HEAD)"
+   gh run list --workflow ci.yml --commit "$release_sha" --limit 5 --json headSha,status,conclusion,url
+   ```
+
+   Continue only when a run for `release_sha` shows `completed` and `success`.
+
+### 2. Build
+
+Tag the candidate and push the tag. This starts `release.yml`, and every job must pass. Record the build run ID.
+
+```bash
+git tag <target> "$release_sha"
+git push origin <target>
+```
+
+### 3. Rehearse when the release machinery changed
+
+Rehearse when workflows, packaging, targets or registry credentials changed since the last release, or for a hosted dry run. An unchanged routine release skips this step.
+
+```bash
+gh workflow run release-publish.yml -f release_tag=<target> -f rehearsal=true
+```
+
+A rehearsal runs every check, including a temporary Homebrew formula, and changes no registry, tap or GitHub Release. It must pass. A dry run stops here.
+
+### 4. Publish
+
+```bash
+gh workflow run release-publish.yml -f release_tag=<target> -f rehearsal=false
+```
+
+Record the run ID and require every job to pass. The workflow finds the build for the tag and rejects it if its tag, version, source commit or workflow don't match. It reads the target manifest and changelog from the release's own source. It then publishes crates.io (from the tagged source), npm and PyPI (from the build's artifacts) in parallel, creates the GitHub Release only after all three succeed, and checks the public SDK downloads against the build's checksums.
+
+### 5. Update Homebrew
+
+Homebrew stays on the previous release until the publish run passes. Then run:
+
+```bash
+bash scripts/update_homebrew_formula.sh <target> ../homebrew-tap --build-run-id <build run ID>
+```
+
+The script checks the public downloads against the build's checksums before it replaces the formula. If it fails, leave the tap alone. Commit only `Formula/plasmite.rb` as `plasmite: update to <version>` and push it. CI never pushes the tap.
+
+### 6. Tag the Go module
+
+The Go module path is `github.com/sandover/plasmite/bindings/go/v2`. Its tag sits on the same commit as the product tag, and goes out once users can download the matching SDK:
+
+```bash
+git tag "bindings/go/<target>" "$release_sha"
+git push origin "refs/tags/bindings/go/<target>"
+```
+
+On a retry, check that the existing Go tag points to `release_sha` and leave it in place.
+
+### 7. Verify public installs
+
+Build-time checks don't replace checks of what users download. Once the tap is updated, dispatch the delivery checks:
+
+```bash
+gh workflow run post-release-smoke.yml -f release_version=<version>
+```
+
+It installs the published packages and runs them, retrying while registries catch up: npm, PyPI and crates.io on Linux x64; npm and PyPI on macOS (Apple silicon and Intel), Windows x64, Linux ARM64 and Windows ARM64; and the Homebrew formula on macOS. Every job must pass.
+
+Then check the Go module on macOS or Linux with Go, a C compiler and `pkg-config`: extract the release SDK for your host and run `bash scripts/go_module_smoke.sh <target> /path/to/sdk`. It downloads the tagged module into a fresh project and runs a round trip.
+
+Record both results on the release task. A missing or failed channel means the release isn't done.
+
+## Recover
+
+1. Read the failure with `gh run view <run ID> --log-failed`. An HTTP 403 means an authorization problem, not that something published.
+2. Check the exact version on each registry separately. Before accepting a version that already exists, compare its npm or PyPI hashes with the build, or confirm the crate's source commit.
+3. Fix the specific cause, then rerun the publish workflow with the same `release_tag`. After a credential fix, rehearse first. The workflow treats a channel that already holds the exact version as done, keeps an existing GitHub Release's notes and assets, and fails if a public asset is missing or differs. Repair a missing asset only from the verified build; investigate a mismatch instead of replacing anything.
+4. Pass `build_run_id` instead of `release_tag` only to publish a specific verified build during recovery.
+
+When you resume, start from the target, source commit and run IDs recorded on the release task, recheck the remote tag, and recheck CI for that commit.
+
+## Build packages without publishing
+
+Dispatch `ci.yml` on a candidate branch to run the full CI suite, including the jobs that pull requests normally select by changed paths. Dispatch `release.yml` with the full `source_sha` and leave `tag` blank to build and smoke-test every release package for that commit. Each build runner creates its version tag in its own checkout, and GitHub receives only the workflow artifacts. This build lacks the metadata the publish workflow requires, so it can't be published.
+
+## Release notes
+
+Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Symbol-by-symbol migration belongs in the upgrade guide and investigation detail in Ergo. Scope each performance claim to what its measurements support.
 
 ## Support tiers
 
@@ -22,40 +120,6 @@ A pair is `official` when users have a documented install command with stated pr
 A pair is `preview` when its artifacts and install metadata ship and at least one release check covers it, but checks don't yet cover all of its targets. Publishing a preview artifact doesn't promote it. Promotion changes `release/targets.json` and the install matrix and needs delivery evidence.
 
 cargo-binstall stays in preview until release automation smoke-tests every intended target, not only Linux, and fails closed, and post-release delivery checks cover the same targets.
-
-## Release notes
-
-Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release; the publish workflow uses that section. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Symbol-by-symbol migration belongs in the upgrade guide and investigation detail in Ergo. Scope each performance claim to what its measurements support.
-
-## Build and publication
-
-Building and publishing use separate workflows. A credential failure can resume publication from the verified build artifacts while they remain available.
-
-`release.yml` builds the tagged commit with a pinned Rust toolchain, smoke-tests every matrix target and stores the SDKs, Python distributions, npm package and source metadata as artifacts. A successful build publishes nothing.
-
-`release-publish.yml` takes a successful build that matches the release tag and source commit. It checks the artifacts and registry preflight, renders a temporary Homebrew candidate, publishes to the registries in parallel, and creates the GitHub Release only after all of them succeed. The crates.io job packages the tagged Rust source, and npm and PyPI publish the selected build artifacts. Anonymous public downloads must match the build's checksums. The workflow reads the manifest and changelog from the release's own source, so retrying an older release uses its product data.
-
-Homebrew stays on the previous release until the public assets pass verification. The maintainer then runs the update helper, which checks public downloads before replacing the formula, and pushes it. CI never pushes tap history.
-
-Rehearse for dry runs, changes to release machinery, or credential recovery. A rehearsal checks a temporary formula without changing the public tap, registries or GitHub Release. An unchanged normal release needs no rehearsal.
-
-Recovery must establish the state of each channel separately: an authorization error or an existing version on one registry says nothing about the others. Publish only the verified original artifacts, and never skip a failed channel or call partial publication complete. Verify an existing GitHub Release without overwriting its notes or assets. Missing or mismatched downloads block the Homebrew update; repair missing assets only from the verified build, and investigate mismatches without replacing public files. Released assets never change, because published URLs and checksums depend on them.
-
-## Delivery checks
-
-A release is complete only with fresh install and runtime evidence from every official channel:
-
-- Linux x64 and ARM64: install the published npm and PyPI packages on native runtimes. Check crates.io on Linux.
-- Windows x64 and ARM64: install the published npm and PyPI packages on native runtimes.
-- macOS: PyPI and Homebrew.
-- GitHub SDKs: check the public archive checksums against the verified build.
-- Go: clean-project install and read/write with the tagged Go module and matching SDK.
-
-`post-release-smoke.yml` runs the registry and Homebrew checks. Its npm, PyPI and crates.io checks retry during registry propagation. Use an ARM64 Python interpreter for the Windows ARM64 check so it selects the native wheel. Run the separate Go delivery smoke after publishing the Go tag. Build-time package checks do not replace public-delivery checks.
-
-## Run CI and build packages without publishing
-
-Dispatch `ci.yml` on the candidate branch to run the full CI suite, including the jobs that pull requests normally select by changed paths. Dispatch `release.yml` with the full `source_sha` and leave `tag` blank to build and smoke-test every release package for that commit. Each build runner creates its version tag in its own checkout. GitHub receives only the workflow artifacts. The dry run omits the metadata that the publish workflow requires.
 
 ## Versioning policy
 
@@ -76,10 +140,6 @@ Run `scripts/bump_version.sh <version>` to change them together, then `just chec
 ### Native library major version
 
 The C library's major version equals the product's major version. `PLS_ABI_MAJOR` in `include/plasmite.h` and `pls_abi_major()` in `src/abi.rs` report it, and the shared library carries it in its file name: `libplasmite.so.2`, `libplasmite.2.dylib` and `plasmite2.dll`. Different majors can therefore sit side by side, and Python, Go and the Node add-on refuse to load a library with the wrong major. A new major release changes the constant, the file names in `scripts/stage_versioned_library.sh` and the packaging scripts, the pkg-config link line, and each binding's check together. The alignment script does not check these.
-
-### Go module
-
-The Go module path is `github.com/sandover/plasmite/bindings/go/v2`. Create a `bindings/go/vX.Y.Z` tag at the same commit as the product's `vX.Y.Z` tag. Push the Go tag once users can download the matching native SDK. From a clean project, the Go delivery smoke downloads that version and runs a round trip against the installed SDK. Use `bash scripts/go_module_smoke.sh vX.Y.Z /path/to/sdk`.
 
 ### Build identity
 

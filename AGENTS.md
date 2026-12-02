@@ -71,7 +71,7 @@ docs/
 ├── record/architecture.md                      — Implementation architecture; read when changing internals or layering
 ├── record/vocabulary.md                        — Read when looking up API names and behavior across interfaces
 ├── record/testing.md                           — Test strategy + commands; read when adding/fixing tests
-├── record/releasing.md                         — Release policy, support tiers + versioning; read for what/why (mechanics live in release skill)
+├── record/releasing.md                         — Read when preparing, publishing, verifying or recovering a release, or changing support tiers or versioning
 ├── record/upgrading-2.0.md                    — Read when moving any 1.x application, script, HTTP or MCP client to 2.0
 ├── record/distribution.md                      — Read when installing Plasmite, checking platform requirements, or linking the C SDK
 ├── ../include/plasmite.h                       — C ABI header; read for stability contract, ownership rules, linking
