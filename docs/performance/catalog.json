@@ -1522,6 +1522,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-replay-2.0.1-f7003bfe-mac",
+          "archive": "node-replay-2.0.1-f7003bfe-mac.tar.gz",
+          "prefix": "node-replay-2.0.1-f7003bfe-mac",
+          "sha256": "a86393415ae50a8e3e4ec1dce54a5832e94c196499afd20675fdc12c4e9e0d21"
+        },
+        {
           "id": "node-tag-location-mac-2026-12-02",
           "archive": "node-tag-location-mac-2026-12-02.tar.gz",
           "prefix": "node-tag-location-mac-2026-12-02",
