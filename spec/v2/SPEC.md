@@ -96,7 +96,7 @@ Every successful local or HTTPS feed returns a receipt with the committed sequen
 | Go | `pool.FeedJSON(ctx, bytes)` | `message.JSON()` returns the JSON envelope |
 | C | `pls_pool_feed_json` takes UTF-8 JSON and returns a receipt | Use `pls_message_to_json` to export the stored message as JSON |
 
-Use `field` in Python or JavaScript to read a single field without decoding the rest. Go offers `Select` for individual paths. Rust decodes a message into the requested type with `message.data::<T>()`. Rust uses `pool.forward(&message)` to forward a message. Pass the message itself to `feed` in Python or JavaScript, or `Feed` in Go. If you only need the sequence or the stored bytes, leave data undecoded. The [upgrade guide](../../docs/record/upgrading-2.0.md) maps former operation variants to these calls. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
+Use `field` in Python or JavaScript to read a single field without decoding the rest. Go offers `Select` for individual paths. Rust decodes a message into the requested type with `message.data::<T>()`. Rust uses `pool.forward(&message)` to forward a message. Pass the message itself to `feed` in Python or JavaScript, or `Feed` in Go. If you only need the sequence or the stored bytes, leave data undecoded. The [language-interface performance record](../../docs/performance/language-interfaces.md) covers the local Rust read, forward and append workloads and links to the per-binding measurements.
 
 ## Native library
 

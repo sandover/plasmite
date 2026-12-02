@@ -52,8 +52,8 @@ For example, stored `2.027716612057172e155` became
 Rust now enables serde_json's `float_roundtrip` feature. Object reads preserve
 the stored float, and direct JSON output formats it once. This corrects the
 observable result; it deliberately removes the old parser's extra rounding.
-The [migration note](../../../record/upgrading-2.0.md#json-reads-preserve-stored-floating-point-values)
-records that policy and the existing signed-integer/binary64 payload range.
+The [pool format](../../../../spec/plaintext/v1/SPEC.md#read-retained-messages)
+specifies the signed-integer and binary64 payload range.
 Exact unsigned 64-bit envelope identity keeps its separate representation.
 
 [splice-corpus.rs](splice-corpus.rs) generates differences that expose the issue in the original

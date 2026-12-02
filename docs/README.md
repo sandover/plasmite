@@ -13,7 +13,7 @@ New to Plasmite? Start with the [README](../README.md): it explains the model in
 | Predict what a command does: pool references, reads, formats, exit codes | [CLI guide](cli.md) |
 | Share pools, connect a browser or AI client, or fix access | [Serving](record/serving.md) |
 | Compare the command line and language interfaces for a workload | [Performance scenarios and evidence](performance/README.md) |
-| Move a 1.x application or script to 2.0 | [Upgrading to 2.0](record/upgrading-2.0.md) |
+| Copy messages from a 1.x pool to 2.0 | [Upgrading to 2.0](record/upgrading-2.0.md) |
 
 Each library has its own guide: [Rust](../README-crate.md), [Python](../bindings/python/README.md), [Node](../bindings/node/README.md), [Go](../bindings/go/README.md) and [C](../include/plasmite.h).
 

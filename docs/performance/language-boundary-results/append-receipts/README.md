@@ -24,7 +24,7 @@ New C symbols require a matching library. Python detects the symbols and leaves
 older operations available with older libraries; a missing identity symbol fails
 before commit. Go helpers test an optional backend method rather than expanding
 the required Pool interface. Unsupported backends fail before append. Node and
-Go packages need their matching native SDK, as the upgrade guide describes.
+Go packages need a matching [native SDK](../../../record/distribution.md#sdk-layout).
 
 ## Validation
 

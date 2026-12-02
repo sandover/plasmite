@@ -24,7 +24,7 @@ Automated checks cover every `official` install path on the platforms it lists. 
 
 The npm package needs Node.js 24 or newer, and the Python package needs Python 3.10 or newer. Go needs Go 1.24 or newer, and its local and UDP packages also need cgo, a C compiler and pkg-config. Rust source installs need the toolchain and C compiler in the [build guide](../building.md#install-the-cli-from-source).
 
-Upgrading from 1.x? Read the [2.0 upgrade guide](upgrading-2.0.md) first.
+To keep messages from a 1.x pool, follow the [2.0 upgrade guide](upgrading-2.0.md).
 
 ## Platforms
 

@@ -109,7 +109,7 @@ Dispatch `ci.yml` on a candidate branch to run the full CI suite, including the 
 
 ## Release notes
 
-Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Symbol-by-symbol migration belongs in the upgrade guide and investigation detail in Ergo. Scope each performance claim to what its measurements support.
+Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Keep investigation detail in Ergo. Scope each performance claim to what its measurements support.
 
 ## Support tiers
 
