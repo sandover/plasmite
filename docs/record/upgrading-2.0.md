@@ -2,12 +2,16 @@
 
 ## Open a new pool for 2.0
 
-Plasmite 2.0 cannot open a 1.x pool. To keep its messages, stop writes to the old pool. Create an empty 2.0 pool with `plasmite --dir ./new pool create events --size 64M`, choosing a size large enough to hold the history. Then copy the messages in Bash or Zsh. Here `plasmite-1.3` is your saved 1.3 executable and `plasmite` is 2.0.
+Plasmite 2.0 cannot open a 1.x pool. To keep its messages, stop writes to the old pool and use [`uvx`](https://docs.astral.sh/uv/getting-started/installation/) to run both versions before upgrading your usual install. In this Bash or Zsh example, replace `./old` with your current pool directory, `events` with your pool name, and `64M` with a size large enough to hold the history.
 
 ```bash
-(set -o pipefail; plasmite-1.3 --dir ./old follow events --no-follow --format json | plasmite --dir ./new feed events)
+uvx --no-build plasmite@2.0.0 --dir ./new pool create events --size 64M &&
+(set -o pipefail; uvx --no-build plasmite@1.3.0 --dir ./old follow events --no-follow --format json |
+  uvx --no-build plasmite@2.0.0 --dir ./new feed events)
 ```
 
-The original pool stays intact. The copy keeps data and tags and assigns new sequence numbers and timestamps. Compare message counts before switching applications, and reset any saved reader checkpoints. If the copy fails partway through, retry into a fresh pool.
+If `uvx` can't find a 1.3 wheel for your platform, use your existing 1.3 executable or run `bin/plasmite` from an extracted [1.3 release archive](https://github.com/sandover/plasmite/releases/tag/v1.3.0) in place of the 1.3 `uvx` command.
+
+The original pool stays intact. The copy keeps data and tags and assigns new sequence numbers and timestamps. Compare message counts before switching applications, and reset any saved reader checkpoints. If the copy fails partway through, retry into a fresh pool. Then [install 2.0](distribution.md#install-matrix) as usual and point your applications at the new pool directory.
 
 If you can start with an empty 2.0 pool, skip the copy.
