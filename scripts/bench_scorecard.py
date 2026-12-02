@@ -16,8 +16,10 @@ import sys
 
 from bench_local_load import Build as LiveBuild
 from bench_retained_reads import file_hash
+from bench_plain_loop import FIXTURES
 from performance.scorecard_calls import call_trials
 from performance.scorecard_lan import lan_trials
+from performance.scorecard_tag_wait import trials as paced_trials
 from performance.scorecard_scenarios import CLI_PIPE, RUST_BATCH, RUST_SINGLE, bulk_trials, capacity_trials, idle_trials
 
 
@@ -35,7 +37,10 @@ LIVE = {
 }
 WORKLOAD_TIMEOUT_SECONDS = 300
 CALLS = ("cli-call", "runner-start", "mcp-stdio", "mcp-https")
-SCENARIOS = ("bulk", "loops", *LIVE, "logs-local", "logs-https", *CALLS, "capacity", "idle", "lan",
+ADDED_LOOPS = {"tagged-loops": ("tag1", "tag2"), "large-text-loops": ("text256k",)}
+LOOP_LABELS = {"small": "small JSON", "text16k": "16 KiB text", "tag1": "one tag",
+               "tag2": "two tags", "text256k": "256 KiB text"}
+SCENARIOS = ("bulk", "loops", *ADDED_LOOPS, "tag-wait", "large-text", *LIVE, "logs-local", "logs-https", *CALLS, "capacity", "idle", "lan",
              "small-device")
 HEADLINES = (
     "Rust peak sustained feed and follow", CLI_PIPE,
@@ -143,9 +148,10 @@ def row(metric, unit, lane, value=None, reason=None):
     return (metric, unit, lane, value, reason)
 
 
-def loops(output, builds, args):
-    raw = output / "loops.jsonl"
-    options = []
+def loops(output, builds, args, name):
+    raw = output / f"{name}.jsonl"
+    shapes = ADDED_LOOPS.get(name, ("small", "text16k"))
+    options = [value for shape in shapes for value in ("--shape", shape)]
     for option, build in zip(("--legacy", "--candidate"), builds, strict=True):
         options.extend((option, build.revision, *build.paths))
     for label, surface, reason in args.unavailable:
@@ -155,12 +161,12 @@ def loops(output, builds, args):
         options.extend(("--count", "10"))
     for surface in ("cli", "rust", "python", "node", "async-python", "c", "go"):
         options.extend(("--surface", surface))
-    invoke(output, "loops", "bench_plain_loop.py", *options, "--host", args.host,
+    invoke(output, name, "bench_plain_loop.py", *options, "--host", args.host,
            "--rounds", args.rounds, "--output", raw)
     for trial in read_trials(raw):
         if trial["status"] == "warmup":
             continue
-        size = {"small": "small JSON", "text16k": "16 KiB text"}[trial["shape"]]
+        size = LOOP_LABELS[trial["shape"]]
         operation = "handoff" if trial["operation"] == "handoff" else "replay"
         label = "baseline" if trial["build"] == "legacy" else trial["build"]
         rate = trial["verified"] * 1e9 / trial["elapsed_ns"] if trial["status"] == "measured" else None
@@ -284,6 +290,33 @@ def pool_scenario(output, builds, args, name):
                 yield row(f'Quiet {trial["surface"].upper()} reader, {trial["readers"]} waiting',
                           "% of one core per reader", trial["build"], trial.get("core_percent_per_reader"),
                           trial.get("reason"))
+
+
+def paced(output, builds, args, name):
+    large = name == "large-text"
+    with (output / f"{name}.jsonl").open("x", encoding="utf-8", buffering=1) as raw:
+        print(json.dumps({"builds": {build.label: build.evidence() for build in builds}}), file=raw)
+        for trial in paced_trials(builds, args, output, large):
+            print(json.dumps(trial), file=raw)
+            build = trial["build"]
+            if "fetch_ns" in trial:
+                yield row("CLI fetch last 20 matches", "ms", build, trial["fetch_ns"] / 1e6)
+                continue
+            label = trial["surface"].upper() + (" 256 KiB text" if large else " tag-filtered")
+            for percentile in (50, 95):
+                value = trial.get(f"p{percentile}_ns")
+                yield row(f"{label} delivery p{percentile}", "ms", build,
+                          None if value is None else value / 1e6, trial.get("reason"))
+            if "cpu_ns" in trial:
+                yield row(f"{label} wait CPU", "% of one core per reader", build,
+                          trial["cpu_ns"] * 100 / trial["elapsed_ns"])
+    if large:
+        live_builds = [LiveBuild.from_args(build.runner_args()[1:]) for build in builds]
+        with (output / "large-text-capacity.jsonl").open("x", encoding="utf-8", buffering=1) as raw:
+            for trial in capacity_trials(live_builds, output, args.smoke, large_text=FIXTURES["text256k"][0]):
+                print(json.dumps(trial), file=raw)
+                yield row("256 KiB text in an 8 MiB pool", "messages retained",
+                          trial["build"], trial["retained"])
 
 
 def calls(output, builds, args, name):
@@ -419,8 +452,10 @@ def main(argv=None):
     for name in dict.fromkeys(args.scenario or SCENARIOS):
         print(f"Running {name}", flush=True)
         try:
-            if name == "loops":
-                samples = loops(output, builds, args)
+            if name == "loops" or name in ADDED_LOOPS:
+                samples = loops(output, builds, args, name)
+            elif name in ("tag-wait", "large-text"):
+                samples = paced(output, builds, args, name)
             elif name in LIVE:
                 samples = live(output, builds, args, name)
             elif name.startswith("logs-"):

@@ -67,9 +67,14 @@ def cli_json(build, *args):
                                              timeout=15, text=True))
 
 
-def capacity_trials(builds, directory, smoke):
-    sizes = (1 << 20,) if smoke else (1 << 20, 64 << 20)
-    for number, (label, (kind, contents)) in enumerate(fixtures().items()):
+def capacity_trials(builds, directory, smoke, *, large_text=None):
+    if large_text is None:
+        cases = fixtures()
+        sizes = (1 << 20,) if smoke else (1 << 20, 64 << 20)
+    else:
+        cases = {"256 KiB text": ("json", json.dumps({"id": 0, "log": large_text}, ensure_ascii=False).encode())}
+        sizes = (8 << 20,)
+    for number, (label, (kind, contents)) in enumerate(cases.items()):
         suffix = 'png' if kind == 'bytes' else 'json'
         fixture = directory / f'capacity-fixture-{number}.{suffix}'
         fixture.write_bytes(contents)

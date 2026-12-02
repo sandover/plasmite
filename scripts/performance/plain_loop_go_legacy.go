@@ -10,7 +10,7 @@ import (
 	"github.com/sandover/plasmite/bindings/go/local"
 )
 
-func run(ctx context.Context, path string, items []map[string]any, handoff bool) time.Duration {
+func run(ctx context.Context, path string, items []map[string]any, handoff bool, tags []string) time.Duration {
 	client, err := local.NewClient(filepath.Dir(path))
 	must(err)
 	defer client.Close()
@@ -20,14 +20,14 @@ func run(ctx context.Context, path string, items []map[string]any, handoff bool)
 	if handoff {
 		started := time.Now()
 		for _, expected := range items {
-			receipt, err := pool.Append(expected, nil)
+			receipt, err := pool.Append(expected, tags)
 			must(err)
 			message, err := pool.Get(receipt.Seq)
 			must(err)
 			if receipt.Seq != message.Seq {
 				panic("receipt sequence differs")
 			}
-			check(message.Seq, message.Data, message.Tags(), expected)
+			check(message.Seq, message.Data, message.Tags(), expected, tags)
 		}
 		return time.Since(started)
 	}
@@ -38,7 +38,7 @@ func run(ctx context.Context, path string, items []map[string]any, handoff bool)
 	started := time.Now()
 	checked := 0
 	for message := range tail {
-		check(message.Seq, message.Data, message.Tags(), items[checked])
+		check(message.Seq, message.Data, message.Tags(), items[checked], tags)
 		checked++
 	}
 	if checked != len(items) {

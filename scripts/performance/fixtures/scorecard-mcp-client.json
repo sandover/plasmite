@@ -1,0 +1,8 @@
+{
+  "client_id": "https://cdn.jsdelivr.net/gh/sandover/plasmite@main/scripts/performance/fixtures/scorecard-mcp-client.json",
+  "client_name": "Plasmite Release Scorecard",
+  "redirect_uris": ["http://127.0.0.1/benchmark-callback"],
+  "token_endpoint_auth_method": "none",
+  "grant_types": ["authorization_code", "refresh_token"],
+  "response_types": ["code"]
+}

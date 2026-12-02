@@ -20,7 +20,16 @@ WORKERS = ("plain_loop.py", "plain_loop.cjs", "plain_loop.c", "plain_loop.rs",
            "plain_loop_go_common.go", "plain_loop_go_current.go", "plain_loop_go_legacy.go")
 SURFACES = ("rust", "c", "python", "async-python", "node", "go", "cli")
 OPERATIONS = ("retained", "handoff")
-FIXTURES = {"small": "checked", "text16k": "0123456789abcdef" * 1024}
+LARGE_TEXT_BYTES = 256 << 10
+_TEXT_LINE = "function next() { return 'café → done'; }\n"
+_TEXT_REPEATS, _TEXT_PAD = divmod(LARGE_TEXT_BYTES, len(_TEXT_LINE.encode()))
+FIXTURES = {
+    "small": ("checked", (), 14_000),
+    "text16k": ("0123456789abcdef" * 1024, (), 2_400),
+    "tag1": ("checked", ("handoff",), 14_000),
+    "tag2": ("checked", ("handoff", "from:tests"), 14_000),
+    "text256k": (_TEXT_LINE * _TEXT_REPEATS + " " * _TEXT_PAD, (), 96),
+}
 
 
 @dataclass
@@ -70,8 +79,9 @@ class Build:
             return [self.cli, "follow", pool, "--no-follow", "--format", "json"]
         return [self.cli, "fetch", pool, "--format", "json"]
 
-    def feed(self, pool):
-        return [self.cli, "feed", pool, "--format", "json", "--input-format", "json"]
+    def feed(self, pool, tags):
+        return [self.cli, "feed", pool, "--format", "json", "--input-format", "json",
+                *(part for tag in tags for part in ("--tag", tag))]
 
     def describe(self, surfaces, unavailable):
         files = [self.cli, self.library]
@@ -92,26 +102,26 @@ class Build:
 
 
 def encode(value):
-    return json.dumps(value, separators=(",", ":"))
+    return json.dumps(value, separators=(",", ":"), ensure_ascii=False)
 
 
-def check(row, expected_seq, expected):
-    if row["seq"] != expected_seq or row["data"] != expected or row["meta"]["tags"]:
+def check(row, expected_seq, expected, tags):
+    if row["seq"] != expected_seq or row["data"] != expected or tuple(row["meta"]["tags"]) != tags:
         raise ValueError(f"incorrect CLI read at sequence {expected_seq}")
 
 
-def verified_cli(build, pool, data, environment, operation):
+def verified_cli(build, pool, data, environment, operation, tags):
     if operation == "retained":
         began = perf_counter_ns()
         with child(build.history(pool), env=environment) as reader:
             for seq, value in enumerate(data, 1):
-                check(object_line(reader), seq, value)
+                check(object_line(reader), seq, value, tags)
             if reader.stdout.readline() or reader.wait(timeout=5):
                 raise ValueError("CLI retained read did not end cleanly")
         return {"verified": len(data), "elapsed_ns": perf_counter_ns() - began}
 
     warm = payload(0, "warm")
-    with child(build.feed(pool), stdin=subprocess.PIPE, env=environment) as writer:
+    with child(build.feed(pool, tags), stdin=subprocess.PIPE, env=environment) as writer:
         def feed(value):
             writer.stdin.write(encode(value) + "\n")
             writer.stdin.flush()
@@ -122,12 +132,12 @@ def verified_cli(build, pool, data, environment, operation):
         lookback = "--tail" if build.legacy else "--last"
         with child([build.cli, "follow", pool, "--format", "json", lookback, "1"],
                    env=environment) as reader:
-            check(object_line(reader), 1, warm)
+            check(object_line(reader), 1, warm, tags)
             began = perf_counter_ns()
             for seq, value in enumerate(data, 2):
                 receipt = feed(value)
                 message = object_line(reader)
-                check(message, seq, value)
+                check(message, seq, value, tags)
                 if receipt["seq"] != seq or receipt["time"] != message["time"]:
                     raise ValueError("wrong CLI write receipt")
             elapsed = perf_counter_ns() - began
@@ -137,7 +147,7 @@ def verified_cli(build, pool, data, environment, operation):
     return {"verified": len(data), "elapsed_ns": elapsed}
 
 
-def trial(build, root, case, data, fixture, node):
+def trial(build, root, case, data, fixture, node, tags):
     surface, operation = case
     environment = build.env(root)
     pool = root / "events.plasmite"
@@ -150,10 +160,10 @@ def trial(build, root, case, data, fixture, node):
             raise ValueError("unexpected pool format")
     if operation == "retained":
         with fixture.open("rb") as source:
-            subprocess.run(build.feed(pool), env=environment, stdin=source,
+            subprocess.run(build.feed(pool, tags), env=environment, stdin=source,
                            check=True, stdout=subprocess.DEVNULL, timeout=45)
     if surface == "cli":
-        return verified_cli(build, pool, data, environment, operation)
+        return verified_cli(build, pool, data, environment, operation, tags)
     # The 1.3 C ABI recognizes an explicit path by its forward slashes.
     path = pool.as_posix()
     if surface == "node":
@@ -164,7 +174,7 @@ def trial(build, root, case, data, fixture, node):
                    mode, path, fixture]
     else:
         command = [build.native(surface), operation, path, fixture]
-    output = subprocess.check_output(command, env=environment, text=True, timeout=45)
+    output = subprocess.check_output([*command, *tags], env=environment, text=True, timeout=45, encoding="utf-8")
     return json.loads(output)
 
 
@@ -210,15 +220,15 @@ def main():
             fixture = directory / "input.jsonl"
             for surface in surfaces:
                 for shape in dict.fromkeys(args.shape or FIXTURES):
-                    log = FIXTURES[shape]
+                    log, tags, default_count = FIXTURES[shape]
                     for operation in dict.fromkeys(args.operation or OPERATIONS):
-                        count = args.count or (14_000 if shape == "small" else 2_400)
+                        count = args.count or default_count
                         if surface == "cli" and operation == "handoff" and args.count is None:
-                            count = 300
+                            count = min(count, 300)
                         data = [payload(seq, log) for seq in range(1, count + 1)]
                         fixture.write_bytes("".join(encode(value) + "\n" for value in data).encode())
                         descriptor = {"surface": surface, "shape": shape, "operation": operation,
-                                      "count": count, "fixture_sha256": file_hash(fixture),
+                                      "count": count, "tags": tags, "fixture_sha256": file_hash(fixture),
                                       "comparison": "sync-1.x-reference" if surface == "async-python" and any(b.legacy for b in builds) else "matched"}
                         observed = [build for build in builds if (build.role, surface) not in unavailable]
                         for build in builds:
@@ -230,7 +240,7 @@ def main():
                             for build in order:
                                 with tempfile.TemporaryDirectory(prefix="trial-", dir=directory) as root:
                                     result = trial(build, Path(root), (surface, operation), data,
-                                                   fixture, args.node)
+                                                   fixture, args.node, tags)
                                 if result["verified"] != count or result["elapsed_ns"] <= 0:
                                     raise ValueError("trial did not verify every expected message")
                                 print(encode({**descriptor, "build": build.role, "round": round_number,

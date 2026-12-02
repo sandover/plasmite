@@ -10,13 +10,14 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"time"
 )
 
-func check(sequence uint64, data []byte, tags []string, expected map[string]any) {
+func check(sequence uint64, data []byte, tags []string, expected map[string]any, expectedTags []string) {
 	var actual map[string]any
 	must(json.Unmarshal(data, &actual))
-	if sequence != uint64(expected["id"].(float64)) || len(tags) != 0 || !reflect.DeepEqual(actual, expected) {
+	if sequence != uint64(expected["id"].(float64)) || !slices.Equal(tags, expectedTags) || !reflect.DeepEqual(actual, expected) {
 		panic(fmt.Sprintf("unexpected payload at sequence %d", sequence))
 	}
 }
@@ -28,14 +29,14 @@ func must(err error) {
 }
 
 func main() {
-	if len(os.Args) != 4 {
+	if len(os.Args) < 4 {
 		panic("expected operation, pool file and fixture")
 	}
 	fixture, err := os.Open(os.Args[3])
 	must(err)
 	defer fixture.Close()
 	lines := bufio.NewScanner(fixture)
-	lines.Buffer(make([]byte, 512), 128*1024)
+	lines.Buffer(make([]byte, 512), 1024*1024)
 	var items []map[string]any
 	for lines.Scan() {
 		var item map[string]any
@@ -45,6 +46,6 @@ func main() {
 	must(lines.Err())
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	elapsed := run(ctx, os.Args[2], items, os.Args[1] == "handoff")
+	elapsed := run(ctx, os.Args[2], items, os.Args[1] == "handoff", os.Args[4:])
 	fmt.Printf("{\"verified\":%d,\"elapsed_ns\":%d}\n", len(items), elapsed.Nanoseconds())
 }

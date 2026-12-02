@@ -9,9 +9,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bench_local_load import validate
+from bench_plain_loop import FIXTURES, LARGE_TEXT_BYTES
 from bench_scorecard import LIVE, change, display, invoke, live_workload, parse_args, row, summarize, table
 from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
+from performance.scorecard_tag_wait import check_message, envelope
 
 
 class ScorecardTests(unittest.TestCase):
@@ -70,6 +72,16 @@ class ScorecardTests(unittest.TestCase):
         cases = fixtures()
         self.assertTrue(cases["192 KiB PNG"][1].startswith(b"\x89PNG"))
         self.assertTrue(275 <= len(cases["agent handoff"][1]) <= 325)
+
+    def test_tag_workload_checks_order_and_full_payload(self):
+        first = envelope(10, False)
+        first["seq"] = 11
+        check_message(first, 10, 11, False)
+        first["meta"]["tags"] = reversed(first["meta"]["tags"])
+        with self.assertRaises(ValueError):
+            check_message(first, 10, 11, False)
+        self.assertEqual(len(FIXTURES["text256k"][0].encode()), LARGE_TEXT_BYTES)
+        self.assertEqual(FIXTURES["tag2"][1], ("handoff", "from:tests"))
 
     def test_live_workloads_use_a_valid_quiet_rate(self):
         for name in LIVE:

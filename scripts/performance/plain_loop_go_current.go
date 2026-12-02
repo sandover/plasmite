@@ -10,7 +10,7 @@ import (
 	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
-func run(ctx context.Context, path string, items []map[string]any, handoff bool) time.Duration {
+func run(ctx context.Context, path string, items []map[string]any, handoff bool, tags []string) time.Duration {
 	client, err := plasmite.NewClient(filepath.Dir(path))
 	must(err)
 	defer client.Close()
@@ -28,20 +28,20 @@ func run(ctx context.Context, path string, items []map[string]any, handoff bool)
 	started := time.Now()
 	if handoff {
 		for _, expected := range items {
-			receipt, err := pool.Feed(ctx, expected)
+			receipt, err := pool.Feed(ctx, expected, plasmite.Tags(tags...))
 			must(err)
 			message, err := reader.Next(ctx)
 			must(err)
 			if receipt.Seq != message.Seq() {
 				panic("receipt sequence differs")
 			}
-			check(message.Seq(), message.Data(), message.Tags(), expected)
+			check(message.Seq(), message.Data(), message.Tags(), expected, tags)
 		}
 	} else {
 		count := 0
 		for message, err := range reader.All() {
 			must(err)
-			check(message.Seq(), message.Data(), message.Tags(), items[count])
+			check(message.Seq(), message.Data(), message.Tags(), items[count], tags)
 			count++
 		}
 		if count != len(items) {

@@ -4,7 +4,7 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
-const [version, operation, poolPath, fixturePath, binding] = process.argv.slice(2);
+const [version, operation, poolPath, fixturePath, binding, ...tags] = process.argv.slice(2);
 const plasmite = require(binding);
 const legacy = version === "legacy";
 const handoff = operation === "handoff";
@@ -13,7 +13,7 @@ const items = fs.readFileSync(fixturePath, "utf8").trimEnd().split("\n").map(JSO
 function verify(message, sequence) {
   assert.equal(Number(message.seq), sequence);
   assert.deepEqual(message.data, items[sequence - 1]);
-  assert.deepEqual(legacy ? message.tags : [...message.meta.tags], []);
+  assert.deepEqual(legacy ? message.tags : [...message.meta.tags], tags);
 }
 
 async function run() {
@@ -33,7 +33,7 @@ async function run() {
           for (const value of items) {
             sequence++;
             const beforeFeed = process.hrtime.bigint();
-            const receipt = legacy ? pool.append(value) : await pool.feed(value);
+            const receipt = legacy ? pool.append(value, tags) : await pool.feed(value, { tags });
             const beforeRead = process.hrtime.bigint();
             const message = legacy ? plasmite.parseMessage(reader.nextJson()) : (await reader.next()).value;
             const afterRead = process.hrtime.bigint();
