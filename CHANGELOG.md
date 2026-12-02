@@ -53,7 +53,9 @@ The server shares waits across HTTP follows, MCP event streams and UDP followers
 #### Removed
 
 - Binary pools, direct reads of 1.x pool files, and Lite3 input and output. [Export and import pool history](docs/record/upgrading-2.0.md#open-a-new-pool-for-20)
-- The `tap` command and the `--where`, `--retry`, `--retry-delay` and `--replay` options. [Command replacements](docs/record/upgrading-2.0.md#commands)
+- The `tap` command; the `--where`, `--retry`, `--retry-delay`, `--replay`, `--errors skip`, `-f/--file`, `--create-size` and `--data-only` options; and `duplex --me` and `--echo-self`. [Command replacements](docs/record/upgrading-2.0.md#commands)
+- Skipping lost messages. Reads always report a retention gap, so the 1.x gap settings (`--quiet-drops`, `--no-notify`, `gap_policy`, `error_on_gap` and `errorOnGap`) are gone. [Library replacements](docs/record/upgrading-2.0.md#library-calls)
+- Library replay calls and the `max_messages` and `timeout_ms` read options. To replay history, read it with `fetch` and pace it with your own timer. [Control playback timing](docs/record/upgrading-2.0.md#control-playback-timing)
 - Token-based serving, including `serve --token`, `serve init` and `serve check`. Shared servers use named access keys. [Set up a shared server](docs/record/serving.md)
 - The `plasmite mcp SERVER_URL` bridge. Point your MCP client at the server's HTTPS `/mcp` endpoint. [Connect an AI client](docs/record/serving.md#connect-an-ai-client)
 - The `PLASMITE_ACCESS_HOME` and `PLASMITE_LIB_DIR` environment overrides. [Update client settings](docs/record/upgrading-2.0.md#remove-environment-overrides)

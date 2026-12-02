@@ -1,10 +1,15 @@
 # Upgrade to Plasmite 2.0
 
-Plasmite 2.0 creates plaintext pools. Upgrade HTTP clients and servers together, rebuild programs that link the C library, and update the calls and commands below. This guide covers 1.0 through 1.3.
+Plasmite 2.0 changes the pool file format, the HTTP protocol, MCP tool arguments, and the C and Go library names. This guide covers upgrades from 1.0 through 1.3. Work through the parts that apply to you:
+
+- **Pools.** 2.0 refuses to open 1.x pool files, so [copy their history into new pools](#open-a-new-pool-for-20).
+- **Scripts.** Update [commands](#commands) and [duplex](#duplex-sends-and-receives-ordinary-messages) use.
+- **Programs.** Update [library calls](#library-calls), [rebuild C callers](#rebuild-c-callers) and [change the Go import path](#upgrade-go-imports).
+- **Servers.** [Upgrade HTTP clients and servers together](#upgrade-http-clients-and-servers-together), [update startup commands](#update-server-startup-commands) and [migrate MCP clients](#migrate-mcp-clients).
 
 ## Open a new pool for 2.0
 
-Stop writes to the old pool, then export its retained history with Plasmite 1.3. In this example, `plasmite-1.3` is a saved copy of the 1.3 executable and `plasmite` is 2.0. Use separate directories so the old pool stays available for recovery.
+Plasmite 2.0 recognizes 1.x files, leaves their bytes intact and marks them with a warning in pool listings. To move a pool, stop writes to it, then export its retained history with Plasmite 1.3. In this example, `plasmite-1.3` is a saved copy of the 1.3 executable and `plasmite` is 2.0. Use separate directories so the old pool stays available for recovery.
 
 ```sh
 (
@@ -20,20 +25,13 @@ Stop writes to the old pool, then export its retained history with Plasmite 1.3.
 )
 ```
 
-Check that the export succeeds before importing. Size the new pool to hold the full export with room for record framing. Forwarding keeps data and tags and assigns new sequence numbers and write times. Compare the imported history with the export before switching applications to the new directory. Start readers without their old checkpoints.
+Size the new pool to hold the full export with room for record framing. The import keeps data and tags and assigns new sequence numbers and write times, so start readers without their old checkpoints. Compare the imported history with the export before you switch applications to the new directory.
 
-Keep 1.3, the stopped original pool, and the export until you finish verifying the upgrade. To roll back, stop the 2.0 writers before pointing the old applications at the original directory. If 2.0 accepted new writes after the switch, save its retained history separately and reconcile those writes in your application before resuming operation. The original pool contains the history from before the switch.
+Keep 1.3, the stopped original pool, and the export until you finish verifying the upgrade. To roll back, stop the 2.0 writers and point the old applications at the original directory, which holds the history from before the switch. Writes that 2.0 accepted after the switch exist only in the new pool, so save them and reconcile them in your application.
 
 If the export contains a bare JSON integer outside the signed 64-bit range or an empty-string tag, the 2.0 import stops at that message and leaves the earlier messages in the new pool. Correct the export and retry into a fresh pool to avoid copying earlier messages twice.
 
 This procedure passed a manual check with Plasmite 1.3.0 and a Plasmite 2.0.0 development build.
-
-Plasmite 2.0 identifies 1.x files and leaves their bytes intact. Pool listings show a warning beside each old file.
-
-## Remove environment overrides
-
-- Remove `PLASMITE_ACCESS_HOME` and run `plasmite access connect` for each server under the account that uses it. Plasmite stores connections in its platform directory. Follow the repair command in the error if that directory has unsafe permissions. [Saved connections](serving.md#protect-server-and-client-state)
-- Remove `PLASMITE_LIB_DIR` from Python application environments. Install the matching Python wheel with its bundled library or make the versioned library available through the system linker for a source installation. [Python and native libraries](distribution.md#native-library-versions)
 
 ## Commands
 
@@ -61,9 +59,13 @@ Plasmite 2.0 identifies 1.x files and leaves their bytes intact. Pool listings s
 | `serve --token`, `serve init`, `serve check` and other token flags | Named access keys; see [Share pools across machines](serving.md) |
 | `plasmite mcp SERVER_URL` | Connect the MCP client to the server's HTTPS `/mcp` address; see [Connect an AI client](serving.md#connect-an-ai-client) |
 
-`fetch POOL SEQ` and `follow --one` work as before. In Bash, use `set -o pipefail` when a captured command's failure should fail the pipeline.
+`fetch POOL SEQ` and `follow --one` work as before. To import a saved Lite3 stream, load it into a scratch pool with Plasmite 1.3, read that pool with `--format json`, and feed the output to 2.0.
 
-To import a saved Lite3 stream, use Plasmite 1.3 to load it in a scratch pool. Read that pool with Plasmite 1.3 and JSON output, then feed those JSON messages to the 2.0 destination. The destination assigns new sequences and times.
+## Duplex sends and receives ordinary messages
+
+`duplex` uses the same input parser as `feed`, including at a terminal. Enter JSON objects, complete messages, or marked YAML. Remove `--me` and `--echo-self`. The receive stream includes the process's own messages, so use `meta.sender` for access-key names and put any other application identity in `data` or tags.
+
+`plasmite duplex chat` opens its reader before it sends its first message. Input EOF closes sending, so a program can send a request, close stdin, and still read a reply. Stop the process or close stdout when it has what it needs. Use `feed` for a finite copy that exits at input EOF.
 
 ## Library calls
 
@@ -71,7 +73,7 @@ Every binding shares one model: `feed` writes, `follow` waits for new messages, 
 
 - Messages carry time at nanosecond precision. Python, JavaScript and C expose Unix nanoseconds. Rust and Go expose `SystemTime` and `time.Time`.
 - A read that falls behind retention raises `RetentionGap` with `missing` and `next_seq`. 1.x skipped lost messages by default.
-- Read options select where to start. For the old message cap, count delivered messages and close the reader when you reach the cap. For a timeout, close or cancel the reader at your deadline, or use the binding's bounded wait for each call. `last` selects a starting position.
+- Read options only choose where to start. To cap the message count, count messages and close the reader yourself. To bound time, close or cancel the reader at your deadline, or use the binding's bounded wait on each call.
 - Reading one message by sequence means opening `fetch` at that sequence and taking the first message.
 - Open-or-create helpers become `plasmite.open(ref, create=True)` in Python. Use `create_pool` separately if a new pool needs a particular size.
 
@@ -149,28 +151,55 @@ with pool.fetch() as reader:
 
 A clock step can make the next message's timestamp smaller. This loop continues at once when that happens and keeps the pool's sequence order.
 
-## Migrate MCP clients
+## Rebuild C callers
 
-Plasmite 2.0 accepts MCP `2025-11-25` and `2026-07-28` over stdio and HTTPS. For HTTPS, use a client that supports Client ID Metadata Documents and follow the [agent setup guide](../agents.md#connect-an-agent).
+Rebuild C programs against the 2.0 header. The function and type prefix changes from `plsm_` to `pls_`. Constants now start with `PLS_`.
 
-If you previously signed in through Dynamic Client Registration, sign in again with your existing Plasmite access key. Your old OAuth token keeps its original expiration. Renewal requires a new sign-in with a client that supports client metadata documents.
-
-| 1.x tool or field | 2.0 |
+| 1.x C call | 2.0 C call |
 | --- | --- |
-| `plasmite_fetch {pool, seq: N}` | `plasmite_fetch {pool, since: N, count: 1}` |
-| `plasmite_read` | `plasmite_fetch` |
-| `plasmite_wait` | `plasmite_follow` |
-| `after_seq: N` | `since: N + 1` |
-| `next_after_seq` | `next_seq`; pass it unchanged as the next `since` |
-| `fell_behind` | A `RetentionGap` error carrying `missing` and `next_seq` |
+| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass NULL options to open an existing pool or set `create` for a missing pool. Pass a NULL client to use the default directory. |
+| `plsm_pool_append_json` | `pls_pool_feed_json` takes JSON bytes and feed options. Pass a `pls_receipt_t` pointer for the committed sequence and time, or NULL to skip it. |
+| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_json` for its JSON envelope. |
+| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
+| `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
+| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
+| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | Send application JSON with `pls_udp_pool_feed_json`. Convert a Lite3 document to JSON before handing it to Plasmite. |
+| `plsm_udp_pool_follow`, `plsm_udp_follow_next` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
 
-`plasmite_fetch` kept its name and changed its arguments, so a 1.x prompt or script that sends `{seq: N}` fails with an unknown-argument error. With no start or tags, 1.x `plasmite_read` returned the latest 20 messages. Pass `last: 20` to read that window in 2.0. With tags, `last` still counts all records before filtering. Increase the window if you need to search further back. Each fetch result carries `ended`: `complete` when it reaches the opening end, or `limit` when it reaches a batch limit. A reader that accepts incomplete history can resume at the `next_seq` in a `RetentionGap` error.
+## Upgrade Go imports
 
-## Update server startup commands
+Replace the old local and UDP imports with `github.com/sandover/plasmite/bindings/go/v2`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
 
-Remove `--max-tail-concurrency` and `--max-tail-timeout-ms` from commands that start a foreground server. The 2.0 server sets those limits itself. Keep `--max-body-bytes` if you need a custom request size.
+## Name local paths explicitly
 
-For an installed server, run the new executable's `plasmite --dir DIR serve install` for its existing pool directory. The update reads the saved settings and rewrites the startup command without the retired flags.
+C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go accepts the same name and path forms through `plasmite.Open`.
+
+## Node error fields distinguish sequences and byte offsets
+
+`PlasmiteError` exposes sequence fields as safe integer numbers and byte `offset` as a `bigint`. Convert a byte offset to a string to include it in a JSON report.
+
+```javascript
+if (error.offset !== undefined) {
+  console.error(`Read failed at byte ${error.offset.toString()}`);
+}
+```
+
+## JSON reads preserve stored floating-point values
+
+Rust parses JSON floats with correct rounding, and C JSON reads format stored values directly. 1.x could round a value a second time during a read, turning stored `2.027716612057172e155` into `2.0277166120571721e155`. If a test fixture captured that extra rounding, regenerate it from the stored value.
+
+## Default pools stay in the user's home directory
+
+The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Windows), and every client now finds it the same way. Unix clients use an absolute, nonempty `HOME`, then the current account's home. Windows clients use an absolute `USERPROFILE`, then the platform's profile directory. An empty or relative value never selects a relative directory. If no home resolves, pass `--dir PATH` or an explicit client directory. Installed services keep their configured directories.
+
+When home resolution failed, 1.x fell back to other places, so an old pool may live there: Rust clients with no `HOME` used `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`.
+
+Rust's `Pool::open` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
+
+## Remove environment overrides
+
+- Remove `PLASMITE_ACCESS_HOME` and run `plasmite access connect` for each server under the account that uses it. Plasmite stores connections in its platform directory. Follow the repair command in the error if that directory has unsafe permissions. [Saved connections](serving.md#protect-server-and-client-state)
+- Remove `PLASMITE_LIB_DIR` from Python application environments. Install the matching Python wheel with its bundled library or make the versioned library available through the system linker for a source installation. [Python and native libraries](distribution.md#native-library-versions)
 
 ## Upgrade HTTP clients and servers together
 
@@ -196,56 +225,28 @@ Sign in again in the browser after upgrading. The browser uses `/browser/session
 
 An open read that reaches a server ending carries one control record when the connection can deliver it. `complete` ends a fetch normally. `error` carries the failure, such as `RetentionGap` with `missing` and `next_seq`. `cutoff` means the server reached its time limit. Send a new fetch with `since` set to its `next_seq`, the same `until`, and `incarnation` set to the `Plasmite-Incarnation` header from the first response. A response that ends on its own without a control record failed. See the [HTTP contract](../../spec/v2/SPEC.md#http).
 
-## Rebuild C callers
+## Update server startup commands
 
-Rebuild C programs against the 2.0 header. The function and type prefix changes from `plsm_` to `pls_`. Constants now start with `PLS_`.
+Remove `--max-tail-concurrency` and `--max-tail-timeout-ms` from commands that start a foreground server. The 2.0 server sets those limits itself. Keep `--max-body-bytes` if you need a custom request size.
 
-| 1.x C call | 2.0 C call |
+For an installed server, run the new executable's `plasmite --dir DIR serve install` for its existing pool directory. The update reads the saved settings and rewrites the startup command without the retired flags.
+
+## Migrate MCP clients
+
+Plasmite 2.0 accepts MCP `2025-11-25` and `2026-07-28` over stdio and HTTPS. For HTTPS, use a client that supports Client ID Metadata Documents and follow the [agent setup guide](../agents.md#connect-an-agent).
+
+If you previously signed in through Dynamic Client Registration, sign in again with your existing Plasmite access key. Your old OAuth token keeps its original expiration. Renewal requires a new sign-in with a client that supports client metadata documents.
+
+| 1.x tool or field | 2.0 |
 | --- | --- |
-| `plsm_pool_open` | `pls_pool_open` takes a `pls_open_options_t` pointer. Pass NULL options to open an existing pool or set `create` for a missing pool. Pass a NULL client to use the default directory. |
-| `plsm_pool_append_json` | `pls_pool_feed_json` takes JSON bytes and feed options. Pass a `pls_receipt_t` pointer for the committed sequence and time, or NULL to skip it. |
-| `plsm_pool_get_json`, `plsm_pool_get_lite3` | Open `pls_pool_fetch` at the sequence and take the first message. Use `pls_message_to_json` for its JSON envelope. |
-| `plsm_stream_open(_ex)`, `plsm_lite3_stream_open(_ex)` | `pls_pool_follow` or `pls_pool_fetch`, with `pls_read_options_t` |
-| `plsm_stream_next`, `plsm_lite3_stream_next` | `pls_reader_next`, with a timeout in milliseconds |
-| `plsm_stream_options_t`, `plsm_gap_policy_t` | Removed; reads always report `PLS_ERROR_RETENTION_GAP` |
-| `plsm_udp_pool_send_json`, `plsm_udp_pool_send_lite3` | Send application JSON with `pls_udp_pool_feed_json`. Convert a Lite3 document to JSON before handing it to Plasmite. |
-| `plsm_udp_pool_follow`, `plsm_udp_follow_next` | `pls_udp_pool_follow` or `pls_udp_pool_fetch`. Read messages and control events with `pls_udp_follow_next_view`. |
+| `plasmite_fetch {pool, seq: N}` | `plasmite_fetch {pool, since: N, count: 1}` |
+| `plasmite_read` | `plasmite_fetch` |
+| `plasmite_wait` | `plasmite_follow` |
+| `after_seq: N` | `since: N + 1` |
+| `next_after_seq` | `next_seq`; pass it unchanged as the next `since` |
+| `fell_behind` | A `RetentionGap` error carrying `missing` and `next_seq` |
 
-## Upgrade Go imports
-
-Replace the old local and UDP imports with `github.com/sandover/plasmite/bindings/go/v2`. Install the 2.x native SDK and run `go get github.com/sandover/plasmite/bindings/go/v2@v2.0.0` from your application. The new path lets projects pin the breaking API by version.
-
-## Duplex sends and receives ordinary messages
-
-`duplex` uses the same input parser as `feed`, including at a terminal. Enter JSON objects, complete messages, or marked YAML. Remove `--me` and `--echo-self`. The receive stream includes the process's own messages, so use `meta.sender` for access-key names and put any other application identity in `data` or tags.
-
-`plasmite duplex chat` opens its reader before it sends its first message. Input EOF closes sending, so a program can send a request, close stdin, and still read a reply. Stop the process or close stdout when it has what it needs. Use `feed` for a finite copy that exits at input EOF.
-
-## JSON reads preserve stored floating-point values
-
-Rust parses JSON floats with correct rounding, and C JSON reads format stored values directly. 1.x could round a value a second time during a read, turning stored `2.027716612057172e155` into `2.0277166120571721e155`. If a test fixture captured that extra rounding, regenerate it from the stored value.
-
-## Default pools stay in the user's home directory
-
-The default stays `~/.plasmite/pools` (`%USERPROFILE%\.plasmite\pools` on Windows), and every client now finds it the same way. Unix clients use an absolute, nonempty `HOME`, then the current account's home. Windows clients use an absolute `USERPROFILE`, then the platform's profile directory. Empty or relative values never select a relative directory. If no home resolves, pass `--dir PATH` or an explicit client directory. Installed services keep their configured directories.
-
-Keep 1.x pool files in a separate directory and use Plasmite 1.3 to read them. If you need to find an old pool, check the locations that 1.x used when home resolution failed. Rust clients with no `HOME` used `.plasmite/pools` under the working directory, Go clients could pick a temporary `plasmite/pools` directory, and Windows Rust clients followed `HOME` instead of `USERPROFILE`. Plasmite leaves files in place and opens only the directory you select.
-
-Rust's `Pool::open` can return an error when it can't resolve the home directory. Go's `plasmite.DefaultPoolDir()` returns `(string, error)`; handle the missing-home error. Node's `DEFAULT_POOL_DIR` and Python's default are `undefined` or `None` when home resolution fails, and explicit clients still work.
-
-## Node error fields distinguish sequences and byte offsets
-
-`PlasmiteError` exposes sequence fields as safe integer numbers and byte `offset` as a `bigint`. Convert a byte offset to a string to include it in a JSON report.
-
-```javascript
-if (error.offset !== undefined) {
-  console.error(`Read failed at byte ${error.offset.toString()}`);
-}
-```
-
-## Name local paths explicitly
-
-C, Node and Python tell names from paths by native path separators. Use `./work.plasmite` (or `.\work.plasmite` on Windows) for a file in the working directory; `work.plasmite` names a pool in the client's pool directory. Absolute Windows drive paths, UNC paths and backslash-relative paths reach the local file API; drive-relative forms such as `C:work.plasmite` don't. Go accepts the same name and path forms through `plasmite.Open`.
+`plasmite_fetch` kept its name and changed its arguments, so a 1.x prompt or script that sends `{seq: N}` fails with an unknown-argument error. With no start or tags, 1.x `plasmite_read` returned the latest 20 messages. Pass `last: 20` to read that window in 2.0. With tags, `last` still counts all records before filtering. Increase the window if you need to search further back. Each fetch result carries `ended`: `complete` when it reaches the opening end, or `limit` when it reaches a batch limit. A reader that accepts incomplete history can resume at the `next_seq` in a `RetentionGap` error.
 
 ## New in 2.0
 

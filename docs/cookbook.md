@@ -1,6 +1,6 @@
 # Plasmite cookbook
 
-Short recipes for everyday tasks, from the shell and from Python, JavaScript and Go. The [CLI operating model](cli.md) explains the rules behind them, and the [2.0 contract](../spec/v2/SPEC.md) specifies them.
+Short recipes for everyday tasks, from the shell and from Python, JavaScript and Go. The [CLI guide](cli.md) explains the rules behind them, and the [2.0 contract](../spec/v2/SPEC.md) specifies them. Agent handoffs and progress pages live in [Plasmite for agents](agents.md).
 
 - [Log events and watch them](#log-events-and-watch-them)
 - [Gate a deploy on CI](#gate-a-deploy-on-ci)
@@ -16,7 +16,6 @@ Short recipes for everyday tasks, from the shell and from Python, JavaScript and
 - [Connect a sensor over serial](#connect-a-sensor-over-serial)
 - [Run a collector at boot](#run-a-collector-at-boot)
 - [Record TouchOSC messages](#record-touchosc-messages)
-- [Hand off work between agents](#hand-off-work-between-agents)
 - [Ask a question and wait for the answer](#ask-a-question-and-wait-for-the-answer)
 - [Use Plasmite from Python, JavaScript and Go](#use-plasmite-from-python-javascript-and-go)
 
@@ -100,12 +99,7 @@ done
 
 `sensors.last` holds the last sequence the script handled. An initial zero starts at sequence one. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library examples](#use-plasmite-from-python-javascript-and-go) show the same pattern with explicit gap handling.
 
-Save the sequence only after handling the message successfully. Keep
-the checkpoint with its pool and discard it if you replace the pool, because
-the new pool starts at sequence 1. A gap reports which sequence numbers
-expired, even when you filter by tag. If missing a matching message would
-leave your application in an inconsistent state, rebuild from a trusted
-snapshot before applying more updates.
+Save the sequence only after handling the message successfully. Keep the checkpoint with its pool and discard it if you replace the pool, because the new pool starts at sequence 1. A gap reports which sequence numbers expired, even when you filter by tag. If missing a matching message would leave your application in an inconsistent state, rebuild from a trusted snapshot before applying more updates.
 
 ## Save history to a file and replay it
 
@@ -224,10 +218,6 @@ plasmite fetch osc --last 1
 ```
 
 The adapter turns each OSC message into data such as `{"address": "/fader/1", "args": [0.75]}`. To record a phone, start the adapter with `--host 0.0.0.0` on a trusted network and point a TouchOSC UDP connection at this computer's address, port 9000.
-
-## Hand off work between agents
-
-See [Hand off work](agents.md#hand-off-work) for what the first agent posts and how the next agent reads it.
 
 ## Ask a question and wait for the answer
 
@@ -348,7 +338,7 @@ func main() {
 	reader := must(pool.Fetch(ctx, plasmite.Last(10), plasmite.Tags("ci")))
 	defer reader.Close()
 	for {
-		msg, err := reader.Next(context.Background())
+		msg, err := reader.Next(ctx)
 		if errors.Is(err, io.EOF) {
 			break
 		}

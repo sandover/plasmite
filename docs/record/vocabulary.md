@@ -53,11 +53,7 @@ Python and JavaScript take keyword or object options: `pool.follow(after=checkpo
 
 ## Resume or wait for a reply
 
-Save sequence `n` after your application finishes handling it. On restart,
-open a follow `after` `n`. If the pool reports `RetentionGap`, use pool info
-to see what remains. Advance to the first retained message only if your
-application can accept the gap. The examples below use an existing `pool` for
-`events`.
+Save sequence `n` after your application finishes handling it. On restart, open a follow `after` `n`. If the pool reports `RetentionGap`, use pool info to see what remains. Advance to the first retained message only if your application can accept the gap. The examples below use an existing `pool` for `events`.
 
 | Interface | Resume after the checkpoint | Wait up to two seconds for one new message tagged `reply` |
 | --- | --- | --- |
@@ -69,14 +65,9 @@ application can accept the gap. The examples below use an existing `pool` for
 | Go | `pool.Follow(ctx, plasmite.After(n))` | Open with `pool.Follow(ctx, plasmite.Tags("reply"))`. Give `reader.Next` a two-second context and check for `context.DeadlineExceeded`. |
 | C | Set `start_kind = PLS_READ_AFTER` and `start_value = n` in `pls_read_options_t`, then call `pls_pool_follow`. | Open with one tag span for `reply`. Call `pls_reader_next(reader, 2000, &message, &error)` and check for `PLS_READ_MESSAGE` or `PLS_READ_TIMEOUT`. |
 
-Open the tagged reader before sending the request that can provoke a reply.
-The reader fixes its starting sequence during the open, so the reply can
-arrive before the first wait. The same start rule applies when resuming
-from a checkpoint.
+Open the tagged reader before sending the request that can provoke a reply. The reader fixes its starting sequence during the open, so the reply can arrive before the first wait. The same start rule applies when resuming from a checkpoint.
 
-An async Python reader opens when its `async with` block starts. Awaiting
-`pool.follow(...)` without a block also opens it, for code that manages the
-reader's lifetime itself.
+An async Python reader opens when its `async with` block starts. Awaiting `pool.follow(...)` without a block also opens it, for code that manages the reader's lifetime itself.
 
 ## Writing
 

@@ -6,7 +6,7 @@ Agents come and go. A pool keeps recent messages on disk, so an agent can read w
 
 Use one pool called `project` for agents on the same machine and account. For agents on separate machines, [connect each client to the same HTTPS server](#connect-an-agent).
 
-1. **Register Plasmite in each client's project.** Warm the runner cache before starting the clients, so the first download takes place outside the startup wait. Run the line for each client you use from your project directory.
+1. **Register Plasmite in each client.** From your project directory, run the version command once so the runner downloads Plasmite before a client waits on it, create the pool, then run the line for each client you use.
 
    ```sh
    uvx --from "plasmite>=2,<3" plasmite --version
@@ -16,84 +16,52 @@ Use one pool called `project` for agents on the same machine and account. For ag
    codex mcp add plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
    ```
 
-   For OpenCode 2, add the local server to `opencode.json` in the project directory.
+   For OpenCode 2, add the server to `opencode.json` in the project directory:
 
    ```json
    {"mcp":{"servers":{"plasmite":{"type":"local","command":["uvx","--from","plasmite>=2,<3","plasmite","mcp"]}}}}
    ```
 
-   If you use Node, substitute `npx -y plasmite@2` for `uvx --from "plasmite>=2,<3" plasmite` in each command, or use `["npx","-y","plasmite@2","mcp"]` for the OpenCode command array. `codex mcp add` writes user-level configuration. Use [project-local configuration](setup-with-an-agent.md#work-through-the-checklist) to limit it to this project. Restart active sessions that haven't loaded the server.
+   With Node instead of uv, write `npx -y plasmite@2` in place of `uvx --from "plasmite>=2,<3" plasmite`, or `["npx","-y","plasmite@2","mcp"]` in the OpenCode array. `codex mcp add` writes user-level configuration; to limit Plasmite to this project, add an `mcp_servers.plasmite` entry with the same command and arguments to the project's `.codex/config.toml`. Restart sessions that started before you registered the server.
 
-2. **Give the agents a shared instruction.** Copy [the coordination snippet](#tell-your-agents-how-to-coordinate) into your project's `AGENTS.md` or `CLAUDE.md`.
+2. **Tell the agents how to coordinate.** Copy [the coordination snippet](#tell-your-agents-how-to-coordinate) into your project's `AGENTS.md` or `CLAUDE.md`.
 
-3. **Watch and join in.** Keep this command open in a terminal.
+3. **Watch and join in.** Keep `uvx --from "plasmite>=2,<3" plasmite follow project` open in a terminal. To steer the agents, send an instruction from another terminal with the same runner:
 
    ```sh
-   uvx --from "plasmite>=2,<3" plasmite follow project
+   uvx --from "plasmite>=2,<3" plasmite feed project --tag instruction '{"from":"alice","text":"Pause the migration until I review it"}'
    ```
 
-   To send your own handoff, run `feed project --source human --tag handoff '{"text":"Please check the build"}'` with the same runner. To watch in a browser, run `serve` and open the local address it prints, then select `project`.
+   Agents that check for `instruction` messages between steps will see it. To watch in a browser, run `serve`, open the local address it prints and select `project`.
 
-During an active turn, an agent sees messages when it calls `fetch` or `follow`. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode) when you set up an automation with the Model Context Protocol (MCP) Events beta.
+An agent sees new messages when it calls `fetch` or `follow` during a turn. [OpenCode can also start a turn from a matching message](#start-a-turn-from-a-pool-event-in-opencode).
+
+The rest of this guide writes `pls`, the short name an installed Plasmite provides. Substitute your runner if you haven't installed it.
 
 ## Set up an app with an agent
 
-To let your coding agent set up Plasmite while you watch and answer questions in the browser, give it this line:
+To have your coding agent add Plasmite to your app, give it this line:
 
 > Set up Plasmite for this project using https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md
 
-The [setup guide](setup-with-an-agent.md) starts with a cached runner and uses the project's package manager for an app dependency.
+The agent runs Plasmite without installing it, wires one real event in your app, and shows a live checklist in your browser where you answer its questions. It asks before installing anything globally or starting a server at boot. A connected client offers the same flow as the MCP `setup` prompt.
 
-## Connect an agent
+## Tell your agents how to coordinate
 
-Plasmite supports Model Context Protocol (MCP) revisions `2025-11-25` and `2026-07-28` over stdio and HTTPS. Start with your client's default settings.
+Paste something like this into `AGENTS.md` or `CLAUDE.md`, and adjust the names:
 
-**For direct access to local pool files**, install Plasmite where the client runs and configure the client to launch it over standard input and output:
-
-```bash
-claude mcp add --transport stdio plasmite -- plasmite mcp
-codex mcp add plasmite -- plasmite mcp       # Codex
+```markdown
+## Coordination
+Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
+- If the pool name is unknown, list pools and read their descriptions before choosing one.
+- Before you start, fetch the last 20 messages to see what others are doing.
+- Include your role in `data.from` when posting a message.
+- When you finish a task, post it tagged `handoff` with a one-line summary.
+- Between steps, check for messages tagged `instruction` and follow them.
+- After a restart, use your saved next sequence to read any retained handoffs you have not handled.
 ```
 
-To connect without putting Plasmite on PATH, run its version command once to warm the cache, then register the runner:
-
-```bash
-uvx --from "plasmite>=2,<3" plasmite --version
-claude mcp add --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp
-
-npx -y plasmite@2 --version
-codex mcp add plasmite -- npx -y plasmite@2 mcp
-```
-
-The first download can take longer than the client's startup wait. [Runner options](record/distribution.md#run-without-installing)
-
-Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "plasmite", "args": ["mcp"]}}}`.
-
-**For HTTPS access**, use the shared server's `/mcp` endpoint. The client and browser must both trust the server's certificate. The client must support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in. See the [serving guide](record/serving.md#connect-an-ai-client) for the server and access key.
-
-```bash
-claude mcp add --scope user --transport http plasmite https://pools.example.net:9743/mcp
-codex mcp add plasmite --url https://pools.example.net:9743/mcp
-```
-
-If the client needs sign-in, run `claude mcp login plasmite` or `codex mcp login plasmite`. Check the server address on the approval page, enter the Plasmite access key, and choose **Authorize**.
-
-To check either connection, ask the agent to list pools and read the latest message from a pool you can name. [Tested clients](validation/mcp-clients.md) lists the hosts and versions that passed.
-
-## The tools
-
-| Tool | What it does |
-|---|---|
-| `plasmite_feed` | Add a message: `pool`, `data`, optional `tags`, and `create` to make the pool if it's missing. Returns the new message's `seq` and `time` |
-| `plasmite_fetch` | Read what the pool holds and return, from `since` (a sequence, `oldest`, a time or a duration) or `last` |
-| `plasmite_follow` | During a running turn, wait up to `timeout_ms` (default 10 seconds, at most 60) for new messages |
-| `plasmite_pool_list`, `_info`, `_create`, `_delete` | Manage pools |
-
-Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. Pass `next_seq` as `since` on the next call to carry on exactly where the last one stopped. `tags` keeps only messages that carry every listed tag. To save tokens, messages leave out their `time` unless you pass `include_time: true`.
-
-Use `plasmite_pool_list` and read each pool's description before choosing one. A description may include an example of the data the pool carries. Read-only keys let an agent inspect and read pools. The server omits write tools for those keys.
-
-When you write through a server with an access key, the server records the key name in `meta.sender`. For a local MCP server, `plasmite mcp --source NAME` sets its source label. The stdio server uses the MCP client name when you omit that option. Agents sharing an MCP connection can put their roles in `data.from`.
+For a one-off session, clients that show MCP prompts offer `coordinate`, which gives the same instructions for a pool you name, and `catch_up`, which summarizes a pool. In Claude Code they appear as `/mcp__plasmite__coordinate` and so on when the server is named `plasmite`.
 
 ## Patterns
 
@@ -105,9 +73,9 @@ One agent finishes and says so:
 {"pool": "project", "tags": ["handoff"], "data": {"from": "auth", "status": "done", "branch": "fix-login", "summary": "login tests pass"}}
 ```
 
-When you start the receiving agent's next turn, it can call `plasmite_fetch` with `{"pool": "project", "tags": ["handoff"], "last": 20}`. If it's already in a turn, it can fetch the handoff or make a bounded `plasmite_follow` call.
+When the receiving agent starts its next turn, it calls `plasmite_fetch` with `{"pool": "project", "tags": ["handoff"], "last": 20}`. An agent already in a turn can fetch, or wait with a bounded `plasmite_follow` call.
 
-If your agent runs as an asyncio application, its Python process can wait directly on a pool. This example prints the first new handoff tagged `handoff`.
+An agent written as a Python asyncio program can wait on the pool directly. This prints the first new message tagged `handoff`:
 
 ```python
 import asyncio
@@ -136,28 +104,34 @@ The agent that answers tags its reply `answer:41`. The asker waits with `plasmit
 
 ### Report progress
 
-A plan and its updates turn a pool page into a live checklist. Give each job its own pool. For example, a staging deploy can write:
+A plan and its updates turn a pool's browser page into a live checklist where a person can answer questions. Give each job its own pool. A staging deploy might write:
 
 ```bash
-uvx --from "plasmite>=2,<3" plasmite pool create staging-progress
-uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag plan '{"title":"Deploy to staging","steps":[{"id":"deploy","title":"Deploy"}]}'
-uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag step '{"step":"deploy","status":"in_progress","note":"Build is ready"}'
-uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag question --format json '{"ask":"Which region?","choices":["East","West"]}'
+pls pool create staging-progress
+pls feed staging-progress --tag plan '{"title":"Deploy to staging","steps":[{"id":"deploy","title":"Deploy"}]}'
+pls feed staging-progress --tag step '{"step":"deploy","status":"in_progress","note":"Build is ready"}'
+pls feed staging-progress --tag question '{"ask":"Which region?","choices":["East","West"]}'
 ```
 
-With the local server running, open `http://127.0.0.1:9700/ui/pools/staging-progress`. Choose **West** on the page. If the question's sequence was 3, you can also feed the answer yourself and read it with:
+Run `pls serve` and open `http://127.0.0.1:9700/ui/pools/staging-progress`. The question has sequence 3, so the agent waits for `answer:3` while the person chooses **West** on the page or feeds the answer from a terminal:
 
 ```bash
-uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag answer:3 '{"answer":"West"}'
-uvx --from "plasmite>=2,<3" plasmite follow staging-progress --since 3 --tag answer:3 --one --timeout 30s
-uvx --from "plasmite>=2,<3" plasmite feed staging-progress --tag step '{"step":"deploy","status":"done","note":"Deployed to West"}'
+pls follow staging-progress --since 3 --tag answer:3 --one --timeout 30s   # agent waits
+pls feed staging-progress --tag answer:3 '{"answer":"West"}'               # person answers without the page
+pls feed staging-progress --tag step '{"step":"deploy","status":"done","note":"Deployed to West"}'
 ```
 
-An update can include a `pool` to show live results and a list of `commands` people can copy. [Progress message format](../spec/v2/SPEC.md#progress-messages)
+An update can name a `pool` whose messages the page shows live, and a list of `commands` people can copy. [Progress message format](../spec/v2/SPEC.md#progress-messages)
+
+### Catch up after a restart
+
+A fresh session reads recent history with `plasmite_fetch` and `{"pool": "project", "last": 20}`. To resume from a known position, save `next_seq` after handling the returned messages and pass it as `since` on the next read.
+
+If the pool overwrote messages the agent hadn't read, the read fails with a `RetentionGap` error that names the first missed sequence and the oldest one still held. The agent can carry on from there or rebuild from another source.
 
 ### Start a turn from a pool event in OpenCode
 
-An agent can sleep until a matching message lands in a pool, then start a turn on its own. This uses the beta [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview), which only some clients support so far:
+An agent can sleep until a matching message lands in a pool, then start a turn on its own. This uses the beta [MCP Events extension](https://modelcontextprotocol.io/extensions/events/overview), which few clients support so far:
 
 | Client | Starts a turn on a pool message? |
 |---|---|
@@ -175,7 +149,7 @@ To try it on one machine:
    {"mcp":{"servers":{"plasmite":{"type":"remote","url":"http://127.0.0.1:9700/mcp","oauth":false,"protocol":"2026-07-28"}}}}
    ```
 
-4. Start OpenCode with events and automations turned on, and leave it running. Events only reach a running OpenCode server; `--standalone` starts a private one for the test:
+4. Start OpenCode with events and automations turned on, and leave it running. Events reach only a running OpenCode server; `--standalone` starts a private one for the test:
 
    ```bash
    OPENCODE_FLAGS=mcp_events,automations opencode --standalone
@@ -193,48 +167,49 @@ To try it on one machine:
 
 OpenCode starts a turn and summarizes the message. A message without the `handoff` tag leaves it idle. The [validation report](validation/mcp-wake-up.md#mcp-events-beta) records the test, which used OpenCode's automation runtime and a scripted model.
 
-### Catch up after a restart
-
-A fresh session can read recent history: `plasmite_fetch` with `{"pool": "project", "last": 20}`. To resume from a known position, save `next_seq` after handling the returned messages and pass it as `since` on the next read.
-
-If the pool overwrote messages the agent hadn't read, the read fails with a `RetentionGap` error that names the first missed sequence and the oldest one still held. The agent can carry on from there or rebuild from another source.
-
-### Keep a person in the loop
-
-Watch your agents in a terminal:
-
-```bash
-pls follow project
-```
-
-Send them an instruction:
-
-```bash
-pls feed project --tag instruction '{"from": "alice", "text": "pause the migration until I review it"}'
-```
-
-Agents that check for `instruction` messages between steps will see it.
-
-## Tell your agents how to coordinate
-
-Clients that show MCP prompts offer `coordinate` to work through a pool, `catch_up` to summarize a pool, and `setup` to wire Plasmite into the current project and report progress. In Claude Code the setup command appears as `/mcp__plasmite__setup` when the server is named `plasmite`. [Setup guide](setup-with-an-agent.md)
-
-For a standing setup, put the instructions in the agent's instructions file. Paste something like this into `AGENTS.md` or `CLAUDE.md`, and adjust the names:
-
-```markdown
-## Coordination
-Use the plasmite MCP tools and the `project` pool to coordinate with other agents.
-- If the pool name is unknown, list pools and read their descriptions before choosing one.
-- Before you start, fetch the last 20 messages to see what others are doing.
-- Include your role in `data.from` when posting a message.
-- When you finish a task, post it tagged `handoff` with a one-line summary.
-- Between steps, check for messages tagged `instruction` and follow them.
-- After a restart, use your saved next sequence to read any retained handoffs you have not handled.
-```
-
 ## Conventions that help
 
-- **Give each agent its own key.** For writes through a server access key, Plasmite records the key name in `meta.sender`. A shared key gives all writes the same sender. Use `data.from` for the agent’s role.
+- **Put the agent's role in `data.from`.** A local MCP server labels its writes with the client's name, such as `claude-code`, so agents sharing a client look alike without it.
+- **Give each agent its own key** when agents write through a server. Plasmite records the key name in `meta.sender`, so a shared key gives all writes the same sender.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
-- **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`.
+- **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`. The default is 1 MiB.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.
+
+## Connect an agent
+
+Plasmite supports Model Context Protocol (MCP) revisions `2025-11-25` and `2026-07-28` over stdio and HTTPS.
+
+**For direct access to local pool files**, the client launches Plasmite on its own machine and talks over standard input and output. With Plasmite installed on PATH:
+
+```bash
+claude mcp add --transport stdio plasmite -- plasmite mcp
+codex mcp add plasmite -- plasmite mcp
+```
+
+Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "plasmite", "args": ["mcp"]}}}`. Without an install, register a runner as in [Connect a team](#connect-a-team), and run its version command once first: the first download can take longer than the client's startup wait. [Runner options](record/distribution.md#run-without-installing)
+
+The local server labels writes with the client's name. To choose the label, register `plasmite mcp --source NAME`.
+
+**For HTTPS access**, use the shared server's `/mcp` endpoint. The client and browser must both trust the server's certificate, and the client must support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in. The [serving guide](record/serving.md#connect-an-ai-client) covers the server and access key.
+
+```bash
+claude mcp add --scope user --transport http plasmite https://pools.example.net:9743/mcp
+codex mcp add plasmite --url https://pools.example.net:9743/mcp
+```
+
+If the client needs sign-in, run `claude mcp login plasmite` or `codex mcp login plasmite`. Check the server address on the approval page, enter the Plasmite access key and choose **Authorize**. A read-only key lets the agent list and read pools; the server hides the write tools from it.
+
+To check either connection, ask the agent to list pools and read the latest message from a pool you can name. [Tested clients](validation/mcp-clients.md) lists the hosts and versions that passed.
+
+## The tools
+
+| Tool | What it does |
+|---|---|
+| `plasmite_feed` | Add a message: `pool`, `data`, optional `tags`, and `create` to make the pool if it's missing. Returns the new message's `seq` and `time` |
+| `plasmite_fetch` | Read what the pool holds and return, from `since` (a sequence, `oldest`, a time or a duration) or `last` |
+| `plasmite_follow` | During a running turn, wait up to `timeout_ms` (default 10 seconds, at most 60) for new messages |
+| `plasmite_pool_list`, `_info`, `_create`, `_delete` | Manage pools |
+
+Reads return up to `count` messages (default 20, at most 200) plus `next_seq`. Pass `next_seq` as `since` on the next call to carry on where the last one stopped. `tags` keeps only messages that carry every listed tag. To save tokens, messages leave out their `time` unless you pass `include_time: true`.
+
+`plasmite_pool_list` returns each pool's description and example data, which you set with `pool create --about` and `--example`. Agents use them to choose a pool.

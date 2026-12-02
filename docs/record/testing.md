@@ -7,14 +7,14 @@ Run the cheapest check that covers your change while you work, then widen the ne
 | When | Command | What it adds |
 | --- | --- | --- |
 | While editing | `cargo check`, then `cargo test --lib <name>` or `cargo test --test <target> <name>` | The one module or target that covers the change. |
-| Before every push | `just check` | Formatting, Clippy with warnings denied, the default Rust test suite, the benchmark-harness and dev-server script tests, version alignment, release-target checks and yyjson integrity. Pull requests run the same command. |
+| Before every push | `just check` | The repository file-size check, `cargo fmt`, Clippy with warnings denied, the Rust tests, the plaintext crash and torn-snapshot probes, the standalone Python and Go pool readers, the benchmark-harness and dev-server script tests, version alignment, release-target checks and yyjson integrity. Pull requests run the same command. |
 | When a change touches bindings, the C ABI, packaging or cookbook examples | `just integration` | The OSC example, cookbook examples, C ABI smoke and misuse checks, all binding suites, the native-library contract smoke, cross-language artifact checks and the browser UI smoke. Needs Go, Node, Python and `uv`. |
 | Before merging, tagging or publishing | `just release-gate` | `check` plus `integration`, a release build of the shared library and the Python wheel install smoke. CI runs it on main and on a schedule, on Linux and macOS. |
 | Before a release | `just audit` | RustSec advisories, using a database kept under `.scratch/`. `just release-check` runs `release-gate` and `audit` together. |
 
 `just check` runs `cargo clean` first when `target/` has grown past 2 GB.
 
-For local checks, install `just`, `jq`, Python 3 and the Rust and C toolchains from the [build guide](../building.md). Run `npm ci` in `bindings/node` before the integration checks. Install `cargo-audit` before `just audit`, and give it network access to refresh the advisory database.
+For local checks, install `just`, `jq`, Python 3, Go and the Rust and C toolchains from the [build guide](../building.md). Run `npm ci` in `bindings/node` before the integration checks. Install `cargo-audit` before `just audit`, and give it network access to refresh the advisory database.
 
 ## Rust test targets
 
@@ -36,7 +36,7 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 | `cli_tap` | `tap` is rejected as an unknown command. |
 | `cli_remote_inspection` | Local and remote pool inspection. |
 | `cli_access_output` | `access` output and offline connection discovery. |
-| `cli_service`, `cli_service_logs` | Foreground and installed servers, and `serve logs`. Windows upgrade tests are opt-in; see below. |
+| `cli_service`, `cli_service_logs` | Foreground and installed servers, and `serve logs`. The [Windows](#windows) upgrade tests are opt-in. |
 | `serve_status` | `serve status` discovery, stale entries and private registry files. |
 | `secure_serving` | Server validation, limits, TLS, response headers and MCP over stdio. |
 | `secure_sharing` | An access key across a server restart and a fresh client. |
@@ -46,6 +46,9 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 | `remote_integration` | The HTTP protocol and Rust remote client, including errors and continuation across server limits. |
 | `udp_input`, `udp_client`, `udp_transport`, `udp_transport_cli` | UDP input, the client, the full transport through a lossy proxy, and the CLI over UDP. |
 | `conformance_v2` | The shared 2.0 read cases through the CLI and the Rust API. |
+| `public_rust_api` | The public Rust handles: one handle feeding and following, idle readers sharing a handle, pool replacement and UDP option checks. |
+| `plaintext_pool` | Plaintext sequence identity, damaged or mixed control records, unknown required features, typed bytes through pipes and forwarding, and batches across a wrap. |
+| `serial_bridge` | The Unix serial bridge at 1 kHz, command delivery and oversized frames. |
 | `owned_view_streams` | Retained view snapshots across ring overwrite. |
 | `lock_smoke` | Several `feed` processes on one pool serialize their writes. |
 | `build_version`, `build_version_cargo` | Build identity from Git tags, commits and local changes. |
@@ -56,19 +59,15 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 
 `tests/fixtures/owned_views.json` states the intended input rules for message views, and `uv run python tests/owned_view_contract.py` checks that the cases agree with each other. No binding suite reads this file yet; each binding tests views through its own cases. Measurements live in the [language-boundary results](../performance/language-boundary-results/owned-views/README.md).
 
-Run `just mcp-smoke` to check MCP interoperability with the pinned Python SDK. It builds the CLI and checks automatic discovery, then exercises tool calls and resource reads over stdio with both protocol revisions. CI runs it once on Linux for each workflow run. When OAuth or client setup changes, repeat the HTTPS sign-in and pool read with Claude Code and Codex using their default protocol settings. See the [agent setup guide](../agents.md#connect-an-agent).
+Run `just mcp-smoke` to check MCP interoperability with the pinned Python SDK. It builds the CLI and checks automatic discovery, then exercises tool calls and resource reads over stdio with both protocol revisions. CI runs it on Linux. When OAuth or client setup changes, repeat the HTTPS sign-in and pool read with Claude Code and Codex using their default protocol settings. See the [agent setup guide](../agents.md#connect-an-agent).
 
 ### Damaged plaintext pools
 
-`just plaintext-reader-test` checks the independent readers against
-known pool files, including records whose checked length exceeds the
-file. To run the Python extractor against 256 reproducible mutations, use
-`python3 -B scripts/check_plaintext_mutations.py`. Each read has a time
-limit. On Linux the runner also caps the extractor's address space.
+`just check` runs two probes against the debug CLI. `scripts/check_plaintext_process_recovery.py` kills writers mid-append and checks every retained receipt after each reopen. `scripts/check_plaintext_persisted_sectors.py` mixes old and new 4 KiB chunks of a pool across one wrapped append and checks that the CLI and the independent extractor open the intact snapshots and report damage in the rest. Pass `target/release/plasmite` to probe a release build.
 
-The CI `plaintext-fuzz` job generates seed pools from the same fixtures,
-checks the Python reader, and runs the Rust fuzzer with time and memory
-limits. To repeat it locally with Rust nightly and cargo-fuzz installed:
+`just plaintext-reader-test` checks the independent Python and Go readers against known pool files, including records whose checked length exceeds the file. To run the Python extractor against 256 reproducible mutations, use `python3 -B scripts/check_plaintext_mutations.py`. Each read has a time limit. On Linux the runner also caps the extractor's address space.
+
+The CI `plaintext-fuzz` job generates seed pools from the same fixtures, checks the Python reader, and runs the Rust fuzzer with time and memory limits. To repeat it locally with Rust nightly and cargo-fuzz installed:
 
 ```sh
 python3 -B scripts/check_plaintext_mutations.py --corpus tmp/plaintext-corpus
@@ -91,7 +90,7 @@ Each suite covers message data and tags, structured errors, retention gaps, view
 
 `just cross-artifact-smoke` runs after the bindings and CLI are built: Go creates a pool, Node streams a message written by a separate CLI process, and Node, Python and the CLI read each other's messages from one file.
 
-`just abi-smoke` links a small C program against the library and runs `tests/abi_adversarial.c`, which checks documented failure and cleanup behavior such as null arguments and repeated cleanup. On Linux, `just test-json-sanitizers` runs that harness and the Rust JSON view and C ABI tests with AddressSanitizer and UndefinedBehaviorSanitizer at `-O0` and `-O2`. The harness exercises the documented caller contract in `include/plasmite.h`.
+`just abi-smoke` links a small C program against the library and runs `tests/abi_adversarial.c`, which checks documented failure and cleanup behavior such as null arguments and repeated cleanup. On Linux with Clang, `just test-json-sanitizers` runs that harness and the Rust JSON view and C ABI tests with AddressSanitizer and UndefinedBehaviorSanitizer at `-O0` and `-O2`. The harness exercises the documented caller contract in `include/plasmite.h`.
 
 ## Windows
 

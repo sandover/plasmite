@@ -1,9 +1,6 @@
 # Plaintext format review before freeze
 
-The plaintext format keeps exact sequence and time fields. Independent
-readers can recover a stopped pool, including records beyond 4 GiB, using
-the [file specification](../../spec/plaintext/v1/SPEC.md). This review
-records the choices that affect compatibility.
+The plaintext format keeps exact sequence and time fields. Independent readers can recover a stopped pool, including records beyond 4 GiB, using the [file specification](../../spec/plaintext/v1/SPEC.md). This review records the choices that affect compatibility.
 
 | Question | Current behavior | Recommendation |
 | --- | --- | --- |
@@ -18,76 +15,29 @@ records the choices that affect compatibility.
 
 ## Large pools and compatibility
 
-**Defer the time index.** A reader can derive each block's maximum time from
-retained messages. Today's linear scan and a future indexed scan can use the
-same record bytes and return the same first qualifying sequence, even when
-the highest timestamp expired or the clock stepped backwards. The performance
-study checked those cases against a linear scan. The file format need not
-promise how the reader finds that sequence. For 2.0, scan in bounded chunks and release the pool lock between chunks so a long search leaves writers time to proceed.
+**Defer the time index.** A reader can derive each block's maximum time from retained messages. Today's linear scan and a future indexed scan can use the same record bytes and return the same first qualifying sequence, even when the highest timestamp expired or the clock stepped backwards. The performance study checked those cases against a linear scan. The file format need not promise how the reader finds that sequence. For 2.0, scan in bounded chunks and release the pool lock between chunks so a long search leaves writers time to proceed.
 
-**Defer progressive growth.** The current reader
-computes geometry from the physical file length and requires it to equal the
-length in the guide. A file that advertises 50 GB of ring capacity and has
-only grown to 1 GB fails that check. Moving checkpoints near their records
-makes space for growth, but that move alone cannot make a short file readable.
+**Defer progressive growth.** The current reader computes geometry from the physical file length and requires it to equal the length in the guide. A file that advertises 50 GB of ring capacity and has only grown to 1 GB fails that check. Moving checkpoints near their records makes space for growth, but that move alone cannot make a short file readable.
 
-A future release may introduce growable pools as an opt-in feature and mark
-them in `requires`. Plasmite 2.0 can reject those files as unsupported. The
-release that introduces growth must still open 2.0 pools. It should prove
-that the guide separates capacity from physical length and that recovery
-accepts a valid published range in a shorter file. The Mac allocation
-experiment establishes the text-tool behavior of holes. Windows mappings
-and the first wrap still need tests. [Large-pool study](../performance/pool-formats/layout-study.md#large-pools)
+A future release may introduce growable pools as an opt-in feature and mark them in `requires`. Plasmite 2.0 can reject those files as unsupported. The release that introduces growth must still open 2.0 pools. It should prove that the guide separates capacity from physical length and that recovery accepts a valid published range in a shorter file. The Mac allocation experiment establishes the text-tool behavior of holes. Windows mappings and the first wrap still need tests. [Large-pool study](../performance/pool-formats/layout-study.md#large-pools)
 
 ## Integer tokens at input
 
-Brandon chose one input rule for 2.0. A bare JSON integer in message data
-must fit between `-9223372036854775808` and `9223372036854775807`. The
-feed adapters report an out-of-range token and its JSON Pointer before
-the pool publishes it. A fraction or exponent denotes a finite binary64
-value, including values that round to the nearest representable value. Encode
-larger exact numbers as strings.
+2.0 has one input rule. A bare JSON integer in message data must fit between `-9223372036854775808` and `9223372036854775807`. The feed adapters report an out-of-range token and its JSON Pointer before the pool publishes it. A fraction or exponent denotes a finite binary64 value, including values that round to the nearest representable value. Encode larger exact numbers as strings.
 
-A forwarded envelope can carry a sequence above the signed integer limit.
-The pool assigns a new sequence and time to the forwarded message. Tests
-cover the signed endpoints, one beyond each endpoint, explicit float forms,
-rejected batches and sequence continuity after rejection.
-[2.0 interface specification](../../spec/v2/SPEC.md)
+A forwarded envelope can carry a sequence above the signed integer limit. The pool assigns a new sequence and time to the forwarded message. Tests cover the signed endpoints, one beyond each endpoint, explicit float forms, rejected batches and sequence continuity after rejection. [2.0 interface specification](../../spec/v2/SPEC.md)
 
 ## Independent recovery checks
 
-The standalone test creates a sparse 5 GiB file on the Mac with two retained
-messages across the wrap boundary. The first record is past 4 GiB. The
-extractor checks both controls and prints the exact body, including typed-byte
-pointers, the maximum 64-bit sequence and time, and negative zero. Separate
-fixtures cover unknown or malformed required features, a surviving older
-control, conflicting generations, and invalid body data after a verified record. The test checks large
-file offsets on the Mac. The ARMv7 QEMU run checked the mapping limit,
-read and write compatibility with ARM64, and wake-up under concurrent
-writes. [Debian VM and QEMU checks](../validation/debian-vm-validation.md#plaintext-pools-under-armv7-emulation)
+The standalone test creates a sparse 5 GiB file on the Mac with two retained messages across the wrap boundary. The first record is past 4 GiB. The extractor checks both controls and prints the exact body, including typed-byte pointers, the maximum 64-bit sequence and time, and negative zero. Separate fixtures cover unknown or malformed required features, a surviving older control, conflicting generations, and invalid body data after a verified record. The test checks large file offsets on the Mac. The ARMv7 QEMU run checked the mapping limit, read and write compatibility with ARM64, and wake-up under concurrent writes. [Debian VM and QEMU checks](../validation/debian-vm-validation.md#plaintext-pools-under-armv7-emulation)
 
-The [layout study](../performance/pool-formats/layout-study.md) shows the
-current line, the two-line descriptor and message, and the trailer variant
-with original examples, retained counts and measured read and write costs.
-The [file specification](../../spec/plaintext/v1/SPEC.md) gives the exact
-current layout. Run the standalone reader fixtures with
-`just plaintext-reader-test`.
+The [layout study](../performance/pool-formats/layout-study.md) shows the current line, the two-line descriptor and message, and the trailer variant with original examples, retained counts and measured read and write costs. The [file specification](../../spec/plaintext/v1/SPEC.md) gives the exact current layout. Run the standalone reader fixtures with `just plaintext-reader-test`.
 
 ## Writer process crashes
 
-On macOS and Debian ARM64, the `bc3d78ac` release build passed 24 rounds
-of forced writer termination per host. Three writers appended to a 64 KiB
-pool in each round. The test killed one writer after its first receipt,
-allowed the other two to finish, and opened the pool again. Every retained
-receipt matched its original message, the retained range had no holes,
-and each round advanced beyond the previous high-water sequence.
+On macOS and Debian ARM64, the `bc3d78ac` release build passed 24 rounds of forced writer termination per host. Three writers appended to a 64 KiB pool in each round. The test killed one writer after its first receipt, allowed the other two to finish, and opened the pool again. Every retained receipt matched its original message, the retained range had no holes, and each round advanced beyond the previous high-water sequence.
 
-The same probe passed on Mac and Debian ARM64 at `5a2f3337` and on
-Windows ARM64 with the x64-emulated `8e72329c` executable. The Mac,
-Debian and Windows runs killed 24 writers each and checked all retained
-receipts after every reopen. The test uses disposable pools and fast
-writes. It covers process termination on a running system. The Windows
-binary predates the damaged-snapshot reader fix.
+The same probe passed on Mac and Debian ARM64 at `5a2f3337`, and on Windows ARM64 with the x64-emulated `8e72329c` executable, which predates the damaged-snapshot reader fix. The probe uses disposable pools and fast writes, so it covers process termination on a running system. `just check` runs it against the debug build.
 
 ```sh
 python3 scripts/check_plaintext_process_recovery.py target/release/plasmite
@@ -95,17 +45,9 @@ python3 scripts/check_plaintext_process_recovery.py target/release/plasmite
 
 ## Interrupted disk snapshots
 
-The probe combines the old and new 4 KiB chunks from a stopped pool
-across one wrapped append. It tries every combination of the chunks that
-changed. The original and fully written snapshots must open. Readers
-check every emitted sequence and payload, and report corruption when a
-published snapshot points to missing or damaged records.
+The probe combines the old and new 4 KiB chunks from a stopped pool across one wrapped append. It tries every combination of the chunks that changed. The original and fully written snapshots must open. Readers check every emitted sequence and payload, and report corruption when a published snapshot points to missing or damaged records.
 
-At `5a2f3337`, Mac and Debian ARM64 each checked 32 snapshots for fast
-writes and 32 for flushed writes. For each mode, both the CLI and the
-independent extractor opened both intact snapshots and reported damage
-on the other 30. These copies model missing and reordered writes. They
-leave physical power cuts and device flush behavior to hardware tests.
+At `5a2f3337`, Mac and Debian ARM64 each checked 32 snapshots for fast writes and 32 for flushed writes. For each mode, both the CLI and the independent extractor opened both intact snapshots and reported damage on the other 30. These copies model missing and reordered writes. They leave physical power cuts and device flush behavior to hardware tests. `just check` runs this probe against the debug build.
 
 ```sh
 python3 scripts/check_plaintext_persisted_sectors.py target/release/plasmite

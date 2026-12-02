@@ -1,6 +1,6 @@
 # Plasmite for Python
 
-Plasmite stores JSON messages in pools: bounded ring buffers on disk that many processes can write and read at once. `feed` writes a message, `follow` waits for new ones, and `fetch` reads what the pool holds and stops. Each message carries a sequence number (`seq`), a time, tags and a JSON object as `data`. When a pool fills, the oldest messages make room for new ones. This package opens local pools, pools on a shared HTTPS server and UDP endpoints. The [project README](https://github.com/sandover/plasmite#readme) explains the model and the CLI.
+Plasmite stores JSON messages in pools: bounded ring buffers on disk that many processes can write and read at once. `feed` writes a message, `follow` waits for new ones, and `fetch` reads what the pool holds and stops. Each message carries a sequence number (`seq`), a time, tags and a JSON object as `data`. When a pool fills, new messages replace the oldest. Local pools need no server, and the same calls work with pools on a shared HTTPS server and UDP endpoints. The [project README](https://github.com/sandover/plasmite#readme) explains the model and the CLI.
 
 ## Install
 
@@ -9,9 +9,7 @@ uv add plasmite            # the library, in a uv project
 uv tool install plasmite   # the plasmite CLI on its own
 ```
 
-The package needs Python 3.10 or newer. Wheels for macOS, Linux and Windows on x64 and ARM64 bundle the native library and the `plasmite` CLI. Linux needs glibc 2.35 or newer. On Windows ARM64, use native Python 3.11 or newer. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) for installation options and the C SDK.
-
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+The package needs Python 3.10 or newer. Wheels for macOS, Linux and Windows on x64 and ARM64 bundle the native library and the `plasmite` CLI. Linux needs glibc 2.35 or newer. On Windows ARM64, use native Python 3.11 or newer. [Distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers other platforms and the C SDK.
 
 ## Quick start
 
@@ -29,23 +27,11 @@ with Client("./data") as client, client.open("sensors", create=True) as pool:
             print(message.seq, message.tags, message.data)
 ```
 
-`follow` fixes its position before it returns, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `message.time` holds Unix nanoseconds as an integer, and `pool.info()["bounds"]` reports the oldest and newest retained sequence. The module functions `open`, `create_pool`, `list_pools` and `delete_pool` use the default directory, `~/.plasmite/pools`. Use `create_pool(ref, size_bytes)` to choose a size; `create=True` makes a 1 MiB pool.
+`follow` fixes its position before it returns, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `open`, `create_pool`, `list_pools` and `delete_pool` use the default directory, `~/.plasmite/pools`. `create=True` makes a 1 MiB pool; use `create_pool(ref, size_bytes)` to choose a size. `pool.info()["bounds"]` reports the oldest and newest retained sequence.
 
-To describe what a pool carries, pass `about=` and `example=` to `create_pool`.
+The [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
-```python
-from plasmite import Client
-
-with Client("./data") as client, client.create_pool(
-    "described-sensors", about="Kitchen readings", example={"temp_c": 21.4}
-) as pool:
-    print(pool.info()["about"])
-    pool.set_description(about="Kitchen and pantry readings")
-```
-
-`info()` and `list_pools()` include any description fields. `set_description()` replaces both fields and clears any you omit. The example helps readers understand the data they can expect.
-
-## Reading
+## Read and resume
 
 Every read starts at a position. `follow` starts at the next new message by default; `fetch` starts at the oldest retained one.
 
@@ -63,9 +49,9 @@ pool.fetch(last=20)                           # the 20 most recent messages
 pool.follow(tags=["error"])                   # only messages carrying every listed tag
 ```
 
-`follow` takes the same arguments. Choose one of `since`, `after`, and `last`.
+`follow` takes the same arguments. Choose one of `since`, `after` and `last`.
 
-Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader can raise `RetentionGapError`.
+Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader raises `RetentionGapError`. `gap.missing` is the first sequence you missed and `gap.next_seq` the oldest one still retained.
 
 ```python
 from pathlib import Path
@@ -85,17 +71,32 @@ while True:
         print(f"Missed {gap.missing} through {last}. Resuming at {gap.next_seq}.")
 ```
 
-`gap.missing` is the first sequence you missed and `gap.next_seq` the oldest one still retained. The example logs the loss and continues at `next_seq`.
+Use `next(reader)` or `reader.get()` to wait for one message. `reader.get(timeout=2.0)` waits up to two seconds and returns `None` on timeout, leaving the reader open. `timeout=0` polls. A finished reader raises `StopIteration`.
 
-Use `reader.get()` or `next(reader)` to wait for a message. Call `reader.get(timeout=2.0)` to wait up to two seconds. A timeout returns `None` and leaves the reader open. Pass `timeout=0` to poll. A finished reader raises `StopIteration`.
+## Message data and forwarding
+
+A local or HTTPS `feed` returns a `Receipt` with the assigned `seq` and `time`. `fetch` and `follow` return `Message` values that own their stored bytes and outlive the pool. Read `seq`, `time`, `tags` and `sender` without decoding `data`. The first access to `data` decodes and caches a Python dict. `message.field("temp_c")` decodes one top-level field, and `message.field("unit", "celsius")` returns a default when the field is absent.
+
+```python
+with pool.fetch(last=1) as reader:
+    message = next(reader)
+print(message.seq, message.field("temp_c"))
+archive.feed(message)                         # forward data and tags
+archive.feed(message.data, tags=["review"])   # write the object with new tags
+archive.feed(b'{"temp_c":21.4}', format="json")  # write encoded JSON
+```
+
+Forwarding a `Message` gives it a new sequence and time and keeps its data, tags and declared source. Edits to the cached dict leave the stored bytes intact; feed `message.data` to write the edited object.
+
+`message.time` holds exact Unix nanoseconds, and `message.datetime` gives a UTC datetime at Python's microsecond precision. A timezone-aware datetime also works as `since`. `message.meta` holds the tags, the declared source, and the `sender` a server records for writes made with an access key. `str(message)` and `message.json` give the JSON line.
 
 ## Batches
 
-On local and HTTPS pools, `pool.feed_many(values, tags=...)` takes an iterable of dictionaries. Plasmite validates all entries before publishing, commits them together, and returns receipts in input order.
+On local and HTTPS pools, `pool.feed_many(values, tags=...)` takes an iterable of dictionaries. Plasmite validates every entry before publishing, commits them together, and returns receipts in input order.
 
-`reader.get_many(max=32, timeout=2)` waits for one message, then returns up to 32 available messages. It returns `None` if the wait expires and `[]` when a fetch reaches its end. Async pools and readers offer the same calls with `await`.
+`reader.get_many(max=32, timeout=2)` waits for one message, then returns up to 32 available messages. It returns `None` if the wait expires and `[]` when a fetch reaches its end.
 
-## HTTPS pools and UDP
+## HTTPS and UDP
 
 To use a pool on a shared server, connect once with `plasmite access connect https://pools.example.net:9743`, then open the pool by URL. `list_pools()` still lists the local directory.
 
@@ -106,54 +107,43 @@ with plasmite.open("https://pools.example.net:9743/sensors", create=True) as poo
     pool.feed({"temp_c": 21.4}, tags=["kitchen"])
 ```
 
-UDP trades delivery guarantees for low overhead. A send returns `None` once the operating system accepts the datagram. Reads deliver messages in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
+UDP trades delivery guarantees for low overhead. A send returns `None` once the operating system accepts the datagram. Reads deliver messages in arrival order, including duplicates and late arrivals. To run this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
 ```python
-from plasmite import open
+import plasmite
 
-with open("udp://127.0.0.1:9701/sensors") as pool:
+with plasmite.open("udp://127.0.0.1:9701/sensors", source="sensor-a") as pool:
     pool.feed({"temp_c": 21.4}, tags=["kitchen"])
     with pool.follow(since="oldest") as reader:
         for message in reader:
             print(message.seq, message.data)
 ```
 
-Read with `reader.events()` or `reader.next_event(wait=...)` to include `UdpSkip` for ranges the server skipped and `UdpProgress` for subscription progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery and limits.
+`source=` labels the messages a handle sends. `pool.feed(payload, format="raw")` sends a byte string that the receiver stores as `message.data["bytes"]`. Read with `reader.events()` or `reader.next_event(wait=...)` to see `UdpSkip` for ranges the server skipped and `UdpProgress` for subscription progress. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery, and the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) cover pool sizes, message sizes and transport capacity.
 
-Open a UDP pool with `source="sensor-a"` to label new messages. Use `pool.feed(payload, format="raw")` to send a byte string that the receiver reads as `message.data["bytes"]`.
+## Pool descriptions
 
-## Errors and threads
-
-See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
-
-Native failures raise a subclass of `PlasmiteError` for each of the nine error kinds: `UsageError`, `NotFoundError`, `AlreadyExistsError`, `BusyError`, `PermissionDeniedError`, `CorruptError`, `IoError`, `RetentionGapError` and `InternalError`. Each carries `kind` and, when known, `path`, `seq` and `offset`. Bad values such as an empty pool name or an invalid read position raise `UsageError`, a subclass of `ValueError`. `NotFoundError` is a subclass of `LookupError`. A value of the wrong Python type can raise `TypeError`.
-
-Each `Client` and pool serializes its own native calls. Separate handles can run concurrently. A second concurrent read on the same reader raises `BusyError`. To stop a reader from another thread, call its `close()` or pass a `threading.Event` as `cancel` when you open it and set the event when you want to stop. Messages are independent Python values and outlive the pool.
-
-## Message data and forwarding
-
-A local or HTTPS `feed` returns a `Receipt` with the assigned sequence and time. `fetch` and `follow` return `Message` values that own their stored bytes. Read `seq`, `time`, `tags` and `sender` without decoding `data`. The first access to `data` decodes and caches a Python dict. The server records `sender` for writes made with an access key. Other writes return `None` for `sender`.
-
-Use `message.field("temp_c")` to decode one top-level field. `message.field("unit", "celsius")` returns the supplied default when the field is absent. Once you have read `data`, `field` reads from that dict.
+Give a pool a short description and an example message so readers know what it carries and what to write.
 
 ```python
-with pool.fetch(last=1) as reader:
-    message = next(reader)
-print(message.seq, message.field("temp_c"))
-archive.feed(message)                       # forward data and tags
-archive.feed(message.data, tags=["review"]) # write the object with new tags
-archive.feed(b'{"temp_c":21.4}', format="json")
+import plasmite
+
+with plasmite.create_pool("kitchen", about="Kitchen readings", example={"temp_c": 21.4}) as pool:
+    print(pool.info()["about"])
+    pool.set_description(about="Kitchen and pantry readings")
 ```
 
-Pass `format="json"` when feeding encoded JSON. Forwarding a `Message` gives it a new sequence and time and keeps its tags. Changes to the cached dict leave the stored bytes intact. Use `feed(message.data, tags=...)` to write the current contents of the dict.
+`info()` and `list_pools()` include the description fields. `set_description()` replaces both fields and clears any you omit.
 
-Use `message.meta` for tags, the verified sender and the writer's declared source. `message.time` holds exact Unix nanoseconds, while `message.datetime` gives you a UTC datetime at Python's microsecond precision. Pass a timezone-aware datetime as `since`. Use `str(message)` or `message.json` for the JSON line.
+## Errors and concurrency
 
-`pool.info()` returns a typed dictionary. `list_pools()` returns a list with the same fields on each entry.
+Native failures raise a subclass of `PlasmiteError` for each of the nine error kinds: `UsageError`, `NotFoundError`, `AlreadyExistsError`, `BusyError`, `PermissionDeniedError`, `CorruptError`, `IoError`, `RetentionGapError` and `InternalError`. Each carries `kind` and, when known, `path`, `seq` and `offset`. `UsageError` is also a `ValueError`, and `NotFoundError` is also a `LookupError`. A value of the wrong Python type raises `TypeError`.
+
+Each `Client` and pool serializes its own native calls, and separate handles run concurrently. A second concurrent read on the same reader raises `BusyError`. To stop a reader from another thread, call its `close()`, or pass a `threading.Event` as `cancel` when you open it and set the event.
 
 ## Async Python
 
-Use `plasmite.aio` in an asyncio application. Pass a local reference, HTTPS URL or UDP URL to `aio.open`. The async API uses the same messages and read options as the synchronous API.
+Use `plasmite.aio` in an asyncio application. `aio.open` takes a local reference, HTTPS URL or UDP URL, and the async API uses the same messages and read options as the synchronous API.
 
 ```python
 import asyncio
@@ -173,20 +163,20 @@ async def main():
 asyncio.run(main())
 ```
 
-Enter an async context or await `pool.follow()` or `pool.fetch()` to fix the read position before your next operation. Use `await anext(reader)` for one message, `async for message in reader` for a loop, or `await reader.get(timeout=2.0)` for a bounded wait. A zero timeout returns only a result that is already available. Cancelling a wait leaves the reader open and keeps any message it has already pulled for your next call. A second concurrent read raises `BusyError`. Exit the reader's context or call `await reader.aclose()` to close it.
+Enter the reader's async context, or await `pool.follow()` or `pool.fetch()`, to fix the read position before your next operation. Use `await anext(reader)`, `async for`, or `await reader.get(timeout=2.0)` for a bounded wait. Cancelling a wait leaves the reader open and keeps any message it already pulled for your next call. Exit the context or call `await reader.aclose()` to close the reader. `feed_many` and `get_many` work the same way with `await`. A cancelled feed may already have written its message.
 
-Use `await pool.feed(data, tags=["handoff"])` to write. Local and HTTPS feeds return a receipt. UDP feeds return `None` after the operating system accepts the datagram. A cancelled feed may already have written the message.
-
-Use `plasmite.open("udp://127.0.0.1:9701/sensors", source="sensor-west")` to label new UDP messages. With either the synchronous or async pool, `feed(payload, format="raw")` sends bytes into the message's `data.bytes` field.
-
-See [Python feed and read benchmarks](https://github.com/sandover/plasmite/blob/main/docs/performance/plain-loops.md) for synchronous and asyncio results.
+[Python feed and read benchmarks](https://github.com/sandover/plasmite/blob/main/docs/performance/plain-loops.md) compare the synchronous and asyncio APIs.
 
 ## Building from source
 
-From the repo root, build and stage the native library and run the binding tests.
+From the repo root, build and stage the native library and run the binding tests:
 
 ```bash
 just bindings-python-test
 ```
 
-Wheels load their bundled library. An unbundled source install uses the operating system's library search path. From `bindings/python`, run `PLASMITE_SDK_DIR=/path/to/sdk uv build --wheel` to build a wheel that bundles that SDK's library and CLI.
+A source install without a bundled library uses the operating system's library search path. The [build guide](https://github.com/sandover/plasmite/blob/main/docs/building.md) covers building wheels against a specific SDK.
+
+## License
+
+MIT

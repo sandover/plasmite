@@ -1,6 +1,6 @@
 # Plasmite for Node.js
 
-Plasmite stores JSON messages in pools: bounded ring buffers on disk that many processes can write and read at once. `feed` writes a message, `follow` waits for new ones, and `fetch` reads what the pool holds and stops. Each message carries a sequence number (`seq`), a time, tags and a JSON object as `data`. When a pool fills, the oldest messages make room for new ones. This package opens local pools, pools on a shared HTTPS server and UDP endpoints. The [project README](https://github.com/sandover/plasmite#readme) explains the model and the CLI.
+Plasmite stores JSON messages in pools: bounded ring buffers on disk that many processes can write and read at once. `feed` writes a message, `follow` waits for new ones, and `fetch` reads what the pool holds and stops. Each message carries a sequence number (`seq`), a time, tags and a JSON object as `data`. When a pool fills, new messages replace the oldest. Local pools need no server, and the same calls work with pools on a shared HTTPS server and UDP endpoints. The [project README](https://github.com/sandover/plasmite#readme) explains the model and the CLI.
 
 ## Install
 
@@ -8,9 +8,7 @@ Plasmite stores JSON messages in pools: bounded ring buffers on disk that many p
 npm install plasmite
 ```
 
-The package needs Node.js 24 or newer. It includes native binaries and the `plasmite` CLI (`npx plasmite`) for macOS, Linux and Windows on x64 and ARM64. Linux needs glibc 2.35 or newer. The HTTP `RemoteClient` runs without those binaries. TypeScript declarations ship with the package. See [distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md).
-
-See the [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) to compare opening a pool, resuming, and waiting for a tagged reply across languages.
+The package needs Node.js 24 or newer and ships TypeScript declarations. It includes native binaries and the `plasmite` CLI (`npx plasmite`) for macOS, Linux and Windows on x64 and ARM64. Linux needs glibc 2.35 or newer. The HTTP client also runs without the native binaries. [Distribution](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md) covers other platforms and the C SDK.
 
 ## Quick start
 
@@ -34,11 +32,11 @@ pool.close();
 client.close();
 ```
 
-`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. `seq` is a safe integer number. `time` is a `bigint` in Unix nanoseconds. `pool.info().bounds` reports the oldest and newest retained sequence. `pool.info().fileSize` gives the pool size in bytes. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. Use `createPool(ref, { sizeBytes })` to choose a size; `create: true` makes a 1 MiB pool.
+`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. `create: true` makes a 1 MiB pool; use `createPool(ref, { sizeBytes })` to choose a size. `pool.info().bounds` reports the oldest and newest retained sequence, and `pool.info().fileSize` the pool size in bytes.
 
-Open a pool with `{ source: "sensor-a" }` to label new messages on that handle. Readers see the label in `message.meta.source`. Forwarded messages keep their original source. Source defaults work with local and HTTP pools.
+The [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) compare opening a pool, resuming, and waiting for a tagged reply across languages.
 
-## Reading
+## Read and resume
 
 Every read starts at a position. `follow` starts at the next new message by default; `fetch` starts at the oldest retained one.
 
@@ -47,6 +45,7 @@ import { at } from "plasmite";
 
 await pool.fetch({ since: "oldest" });               // everything the pool still holds
 await pool.fetch({ since: 42 });                     // sequence 42 onward, inclusive
+await pool.fetch({ after: 42 });                     // resume at 43
 await pool.fetch({ since: "5m" });                   // the last five minutes
 await pool.fetch({ since: "2026-11-19T09:00:00Z" }); // an RFC 3339 time
 await pool.fetch({ since: at(1795078800000000000n) }); // the same time as Unix nanoseconds
@@ -54,9 +53,9 @@ await pool.fetch({ last: 20 });                      // the 20 most recent messa
 await pool.follow({ tags: ["error"] });              // only messages carrying every listed tag
 ```
 
-`follow` takes the same options. Choose one of `since`, `after`, and `last`. Use `pool.follow({ after: seq })` to resume just past a saved sequence. The binding throws when a sequence exceeds `Number.MAX_SAFE_INTEGER`.
+`follow` takes the same options. Choose one of `since`, `after` and `last`. Sequences are safe integers; the binding throws if one exceeds `Number.MAX_SAFE_INTEGER`.
 
-Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader can throw a `RetentionGap` error.
+Save the last sequence you handled and pass it as `after` to resume. If the pool overwrote unread messages, opening or advancing the reader throws a `RetentionGap` error. `err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained.
 
 ```js
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -79,9 +78,27 @@ for (;;) {
 }
 ```
 
-`err.missing` is the first sequence you missed and `err.nextSeq` the oldest one still retained. The example logs the loss and continues at `nextSeq`.
+Use `await reader.read()` to wait for one message. `reader.read({ timeoutMs: 2000 })` waits up to two seconds and returns `null` on timeout, leaving the reader open. `{ timeoutMs: 0 }` polls. Declare pools and readers with `await using` to close them at scope exit, call `close()`, or pass an `AbortSignal` as `signal` when you open a reader.
 
-Use `await reader.read()` to get one message. Pass `{ timeoutMs: 2000 }` to bound the wait. A timeout returns `null` and leaves the reader open. `reader.read({ timeoutMs: 0 })` polls. Declare pools and readers with `await using` to close them at scope exit. You can also close them explicitly or pass `signal` from an `AbortController` when you open a reader.
+## Messages
+
+A local or HTTPS `feed` returns a receipt with the assigned `seq` and `time`. Readers yield immutable `Message` values that outlive the pool and reader. Read `message.seq`, `message.time` and `message.meta` without decoding the payload. `seq` is a number and `time` a `bigint` in Unix nanoseconds. `message.meta` holds `tags`, the declared `source`, and the `sender` a server records for writes made with an access key. `message.field(name)` decodes one payload field and returns `undefined` when it is absent.
+
+```js
+await using reader = await pool.fetch({ last: 1 });
+const message = await reader.read();
+if (message !== null) {
+  console.log(message.seq, message.field("temp_c"));
+  console.log(String(message));
+  await archive.feed(message);   // forward data, tags and source
+}
+```
+
+Forwarding gives a message a new sequence and time in the destination pool. To change tags, feed `message.data` with the new tags. `message.json`, `String(message)` and `JSON.stringify(message)` return the same JSON, with exact integer digits and Base64 for marked byte fields.
+
+`message.data` decodes once and caches an ordinary JavaScript object. Edits to that object leave the stored message intact. Plasmite reads large stored integers as `bigint` and accepts `Buffer` or `Uint8Array` values inside objects. In TypeScript, `fetch<Reading>()` declares the expected payload shape. For encoded-field access, import `field`, `toNative` or `toJson` from `plasmite/advanced`.
+
+Open a pool with `{ source: "sensor-a" }` to label the messages that handle writes to a local or HTTPS pool.
 
 ## Batches
 
@@ -89,7 +106,7 @@ Use `await pool.feedMany(values, { tags })` on a local or HTTPS pool. Plasmite v
 
 `await reader.readMany({ max: 32, timeoutMs: 2000 })` waits for one message, then returns up to 32 available messages. It returns `null` if the wait expires and `[]` when a fetch reaches its end.
 
-## HTTPS pools and UDP
+## HTTPS and UDP
 
 To use a pool on a shared server, connect once with `plasmite access connect https://pools.example.net:9743`, then open the pool by URL. `listPools()` still lists the local directory.
 
@@ -100,9 +117,9 @@ await using pool = await openPool("https://pools.example.net:9743/sensors", { cr
 await pool.feed({ temp_c: 21.4 }, { tags: ["kitchen"] });
 ```
 
-To supply a bearer token directly, call `openPool(url, { token })`. That path uses Node's certificate checks and sends a token only over HTTPS or to a loopback address. Use `plasmite/advanced` for server-wide administration through the HTTP client.
+To supply a bearer token directly, call `openPool(url, { token })`. That path uses Node's certificate checks and sends a token only over HTTPS or to a loopback address. `plasmite/advanced` exports `RemoteClient` for server-wide administration.
 
-UDP trades delivery guarantees for low overhead. A send resolves once the operating system accepts the datagram. Reads deliver frames in arrival order, including duplicates and late arrivals. Before running this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
+UDP trades delivery guarantees for low overhead. A send resolves to `null` once the operating system accepts the datagram. Reads deliver messages in arrival order, including duplicates and late arrivals. To run this example, create `sensors` with `plasmite pool create sensors` and run `plasmite serve --udp-follow` in another terminal.
 
 ```js
 import { openPool } from "plasmite";
@@ -114,64 +131,42 @@ for await (const message of await pool.follow({ since: "oldest" })) {
 }
 ```
 
-Use `reader.events()` to see `skip` ranges and `progress` alongside received messages. `reader.nextEvent(timeoutMs)` waits in milliseconds and returns `null` when the wait expires. `reader.read({ timeoutMs })` reads messages and reports a retention skip as `RetentionGap`. Call `reader.close()` when you finish. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery and limits.
-
-## Errors and concurrency
-
-See the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) for pool sizes, message sizes and transport capacity.
-
-Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequence fields use numbers. Byte offsets use `bigint`.
-
-Feeds and reads return promises. Open one reader per consumer. A second concurrent read on the same reader throws `Busy`.
-
-## Messages
-
-The local, HTTP and UDP readers yield the same immutable `Message`. Local and HTTP `feed` return a receipt with `seq` and `time`. UDP `feed` returns `null` once it sends the datagram.
-
-Read `message.seq`, `message.time` and `message.meta` without decoding the payload. The metadata holds `tags`, the verified `sender` and the declared `source` when present. Use `message.field(name)` to decode one payload field. A missing field returns `undefined`. The message outlives the pool and reader.
-
-```js
-await using reader = await pool.fetch({ last: 1 });
-const message = await reader.read();
-if (message !== null) {
-  console.log(message.seq, message.field("temp_c"));
-  console.log(String(message));
-  await pool.feed(message);
-}
-```
-
-`message.json`, `String(message)`, and `JSON.stringify(message)` return the same JSON, with exact integer digits and Base64 for marked byte fields. A forward keeps data, tags and source. The next pool assigns a new sequence and time. To change tags, feed `message.data` with the new tags.
-
-`message.data` decodes once and caches an ordinary JavaScript object. Edits to that object leave the original message intact. Plasmite reads large stored integers as `bigint` and accepts `Buffer` or `Uint8Array` values inside objects. In TypeScript, `fetch<Reading>()` specifies the expected payload shape. For encoded-field access, import `field`, `toNative` or `toJson` from `plasmite/advanced`.
+Use `reader.events()` to see `skip` ranges and `progress` alongside messages. `reader.nextEvent(timeoutMs)` returns `null` when the wait expires. `reader.read({ timeoutMs })` returns messages only and reports a retention skip as `RetentionGap`. The [UDP spec](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md) defines delivery, and the [shared limits](https://github.com/sandover/plasmite/blob/main/spec/v2/SPEC.md#limits) cover pool sizes, message sizes and transport capacity.
 
 ## Pool descriptions
 
-Give a pool a short description and an example so readers can choose it and see what to write. Save this as a separate file, such as `describe.mjs`.
+Give a pool a short description and an example message so readers know what it carries and what to write.
 
 ```js
 import { Client } from "plasmite";
 
 using client = new Client("./data");
-await using sensors = client.createPool("upstairs-sensors", {
-  about: "Kitchen temperature readings",
+await using kitchen = client.createPool("kitchen", {
+  about: "Kitchen readings",
   example: { temp_c: 21.4 },
 });
 
-console.log(sensors.info().about);
-sensors.setDescription({ about: "Upstairs temperature readings", example: { temp_c: 20.1 } });
+console.log(kitchen.info().about);
+kitchen.setDescription({ about: "Kitchen and pantry readings" });
 ```
 
-The HTTP client takes the same options. Its `createPool`, `info` and `setDescription` calls return promises. `setDescription` replaces both fields. Omit either field to clear it.
+`info()` and `listPools()` include the description fields. `setDescription()` replaces both fields and clears any you omit. On an HTTPS pool, `info` and `setDescription` return promises.
+
+## Errors and concurrency
+
+Plasmite operations throw `PlasmiteError`. Its `kind` holds one of the nine `ErrorKind` values: `Usage`, `NotFound`, `AlreadyExists`, `Busy`, `Permission`, `Corrupt`, `Io`, `RetentionGap` or `Internal`. Errors can carry `path`, `seq` and `offset`, or the gap's `missing` and `nextSeq`. Remote errors can also carry an HTTP `status` and a `hint`. Sequence fields are numbers and byte offsets are `bigint`.
+
+Feeds and reads return promises. Open one reader per consumer: a second concurrent read on the same reader throws `Busy`.
 
 ## Building from source
 
-From the repo root, build and stage the native library and run the binding tests.
+From the repo root, build and stage the native library and run the binding tests:
 
 ```bash
 just bindings-node-test
 ```
 
-Inside `bindings/node`, `npm run build` compiles the add-on and `npm run prepare-native` stages its native library. `npm test` runs both, checks that `types.d.ts` matches the runtime exports, and runs the tests in `test/`.
+Inside `bindings/node`, `npm run build` compiles the add-on, `npm run prepare-native` stages its native library, and `npm test` runs both before the tests.
 
 ## License
 

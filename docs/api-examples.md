@@ -1,14 +1,16 @@
 # Plasmite API examples
 
-Use the same pool operations from the CLI or a library. Pick your interface below.
+Each example on this page does the same job in a different interface, so you can compare them or copy the one you need. CI runs every example as written. For the full API, see the [Rust](../README-crate.md), [Python](../bindings/python/README.md), [Node](../bindings/node/README.md) and [Go](../bindings/go/README.md) guides and the [C header](../include/plasmite.h).
 
 ## Open, resume and wait
 
-Each example prints the hello message, reads the first message after a saved sequence, and waits for one message tagged `reply`. A real application saves its checkpoint, the sequence of the last message it finished handling, and resumes with `after` that checkpoint. The examples keep it in memory and reopen the reader.
+Each example prints three messages. It feeds `hello` (sequence 1) and reads it. It feeds `resumed` (2) and reads it by resuming after sequence 1. Then it waits for a message tagged `reply`: a 10 ms wait comes back empty, an untagged message (3) passes by, and the tagged reply (4) arrives within the 2-second limit.
+
+A real application stores its checkpoint, the sequence of the last message it finished handling, and passes it as `after` when it restarts. These examples keep the checkpoint in memory.
 
 ### CLI
 
-The CLI uses retained messages so you can run the example in one terminal. To watch for new messages in another terminal, start `plasmite follow` before feeding, or pass a checkpoint with `--after`.
+The CLI version reads with `fetch` so it runs in one terminal, then uses `follow --after` to wait for the reply.
 
 ```sh
 pool=./events.plasmite

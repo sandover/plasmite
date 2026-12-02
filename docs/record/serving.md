@@ -33,11 +33,11 @@ plasmite --dir ./shared pool create chat
 plasmite --dir ./shared serve https://pools.example.net:9743
 ```
 
-Keep this terminal running. Plasmite creates and keeps its own server certificate and private access state. Native clients verify that certificate through the access key, so this walkthrough works with the generated certificate.
+Keep this terminal running. Plasmite generates a server certificate and keeps it, with its private access state, in the pool directory. The access key carries the certificate's public key, so native clients trust the generated certificate without further setup.
 
 ### 2. Owner: invite the recipient
 
-Open another terminal on the server machine, in the same working directory:
+In another terminal on the server machine, from the same working directory:
 
 ```console
 plasmite --dir ./shared access invite laptop
@@ -118,7 +118,9 @@ plasmite --dir ./shared access keys
 plasmite --dir ./shared access revoke KEY_ID
 ```
 
-`access keys` shows each key’s mode. The server records the key name in `meta.sender` on messages that key writes. Use a separate key for each person or agent you want to identify. Replace `KEY_ID` with the ID from the list. Last-used times cover activity this server has seen since it started. Revocation persists across restarts and ends that key's native, browser and MCP access; other keys keep working. It closes active streams and cancels active MCP waits, though bytes already sent can still arrive and a write the server already accepted may finish.
+`access keys` lists each key's ID, mode and last use since the server started. The server records the key name in `meta.sender` on every message that key writes, so give each person or agent its own key.
+
+`access revoke KEY_ID` ends that key's native, browser and MCP access and survives restarts; other keys keep working. It closes the key's open streams and cancels its MCP waits. Bytes already sent can still arrive, and a write the server already accepted can still finish.
 
 ### Recipient: check and remove saved connections
 
@@ -144,8 +146,6 @@ If you lose a saved connection, run `access connect` again with the same key. A 
 If an `invite` response gets lost, list the keys, revoke the new entry, and invite again. If a `revoke` response gets lost, check the key list before you retry. Review access after you restore server state from a backup.
 
 ## Deploy a server
-
-Secure serving runs on macOS, Linux and Windows.
 
 ### Choose listeners and addresses
 
@@ -251,12 +251,7 @@ Plasmite stores saved client connections in these directories.
 | macOS | `~/Library/Application Support/Plasmite` |
 | Windows | `%APPDATA%\Plasmite`, with credentials encrypted for your account |
 
-If Plasmite reports unsafe permissions, it names the directory and prints the
-repair command. On Linux and macOS, run `chmod 700` on that directory. On Windows,
-run the PowerShell command in the error to give your account, SYSTEM and
-Administrators access and turn off inherited access. Run it from the account
-that uses the saved connections. If the path is a symlink or junction, restore
-the real directory first.
+If Plasmite reports unsafe permissions, it names the directory and prints the repair command. On Linux and macOS, run `chmod 700` on that directory. On Windows, run the PowerShell command from the error, as the account that uses the saved connections; it gives your account, SYSTEM and Administrators access and turns off inherited access. If the path is a symlink or junction, restore the real directory first.
 
 ### Use Tailscale
 

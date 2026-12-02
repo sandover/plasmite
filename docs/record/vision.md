@@ -25,7 +25,7 @@ Every message has the same four fields: `seq`, `time`, `meta` and `data`. The po
 
 ## Principles
 
-These are invariants, not preferences. Each states what would violate it.
+Each principle is an invariant and states what would violate it.
 
 **Local-first.** Core workflows never need a running daemon, broker or external service. A developer can create a pool, feed messages, and follow or fetch them with no configuration beyond the CLI itself. Any feature that puts a network call on the default path is a violation.
 
@@ -54,7 +54,7 @@ In scope:
 - Documented stream subscriptions with bounded, temporary state for selection, routing, leases, cancellation and finite completion.
 - Versioned specs and docs of record for every decision that affects compatibility.
 
-Out of scope. These are hard stops, not positioning:
+Out of scope, as hard limits:
 
 - Cluster-scale broker features. Plasmite never adds distributed coordination, leader election or consumer groups.
 - Search and query languages. A pool has a fixed size, so a reader can scan all of it, and each language already filters well. Tags are the only built-in filter.
@@ -65,7 +65,7 @@ Out of scope. These are hard stops, not positioning:
 
 ## Success criteria
 
-These are checkable, not aspirational.
+Each criterion is checkable.
 
 - A user with no prior Plasmite knowledge can create a pool, feed a message and follow it using only `plasmite --help`.
 - One shared set of conformance scenarios passes in every language library and the CLI.

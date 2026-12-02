@@ -1,33 +1,20 @@
 # Set up Plasmite for this project
 
-If someone gives you this guide, set up Plasmite in their project and let them
-watch and answer questions from a browser. Work in the project's checkout. Keep
-using the message conventions in [Report progress](agents.md#report-progress).
+If someone gives you this guide, set up Plasmite in their project while they watch your progress and answer your questions on a browser page. Work in the project's checkout. The page reads the [progress message format](../spec/v2/SPEC.md#progress-messages): `plan`, `step`, `question` and `answer:<seq>` messages.
 
 ## Run Plasmite and open the progress page
 
-Tell the person in chat that you are preparing the runner. Choose one way to
-run Plasmite 2 and use it for every command below. The examples use
-`<plasmite>` as a placeholder for the complete runner command.
+Tell the person in chat that you are preparing the runner. Choose one way to run Plasmite 2 and use it for every command below. The examples write `<plasmite>` for the complete runner command.
 
-1. Use `uvx --from "plasmite>=2,<3" plasmite` if the machine has uv and a
-   compatible wheel.
-2. Use `npx -y plasmite@2` if the machine has Node.js 24 or newer and the
-   matching native package.
-3. Otherwise, use the absolute path to `bin/plasmite` or `bin/plasmite.exe` in a release SDK extracted into the person's cache directory. Verify the archive checksum before extracting it. [Runner and archive instructions](record/distribution.md#run-without-installing)
+1. `uvx --from "plasmite>=2,<3" plasmite` if the machine has uv and a compatible wheel.
+2. `npx -y plasmite@2` if the machine has Node.js 24 or newer and the matching native package.
+3. Otherwise, the absolute path to `bin/plasmite` or `bin/plasmite.exe` in a release SDK extracted into the person's cache directory. Verify the archive checksum before you extract it. [Runner and archive instructions](record/distribution.md#run-without-installing)
 
-Run `<plasmite> --version` first to populate the runner's cache. Confirm the
-version is 2.x. If that major version is unavailable for this machine, explain
-the matching package or SDK you need in chat and stop. Leave the person's PATH
-and global installs alone.
+Run `<plasmite> --version` first to fill the runner's cache, and confirm it prints 2.x. If Plasmite 2 isn't available for this machine, tell the person in chat which package or SDK they need, and stop. Leave the person's PATH and global installs alone.
 
-Start `<plasmite> serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0`
-in a supervised background terminal for this session. Use the local
-address it prints. Letting the OS choose the port keeps an existing server
-or another project on the default port free to continue. Keep the terminal
-and its stop command available to the person.
+Start `<plasmite> serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0` in a supervised background terminal for this session. Port 0 lets the OS choose free ports, so a server already on the default port keeps running. The server prints a local address ending in `/ui`. Keep the terminal and its stop command available to the person.
 
-Create a dedicated progress pool:
+Create a progress pool, then write the plan and the first update:
 
 ```sh
 <plasmite> pool create onboarding --about "Progress and questions for Plasmite setup"
@@ -35,84 +22,29 @@ Create a dedicated progress pool:
 <plasmite> feed onboarding --tag step '{"step":"run","status":"done","note":"Plasmite runs from a cache and the local server is ready."}'
 ```
 
-If `onboarding` already holds a setup run, add a short project or session
-suffix and use that name in every command and in the page address. After
-writing the plan and first update, append `/pools/onboarding` to the
-printed address ending in `/ui`. Open that page with `open` on macOS,
-`xdg-open` on Linux, or `Start-Process` in PowerShell. Print the address
-if you cannot open the browser.
+If `onboarding` already holds a setup run, add a short project or session suffix and use that name everywhere, including the page address. Append `/pools/onboarding` to the printed `/ui` address and open the page with `open` on macOS, `xdg-open` on Linux or `Start-Process` in PowerShell. If you can't open a browser, print the address.
 
-If you arrived through the MCP `setup` prompt, your connection already works.
-Mark `connect` skipped and leave the existing registration in place.
-Use `plasmite_pool_info` on the new progress pool and compare its path with
-`<plasmite> pool info` if the MCP server runs on this machine. Use
-`plasmite_feed` and `plasmite_follow` for progress and answers only if MCP
-has write access to that same local pool. Otherwise use the runner throughout
-so the browser and the agent see the same updates.
+If you arrived through the MCP `setup` prompt, your connection already works: mark `connect` skipped and leave the registration in place. Use `plasmite_feed` and `plasmite_follow` for progress and answers only if the MCP server writes to the same pool the browser shows. To check, compare the path from `plasmite_pool_info` with the path from `<plasmite> pool info`. Otherwise use the runner throughout.
 
 ## Work through the checklist
 
-Post a `step` update tagged `step` when you start or finish each item. Give
-the person one sentence about what is happening. Leave the useful result
-pool or commands on subsequent updates for the same step so they remain
-visible. Use `failed` with the error and what the person can try. Once it
-works again, post the new status.
+Post a `step` message when you start and when you finish each item, and give the person one sentence in chat about what you're doing. Each update replaces the step's previous one on the page, so repeat a step's `pool` or `commands` on its later updates. If a step fails, post `failed` with the error and what the person can try, then post the new status once it works.
 
-**Choose where messages fit.** Read the project and find one real operation
-that produces a useful event. Match the project's language and package
-manager. Ask the person when choosing the behavior or editing a shared
-configuration needs their decision. While the step is in progress, send a
-question and save the sequence its feed returns:
+**Choose where messages fit.** Read the project and find one real operation that produces a useful event. Match the project's language and package manager. Ask the person when the choice of behavior, or an edit to shared configuration, needs their decision. Post the question and save the `seq` the feed prints:
 
 ```sh
 <plasmite> feed onboarding --tag question --format json '{"ask":"Which event should this app send first?","choices":["Build finished","Deploy finished"]}'
 <plasmite> follow onboarding --since <seq> --tag 'answer:<seq>' --one --timeout 60s --format json
 ```
 
-Replace both `<seq>` placeholders with the question's sequence. Starting at
-the question also finds an answer that arrives before you open the reader.
-An empty result means this wait ended without an answer. You can wait again
-or ask in chat. If the person answers in chat, feed `{"answer":"…"}` with the
-same answer tag and use that answer. On the MCP route, call `plasmite_follow`
-with the question's sequence as `since`, the answer tag, `count: 1`, and a
-bounded `timeout_ms`. Continue with the returned `next_seq` if needed.
+Replace both `<seq>` placeholders with the question's sequence. Starting at the question catches an answer that arrived before you started waiting. Empty output means the wait timed out: wait again or ask in chat. If the person answers in chat, feed `{"answer":"…"}` with the same answer tag so the page closes the question. On the MCP route, call `plasmite_follow` with the question's sequence as `since`, tags `["answer:<seq>"]`, `count: 1` and a bounded `timeout_ms`, and continue from the returned `next_seq` if you need to wait again.
 
-**Connect the coding agent.** Check its existing MCP configuration. Add
-Plasmite through that same runner. For example, the uv route uses
-`claude mcp add --scope local --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp`.
-For a Codex project that uses a project-local configuration, add an
-`mcp_servers.plasmite` entry to the project's `.codex/config.toml` with
-`command = "uvx"` and `args = ["--from", "plasmite>=2,<3", "plasmite", "mcp"]`.
-When the client offers only user-level configuration, ask before changing
-it. Use the equivalent command and arguments for the selected runner. Tell
-the person whether the client needs a restart. Keep reporting through the
-CLI while this setup turn runs.
+**Connect the coding agent.** Check the client's existing MCP configuration and add Plasmite through the same runner. On the uv route, Claude Code takes `claude mcp add --scope local --transport stdio plasmite -- uvx --from "plasmite>=2,<3" plasmite mcp`. For a Codex project with project-local configuration, add an `mcp_servers.plasmite` entry to `.codex/config.toml` with `command = "uvx"` and `args = ["--from", "plasmite>=2,<3", "plasmite", "mcp"]`. Ask before you change a client's user-level configuration. Tell the person whether the client needs a restart, and keep reporting through the runner for the rest of this turn.
 
-**Wire the app.** Use the project's dependency manager, for example
-`uv add "plasmite>=2,<3"`, `npm i plasmite@2`, `cargo add plasmite@2` or the
-[Go module with its matching SDK](record/distribution.md#install-matrix).
-For a shell project, call the same runner. Create the app's pool with
-`<plasmite> pool create <app-pool> --about <what the pool carries>` and update
-the identified code path to publish an event.
+**Wire the app.** Add Plasmite with the project's dependency manager, for example `uv add "plasmite>=2,<3"`, `npm i plasmite@2`, `cargo add plasmite@2` or the [Go module with its matching SDK](record/distribution.md#install-matrix). A shell project calls the runner. Create the app's pool with `<plasmite> pool create <app-pool> --about "<what the pool carries>"` and change the chosen code path to feed an event.
 
-**Watch the app send a message.** Before you run the app's path, write a
-`verify` update with `status: "in_progress"` and `pool: "<app-pool>"`.
-The checklist will show new messages from that pool. Run the app's real
-path once and use `<plasmite> fetch <app-pool> --last 1` from a separate
-process to check the message. Ask the person, “Do you see your app's
-message on this page?” A “no” means the step failed. Check the pool
-directory, the app's result, and the browser's connection before retrying.
+**Watch the app send a message.** Post a `verify` update with `"status":"in_progress"` and `"pool":"<app-pool>"`, so the page shows that pool's new messages live. Run the app's real path once, then check the message with `<plasmite> fetch <app-pool> --last 1` from a separate process. Ask the person, "Do you see your app's message on this page?" A "no" fails the step: check the pool directory, the app's result and the browser's connection before you retry.
 
-**Review and choose what to keep.** In the final step, report the files you
-changed, the pool paths from `pool info`, how to stop the temporary server,
-and how to remove the pools with `pool delete`. List commands such as
-`<plasmite> follow <app-pool>` and `<plasmite> fetch <app-pool> --last 5` in
-the update's `commands` array, with the full runner filled in. Leave the
-setup page open for the person.
+**Review and choose what to keep.** In the `finish` update, report the files you changed, the pool paths from `pool info`, how to stop the temporary server and how to remove the pools with `pool delete`. Put commands such as `<plasmite> follow <app-pool>` and `<plasmite> fetch <app-pool> --last 5` in the update's `commands` array, with the runner written out in full. Leave the page open.
 
-Offer the person two independent choices. Ask whether they want a global
-install so `pls` works anywhere, and ask whether they want a service that
-starts at boot. Install globally or set up a service only after a yes to
-that choice. Use the [installation](record/distribution.md) and
-[service](record/serving.md) guides for the options they accept. Post the
-final status once the choices are settled.
+Then ask the person two separate questions: whether they want a global install so `pls` works anywhere, and whether they want a server that starts at boot. Act only on a yes, using the [installation](record/distribution.md) and [serving](record/serving.md#start-a-server-at-boot) guides. Post the final status once both are settled.

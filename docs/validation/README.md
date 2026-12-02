@@ -10,22 +10,6 @@ Repeat a check before applying its result to a different version or host.
 - [Windows and Mac services](windows-boot-validation.md): native Windows service startup before sign-in, updates and rollback, and a macOS LaunchDaemon trial (October 2026, `1.1.0-dev`).
 - [Debian VM services](debian-vm-validation.md): startup before login, reboot recovery, connection failures and retained sensor history (November 2026, `1.3.0-dev`).
 
-## VMware Fusion runs
-
-Check Fusion's running list first. If the target VM already runs, connect
-through its configured SSH helper and leave its existing session in place.
-If it is off, start it once from Fusion and verify guest readiness over SSH.
-Record the guest identity, boot ID, and artifact or source revision before
-starting the check. Use a separate scratch directory for builds and pools.
-
-When a run owns the VM's power state, shut down through the guest or Fusion's
-graceful shutdown action. Confirm the guest leaves the running list and its
-current log records a clean shutdown. If the VM disappears unexpectedly or
-Fusion reports that its virtual disk needs repair, inspect the VM log before
-another startup. Preserve the original disk and test recovery on a separate
-copy. A copy using the original virtual network identity can run only while
-the original is off. Other healthy guests can continue their work.
-
 ## Recording a check
 
 Automated tests cannot show that a server starts before anyone logs in, or that an archive works on physical hardware. Record those claims here as dated reports.
@@ -40,3 +24,9 @@ For an installed server, on each host:
 For a Raspberry Pi, record the model, OS and architecture, archive version, the commands run and the pool sizes exercised. Hosted CI, a service restart and a physical reboot establish different facts, so name which one each result comes from.
 
 No physical Linux or Raspberry Pi boot check has passed yet. A Debian VM result covers its tested software and environment, not a physical Pi or recovery from power loss.
+
+## VMware Fusion runs
+
+Check Fusion's running list first. If the target VM already runs, connect through its configured SSH helper and leave its existing session in place. If it is off, start it once from Fusion and verify guest readiness over SSH. Record the guest identity, boot ID, and artifact or source revision before starting the check. Use a separate scratch directory for builds and pools.
+
+When a run owns the VM's power state, shut down through the guest or Fusion's graceful shutdown action. Confirm the guest leaves the running list and its current log records a clean shutdown. If the VM disappears unexpectedly or Fusion reports that its virtual disk needs repair, inspect the VM log before another startup. Preserve the original disk and test recovery on a separate copy. A copy using the original virtual network identity can run only while the original is off. Other healthy guests can continue their work.
