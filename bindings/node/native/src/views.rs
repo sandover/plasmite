@@ -60,6 +60,7 @@ unsafe extern "C" {
     fn pls_cursor_free(cursor: *mut Cursor);
     fn pls_message_release(owner: *const Owner);
     fn pls_message_data(owner: *const Owner) -> ValueRef;
+    fn pls_internal_message_metadata_json(owner: *const Owner, len: *mut usize) -> *const u8;
     fn pls_internal_message_native_json(
         owner: *const Owner,
         v8_safe: bool,
@@ -491,6 +492,18 @@ impl NativeCursor {
 }
 #[napi]
 impl NativeView {
+    #[napi]
+    pub fn tag_cursor(&self, env: Env, node: u32) -> Result<Either<JsString, NativeCursor>> {
+        let mut len = 0;
+        let bytes = unsafe { pls_internal_message_metadata_json(self.owner.0, &mut len) };
+        // A loop may stop after the first tag. Only copy small metadata up front.
+        if !bytes.is_null() && len <= 256 {
+            return Ok(Either::A(unsafe {
+                env.create_string_from_c_char(bytes.cast(), len)
+            }?));
+        }
+        self.cursor(env, node).map(Either::B)
+    }
     #[napi]
     pub fn cursor(&self, env: Env, node: u32) -> Result<NativeCursor> {
         let value = self.read(env, node)?;

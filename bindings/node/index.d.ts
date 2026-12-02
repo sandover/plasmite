@@ -74,6 +74,7 @@ export declare class NativeView {
   json(node: number): string
   byteLength(): number
   retainedBytes(): number
+  tagCursor(node: number): string | NativeCursor
   cursor(node: number): NativeCursor
 }
 export declare class NativeCursor {

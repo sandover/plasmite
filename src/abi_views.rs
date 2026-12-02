@@ -332,6 +332,20 @@ pub unsafe extern "C" fn pls_internal_message_native_json(
     data.as_ptr()
 }
 
+/// Borrow the checked metadata JSON while the caller retains the snapshot.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pls_internal_message_metadata_json(
+    owner: *const pls_message_view,
+    len: *mut usize,
+) -> *const u8 {
+    let Some(len) = (unsafe { len.as_mut() }) else {
+        return std::ptr::null();
+    };
+    let metadata = (unsafe { owner_view(owner) }).and_then(MessageView::stored_json_metadata);
+    *len = metadata.map_or(0, <[u8]>::len);
+    metadata.map_or(std::ptr::null(), <[u8]>::as_ptr)
+}
+
 #[repr(C)]
 #[derive(Default)]
 pub struct pls_go_snapshot {

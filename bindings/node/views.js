@@ -44,11 +44,19 @@ class ViewHandler {
   get(target, key, receiver) {
     if (this.indexed && key === "length") return this.count;
     if (this.indexed && key === Symbol.iterator) {
-      return this.count === 0 ? emptyIterator : (this.iterator ??= iterateView.bind(this));
+      return this.count === 0 ? emptyIterator : (this.iterator ??= this.iterate.bind(this));
     }
     const item = this.value(key);
     if (item !== undefined) return item;
     return this.array ? Reflect.get(target, key, receiver) : undefined;
+  }
+
+  *iterate() {
+    if (this.count === 1) {
+      yield this.message.wrap(this.backend.at(this.node, 0));
+      return;
+    }
+    for (const item of this.backend.iterate(this.node)) yield this.message.wrap(item);
   }
 
   has(target, key) {
@@ -85,9 +93,21 @@ Object.assign(ViewHandler.prototype, readonlyTraps);
 class MetadataHandler extends ViewHandler {
   value(key) {
     // Every metadata object owns one tag array. Its view needs no node-to-view map.
-    if (key === "tags") return this.tags ??= this.message.createView(this.lookup(key));
+    if (key === "tags") {
+      if (this.tags === undefined) {
+        const tags = this.lookup(key);
+        const Handler = this.backend instanceof NativeBackend && tags.count > 1
+          ? NativeTagsHandler : ViewHandler;
+        this.tags = this.message.createView(tags, Handler);
+      }
+      return this.tags;
+    }
     return super.value(key);
   }
+}
+
+class NativeTagsHandler extends ViewHandler {
+  iterate() { return this.backend.iterate(this.node, true); }
 }
 
 // These two containers already have their values in JS. Keep the same
@@ -112,14 +132,6 @@ class TagArrayHandler {
 Object.assign(TagArrayHandler.prototype, readonlyFields);
 
 function* emptyIterator() {}
-
-function* iterateView() {
-  if (this.count === 1) {
-    yield this.message.wrap(this.backend.at(this.node, 0));
-    return;
-  }
-  for (const item of this.backend.iterate(this.node)) yield this.message.wrap(item);
-}
 
 class MessageReference {
   constructor(backend) {
@@ -302,8 +314,13 @@ class NativeBackend {
   materialize(node) { return this.owner.materialize(node, parseJson); }
   materializeData() { return this.materialize(undefined); }
   json(node) { return this.owner.json(node); }
-  *iterate(node) {
-    const cursor = this.owner.cursor(node);
+  *iterate(node, tags = false) {
+    const cursor = tags ? this.owner.tagCursor(node) : this.owner.cursor(node);
+    if (typeof cursor === "string") {
+      const values = parseJson(cursor).tags;
+      for (let i = 0; i < values.length; i++) yield values[i];
+      return;
+    }
     for (let value = cursor.nextValue(); value !== undefined; value = cursor.nextValue()) yield value;
   }
 }

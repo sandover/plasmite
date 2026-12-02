@@ -384,6 +384,44 @@ local retained replay.
 python3 scripts/benchmark_catalog.py restore plain-loops node-multi-tag-diagnosis-mac-2026-12-02 OUTPUT
 ```
 
+### Node tag iteration in one native call
+
+The native Node binding now reads a compact multi-tag list on the first
+iterator step. The add-on borrows the stored metadata JSON and passes it to
+V8 in one call. The iterator yields each tag in order. Reading the length or
+indexing the view leaves this path idle. If the metadata exceeds 256 UTF-8
+bytes or the snapshot lacks a contiguous metadata span, the iterator uses
+the streaming cursor. That limit bounds the copy when a caller stops early.
+Tag count alone does not determine which path runs.
+
+Ten alternating rounds compared the release build at `93aad004` with the
+change on a physical M5 Pro Mac running Node 26.13.0. Each process replayed
+14,000 small messages and checked every sequence, payload and tag. Times are
+median milliseconds, with minimum and maximum in parentheses. Separate call
+counters excluded the two calls that open the metadata and tag views.
+
+| Tags | Previous iteration calls | New iteration calls | Before, ms | After, ms |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 4 | 1 | 91.4 (89.9–95.4) | 81.0 (79.8–85.4) |
+| 8 | 10 | 1 | 105.2 (100.9–110.4) | 87.1 (85.6–88.0) |
+| 17 | 19 | 1 | 123.0 (121.9–126.5) | 94.4 (93.5–95.4) |
+
+Reading only the first of 17 tags took 87.9 ms, down from 93.7 ms. With two
+tags, the medians for payload-only checks were 41.1 and 41.0 ms, and checking
+the tag count took 68.5 ms on both builds. Direct indexing, empty lists, and
+singleton lists also had overlapping ranges. Checking two tags on 2,400
+payloads of 16 KiB took 45.3 ms, down from 47.9 ms.
+
+The streaming controls covered 128 tags per message and a two-tag list
+containing an 8 KiB string. Early exit on the 128-tag fixture took 36.7 ms
+(36.1–39.2) before and 37.1 ms (36.1–38.8) after for 3,200 messages.
+Full replay of the long-string fixture took 31.8 ms on both builds for 2,000
+messages. The archive also covers repeated iteration and dense short lists.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-bulk-tag-iteration-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader

@@ -260,6 +260,7 @@ The public C header defines the supported interface. This inventory lists the ex
 | `pls_internal_async_network_read` | Async Python | Opens an HTTPS or UDP reader through the native runtime. |
 | `pls_internal_builder_finish` | Python extension and ctypes fallback | Makes a checked view from a populated native builder without writing to a pool. |
 | `pls_internal_local_async_read` | Async Python | Opens a local reader and, for follow, subscribes to the shared pool change signal. |
+| `pls_internal_message_metadata_json` | Native Node | Borrows the stored metadata JSON so an iterator can copy a compact tag list in one call. |
 | `pls_internal_message_native_json` | Python extension and fallback, native Node | Borrows stored JSON for full runtime decoding when byte fields and other types allow it. |
 | `pls_internal_pool_capture_read_source` | Native Node | Keeps the original file identity or remote reference alive so a worker can open a reader and seek without holding the pool handle lock. |
 | `pls_internal_pool_feed_builder_receipt` | Python extension, native Node, C benchmark | Commits typed input and returns a receipt. A bounded attempt can defer with the builder intact for the worker. |
