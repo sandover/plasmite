@@ -142,7 +142,7 @@ pub(super) fn open(
 
 // The synchronous reader may run inside any caller runtime. A dedicated
 // worker drives the outstanding HTTP bodies without a thread per reader.
-pub(crate) fn stream_runtime() -> ApiResult<&'static Runtime> {
+pub fn stream_runtime() -> ApiResult<&'static Runtime> {
     static RUNTIME: OnceLock<Result<Runtime, io::Error>> = OnceLock::new();
     RUNTIME
         .get_or_init(|| {

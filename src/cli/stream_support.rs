@@ -2,7 +2,8 @@
 
 use super::output::OutputMode;
 use crate::RunOutcome;
-use plasmite::api::{Error, Pool, UdpEvent};
+use plasmite::api::internal::{AsyncHttpRead, AsyncUdpRead, stream_runtime};
+use plasmite::api::{Error, Pool, UdpStreamEvent};
 use plasmite::notice::Notice;
 use serde_json::{Map, json};
 use std::time::{Duration, Instant};
@@ -58,61 +59,58 @@ fn stdout_closed() -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct OutputWatch {
     // Closing this end wakes the helper when follow finishes on its own.
     stop: Option<std::os::unix::net::UnixStream>,
     worker: Option<std::thread::JoinHandle<()>>,
-    cancel: std::sync::Arc<plasmite::api::internal::CancelSignal>,
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl OutputWatch {
-    fn start() -> Option<Self> {
+    fn start(on_close: impl FnOnce() + Send + 'static) -> Option<Self> {
         use std::os::fd::AsRawFd;
         use std::os::unix::net::UnixStream;
-        use std::sync::Arc;
 
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
         // SAFETY: a successful fstat initializes the supplied buffer.
         if unsafe { libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) } != 0 {
             return None;
         }
-        let is_socket = match unsafe { stat.assume_init() }.st_mode & libc::S_IFMT {
-            libc::S_IFIFO => false,
-            libc::S_IFSOCK => true,
-            _ => return None,
-        };
+        let kind = unsafe { stat.assume_init() }.st_mode & libc::S_IFMT;
+        if !matches!(kind, libc::S_IFIFO | libc::S_IFSOCK) {
+            return None;
+        }
         let (stop, input) = UnixStream::pair().ok()?;
-        let socket = if is_socket {
+        #[cfg(target_os = "macos")]
+        let socket = if kind == libc::S_IFSOCK {
             Some(watch_socket(input.as_raw_fd())?)
         } else {
             None
         };
-        let cancel = Arc::new(plasmite::api::internal::CancelSignal::default());
-        let wake = Arc::clone(&cancel);
         let worker = std::thread::Builder::new()
             .name("plasmite-output".into())
             .spawn(move || {
-                let closed = if let Some(queue) = socket {
-                    wait_for_socket_close(queue.as_raw_fd(), input.as_raw_fd())
-                } else {
-                    wait_for_pipe_close(input.as_raw_fd())
+                #[cfg(target_os = "macos")]
+                let closed = match socket {
+                    Some(queue) => wait_for_socket_close(queue.as_raw_fd(), input.as_raw_fd()),
+                    None => wait_for_pipe_close(input.as_raw_fd()),
                 };
+                #[cfg(target_os = "linux")]
+                let closed = wait_for_pipe_close(input.as_raw_fd());
                 if closed {
-                    wake.cancel();
+                    on_close();
                 }
             })
             .ok()?;
         Some(Self {
             stop: Some(stop),
             worker: Some(worker),
-            cancel,
         })
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Drop for OutputWatch {
     fn drop(&mut self) {
         drop(self.stop.take());
@@ -122,7 +120,7 @@ impl Drop for OutputWatch {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 fn wait_for_pipe_close(stop: libc::c_int) -> bool {
     let mut descriptors = [
         libc::pollfd {
@@ -263,9 +261,16 @@ pub(super) fn follow_local(
     use plasmite::api::ReadStatus;
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
-    #[cfg(target_os = "macos")]
-    let output = if watch { OutputWatch::start() } else { None };
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let output = watch
+        .then(|| {
+            let cancel = std::sync::Arc::new(plasmite::api::internal::CancelSignal::default());
+            let wake = cancel.clone();
+            let output = OutputWatch::start(move || wake.cancel())?;
+            Some((output, cancel))
+        })
+        .flatten();
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     let watch = watch && output.is_none();
     let deadline = args
         .timeout
@@ -273,9 +278,9 @@ pub(super) fn follow_local(
     loop {
         let result = (|| {
             let reader = pool.follow(options)?;
-            #[cfg(target_os = "macos")]
-            let reader = if let Some(output) = &output {
-                reader.with_cli_cancel(output.cancel.clone())
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            let reader = if let Some((_, cancel)) = &output {
+                reader.with_cli_cancel(cancel.clone())
             } else {
                 reader
             };
@@ -372,6 +377,82 @@ pub(super) fn report_udp_skip(
     );
 }
 
+struct NetworkWait {
+    deadline: Option<tokio::time::Instant>,
+    closed: Option<tokio::sync::oneshot::Receiver<()>>,
+    poll_output: bool,
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    _output: Option<OutputWatch>,
+}
+
+impl NetworkWait {
+    fn new(args: &super::stream::FollowArgs) -> Self {
+        let watch = watches_stdout();
+        let (closed, handle) = tokio::sync::oneshot::channel();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let output = watch
+            .then(|| {
+                OutputWatch::start(move || {
+                    let _ = closed.send(());
+                })
+            })
+            .flatten();
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let event_driven = output.is_some();
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let event_driven = {
+            drop(closed);
+            false
+        };
+        Self {
+            deadline: args
+                .timeout
+                .and_then(|duration| Instant::now().checked_add(duration))
+                .map(Into::into),
+            closed: event_driven.then_some(handle),
+            poll_output: watch && !event_driven,
+            #[cfg(any(target_os = "linux", target_os = "macos"))]
+            _output: output,
+        }
+    }
+
+    async fn until<T>(
+        &mut self,
+        operation: impl Future<Output = Result<T, Error>>,
+    ) -> Result<Option<T>, Error> {
+        let closed = async {
+            if let Some(closed) = &mut self.closed {
+                let _ = closed.await;
+            } else {
+                std::future::pending().await
+            }
+        };
+        let timeout = async {
+            if let Some(deadline) = self.deadline {
+                tokio::time::sleep_until(deadline).await;
+            } else {
+                std::future::pending().await
+            }
+        };
+        let fallback = async {
+            if self.poll_output {
+                while !stdout_closed() {
+                    tokio::time::sleep(STDOUT_CHECK).await;
+                }
+            } else {
+                std::future::pending().await
+            }
+        };
+        tokio::select! {
+            biased;
+            _ = closed => Ok(None),
+            _ = timeout => Ok(None),
+            _ = fallback => Ok(None),
+            result = operation => result.map(Some),
+        }
+    }
+}
+
 pub(super) fn follow_udp(
     pool: &plasmite::api::UdpPool,
     args: &super::stream::FollowArgs,
@@ -379,59 +460,47 @@ pub(super) fn follow_udp(
     context: &super::context::CliContext,
     signal: &mut dyn FnMut(),
 ) -> Result<RunOutcome, Error> {
-    let mut options = read.tags(args.tags.clone());
-    let watch = watches_stdout();
-    let deadline = args
-        .timeout
-        .and_then(|duration| Instant::now().checked_add(duration));
-    loop {
-        let result = (|| {
-            let mut reader = pool.follow(options)?;
-            signal();
-            loop {
-                if watch && stdout_closed() {
+    let mut wait = NetworkWait::new(args);
+    stream_runtime()?.block_on(async {
+        let mut options = read.tags(args.tags.clone());
+        loop {
+            let result = async {
+                let Some(mut reader) = wait.until(AsyncUdpRead::open(pool, options, true)).await?
+                else {
                     return Ok(());
-                }
-                let wait = wait_for(deadline, watch);
-                if wait == Some(Duration::ZERO) {
-                    return Ok(());
-                }
-                let event = if let Some(wait) = wait {
-                    reader.next_event_timeout(wait)?
-                } else {
-                    reader.next_event()?
                 };
-                if let Some(event) = event {
+                signal();
+                while let Some(Some(event)) = wait.until(reader.next_event()).await? {
                     match event {
-                        UdpEvent::Frame(frame) => {
+                        UdpStreamEvent::Frame(frame) => {
                             super::output::emit_json_line(
                                 frame.to_json()?,
                                 context.output_mode(),
                                 context.color_mode(),
                             )?;
                             if args.one {
-                                return Ok(());
+                                break;
                             }
                         }
-                        UdpEvent::Skip {
+                        UdpStreamEvent::Skip {
                             first,
                             last,
                             reason,
                         } => {
                             report_udp_skip("follow", &args.pool, first, last, reason, context);
                         }
-                        UdpEvent::Progress { .. } => {}
+                        UdpStreamEvent::Progress { .. } => {}
                     }
-                } else if reader.is_finished() {
-                    return Ok(());
                 }
+                Ok(())
             }
-        })();
-        match result {
-            Ok(()) => return Ok(RunOutcome::with_code(0)),
-            Err(error) => options = report_read_gap(error, args, context)?,
+            .await;
+            match result {
+                Ok(()) => return Ok(RunOutcome::with_code(0)),
+                Err(error) => options = report_read_gap(error, args, context)?,
+            }
         }
-    }
+    })
 }
 
 pub(super) fn follow_remote(
@@ -441,62 +510,37 @@ pub(super) fn follow_remote(
     context: &super::context::CliContext,
     signal: &mut dyn FnMut(),
 ) -> Result<RunOutcome, Error> {
-    use std::sync::Arc;
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    let cancel = Arc::new(AtomicBool::new(false));
-    let watch = watches_stdout();
-    let deadline = args
-        .timeout
-        .and_then(|duration| Instant::now().checked_add(duration));
-    std::thread::scope(|scope| {
-        let watcher = (watch || deadline.is_some()).then(|| {
-            scope.spawn(|| {
-                while !cancel.load(Ordering::Acquire) {
-                    let wait = wait_for(deadline, watch).expect("deadline or stdout watch");
-                    if wait.is_zero() || (watch && stdout_closed()) {
-                        cancel.store(true, Ordering::Release);
+    let mut wait = NetworkWait::new(args);
+    stream_runtime()?.block_on(async {
+        let mut options = read.tags(args.tags.clone());
+        loop {
+            let result = async {
+                let Some(mut reader) = wait.until(AsyncHttpRead::open(pool, options, true)).await?
+                else {
+                    return Ok(());
+                };
+                signal();
+                while let Some(Some(line)) = wait.until(reader.next_json_line()).await? {
+                    if context.output_mode() == OutputMode::Json {
+                        super::output::write_stdout(line.as_bytes())?;
+                    } else {
+                        super::output::emit_json_line(
+                            line.into_bytes(),
+                            context.output_mode(),
+                            context.color_mode(),
+                        )?;
+                    }
+                    if args.one {
                         break;
                     }
-                    std::thread::park_timeout(wait);
                 }
-            })
-        });
-        let result = (|| {
-            let mut options = read.tags(args.tags.clone());
-            loop {
-                if watcher.is_some() {
-                    options = options.cancel(cancel.clone());
-                }
-                let result = (|| {
-                    let mut reader = pool.follow(options)?;
-                    signal();
-                    while let Some(line) = reader.next_json_line()? {
-                        if context.output_mode() == OutputMode::Json {
-                            super::output::write_stdout(line.as_bytes())?;
-                        } else {
-                            super::output::emit_json_line(
-                                line.into_bytes(),
-                                context.output_mode(),
-                                context.color_mode(),
-                            )?;
-                        }
-                        if args.one {
-                            break;
-                        }
-                    }
-                    Ok(())
-                })();
-                match result {
-                    Ok(()) => return Ok(RunOutcome::with_code(0)),
-                    Err(error) => options = report_read_gap(error, args, context)?,
-                }
+                Ok(())
             }
-        })();
-        cancel.store(true, Ordering::Release);
-        if let Some(watcher) = watcher {
-            watcher.thread().unpark();
+            .await;
+            match result {
+                Ok(()) => return Ok(RunOutcome::with_code(0)),
+                Err(error) => options = report_read_gap(error, args, context)?,
+            }
         }
-        result
     })
 }

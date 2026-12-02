@@ -25,8 +25,8 @@ use std::time::Duration;
 
 mod cancellable_read;
 mod read_v2;
-pub(crate) use cancellable_read::stream_runtime;
-pub(crate) use read_v2::AsyncRead;
+pub use cancellable_read::stream_runtime;
+pub use read_v2::AsyncRead;
 pub use read_v2::RemoteRead;
 
 /// How long a one-shot request may take, start to finish. Streams have no deadline: a

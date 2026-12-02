@@ -1382,7 +1382,7 @@ impl TailState {
 }
 
 impl Follow<'_> {
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     #[doc(hidden)]
     pub fn with_cli_cancel(mut self, signal: Arc<crate::core::notify::CancelSignal>) -> Self {
         self.0.state = self.0.state.with_cancel_signal(signal);

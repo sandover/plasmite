@@ -342,7 +342,7 @@ fn json_message_view(seq: u64, time: u64, line: &str) -> ApiResult<crate::view::
     .with_identity(seq, time, crate::core::cursor::CANONICAL_TEXT))
 }
 
-pub(crate) struct AsyncRead {
+pub struct AsyncRead {
     stream: Stream,
     body: Option<axum::body::BodyDataStream>,
     chunk: bytes::Bytes,
@@ -350,7 +350,7 @@ pub(crate) struct AsyncRead {
 }
 
 impl AsyncRead {
-    pub(crate) async fn open(pool: &RemotePool, read: Selection, live: bool) -> ApiResult<Self> {
+    pub async fn open(pool: &RemotePool, read: Selection, live: bool) -> ApiResult<Self> {
         let mut reader = Self {
             stream: Stream::new(pool, read, live),
             body: None,
@@ -406,10 +406,22 @@ impl AsyncRead {
     }
 
     pub(crate) async fn next(&mut self) -> ApiResult<Option<crate::view::MessageView>> {
+        self.next_selected(|seq, time, line| json_message_view(seq, time, &line))
+            .await
+    }
+
+    pub async fn next_json_line(&mut self) -> ApiResult<Option<String>> {
+        self.next_selected(|_, _, line| Ok(line)).await
+    }
+
+    async fn next_selected<T>(
+        &mut self,
+        select: impl FnOnce(u64, u64, String) -> ApiResult<T>,
+    ) -> ApiResult<Option<T>> {
         if let Some(error) = &self.stream.failure {
             return Err((**error).clone());
         }
-        let result = self.advance().await;
+        let result = self.advance(select).await;
         if let Err(error) = &result {
             self.body = None;
             self.stream.failure = Some(Box::new(error.clone()));
@@ -441,7 +453,10 @@ impl AsyncRead {
         Ok(messages)
     }
 
-    async fn advance(&mut self) -> ApiResult<Option<crate::view::MessageView>> {
+    async fn advance<T>(
+        &mut self,
+        select: impl FnOnce(u64, u64, String) -> ApiResult<T>,
+    ) -> ApiResult<Option<T>> {
         while self.body.is_some() {
             let record = self.read_record().await?;
             match self.stream.accept(record)? {
@@ -451,7 +466,7 @@ impl AsyncRead {
                     self.reopen().await?;
                 }
                 RecordAction::Message(Record::Json { seq, time, line }) => {
-                    return json_message_view(seq, time, &line).map(Some);
+                    return select(seq, time, line).map(Some);
                 }
                 RecordAction::Message(_) => unreachable!("JSON stream"),
             }

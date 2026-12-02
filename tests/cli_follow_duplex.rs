@@ -974,6 +974,25 @@ fn follow_remote_url_happy_path_reads_recent_messages() {
     let value = parse_json(std::str::from_utf8(&follower.stdout).expect("utf8").trim());
     assert_eq!(value.get("seq").and_then(|v| v.as_u64()), Some(2));
     assert_eq!(value.get("data").and_then(|v| v.get("x")), Some(&json!(2)));
+
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        let mut quiet = KillOnDrop(
+            cmd()
+                .args(["follow", &pool_url, "--last", "1", "--format", "json"])
+                .env("HOME", &access_home)
+                .env("APPDATA", &access_home)
+                .env_remove("XDG_CONFIG_HOME")
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("quiet HTTPS follow"),
+        );
+        // Reading a line establishes that the stream opened. The helper then
+        // closes its read end while the pool stays quiet.
+        let line = read_line_with_timeout(quiet.0.stdout.take().unwrap(), Duration::from_secs(2));
+        assert_eq!(parse_json(line.trim())["seq"], 2);
+        assert!(wait_within(&mut quiet.0, Duration::from_secs(2), "HTTPS pipe closure").success());
+    }
 }
 
 #[test]

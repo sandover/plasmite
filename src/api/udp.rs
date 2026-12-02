@@ -298,14 +298,14 @@ impl UdpPool {
     }
 }
 
-pub(crate) struct AsyncUdpRead {
+pub struct AsyncUdpRead {
     follow: FollowReader<crate::view::MessageView>,
     socket: tokio::net::UdpSocket,
     buffer: Vec<u8>,
 }
 
 impl AsyncUdpRead {
-    pub(crate) async fn open(pool: &UdpPool, read: Read, live: bool) -> Result<Self, Error> {
+    pub async fn open(pool: &UdpPool, read: Read, live: bool) -> Result<Self, Error> {
         let follow = pool.reader(read, live, admit_view)?;
         let socket = follow
             .socket_ref()?
@@ -373,11 +373,18 @@ impl AsyncUdpRead {
     }
 
     pub(crate) async fn next(&mut self) -> Result<Option<crate::view::MessageView>, Error> {
+        while let Some(event) = self.next_event().await? {
+            if let UdpStreamEvent::Frame(message) = event {
+                return Ok(Some(message));
+            }
+        }
+        Ok(None)
+    }
+
+    pub async fn next_event(&mut self) -> Result<Option<UdpViewEvent>, Error> {
         loop {
-            while let Some(event) = self.follow.pending.pop_front() {
-                if let UdpStreamEvent::Frame(message) = event {
-                    return Ok(Some(message));
-                }
+            if let Some(event) = self.follow.pending.pop_front() {
+                return Ok(Some(event));
             }
             if self.follow.is_finished() {
                 return Ok(None);

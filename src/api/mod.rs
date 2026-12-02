@@ -22,10 +22,12 @@ pub mod internal {
     pub use super::device::{decode_feed as decode_device_feed, split_udp_feed};
     pub use super::feed_numbers::check_feed_integers;
     pub use super::message::LocalPoolTransport;
+    pub use super::remote::{AsyncRead as AsyncHttpRead, stream_runtime};
     #[cfg(unix)]
     pub use super::serial::{SerialDecoder, SerialEvent, encode_command as encode_serial_command};
+    pub use super::udp::AsyncUdpRead;
     pub use super::udp::{UdpPoolTransport, validate_pool_name as validate_udp_pool_name};
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     pub use crate::core::notify::CancelSignal;
 }
 

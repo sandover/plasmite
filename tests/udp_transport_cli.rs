@@ -180,6 +180,11 @@ fn udp_cli_feed_and_finite_follow_keep_send_receipt_free() -> Result<(), Box<dyn
     let bytes = read_message_lines(duplex.0.stdout.take().unwrap(), 1, Duration::from_secs(5));
     let message: Value = serde_json::from_slice(&bytes)?;
     assert_eq!(message["data"], json!({"from":"peer","duplex":true}));
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    assert!(
+        support::cli::wait_within(&mut duplex.0, Duration::from_secs(2), "UDP pipe closure")
+            .success()
+    );
     wait_for_seq(&pool_path, 4)?;
     let all = command()
         .args(["fetch", &url, "--format", "json"])
