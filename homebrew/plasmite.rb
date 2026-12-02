@@ -28,9 +28,9 @@ class Plasmite < Formula
     include.install "include/plasmite.h"
     (lib/"pkgconfig").install "lib/pkgconfig/plasmite.pc"
     if OS.mac?
-      lib.install "lib/libplasmite.dylib"
+      lib.install "lib/libplasmite.2.dylib"
     else
-      lib.install "lib/libplasmite.so"
+      lib.install "lib/libplasmite.so.2"
     end
     lib.install "lib/libplasmite.a" if File.exist?("lib/libplasmite.a")
   end
