@@ -1,6 +1,10 @@
 # Plasmite performance
 
-Plasmite is built for fast local messaging and recent history. These results show what it took to publish, deliver and read messages in specific workloads, and how 2.0 compares with 1.3. The linked reports give the payloads, hosts and run-to-run ranges.
+Plasmite measures how fast programs can write, deliver and read messages, what a waiting reader costs, and how much history a pool holds.
+
+- [Compare 2.0 with 1.3](2.0-vs-1.3.md) for the release results and trade-offs.
+- [Run the release scorecard](scorecard.md) to compare two builds with the same checked workloads.
+- [Read the benchmark rules and restore samples](benchmarking.md) using the [catalog](catalog.json).
 
 ## What we measured
 
@@ -13,8 +17,6 @@ Plasmite is built for fast local messaging and recent history. These results sho
 | **Catch up on CI logs over HTTPS.** | A Debian ARM64 VM limited to a quarter of a CPU replayed 10,000 logs of 16 KiB in 1.57 s at the median when the program checking every record ran on another CPU. A run sharing the quota with the checker took 5.19 s. [Log replay measurements](retained-reads.md#final-candidate-on-constrained-debian) |
 | **Serve many live readers.** | Three hosts sustained 20 writes/s with 1,032 live reads. A Mac sustained 100 writes/s over either HTTP version and a Linux x64 guest did so over shared HTTP/2. The Windows x64 guest fell behind at 100 writes/s. [Watcher capacity](watcher-capacity/README.md) |
 
-## Compared with 1.3
+## Investigate a workload
 
-Most workloads got faster in 2.0, and a few got slower: Node reading small messages one at a time, pools full of images, and replaying a local log on Windows. [Plasmite 2.0 compared with 1.3](2.0-vs-1.3.md) gives the results on Mac, Debian and Windows. [Language interface measurements](language-interfaces.md) compare reading selected fields, decoding entire messages, forwarding and batches.
-
-To reproduce a result or measure a change, use the [benchmarking guide](benchmarking.md), [workload strategy](strategy.md) and [benchmark catalog](catalog.json).
+The [workload strategy](strategy.md) explains why we measure each workload. [Language interface measurements](language-interfaces.md) compare selected fields, full decoding, forwarding and batching. The [benchmarking guide](benchmarking.md#focused-measurements) links focused investigations and older release results.

@@ -1,5 +1,7 @@
 # Run and reproduce benchmarks
 
+Use the [release scorecard](scorecard.md) for the fixed comparison between releases. Use this guide for the measurement rules, evidence store and focused runners.
+
 Search the [benchmark catalog](catalog.json) before starting a run. It brings together the project's published measurements and recovered sample files across versions, languages and platforms. Reports and the catalog live in the repository. Raw sample archives live in an evidence store outside it, so clones stay small and cleanup can't delete them: `plasmite-evidence/archives/` beside the main checkout, which every worktree finds. The catalog records each archive's SHA-256, so a restore checks the bytes before using them.
 
 ```sh
