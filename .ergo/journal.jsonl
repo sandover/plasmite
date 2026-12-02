@@ -2033,3 +2033,9 @@
 {"version":1,"task_id":"6RPG3D","kind":"created","at":"2026-12-02T23:05:35.289496Z"}
 {"version":1,"task_id":"KBLIIN","kind":"cancel","at":"2026-12-02T23:05:41.091133Z","text":"Superseded by FNO4JR, which rewrites the report from the 2.0.1 run"}
 {"version":1,"task_id":"CA7IPM","kind":"created","at":"2026-12-02T23:08:14.74701Z"}
+{"version":1,"task_id":"CA7IPM","kind":"claim","at":"2026-12-02T23:08:51.52333Z","agent":"sol@mac"}
+{"version":1,"task_id":"BDH4N4","kind":"claim","at":"2026-12-02T23:08:51.553642Z","agent":"sol@mac"}
+{"version":1,"task_id":"SODKK6","kind":"result","at":"2026-12-02T23:12:37.884097Z","text":"Approved Unicode replay change ede64110 is in frozen a43117e60dd8cac051787c7a42deee3aa3cb191b; just check passed."}
+{"version":1,"task_id":"RDLCCL","kind":"result","at":"2026-12-02T23:12:37.913098Z","agent":"sol@mac","text":"Build-only run 46991898510 uses frozen a43117e6 and supersedes the 4ecd47ee artifacts."}
+{"version":1,"task_id":"CA7IPM","kind":"done","at":"2026-12-02T23:24:51.564087Z","agent":"sol@mac","text":"Kept sequential sampling. Three quiet Mac rounds with 1.3.0 and d3520e3c took 36.26 s with shared windows and 374.92 s separately. Shared windows lowered per-reader CPU in all 12 comparisons, with no ranges overlapping. For example, one 1.3.0 CLI reader used 0.04175–0.04493% concurrently and 0.06325–0.07828% separately. The raw samples and prototype are cataloged as scorecard-idle-methods/mac. The scorecard uses separate ten-second windows and just check passed."}
+{"version":1,"task_id":"BDH4N4","kind":"result","at":"2026-12-02T23:24:51.594272Z","agent":"sol@mac","text":"Harness e31028e2 passed Mac smoke and just check. Final paired results remain pending on the three hosts."}

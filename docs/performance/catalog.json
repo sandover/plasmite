@@ -2,6 +2,21 @@
   "version": 1,
   "collections": [
     {
+      "id": "scorecard-idle-methods",
+      "description": "Mac comparison of separate and simultaneous quiet-reader CPU sampling on 1.3.0 and the d3520e3c 2.0.1 candidate.",
+      "labels": ["macOS", "ARM64", "scorecard", "idle"],
+      "report": "docs/performance/scorecard.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "plasmite-scorecard-idle-methods-mac-2026-12-02.tar.gz",
+          "prefix": "idle-methods",
+          "sha256": "7afbf8c17dc8a9cc16bd666f88176673baa57cd684c3d66581a06bdd74d8f85e"
+        }
+      ]
+    },
+    {
       "id": "release-scorecard-2.0.0",
       "description": "Matched, verified 1.3.0 and 2.0.0 release scorecard, with paced local and physical Wi-Fi delivery and capped Debian replay.",
       "labels": [
