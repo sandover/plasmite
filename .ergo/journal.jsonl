@@ -2027,3 +2027,8 @@
 {"version":1,"task_id":"RDLCCL","kind":"claim","at":"2026-12-02T22:57:27.087684Z","agent":"sol@mac"}
 {"version":1,"task_id":"RDLCCL","kind":"result","at":"2026-12-02T22:57:44.3354Z","agent":"sol@mac","text":"Build-only run 46990068420 rebuilds all packages from approved 4ecd47ee. It supersedes run 46983679263."}
 {"version":1,"task_id":"BDH4N4","kind":"created","at":"2026-12-02T23:00:21.833627Z"}
+{"version":1,"task_id":"FIZVFN","kind":"created","at":"2026-12-02T23:04:24.907544Z"}
+{"version":1,"task_id":"PHI373","kind":"created","at":"2026-12-02T23:04:24.945852Z"}
+{"version":1,"task_id":"RZGJL4","kind":"created","at":"2026-12-02T23:05:35.255983Z"}
+{"version":1,"task_id":"6RPG3D","kind":"created","at":"2026-12-02T23:05:35.289496Z"}
+{"version":1,"task_id":"KBLIIN","kind":"cancel","at":"2026-12-02T23:05:41.091133Z","text":"Superseded by FNO4JR, which rewrites the report from the 2.0.1 run"}
