@@ -45,10 +45,8 @@ jobs:
           )
           sdk="$PWD/.scratch/linux-arm64-sdk/sdk"
           {
-            echo "PLASMITE_SDK_DIR=$sdk"
             echo "PLASMITE_LIB_DIR=$sdk/lib"
             echo "PLASMITE_BIN=$sdk/bin/plasmite"
-            echo 'PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_aarch64'
           } >> "$GITHUB_ENV"
       - uses: actions/setup-python@v5
         with:
@@ -63,15 +61,19 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          (cd bindings/python && LD_LIBRARY_PATH="$PLASMITE_SDK_DIR/lib" python -m unittest discover -s tests)
+          sdk="$PWD/.scratch/linux-arm64-sdk/sdk"
+          (cd bindings/python && LD_LIBRARY_PATH="$sdk/lib" python -m unittest discover -s tests)
           (
             cd bindings/node
             npm ci
-            npm test
+            npm run build
+            npm run prepare-native -- --sdk-dir "$sdk"
+            npm run check:type-surface
+            node --test test/*.test.js
             npm run typecheck
           )
-          ./scripts/python_wheel_smoke.sh
-          ./scripts/stage_linux_arm64_packages.sh "$PLASMITE_SDK_DIR" dist/arm64-packages
+          ./scripts/python_wheel_smoke.sh --sdk-dir "$sdk" --manylinux-platform manylinux_2_35_aarch64
+          ./scripts/stage_linux_arm64_packages.sh "$sdk" dist/arm64-packages
       - uses: actions/upload-artifact@v4
         with:
           name: candidate-packages-linux-arm64

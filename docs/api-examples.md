@@ -113,7 +113,7 @@ async def main():
 asyncio.run(main())
 ```
 
-### JavaScript
+### Node
 
 Use Node.js 24 or newer.
 

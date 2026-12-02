@@ -2,7 +2,7 @@
 Purpose: Stage native SDK assets under native/{platform}/ before npm packing.
 Key Exports: Script entrypoint only.
 Role: Copy addon + shared library + CLI into platform-specific package subdir.
-Invariants: Prefers PLASMITE_SDK_DIR (SDK layout), then repo-local target/debug.
+Invariants: Accepts --sdk-dir (SDK layout), then uses repo-local target/debug.
 Invariants: Fails when platform mapping or required artifacts are unavailable.
 Notes: Intended for prepack usage and local packaging workflows.
 */
@@ -12,9 +12,11 @@ const path = require("node:path");
 
 const packageRoot = path.resolve(__dirname, "..");
 const repoRoot = path.resolve(packageRoot, "..", "..");
-const sdkRoot = process.env.PLASMITE_SDK_DIR
-  ? path.resolve(process.env.PLASMITE_SDK_DIR)
-  : path.join(repoRoot, "target", "debug");
+const [option, directory, ...extra] = process.argv.slice(2);
+if (option !== undefined && (option !== "--sdk-dir" || !directory || extra.length)) {
+  throw new Error("usage: npm run prepare-native -- [--sdk-dir DIR]");
+}
+const sdkRoot = directory ? path.resolve(directory) : path.join(repoRoot, "target", "debug");
 const platformByOsArch = {
   "linux-x64": "linux-x64",
   "linux-arm64": "linux-arm64",

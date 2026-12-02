@@ -8,6 +8,24 @@
 
 set -euo pipefail
 
+sdk_dir=
+manylinux_platform=
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --sdk-dir)
+      sdk_dir="${2:?--sdk-dir requires a directory}"
+      ;;
+    --manylinux-platform)
+      manylinux_platform="${2:?--manylinux-platform requires a tag}"
+      ;;
+    *)
+      echo "usage: $0 [--sdk-dir DIR] [--manylinux-platform TAG]" >&2
+      exit 2
+      ;;
+  esac
+  shift 2
+done
+
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "$ROOT/scripts/normalize_sdk_layout.sh"
 mkdir -p "$ROOT/.scratch"
@@ -55,8 +73,8 @@ activate_venv() {
 }
 
 resolve_sdk_dir() {
-  if [[ -n "${PLASMITE_SDK_DIR:-}" ]]; then
-    plasmite_normalize_sdk_dir "$PLASMITE_SDK_DIR" "$WORKDIR/sdk-from-env" "PLASMITE_SDK_DIR"
+  if [[ -n "$sdk_dir" ]]; then
+    plasmite_normalize_sdk_dir "$sdk_dir" "$WORKDIR/sdk-from-arg" "Python smoke SDK"
     return 0
   fi
 
@@ -76,6 +94,12 @@ resolve_sdk_dir() {
 }
 
 SDK_DIR="$(resolve_sdk_dir)"
+SDK_DIR="$(cd "$SDK_DIR" && pwd)"
+if command -v cygpath >/dev/null 2>&1; then
+  sdk_option="--global-option=--sdk-dir=$(cygpath -m "$SDK_DIR")"
+else
+  sdk_option="--global-option=--sdk-dir=$SDK_DIR"
+fi
 
 wheel_has_member() {
   local wheel="$1"
@@ -101,7 +125,7 @@ if [[ "$("$WHEEL_SMOKE_PYTHON" -c 'import sysconfig; print(sysconfig.get_platfor
   abi3_python="$("$WHEEL_SMOKE_PYTHON" -c 'import sys; print(sys.executable)' | tr -d '\r')"
   variants=(abi3 fallback)
 fi
-PLASMITE_SDK_DIR="$SDK_DIR" uv build --sdist --python "$abi3_python" \
+uv build --sdist --python "$abi3_python" --config-setting="$sdk_option" \
   --out-dir "$WORKDIR/sdist" "$ROOT/bindings/python"
 sdist_file="$(ls -1 "$WORKDIR"/sdist/*.tar.gz)"
 cp "$sdist_file" "$ROOT/bindings/python/dist/"
@@ -118,14 +142,14 @@ for variant in "${variants[@]}"; do
       ;;
   esac
   wheel_dir="$WORKDIR/wheels-$variant"
-  PLASMITE_SDK_DIR="$SDK_DIR" uv build --python "$build_python" \
+  uv build --python "$build_python" --config-setting="$sdk_option" \
     "${build_options[@]}" --out-dir "$wheel_dir" "$sdist_file"
   wheel_file="$(ls -1 "$wheel_dir"/*.whl)"
-  if [[ -n "${PLASMITE_MANYLINUX_PLATFORM:-}" ]]; then
+  if [[ -n "$manylinux_platform" ]]; then
     uv venv "$build_env" --python 3.11 --cache-dir "$UV_CACHE_DIR" --allow-existing
     activate_venv "$build_env"
     uv pip install --cache-dir "$UV_CACHE_DIR" 'auditwheel==6.8.2' 'patchelf==0.19.1.0'
-    auditwheel repair --plat "$PLASMITE_MANYLINUX_PLATFORM" --only-plat \
+    auditwheel repair --plat "$manylinux_platform" --only-plat \
       --wheel-dir "$WORKDIR/repaired-$variant" "$wheel_file"
     deactivate
     wheel_file="$(ls -1 "$WORKDIR/repaired-$variant"/*.whl)"

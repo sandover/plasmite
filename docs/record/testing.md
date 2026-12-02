@@ -57,6 +57,8 @@ The integration targets in `tests/` run the real `plasmite` binary or the public
 
 `tests/fixtures/conformance/reads.json` defines the 2.0 read cases: starting history, a `since` or `last` selection, optional tags, messages added after the reader opens, and the expected sequences or error kind. `just conformance` runs them through the CLI and the Rust API. The Go, Python and Node suites read the same file. One case checks that 2.0 identifies the Plasmite 1.3.0 fixture and preserves every byte when it refuses to open the file.
 
+The Rust, Go, Node and Python UDP tests share `tests/fixtures/conformance/udp-source.json` for accepted and rejected source labels. They send through a local server and check the stored label. The binding tests also verify that forwarding keeps the message's original source.
+
 `tests/fixtures/owned_views.json` states the intended input rules for message views, and `uv run python tests/owned_view_contract.py` checks that the cases agree with each other. No binding suite reads this file yet; each binding tests views through its own cases. Measurements live in the [language-boundary results](../performance/language-boundary-results/owned-views/README.md).
 
 Run `just mcp-smoke` to check MCP interoperability with the pinned Python SDK. It builds the CLI and checks automatic discovery, then exercises tool calls and resource reads over stdio with both protocol revisions. CI runs it on Linux. When OAuth or client setup changes, repeat the HTTPS sign-in and pool read with Claude Code and Codex using their default protocol settings. See the [agent setup guide](../agents.md#connect-an-agent).
@@ -108,7 +110,11 @@ The service upgrade tests register and remove disposable native services, so the
 cargo test --test cli_service windows_upgrade:: -- --ignored --test-threads=1
 ```
 
-Set `PLASMITE_WINDOWS_PREVIOUS_EXE` to an earlier `plasmite.exe` to test an upgrade from that version.
+To test an upgrade from an earlier build, pass its executable as a test argument:
+
+```powershell
+cargo test --test cli_service windows_upgrade:: -- --ignored --test-threads=1 'previous-exe=C:\path\to\plasmite.exe'
+```
 
 ## What automated tests cannot show
 

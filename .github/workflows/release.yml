@@ -226,7 +226,6 @@ jobs:
         shell: bash
         run: |
           test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
-          echo "PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_$(uname -m)" >> "$GITHUB_ENV"
       - name: Configure ARMv7 C and Rust linkers
         if: matrix.armv7_cross
         shell: bash
@@ -290,9 +289,12 @@ jobs:
       - name: Build and smoke-test Python wheel
         if: matrix.build_python && matrix.sdk_platform != 'windows_arm64'
         shell: bash
-        env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
-        run: ./scripts/python_wheel_smoke.sh
+        run: |
+          args=(--sdk-dir "target/${{ matrix.target }}/release")
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            args+=(--manylinux-platform "manylinux_2_35_$(uname -m)")
+          fi
+          ./scripts/python_wheel_smoke.sh "${args[@]}"
       - uses: actions/upload-artifact@v4
         if: matrix.upload_wheel
         with:
@@ -362,9 +364,7 @@ jobs:
       - name: Windows x64 Node pack/install smoke
         if: matrix.node_platform == 'win32-x64'
         shell: bash
-        env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
-        run: ./scripts/node_pack_smoke.sh
+        run: ./scripts/node_pack_smoke.sh --sdk-dir "target/${{ matrix.target }}/release"
       - uses: actions/upload-artifact@v4
         if: matrix.build_node
         with:

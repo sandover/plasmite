@@ -192,4 +192,4 @@ A standard-library Python [extractor](../scripts/read_plaintext_pool.py) reads a
 
 ## Start a server from a script
 
-A script that starts a foreground server can pass `plasmite serve --ready-file PATH`. After all listeners start, Plasmite writes the bound HTTPS address there as plain `host:port` text, with brackets around an IPv6 address. Use a new path for each run. If Plasmite cannot write the file, it shuts down and reports the error.
+See [Start a server from a script](record/serving.md#start-a-server-from-a-script) for the readiness file and what it contains.

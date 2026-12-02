@@ -276,13 +276,7 @@ Run `tailscale serve` in a separate terminal and press Ctrl+C there to stop forw
 
 Never forward the local port `9700`. [Funnel](https://tailscale.com/docs/features/tailscale-funnel) publishes a service to the Internet and needs its own review. A Serve setup that terminates HTTPS must pin the frontend certificate, verify backend TLS and preserve `Host`. Before you rely on a tailnet deployment, connect, feed, follow and revoke from a recipient. [Platform validation](../validation/README.md) lists what Plasmite's own checks covered.
 
-| Symptom | Check |
-| --- | --- |
-| Cannot reach the server | Both Tailscale clients are connected, the full name resolves, and the IP, port, listener and tailnet rules agree. Use `tailscale ping` for the network and `access status` for Plasmite. |
-| Certificate or pin mismatch | The exact advertised name and the certificate presented. A TLS-terminating proxy or a kept frontend pin changes the expected key. |
-| Native access works; browser does not | Complete browser trust setup or serve a trusted certificate. Raw forwarding does not terminate TLS. |
-| Server reachable outside the tailnet | Check `--remote-bind`. The default listener binds every IPv4 interface. |
-| Access survives a Tailscale disconnect | Other network routes to the listener. Revoke the key to withdraw access. |
+If a Tailscale connection fails, see [Troubleshoot a connection](#troubleshoot-a-connection).
 
 ## Send and read over UDP
 
@@ -318,18 +312,24 @@ The report answers three questions: did this OS account save credentials, can it
 
 | Symptom | What to check or do |
 | --- | --- |
-| Server unreachable | The hostname, port, running server, and network and firewall route from the recipient machine. |
+| Server unreachable | Check the hostname, port, running server and firewall route. With Tailscale, use `tailscale ping` and check the tailnet rules. |
 | No saved credentials | Run `access connect` as the OS account that runs the command. |
 | Key rejected | Ask the owner to check `access keys` for revocation and confirm the key belongs to this server. |
 | Certificate name, expiry or public-key mismatch | Check the exact address and ask the owner to fix the certificate or issue a key for its new public key. Keep verification on. |
 | Native access works; browser rejects the certificate | Reconnect in an interactive terminal and complete browser trust setup, or serve a certificate the browser already trusts. Check expiry and device policy. |
 | Browser works; MCP fails before login | The AI client needs certificate trust too. Serve a certificate both trust. |
+| Server reachable outside the tailnet | Check `--remote-bind`. The default HTTPS listener binds every IPv4 interface. |
+| Access survives a Tailscale disconnect | Check for another network route to the listener. Revoke the Plasmite key to withdraw access. |
 | Browser setup fails or you decline it | The native connection still works. Retry in a signed-in interactive terminal. |
 | Windows reports unsafe state permissions | Use NTFS and inspect the named directory. Keep Plasmite's private ownership and permissions. |
 
 ## Reference
 
 Run `plasmite serve --help` and `plasmite access --help` for every option. See the [CLI guide](../cli.md) for pool addresses and output, and the [contract](../../spec/v2/SPEC.md) for [HTTP](../../spec/v2/SPEC.md#http) and [MCP](../../spec/v2/SPEC.md#mcp) behavior.
+
+### Start a server from a script
+
+A script that starts a foreground server can pass `plasmite serve --ready-file PATH`. After all listeners start, Plasmite writes the bound HTTPS address there as plain `host:port` text, with brackets around an IPv6 address. Use a new path for each run. If Plasmite cannot write the file, it shuts down and reports the error.
 
 ### HTTP limits and capacity
 

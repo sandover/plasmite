@@ -4,7 +4,7 @@
 # Role: Local/CI smoke gate for native/{platform} layout and CLI entrypoint.
 # Invariants: Uses workspace-local temp dirs under .scratch/.
 # Invariants: Requires npm, Node.js, Python 3, and a built SDK (target/debug by default).
-# Notes: Pass an existing tarball to test it directly, or set PLASMITE_SDK_DIR to build one from an alternate SDK.
+# Notes: Pass an existing tarball to test it directly, or pass --sdk-dir DIR to build one from an alternate SDK.
 
 set -euo pipefail
 
@@ -53,8 +53,12 @@ archive_has_member() {
   fi
 }
 
-if [[ $# -gt 1 ]]; then
-  echo "usage: node_pack_smoke.sh [tarball]" >&2
+SDK_INPUT_DIR="$ROOT/target/debug"
+if [[ "${1:-}" == --sdk-dir && $# -eq 2 ]]; then
+  SDK_INPUT_DIR="$2"
+  shift 2
+elif [[ $# -gt 1 || "${1:-}" == -* ]]; then
+  echo "usage: node_pack_smoke.sh [tarball | --sdk-dir DIR]" >&2
   exit 2
 fi
 (cd "$NODE_DIR" && npm run check:portable >/dev/null)
@@ -62,8 +66,8 @@ if [[ $# -eq 1 ]]; then
   TARBALL="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 else
   source "$ROOT/scripts/normalize_sdk_layout.sh"
-  SDK_INPUT_DIR="${PLASMITE_SDK_DIR:-$ROOT/target/debug}"
   SDK_DIR="$(plasmite_normalize_sdk_dir "$SDK_INPUT_DIR" "$WORKDIR/sdk" "Node smoke SDK")"
+  SDK_DIR="$(cd "$SDK_DIR" && pwd)"
   (
     cd "$NODE_DIR"
     if [[ ! -f "$NODE_DIR/index.node" ]]; then

@@ -501,8 +501,13 @@ mod windows_upgrade {
             let bind = local.local_addr()?.to_string();
             let remote_bind = remote.local_addr()?.to_string();
             drop((local, remote));
-            let previous = std::env::var_os("PLASMITE_WINDOWS_PREVIOUS_EXE")
-                .map(PathBuf::from)
+            let previous = std::env::args_os()
+                .skip(1)
+                .find_map(|arg| {
+                    arg.to_str()?
+                        .strip_prefix("previous-exe=")
+                        .map(PathBuf::from)
+                })
                 .unwrap_or_else(|| binary().to_owned());
             self.json(
                 &previous,

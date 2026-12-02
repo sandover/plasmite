@@ -1,6 +1,6 @@
 # Plasmite cookbook
 
-Short recipes for everyday tasks, from the shell and from Python, JavaScript and Go. The [CLI guide](cli.md) explains the rules behind them, and the [2.0 contract](../spec/v2/SPEC.md) specifies them. Agent handoffs and progress pages live in [Plasmite for agents](agents.md).
+Short recipes for everyday tasks, from the shell and from Python, Node and Go. The [CLI guide](cli.md) explains the rules behind them, and the [2.0 contract](../spec/v2/SPEC.md) specifies them. Agent handoffs and progress pages live in [Plasmite for agents](agents.md).
 
 - [Log events and watch them](#log-events-and-watch-them)
 - [Gate a deploy on CI](#gate-a-deploy-on-ci)
@@ -17,7 +17,7 @@ Short recipes for everyday tasks, from the shell and from Python, JavaScript and
 - [Run a collector at boot](#run-a-collector-at-boot)
 - [Record TouchOSC messages](#record-touchosc-messages)
 - [Ask a question and wait for the answer](#ask-a-question-and-wait-for-the-answer)
-- [Use Plasmite from Python, JavaScript and Go](#use-plasmite-from-python-javascript-and-go)
+- [Save a checkpoint in a library](#save-a-checkpoint-in-a-library)
 
 ## Log events and watch them
 
@@ -97,7 +97,7 @@ plasmite follow sensors --after "$last" | while read -r msg; do
 done
 ```
 
-`sensors.last` holds the last sequence the script handled. An initial zero starts at sequence one. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library examples](#use-plasmite-from-python-javascript-and-go) show the same pattern with explicit gap handling.
+`sensors.last` holds the last sequence the script handled. An initial zero starts at sequence one. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library checkpoint recipes](#save-a-checkpoint-in-a-library) show the same pattern with explicit gap handling.
 
 Save the sequence only after handling the message successfully. Keep the checkpoint with its pool and discard it if you replace the pool, because the new pool starts at sequence 1. A gap reports which sequence numbers expired, even when you filter by tag. If missing a matching message would leave your application in an inconsistent state, rebuild from a trusted snapshot before applying more updates.
 
@@ -234,23 +234,13 @@ plasmite feed project --tag answer:41 '{"from": "alice", "text": "9743"}'
 
 The `answer:<seq>` tag gives each question its own reply channel, so `--one` returns this question's answer and nothing else. Starting at the question's sequence catches a reply that landed before you began waiting. Agents use the same pattern through MCP; see [Ask and wait for an answer](agents.md#ask-and-wait-for-an-answer).
 
-## Use Plasmite from Python, JavaScript and Go
+## Save a checkpoint in a library
 
-Each language offers the same operations under its own naming. The first program in each section writes a message and reads recent ones back. The second follows a pool and saves its place, like [Resume after a restart](#resume-after-a-restart). If the pool overwrote messages while the program was down or behind, the read raises `RetentionGap`: `missing` is the first sequence lost and `next_seq` the oldest one still retained. These programs log the lost range and continue at `next_seq`. An application that can't accept missing messages would rebuild its state there instead.
+The [API examples](api-examples.md) show how to feed and read in each library. These recipes follow a pool and save a checkpoint to disk, like [Resume after a restart](#resume-after-a-restart). If the pool overwrote messages while the program was down or behind, the read raises `RetentionGap`: `missing` is the first sequence lost and `next_seq` the oldest one still retained. These programs log the lost range and continue at `next_seq`. An application that can't accept missing messages would rebuild its state there instead.
 
 ### Python
 
 Install with `uv add plasmite`. See the [Python README](../bindings/python/README.md) for more.
-
-```python
-from plasmite import open
-
-with open("builds", create=True) as pool:
-    pool.feed({"step": "test", "status": "ok"}, tags=["ci"])
-    with pool.fetch(last=10, tags=["ci"]) as reader:
-        for msg in reader:
-            print(msg.seq, msg.tags, msg.data)
-```
 
 ```python
 from pathlib import Path
@@ -272,20 +262,9 @@ with open("sensors", create=True) as pool:
             print(f"Missed {gap.missing} through {last}. Resuming at {gap.next_seq}.")
 ```
 
-### JavaScript
+### Node
 
 Install with `npm install plasmite` (Node.js 24 or newer). Save these as `.mjs` files. See the [Node README](../bindings/node/README.md) for more.
-
-```js
-import { openPool } from "plasmite";
-
-const pool = await openPool("builds", { create: true });
-await pool.feed({ step: "test", status: "ok" }, { tags: ["ci"] });
-for await (const msg of await pool.fetch({ last: 10, tags: ["ci"] })) {
-  console.log(msg.seq, msg.field("step"), msg.field("status"));
-}
-pool.close();
-```
 
 ```js
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -323,41 +302,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"log"
+	"os"
+	"strconv"
 
 	"github.com/sandover/plasmite/bindings/go/v2"
 )
 
-func main() {
-	ctx := context.Background()
-	pool := must(plasmite.Open(ctx, "builds", plasmite.Create))
-	defer pool.Close()
-
-	must(pool.Feed(ctx, map[string]any{"step": "test", "status": "ok"}, plasmite.Tags("ci")))
-	reader := must(pool.Fetch(ctx, plasmite.Last(10), plasmite.Tags("ci")))
-	defer reader.Close()
-	for {
-		msg, err := reader.Next(ctx)
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		must(msg, err)
-		fmt.Println(msg.Seq(), msg.Tags(), string(msg.Data()))
-	}
-}
-
-func must[T any](value T, err error) T {
-	if err != nil {
-		log.Fatal(err)
-	}
-	return value
-}
-```
-
-The second program has the same imports, minus `io` and plus `os` and `strconv`, and the same `must` helper.
-
-```go
 const checkpoint = "sensors.last"
 
 func main() {
@@ -399,5 +350,12 @@ func follow(pool *plasmite.Pool, last *uint64) error {
 			return err
 		}
 	}
+}
+
+func must[T any](value T, err error) T {
+	if err != nil {
+		log.Fatal(err)
+	}
+	return value
 }
 ```

@@ -4,7 +4,7 @@ Key Exports: build_py override that stages libplasmite + plasmite CLI under plas
 Role: Packaging bridge for batteries-included Python distributions.
 Invariants: Unbundled source installs use the operating system's library search path.
 Invariants: Wheels should include at most one shared library and one CLI binary.
-Notes: Prefers PLASMITE_SDK_DIR (SDK layout), then falls back to repo-local target/debug.
+Notes: Accepts --sdk-dir (SDK layout), then falls back to repo-local target/debug.
 """
 
 from __future__ import annotations
@@ -87,9 +87,7 @@ class BuildPyWithNativeBundle(build_py):
         else:
             return []
 
-        sdk_dir_env = os.environ.get("PLASMITE_SDK_DIR")
-        if sdk_dir_env:
-            sdk_dir = Path(sdk_dir_env)
+        if sdk_dir is not None:
             return [
                 (sdk_dir / "lib" / lib_name, lib_name),
                 (sdk_dir / "bin" / cli_name, cli_name),
@@ -127,13 +125,17 @@ class BdistWheelWithNativeBundle(bdist_wheel):
 
 
 project = Path(__file__).resolve().parent
-sdk = os.environ.get("PLASMITE_SDK_DIR")
+sdk_dir = None
+for arg in sys.argv[1:]:
+    if arg.startswith("--sdk-dir="):
+        sys.argv.remove(arg)
+        sdk_dir = Path(arg.removeprefix("--sdk-dir="))
 header_directories = [
     project / "plasmite" / "_include",
     project.parent.parent / "include",
 ]
-if sdk:
-    header_directories.insert(0, Path(sdk) / "include")
+if sdk_dir is not None:
+    header_directories.insert(0, sdk_dir / "include")
 header = next(
     (
         directory

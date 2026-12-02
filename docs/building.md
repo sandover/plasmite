@@ -92,12 +92,11 @@ pkg-config --cflags --libs plasmite
 To check a Linux x86_64 wheel against the glibc 2.35 baseline, build the SDK on that baseline and run:
 
 ```bash
-PLASMITE_SDK_DIR=/path/to/sdk \
-PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_x86_64 \
-  bash scripts/python_wheel_smoke.sh
+bash scripts/python_wheel_smoke.sh --sdk-dir /path/to/sdk \
+  --manylinux-platform manylinux_2_35_x86_64
 ```
 
-The check uses `auditwheel` and rejects a newer glibc dependency instead of only renaming the wheel. Without these variables the script runs the ordinary local wheel smoke.
+The check uses `auditwheel` and rejects a newer glibc dependency instead of only renaming the wheel. Omit both options to check wheels against the local release build.
 
 ### pkg-config file
 

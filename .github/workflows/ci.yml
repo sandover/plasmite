@@ -228,9 +228,7 @@ jobs:
         shell: bash
         run: ./scripts/build_release_artifacts.sh "${{ matrix.target }}"
       - name: Node npm pack/install smoke
-        env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
-        run: ./scripts/node_pack_smoke.sh
+        run: ./scripts/node_pack_smoke.sh --sdk-dir "target/${{ matrix.target }}/release"
       - name: Node remote-only smoke
         run: ./scripts/node_remote_only_smoke.sh
       - uses: actions/setup-node@v4
@@ -241,15 +239,15 @@ jobs:
         run: ./scripts/node_remote_only_smoke.sh --unsupported-node
       - name: Python wheel build/install smoke
         env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
         shell: bash
         run: |
+          args=(--sdk-dir "target/${{ matrix.target }}/release")
           if [[ '${{ matrix.target }}' == x86_64-unknown-linux-gnu ]]; then
             test "$(getconf GNU_LIBC_VERSION)" = 'glibc 2.35'
-            export PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_x86_64
+            args+=(--manylinux-platform manylinux_2_35_x86_64)
           fi
-          ./scripts/python_wheel_smoke.sh
+          ./scripts/python_wheel_smoke.sh "${args[@]}"
       - name: Check representative workloads on native Linux x64
         if: matrix.target == 'x86_64-unknown-linux-gnu'
         shell: bash
@@ -490,9 +488,8 @@ jobs:
       - name: Python wheel build/install smoke
         shell: bash
         env:
-          PLASMITE_SDK_DIR: ${{ github.workspace }}/target/release
           UV_CACHE_DIR: ${{ runner.temp }}/uv-cache
-        run: ./scripts/python_wheel_smoke.sh
+        run: ./scripts/python_wheel_smoke.sh --sdk-dir target/release
       - name: Check representative workloads on native Windows x64
         shell: pwsh
         run: >-

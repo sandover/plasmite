@@ -16,15 +16,15 @@ export PATH="$vc_bin:$PATH"
 
 bash scripts/build_release_artifacts.sh "$target"
 built="$root/target/$target/release"
-export PLASMITE_SDK_DIR="$(cygpath -m "$built")"
-export PLASMITE_LIB_DIR="$PLASMITE_SDK_DIR"
-export PLASMITE_BIN="$PLASMITE_SDK_DIR/plasmite.exe"
+sdk_dir="$(cygpath -m "$built")"
+export PLASMITE_LIB_DIR="$sdk_dir"
+export PLASMITE_BIN="$sdk_dir/plasmite.exe"
 cargo test --release --locked --target "$target" --lib core::notify::windows::tests
 cargo test --release --locked --target "$target" --bin plasmite serve_service::windows::tests -- --test-threads=1
 cargo test --release --locked --target "$target" --test cli_pipes --test remote_integration -- --test-threads=1
 (
   cd bindings/python
-  python - "$PLASMITE_SDK_DIR" <<'PY'
+  python - "$sdk_dir" <<'PY'
 import os
 import sys
 import unittest
@@ -33,12 +33,12 @@ with os.add_dll_directory(sys.argv[1]):
     unittest.main(module=None, argv=["unittest", "discover", "-s", "tests"])
 PY
 )
-bash scripts/python_wheel_smoke.sh
+bash scripts/python_wheel_smoke.sh --sdk-dir "$sdk_dir"
 (
   cd bindings/node
   npm ci
   npm run build -- --release --target "$target"
-  npm run prepare-native
+  npm run prepare-native -- --sdk-dir "$sdk_dir"
   npm run check:type-surface
   npm run typecheck
   node --test --test-concurrency=1 test/*.test.js
