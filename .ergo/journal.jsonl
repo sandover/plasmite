@@ -1940,3 +1940,6 @@
 {"version":1,"task_id":"W46LPI","kind":"block","at":"2026-12-02T01:41:23.925953Z","agent":"codex","text":"Both runner paths reached review. Claude is signed out, and the page’s optional install and boot choices are pending."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:44:20.41771Z","text":"Scope decision, Dec 1: defer the Claude Code pass. The Codex rehearsals cover both uvx and npx."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:44:20.445978Z","text":"Fresh Debian scratch caches resolved both plain runner commands to candidate 2.0.0, with no Plasmite executable on PATH."}
+{"version":1,"task_id":"W46LPI","kind":"open","at":"2026-12-02T01:46:59.549541Z","text":"Claude is deferred. The approved No answers were recorded on both scratch pages."}
+{"version":1,"task_id":"W46LPI","kind":"done","at":"2026-12-02T01:46:59.583095Z","text":"Both Codex rehearsals reached all six Done steps. The browser showed each app event and both No answers."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:46:59.613993Z","text":"Neither scratch runner shell put plasmite or pls on PATH. The everyday Debian install still reports 2.0.0."}
