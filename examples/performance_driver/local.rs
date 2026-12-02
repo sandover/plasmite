@@ -104,6 +104,10 @@ pub fn follow(pool: &Pool, _fixture: &Fixture) -> Reader {
     pool.follow().unwrap()
 }
 
+pub fn retained(pool: &Pool, _fixture: &Fixture, first: u64) -> Reader {
+    pool.reader().since(first).fetch().unwrap()
+}
+
 pub fn next(reader: &mut Reader, fixture: &Fixture) -> Result<Option<(u64, Option<u64>)>, String> {
     reader
         .next()

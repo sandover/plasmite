@@ -102,6 +102,7 @@ ui-smoke:
 # Check benchmark fetch requests and OAuth cleanup without a server.
 benchmark-harness-test:
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_bench_local_load.py
+	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_bench_scorecard.py
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/test_bench_transport_comparison.py
 	PYTHONDONTWRITEBYTECODE=1 python3 scripts/benchmark_catalog.py verify
 

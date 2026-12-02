@@ -36,8 +36,12 @@ pub enum Reader<'a> {
 }
 
 pub fn follow<'a>(pool: &'a Pool, fixture: &Fixture) -> Reader<'a> {
+    retained(pool, fixture, 1)
+}
+
+pub fn retained<'a>(pool: &'a Pool, fixture: &Fixture, first: u64) -> Reader<'a> {
     let options = TailOptions {
-        since_seq: Some(1),
+        since_seq: Some(first),
         ..Default::default()
     };
     match fixture {

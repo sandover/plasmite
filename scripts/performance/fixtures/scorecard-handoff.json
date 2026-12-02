@@ -1,0 +1,1 @@
+{"id":0,"from":"tests","task":"verify upload retries","status":"done","text":"The retry path passed on Linux and macOS. The new test covers the timeout after the server commits. The next step is to review the UI copy and rerun the upload scenario with a slow connection.","branch":"fix/upload-retry"}

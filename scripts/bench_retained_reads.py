@@ -83,7 +83,8 @@ class Build:
 
     @property
     def release(self):
-        return self.root / "target/release"
+        name = "plasmite.exe" if sys.platform == "win32" else "plasmite"
+        return self.root if (self.root / name).is_file() else self.root / "target/release"
 
     @property
     def cli(self):
@@ -106,9 +107,7 @@ class Build:
     def describe(self, surfaces):
         version = subprocess.check_output([self.cli, "--version"], text=True).strip()
         release = version.split()[-1].split("-", 1)[0]
-        if release not in {"1.3.0", "2.0.0"}:
-            raise ValueError(f"expected matched 1.3.0 or 2.0.0 CLI, got {version}")
-        self.legacy = release == "1.3.0"
+        self.legacy = release.startswith("1.")
         files = [self.cli]
         python = None
         if "python" in surfaces:
@@ -382,15 +381,15 @@ def main():
                 build.origin = origins["https"]
             build.prepare(pool_directory, fixture, args.seed_records, text, pool_bytes,
                           time_depths=depths if "fetch-time" in lanes else [])
-        cases = [(surface, lane, depth, build) for surface in surfaces for lane in lanes
-                 for depth in depths for build in builds]
+        cases = [(surface, lane, depth) for surface in surfaces for lane in lanes for depth in depths]
         for repeat in range(args.repeats):
             random.Random(repeat).shuffle(cases)
-            for surface, lane, depth, build in cases:
-                status = build.supports(surface, lane)
-                result = measure(build, surface, lane, depth, text_path, text) if status == "measured" else {}
-                emit(output, {"build": build.name, "surface": surface, "lane": lane, "depth": depth,
-                              "repeat": repeat, "status": status, **result})
+            for surface, lane, depth in cases:
+                for build in builds if repeat % 2 == 0 else reversed(builds):
+                    status = build.supports(surface, lane)
+                    result = measure(build, surface, lane, depth, text_path, text) if status == "measured" else {}
+                    emit(output, {"build": build.name, "surface": surface, "lane": lane, "depth": depth,
+                                  "repeat": repeat, "status": status, **result})
 
 
 if __name__ == "__main__":

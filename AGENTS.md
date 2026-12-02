@@ -47,6 +47,7 @@ docs/
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
 ├── performance/README.md                      — Read when comparing measured workloads and finding their reports
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
+├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
 ├── performance/strategy.md                    — Read when choosing workloads, load levels, platforms, or checks
 ├── performance/catalog.json                   — Read when finding saved results and exact source revisions
 ├── performance/local-load.md                  — Read when comparing writer contention, batch receipts, device bursts, or live delivery

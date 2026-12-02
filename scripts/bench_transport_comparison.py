@@ -34,7 +34,10 @@ def command_output(*command: str) -> str:
 
 
 class HttpsMcp:
-    def __init__(self, endpoint: str, access_key: str, client_id: str, ca_file: str | None):
+    protocol_version = PROTOCOL_VERSION
+
+    def __init__(self, endpoint: str, access_key: str, client_id: str | None, ca_file: str | None,
+                 protocol_version: str = PROTOCOL_VERSION):
         parts = urlsplit(endpoint)
         if parts.scheme != "https" or not parts.hostname or parts.query or parts.fragment:
             raise ValueError("--mcp-url must be an HTTPS URL without query or fragment")
@@ -49,13 +52,22 @@ class HttpsMcp:
         )
         self.next_id = 1
         self.refresh_token = ""
+        self.protocol_version = protocol_version
         try:
             self.client_id, self.resource, self.refresh_token = self.authorize(access_key, client_id)
             self.expires_at = time.monotonic() + 840
             self.refresh_count = 0
-            discovery = self.call("server/discover", {})
-            if PROTOCOL_VERSION not in discovery.get("supportedVersions", []):
-                raise RuntimeError(f"HTTPS MCP did not advertise {PROTOCOL_VERSION}: {discovery.get('supportedVersions')}")
+            if protocol_version == PROTOCOL_VERSION:
+                discovery = self.call("server/discover", {})
+                if protocol_version not in discovery.get("supportedVersions", []):
+                    raise RuntimeError(f"HTTPS MCP did not advertise {protocol_version}")
+            else:
+                discovery = self.call("initialize", {
+                    "protocolVersion": protocol_version, "capabilities": {},
+                    "clientInfo": {"name": "plasmite-scorecard", "version": "1"},
+                })
+                if discovery.get("protocolVersion") != protocol_version:
+                    raise RuntimeError(f"HTTPS MCP did not negotiate {protocol_version}")
             self.server_info = discovery.get("serverInfo", {})
         except BaseException:
             self.close()
@@ -88,12 +100,20 @@ class HttpsMcp:
             value = {}
         return response.status, value, response
 
-    def authorize(self, access_key: str, client_id: str) -> tuple[str, str, str]:
+    def authorize(self, access_key: str, client_id: str | None) -> tuple[str, str, str]:
         issuer = f"https://{self.host}:{self.port}" if self.port != 443 else f"https://{self.host}"
         self.resource = f"{issuer}/mcp"
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             redirect_uri = f"http://127.0.0.1:{listener.getsockname()[1]}/benchmark-callback"
+        if client_id is None:
+            status, registration, _ = self.request_json("/oauth/register", "POST", {
+                "client_name": "Plasmite scorecard", "redirect_uris": [redirect_uri],
+                "token_endpoint_auth_method": "none",
+            })
+            client_id = registration.get("client_id")
+            if status not in (200, 201) or not client_id:
+                raise RuntimeError(f"Benchmark client registration failed with HTTP {status}")
 
         verifier = secrets.token_urlsafe(48)
         challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
@@ -166,12 +186,15 @@ class HttpsMcp:
         self.refresh_if_needed()
         request_id = self.next_id
         self.next_id += 1
-        headers = {"Authorization": f"Bearer {self.bearer}", "MCP-Protocol-Version": PROTOCOL_VERSION,
-                   "Mcp-Method": method}
-        if method == "tools/call":
-            headers["Mcp-Name"] = params["name"]
-        params = {**params, "_meta": {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
-                                    "io.modelcontextprotocol/clientCapabilities": {}}}
+        headers = {"Authorization": f"Bearer {self.bearer}", "MCP-Protocol-Version": self.protocol_version}
+        if self.protocol_version == PROTOCOL_VERSION:
+            headers["Mcp-Method"] = method
+            if method == "tools/call":
+                headers["Mcp-Name"] = params["name"]
+            params = {**params, "_meta": {"io.modelcontextprotocol/protocolVersion": self.protocol_version,
+                                        "io.modelcontextprotocol/clientCapabilities": {}}}
+        else:
+            headers["Accept"] = "application/json, text/event-stream"
         status, value, _ = self.request_json(
             self.path, "POST", {"jsonrpc": "2.0", "id": request_id,
                                  "method": method, "params": params}, headers

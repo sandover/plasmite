@@ -32,11 +32,22 @@ class Build:
     python: Path
     node: Path
     native_workers: Path
+    version: str
 
     @classmethod
     def from_args(cls, args):
         revision, *paths = args
-        return cls("", revision, *(Path(path).resolve() for path in paths))
+        cli, library, python, node, workers = (Path(path).resolve() for path in paths)
+        version = subprocess.check_output([cli, "--version"], text=True).strip()
+        return cls("", revision, cli, library, python, node, workers, version)
+
+    @property
+    def legacy(self):
+        return self.version.split()[-1].startswith("1.")
+
+    @property
+    def api(self):
+        return "legacy" if self.legacy else "candidate"
 
     def env(self, root):
         library = str(self.library.parent)
@@ -44,7 +55,7 @@ class Build:
                        "PYTHONPATH": str(self.python), "LD_LIBRARY_PATH": library,
                        "DYLD_LIBRARY_PATH": library,
                        "PATH": library + os.pathsep + os.environ["PATH"]}
-        if self.role == "legacy":
+        if self.legacy:
             environment["PLASMITE_LIB_DIR"] = library
         else:
             environment.pop("PLASMITE_LIB_DIR", None)
@@ -55,7 +66,7 @@ class Build:
         return self.native_workers / name
 
     def history(self, pool):
-        if self.role == "legacy":
+        if self.legacy:
             return [self.cli, "follow", pool, "--no-follow", "--format", "json"]
         return [self.cli, "fetch", pool, "--format", "json"]
 
@@ -63,10 +74,6 @@ class Build:
         return [self.cli, "feed", pool, "--format", "json", "--input-format", "json"]
 
     def describe(self, surfaces, unavailable):
-        version = subprocess.check_output([self.cli, "--version"], text=True).strip()
-        expected = "1.3.0" if self.role == "legacy" else "2.0.0"
-        if version.split()[-1].split("-", 1)[0] != expected:
-            raise ValueError(f"{self.role} needs {expected}, got {version}")
         files = [self.cli, self.library]
         for surface in surfaces:
             if (self.role, surface) in unavailable:
@@ -80,7 +87,7 @@ class Build:
             elif surface == "node":
                 for pattern in ("*.js", "package.json", "index.node", "native/*/*"):
                     files.extend(file for file in sorted(self.node.glob(pattern)) if file.is_file())
-        return {"cli_version": version, "revision": self.revision,
+        return {"cli_version": self.version, "revision": self.revision,
                 "sha256": {str(file): file_hash(file) for file in dict.fromkeys(files)}}
 
 
@@ -112,7 +119,7 @@ def verified_cli(build, pool, data, environment, operation):
 
         if feed(warm)["seq"] != 1:
             raise ValueError("wrong warm-up receipt")
-        lookback = "--tail" if build.role == "legacy" else "--last"
+        lookback = "--tail" if build.legacy else "--last"
         with child([build.cli, "follow", pool, "--format", "json", lookback, "1"],
                    env=environment) as reader:
             check(object_line(reader), 1, warm)
@@ -139,7 +146,7 @@ def trial(build, root, case, data, fixture, node):
     subprocess.run([build.cli, "pool", "create", pool, "--size", str(size)],
                    env=environment, check=True, stdout=subprocess.DEVNULL, timeout=15)
     with pool.open("rb") as source:
-        if (source.read(4) == b"PLSM") != (build.role == "legacy"):
+        if (source.read(4) == b"PLSM") != (build.legacy):
             raise ValueError("unexpected pool format")
     if operation == "retained":
         with fixture.open("rb") as source:
@@ -150,10 +157,10 @@ def trial(build, root, case, data, fixture, node):
     # The 1.3 C ABI recognizes an explicit path by its forward slashes.
     path = pool.as_posix()
     if surface == "node":
-        command = [node, HERE / "plain_loop.cjs", build.role, operation, path, fixture, build.node]
+        command = [node, HERE / "plain_loop.cjs", build.api, operation, path, fixture, build.node]
     elif surface in {"python", "async-python"}:
-        mode = "sync" if surface == "python" or build.role == "legacy" else "async"
-        command = [sys.executable, "-B", HERE / "plain_loop.py", build.role, operation,
+        mode = "sync" if surface == "python" or build.legacy else "async"
+        command = [sys.executable, "-B", HERE / "plain_loop.py", build.api, operation,
                    mode, path, fixture]
     else:
         command = [build.native(surface), operation, path, fixture]
@@ -212,7 +219,7 @@ def main():
                         fixture.write_bytes("".join(encode(value) + "\n" for value in data).encode())
                         descriptor = {"surface": surface, "shape": shape, "operation": operation,
                                       "count": count, "fixture_sha256": file_hash(fixture),
-                                      "comparison": "sync-1.3-reference" if surface == "async-python" else "matched"}
+                                      "comparison": "sync-1.x-reference" if surface == "async-python" and any(b.legacy for b in builds) else "matched"}
                         observed = [build for build in builds if (build.role, surface) not in unavailable]
                         for build in builds:
                             if build not in observed:

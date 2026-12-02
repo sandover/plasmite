@@ -342,6 +342,38 @@ fn main() {
         local::feed(&mut pool, &json!({"end":true}), false).unwrap();
         return;
     }
+    if matches!(args[1].as_str(), "capacity-fill" | "capacity-check") {
+        let fixture = &Path::new(&args[4]);
+        let bytes = fs::read(fixture).unwrap();
+        let mut fixture = match args[3].as_str() {
+            "json" => Fixture::Json(serde_json::from_slice(&bytes).unwrap()),
+            "bytes" => Fixture::NativeBytes(bytes),
+            _ => panic!("unknown capacity fixture format"),
+        };
+        let first: u64 = args[5].parse().unwrap();
+        let last: u64 = args[6].parse().unwrap();
+        if args[1] == "capacity-fill" {
+            for id in first..=last {
+                let sequence = match &mut fixture {
+                    Fixture::Json(data) => {
+                        data["id"] = id.into();
+                        local::feed(&mut pool, data, false)
+                    }
+                    Fixture::NativeBytes(bytes) => local::feed_native(&mut pool, id, bytes, false),
+                };
+                assert_eq!(sequence.unwrap(), id);
+            }
+        } else {
+            let mut reader = local::retained(&pool, &fixture, first);
+            for sequence in first..=last {
+                assert_eq!(
+                    local::next(&mut reader, &fixture).unwrap(),
+                    Some((sequence, Some(sequence)))
+                );
+            }
+        }
+        return;
+    }
     let ready = PathBuf::from(&args[3]);
     let output = BufWriter::new(File::create(&args[4]).unwrap());
     let fixture = Fixture::from_env();

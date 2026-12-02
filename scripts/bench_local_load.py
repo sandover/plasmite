@@ -151,11 +151,16 @@ def attach_drivers(parser, builds, python_specs, node_specs, executable_specs):
                  *sorted(package.glob("_views_native.*")), *shared_libraries(library))
         if not (package / "__init__.py").is_file():
             parser.error(f"Python binding directory has no plasmite package: {bindings}")
-        add(name, Driver((sys.executable, "-B", worker), files, {
+        environment = {
             "PYTHONPATH": str(package.parent),
             "LD_LIBRARY_PATH": str(library),
             "DYLD_LIBRARY_PATH": str(library),
-        }, "python", fixtures=binding_fixtures(by_name[name])))
+            "PATH": str(library) + os.pathsep + os.environ["PATH"],
+        }
+        if by_name[name].legacy:
+            environment["PLASMITE_LIB_DIR"] = str(library)
+        add(name, Driver((sys.executable, "-B", worker), files, environment,
+                         "python", fixtures=binding_fixtures(by_name[name])))
 
     for name, executable, bindings in node_specs:
         executable = Path(executable).resolve()
@@ -266,7 +271,8 @@ def await_ready(workers):
         time.sleep(0.005)
 
 
-def start_network(stack, cli, scratch, *, https, udp, udp_follow):
+def start_network(stack, cli, scratch, *, https, udp, udp_follow, shared_port=None,
+                  network_host="127.0.0.1", enroll_local=True):
     home = scratch / "home"
     access = {"HOME": str(home), "APPDATA": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
     environment = {**os.environ, **access}
@@ -275,11 +281,13 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow):
     pool_directory = scratch / "pools"
     pool_directory.mkdir()
     command = [cli, "--dir", pool_directory]
-    server_args = ["serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0"]
+    port = shared_port or 0
+    server_args = ["serve", "--bind", "127.0.0.1:0", "--remote-bind", f"{network_host}:{port}"]
+    share_name = "localhost" if network_host == "127.0.0.1" else network_host
     if https:
-        server_args += ["--shared-address", "https://localhost:9743"]
+        server_args += ["--shared-address", f"https://{share_name}:{shared_port or 9743}"]
     if udp:
-        server_args += ["--udp=127.0.0.1:0"]
+        server_args += [f"--udp={network_host}:0"]
     if udp_follow:
         server_args += ["--udp-follow"]
     help_text = subprocess.check_output([cli, "serve", "--help"], text=True)
@@ -301,22 +309,24 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow):
         time.sleep(0.01)
     origins = {}
     if udp:
-        match = re.search(r"^UDP input: (127[.]0[.]0[.]1:[1-9][0-9]*) ", log_path.read_text(), re.MULTILINE)
+        match = re.search(rf"^UDP input: ({re.escape(network_host)}:[1-9][0-9]*) ",
+                          log_path.read_text(), re.MULTILINE)
         if not match:
             raise RuntimeError("loopback server did not report its UDP port")
         origins["udp"] = f"udp://{match[1]}"
     if https:
         port = int(ready.read_text().strip().rsplit(":", 1)[1])
-        origin = f"https://localhost:{port}"
-        invite = subprocess.check_output(
-            [*command, "access", "invite", "load-runner", "--format", "json"],
-            env=environment, text=True, timeout=10,
-        )
-        key = json.loads(invite)["access_key"]
-        subprocess.run(
-            [cli, "access", "connect", origin], env=environment, input=key + "\n", text=True,
-            stdout=subprocess.DEVNULL, check=True, timeout=10,
-        )
+        origin = f"https://{share_name}:{port}"
+        if enroll_local:
+            invite = subprocess.check_output(
+                [*command, "access", "invite", "load-runner", "--format", "json"],
+                env=environment, text=True, timeout=10,
+            )
+            key = json.loads(invite)["access_key"]
+            subprocess.run(
+                [cli, "access", "connect", origin], env=environment, input=key + "\n", text=True,
+                stdout=subprocess.DEVNULL, check=True, timeout=10,
+            )
         origins["https"] = origin
     return origins, access, pool_directory
 
@@ -392,6 +402,8 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram
         reader_counts.append(len(received))
     latencies = [seen - due_by_id[identifier] for identifier, seen in latest.items()
                  if reach_count[identifier] == len(readers)]
+    feed_latencies = [seen - produced[identifier][1] for identifier, seen in latest.items()
+                      if reach_count[identifier] == len(readers)]
     last_event = max(
         epoch_ns + seconds * 1_000_000_000,
         max((row[2] for row in produced.values()), default=epoch_ns),
@@ -423,9 +435,9 @@ def summarize(writers, readers, expected, epoch_ns, seconds, warmups=0, datagram
         "fully_verified_per_second": len(latencies) * 1e9 / duration,
         "scheduled_to_last_reader_p95_ns": quantile(latencies, 0.95),
         "scheduled_to_last_reader_p99_ns": quantile(latencies, 0.99),
-        "feed_start_to_last_reader_p99_ns": quantile(
-            [seen - produced[identifier][1] for identifier, seen in latest.items()
-             if reach_count[identifier] == len(readers)], 0.99),
+        "feed_start_to_last_reader_p50_ns": quantile(feed_latencies, 0.50),
+        "feed_start_to_last_reader_p95_ns": quantile(feed_latencies, 0.95),
+        "feed_start_to_last_reader_p99_ns": quantile(feed_latencies, 0.99),
         "generator_enqueue_late_p99_ns": quantile(queued_late, 0.99),
         "writer_start_late_p99_ns": quantile(
             [row[1] - due_by_id[identifier] for identifier, row in produced.items()], 0.99),
@@ -638,8 +650,7 @@ def main():
         for repeat in range(args.repeat):
             random.Random(repeat).shuffle(scenarios)
             for writers, readers, rate in scenarios:
-                order = list(builds)
-                random.Random(repeat * 31 + writers * 7 + readers * 3 + rate).shuffle(order)
+                order = builds if repeat % 2 == 0 else list(reversed(builds))
                 for build in order:
                     missing = {language for _, language, _ in required} - build.drivers.keys()
                     unsupported = [(role, language, transport) for role, language, transport in required
