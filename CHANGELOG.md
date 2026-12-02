@@ -6,6 +6,7 @@ All notable changes to this project will be documented in this file.
 
 - Shut down foreground servers cleanly through the Python and npm launchers. The Python launcher reports start failures without a traceback and preserves the native command's exit status.
 - Exit quietly when a stdio MCP client closes its reply pipe. Report permission errors from `pool delete` with exit code 6.
+- Build the native Node addon with release optimizations for npm packages.
 
 ## [2.0.0] - 2026-12-01
 

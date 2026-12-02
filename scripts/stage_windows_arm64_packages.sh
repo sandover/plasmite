@@ -37,7 +37,7 @@ bash scripts/python_wheel_smoke.sh --sdk-dir "$sdk_dir"
 (
   cd bindings/node
   npm ci
-  npm run build -- --release --target "$target"
+  npm run build:release -- --target "$target"
   npm run prepare-native -- --sdk-dir "$sdk_dir"
   npm run check:type-surface
   npm run typecheck

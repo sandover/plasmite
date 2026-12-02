@@ -57,10 +57,11 @@
   "scripts": {
     "prepare-native": "node scripts/prepare_native_assets.js",
     "build": "napi build --cargo-cwd native",
+    "build:release": "napi build --release --cargo-cwd native",
     "check:type-surface": "node scripts/check_type_surface.js",
     "test": "npm run build && npm run prepare-native && npm run check:type-surface && node --test test/*.test.js",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "prepack": "npm run check:portable && npm run build && npm run prepare-native",
+    "prepack": "npm run check:portable && npm run build:release && npm run prepare-native",
     "prepublishOnly": "npm run typecheck",
     "build:portable": "node scripts/build_portable.js",
     "check:portable": "node scripts/build_portable.js --verify",

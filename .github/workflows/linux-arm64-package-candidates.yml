@@ -66,7 +66,7 @@ jobs:
           (
             cd bindings/node
             npm ci
-            npm run build
+            npm run build:release
             npm run prepare-native -- --sdk-dir "$sdk"
             npm run check:type-surface
             node --test test/*.test.js

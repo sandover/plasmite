@@ -99,11 +99,19 @@ identity_after="$("$tmp_dir/check_build_identity" "$tmp_dir/build" | tail -n 1)"
 
 python3 - "$root_dir" <<'PY'
 from pathlib import Path
+import json
 import sys
 
 root = Path(sys.argv[1])
 release = (root / ".github/workflows/release.yml").read_text()
 publish = (root / ".github/workflows/release-publish.yml").read_text()
+node_scripts = json.loads((root / "bindings/node/package.json").read_text())["scripts"]
+assert "--release" in node_scripts["build:release"].split()
+assert "npm run build:release" in node_scripts["prepack"]
+assert "npm run build:release" in release
+for path in (".github/workflows/linux-arm64-package-candidates.yml",
+             "scripts/stage_windows_arm64_packages.sh", "scripts/node_pack_smoke.sh"):
+    assert "npm run build:release" in (root / path).read_text(), path
 
 assert "RELEASE_TAG_INPUT: ${{ inputs.tag }}" in release
 assert 'tag="${{ inputs.tag }}"' not in release

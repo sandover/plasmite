@@ -71,7 +71,7 @@ else
   (
     cd "$NODE_DIR"
     if [[ ! -f "$NODE_DIR/index.node" ]]; then
-      PLASMITE_LIB_DIR="$SDK_DIR/lib" npm run build >/dev/null
+      PLASMITE_LIB_DIR="$SDK_DIR/lib" npm run build:release >/dev/null
     fi
     current_target="$(jq -r --arg platform "$CURRENT_PLATFORM" '
       [.targets[] | select(.node_platform == $platform)][0].rust_target // empty

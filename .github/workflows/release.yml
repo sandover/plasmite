@@ -346,7 +346,7 @@ jobs:
         if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
         env:
           PLASMITE_LIB_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
-        run: cd bindings/node && npm run build
+        run: cd bindings/node && npm run build:release
       - name: Stage node native payload
         if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
         shell: bash
