@@ -13,6 +13,16 @@ A release ships one reviewed commit through GitHub SDK archives, crates.io, npm,
 - Track failed gates in Ergo under `Release blockers: <release_target>`. A failed or incomplete required gate blocks the release.
 - Record the target, source commit, build and publish run IDs and evidence, so recovery resumes the intended release instead of whichever workflow ran last.
 
+## Support tiers
+
+`release/targets.json` assigns each platform and channel pair a tier, and `just check-release-targets` checks that the [install matrix](distribution.md#install-matrix) agrees with it.
+
+A pair is `official` when users have a documented install command with stated prerequisites, and CI or the release workflows check that install path automatically. Native binary channels need no source build; Rust and Go channels use their standard toolchains.
+
+A pair is `preview` when its artifacts and install metadata ship and at least one release check covers it, but checks don't yet cover all of its targets. Publishing a preview artifact doesn't promote it. Promotion changes `release/targets.json` and the install matrix and needs delivery evidence.
+
+cargo-binstall stays in preview until release automation smoke-tests every intended target, not only Linux, and fails closed, and post-release delivery checks cover the same targets.
+
 ## Release notes
 
 Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release; the publish workflow uses that section. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Symbol-by-symbol migration belongs in the upgrade guide and investigation detail in Ergo. Scope each performance claim to what its measurements support.

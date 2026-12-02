@@ -24,25 +24,13 @@ On Windows, see [Windows builds](#windows-builds).
 
 ## JSON parser vendoring
 
-Plasmite builds yyjson from the files in this repository. `vendor/yyjson.sha256`
-pins the source, header and license. See the [vendor notes](../vendor/README.md)
-for their provenance. Cargo and Rustup can still need network access to fetch
-uncached crates and toolchains.
+Plasmite builds yyjson from the files in this repository. `vendor/yyjson.sha256` pins the source, header and license. See the [vendor notes](../vendor/README.md) for their provenance. Cargo and Rustup can still need network access to fetch uncached crates and toolchains.
 
-`build.rs` uses `cc` to compile `vendor/yyjson/yyjson.c` and
-`c/json_view.c` into the `plasmite_json` static archive. On macOS it also
-compiles `c/notify_shim.c` into `libplasmite_notify.a`.
+`build.rs` uses `cc` to compile `vendor/yyjson/yyjson.c` and `c/json_view.c` into the `plasmite_json` static archive. On macOS it also compiles `c/notify_shim.c` into `libplasmite_notify.a`.
 
 The macOS bridge weak-links the shared-address wait calls and uses them only on macOS 14.4 or later; an SDK without the header compiles a stub. Its deployment target follows `MACOSX_DEPLOYMENT_TARGET`, defaulting to macOS 10.12 on Intel and 11.0 on Apple Silicon, so the availability checks hold even when the SDK targets a newer OS. Older systems fall back to semaphores and polling with the same file format.
 
-Verify the parser snapshot offline.
-
-```bash
-just verify-yyjson
-```
-
-On Linux with Clang, `just test-json-sanitizers` tests JSON views and the C ABI
-with AddressSanitizer and UndefinedBehaviorSanitizer at `-O0` and `-O2`.
+Verify the parser snapshot offline with `just verify-yyjson`. [Testing](record/testing.md#bindings-and-the-c-abi) covers the sanitizer run.
 
 ## Build profiles and disk use
 
@@ -79,7 +67,7 @@ The tour logs to `tmp/cli-ux-tour.log` and removes its temporary pool and access
 
 ## Python tooling
 
-Use `uv` for every Python environment and package operation (`uv venv`, `uv pip`, `uv tool`, `uv run`). Do not add `pip` commands to docs or runbooks.
+Use `uv` for every Python environment and package operation (`uv venv`, `uv pip`, `uv tool`, `uv run`). Keep bare `pip` commands out of docs and runbooks.
 
 ## SDK archives
 
@@ -99,7 +87,7 @@ export PKG_CONFIG_PATH=/path/to/sdk/lib/pkgconfig
 pkg-config --cflags --libs plasmite
 ```
 
-`scripts/build_release_artifacts.sh <target-triple> [--static]` builds the native artifacts once per target. The release workflow packages the SDK, Python wheels and Node native assets from that output for the channels each target supports. [Releasing](record/releasing.md) and the [release runbook](../skills/plasmite-release-manager/SKILL.md) cover publication. [Distribution](record/distribution.md) lists the targets, platform baselines and the Linux ARM preview.
+`scripts/build_release_artifacts.sh <target-triple> [--static]` builds the native artifacts once per target. The release workflow packages the SDK, Python wheels and Node native assets from that output for the channels each target supports. [Releasing](record/releasing.md) and the [release runbook](../skills/plasmite-release-manager/SKILL.md) cover publication. [Distribution](record/distribution.md) lists the channels and what each platform needs.
 
 To check a Linux x86_64 wheel against the glibc 2.35 baseline, build the SDK on that baseline and run:
 
@@ -111,23 +99,32 @@ PLASMITE_MANYLINUX_PLATFORM=manylinux_2_35_x86_64 \
 
 The check uses `auditwheel` and rejects a newer glibc dependency instead of only renaming the wheel. Without these variables the script runs the ordinary local wheel smoke.
 
-### Release targets
+### pkg-config file
 
-Edit [release/targets.json](../release/targets.json) to change the targets,
-runners, or artifacts that the release workflows build. The
-[distribution guide](record/distribution.md) states the support tier for each
-channel. Run `just check-release-targets` after a change to check the manifest,
-the support policy, and the workflow scripts that use it.
+The `plasmite.pc` file in an SDK archive must:
+
+- Be named `plasmite` (not `libplasmite`).
+- Provide `Cflags: -I...` for `include/plasmite.h`.
+- Link the shared library for the current major version: `-L... -l:libplasmite.so.2` on Linux or `-L... -lplasmite.2` on macOS.
+- On Linux, provide `Libs.private: -lpthread -ldl -lm` for consumers of `libplasmite.a`.
+
+## Release targets
+
+Edit [release/targets.json](../release/targets.json) to change the targets, runners, or artifacts that the release workflows build. The [install matrix](record/distribution.md#install-matrix) states each channel's tier, and [Releasing](record/releasing.md#support-tiers) defines the tiers. Run `just check-release-targets` after a change to check the manifest, the install matrix, and the workflow scripts that use it.
+
+How the release builds meet each platform baseline:
+
+- **Linux x64 and ARM64.** Native Ubuntu 22.04 runners build the SDKs, npm native assets and Python wheels against glibc 2.35. The wheel checks verify the `manylinux_2_35_x86_64` or `manylinux_2_35_aarch64` tag and the bundled binaries.
+- **macOS.** Native artifacts use deployment targets of macOS 10.12 on Intel and macOS 11 on Apple silicon. Wheel tags state the architecture and minimum OS of the extension, CLI and library; a single-architecture build does not claim `universal2`. Release smoke tests run only on the CI hosts' macOS versions.
+- **Linux ARMv7 preview.** The build uses `-march=armv7-a -mfpu=vfpv3-d16 -mfloat-abi=hard` and an Ubuntu 22.04 sysroot. Release checks run the archive under QEMU and exchange a pool between the ARM64 and ARMv7 CLIs.
+- **Windows ARM64.** Release builds check the native binaries' machine type, link a C program and exercise the npm and Python package runners.
+- **Python wheels.** Releases ship `cp311-abi3` wheels with the native extension for CPython 3.11 and newer, `cp310-cp310` wheels for CPython 3.10 except on Windows ARM64, and platform-specific `py3-none` fallback wheels for PyPy and free-threaded CPython. The wheel checks build each variant from the source archive, check its contents and tags, and install and exercise every wheel.
 
 ## Windows builds
 
-Build in a Visual Studio developer terminal with the Windows SDK, the C++
-linker and `clang-cl` on `PATH`. For an x64 build, use the x64 developer
-terminal and Rust target.
+Build in a Visual Studio developer terminal with the Windows SDK, the C++ linker and `clang-cl` on `PATH`. For an x64 build, use the x64 developer terminal and Rust target.
 
-For a native Windows ARM64 build, install the ARM64 MSVC component and
-Windows SDK. In a Developer Command Prompt, run these commands with the
-path to your Build Tools installation.
+For a native Windows ARM64 build, install the ARM64 MSVC component and Windows SDK. In a Developer Command Prompt, run these commands with the path to your Build Tools installation.
 
 ```cmd
 call "C:\path\to\BuildTools\Common7\Tools\VsDevCmd.bat" -arch=arm64 -host_arch=arm64
@@ -135,16 +132,19 @@ set CC_aarch64_pc_windows_msvc=clang-cl
 cargo build --locked --target aarch64-pc-windows-msvc
 ```
 
-On November 30, the Windows 11 ARM64 VM built and ran a native ARM64
-2.0 development executable. It used Visual Studio Build Tools 17.14.35,
-MSVC 14.44.35207, Windows SDK 10.0.26100.0 and Rust 1.99.1.
-LLVM 23.1.2 ran under x64 emulation and compiled for ARM64.
-
 Keep server state and saved connections on a filesystem that enforces Windows access control lists, such as NTFS. [Testing](record/testing.md#windows) lists the Windows-only test commands.
 
-If the build cannot find `clang-cl`, add the Visual Studio LLVM tools to
-`PATH` in the developer terminal. Use `just verify-yyjson` to check the
-parser files if compilation reports a problem in the vendored source.
+If the build cannot find `clang-cl`, add the Visual Studio LLVM tools to `PATH` in the developer terminal. Use `just verify-yyjson` to check the parser files if compilation reports a problem in the vendored source.
+
+### Check Windows ARM64 packages locally
+
+In a fresh checkout and a native Windows ARM64 developer shell with the [ARM64 build tools](#windows-builds), ARM64 Python and Node, Git Bash, `uv` and `jq`, run:
+
+```bash
+bash scripts/stage_windows_arm64_packages.sh
+```
+
+The script builds the packages, tests them in temporary directories, and writes passing candidates to `dist/windows-arm64-packages/`. The package runners check feeding, following with `--one`, serving over loopback and MCP over stdio. The installed Windows service has a separate [smoke test](record/testing.md#windows).
 
 ## Portable Node view backend
 

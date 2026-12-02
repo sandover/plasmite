@@ -39,7 +39,7 @@ docs/
 ├── README.md                                  — Docs index; start here if you don't know what you need yet
 │
 │   Top-level reference
-├── building.md                                — Build system + vendoring; read when touching build/release tooling
+├── building.md                                — Build system, vendoring + release target baselines; read when touching build/release tooling
 ├── cli.md                                     — CLI guide; read when predicting how reads start, gaps, input/output formats, or exit codes
 ├── api-examples.md                             — Read when opening a pool, resuming a read, or waiting for a tagged reply
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
@@ -71,10 +71,10 @@ docs/
 ├── record/architecture.md                      — Implementation architecture; read when changing internals or layering
 ├── record/vocabulary.md                        — Read when reviewing proposed 2.0 names and behavior across interfaces
 ├── record/testing.md                           — Test strategy + commands; read when adding/fixing tests
-├── record/releasing.md                         — Release policy + versioning; read for what/why (mechanics live in release skill)
+├── record/releasing.md                         — Release policy, support tiers + versioning; read for what/why (mechanics live in release skill)
 ├── record/upgrading-2.0.md                    — Read when moving any 1.x application, script, HTTP or MCP client to 2.0
 ├── record/plaintext-format-review.md          — Read when deciding long-lived plaintext limits, JSON semantics, or independent recovery
-├── record/distribution.md                      — Supported platforms, install channels, and SDK layout; read when adding a channel or platform
+├── record/distribution.md                      — Read when installing Plasmite, checking platform requirements, or linking the C SDK
 ├── ../include/plasmite.h                       — C ABI header; read for stability contract, ownership rules, linking
 ├── record/serving.md                           — Read when sharing pools, setting browser trust, or operating a secure server
 │

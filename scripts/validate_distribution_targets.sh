@@ -45,7 +45,7 @@ awk -F'|' '
 
 "$root_dir/scripts/release_channel_targets.sh" cargo_binstall preview rust_target |
   sort -u >"$tmp_dir/manifest-binstall"
-sed -n '/cargo-binstall.*`preview`/,/release-publish smoke gate/p' "$document" |
+grep '^| cargo-binstall.*`preview`' "$document" |
   grep -o '`[^`]*`' |
   tr -d '`' |
   grep -E '^[A-Za-z0-9_]+-[A-Za-z0-9_]+-[A-Za-z0-9_-]+$' |
