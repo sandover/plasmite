@@ -131,7 +131,7 @@ An unfiltered local reader can copy up to sixteen ready records while holding th
 
 ### Plaintext publication and recovery
 
-Plasmite 2.0 recognizes a 1.x file from its header before mapping it and refuses to open it; read its messages with Plasmite 1.3. Plaintext records keep 64-byte alignment. The [2.0 decision memo](../performance/2.0-decision.md#plaintext-cutover-decision-pav7oi) records the measured cost of the cutover.
+Plasmite 2.0 recognizes a 1.x file from its header before mapping it and refuses to open it; read its messages with Plasmite 1.3. Plaintext records keep 64-byte alignment. [Plasmite 2.0 compared with 1.3](../performance/2.0-vs-1.3.md#where-20-is-slower) gives the measured cost of plaintext.
 
 The plaintext ring publishes history through two checked control records. Before reusing retained space, the writer publishes the retired range and keeps its sequence high-water mark. It then writes the new record and publishes its sequence. A reader checks the frame length against the ring before reading the payload. A damaged control can prevent a normal open. The offline extractor can export verified records under the surviving control and reports uncertainty about the latest history. A reader reports corruption if an unchanged publication claims a message whose frame is missing or outside the published range. Recovery tests mix old control and record bytes from before and after an append to check this behavior.
 

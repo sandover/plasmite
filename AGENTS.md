@@ -53,7 +53,7 @@ docs/
 ├── performance/plain-loops.md                  — Read when comparing the documented single-message feed and read loops across languages
 ├── performance/retained-reads.md               — Read when comparing log catch-up, time-based starts, or binding read costs
 ├── performance/language-interfaces.md          — Read when comparing how bindings feed, read, and forward
-├── performance/2.0-decision.md                 — Read when deciding the 2.0 performance floor or checking current-candidate results
+├── performance/2.0-vs-1.3.md                  — Read when comparing 2.0 with 1.3 or checking which workloads got slower
 ├── performance/live-load-model.md             — Read when estimating local delivery for new writer and reader counts
 ├── performance/pool-formats/README.md         — Read when comparing pool formats or repeating the matched trials
 ├── performance/pool-formats/layout-study.md    — Read when comparing record layouts or planning large pools

@@ -260,7 +260,7 @@ binary reads.
 ## What the first comparison favored
 
 The first comparison favored retaining binary for large Lite3 transfers.
-The [2.0 format decision](../2.0-decision.md) weighs this alongside the
+[Plasmite 2.0 compared with 1.3](../2.0-vs-1.3.md) shows the cost alongside the
 JSON workloads and the value of readable pool files. Throughput and
 retention varied by payload. At 250 messages/s, every reader received
 every message on all three platforms.
