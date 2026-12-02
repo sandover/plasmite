@@ -1929,3 +1929,5 @@
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.765116Z","agent":"codex","text":"Debian ARM64 used 2.0 wheels via uv find-links and the npm tarball via a loopback registry. Both short commands worked."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.791183Z","agent":"codex","text":"Codex 0.166.0 used the local guide. Chrome showed the Python build event live and returned two page answers."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.819103Z","agent":"codex","text":"The guide now covers blocked server discovery and project MCP config. Final page choices and Claude sign-in are pending."}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:32:26.759959Z","agent":"codex","text":"The Debian npm registry passed a separate fresh npm install and a native feed/read. Claude Code 2.1.334 is installed."}
+{"version":1,"task_id":"W46LPI","kind":"block","at":"2026-12-02T01:32:26.789065Z","agent":"codex","text":"Claude Code still needs terminal sign-in. The Codex progress page awaits the two optional installation choices."}
