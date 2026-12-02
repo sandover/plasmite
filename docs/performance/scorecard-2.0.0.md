@@ -2,6 +2,8 @@
 
 Three matched rounds compare the release tags `v1.3.0` (`04db8c01`) and `v2.0.0` (`061c2e10`). The Mac runs on physical hardware. The Debian and Windows guests run under VMware Fusion on that Mac. The tables show the median, range, and number of rounds. For capacity, we check one full pool per build and size. Lower is better for time, waiting CPU, and dropped messages.
 
+The CLI and native workers use optimized tag builds. Python and Node use the versioned packages where available. The 1.3.0 ARM64 Python guests and Debian Node use their tag source.
+
 In the local latency test, one CLI sends five messages per second. The clock starts at feed and stops after a waiting reader checks the payload. The Wi-Fi delivery clock starts on the sending Mac and includes an acknowledgement from the checking Mac. Bare TCP echo runs at the same ten messages per second as LAN delivery, once per round.
 
 [Workloads and commands](scorecard.md) · [Evidence catalog](catalog.json) · [Restore instructions](benchmarking.md)
@@ -65,13 +67,81 @@ The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Bot
 
 Restore `release-scorecard-2.0.0/mac` for the complete tables and checked samples.
 
+## Windows ARM64 VM
+
+Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
+
+| Measure | baseline | candidate | Candidate change |
+| --- | --- | --- | --- |
+| Rust peak sustained feed and follow (messages/s) | 10,530 [10,517–10,613], n=3 | 301,057 [291,558–305,145], n=3 | 29× faster |
+| CLI peak sustained pipe feed and follow (messages/s) | 8,448 [8,414–8,496], n=3 | 84,508 [83,829–85,804], n=3 | 10× faster |
+| Waiting reader p50 (ms) | 25.13 [24.95–27.53], n=3 | 1.31 [1.18–1.33], n=3 | 19× faster |
+| Waiting reader p95 (ms) | 49.47 [48.64–49.51], n=3 | 1.7 [1.65–1.82], n=3 | 29× faster |
+| CLI feed process p50 (ms) | 24.59 [24.58–24.91], n=3 | 24.87 [24.71–25.26], n=3 | 1.2% longer |
+| uvx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 2,129 [1,958–2,215], n=3 | — |
+| npx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 4,647 [4,471–5,596], n=3 | — |
+| MCP stdio feed call p50 (ms) | 0.28 [0.27–0.28], n=3 | 0.3 [0.3–0.31], n=3 | 9.6% longer |
+| MCP HTTPS feed call p50 (ms) | 0.6 [0.59–0.64], n=3 | No benchmark Client ID Metadata Document supplied | — |
+| Quiet CLI reader, 16 waiting (% of one core per reader) | 0 [0–0.01953], n=3 | 0 [0–0.02929], n=3 | No CPU time recorded |
+| small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | 1.74× as many |
+| agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | 1.44× as many |
+| Physical ARM board ingest, delivery and idle (board) | Physical board measurements are tracked separately | Physical board measurements are tracked separately | — |
+
+| Measure | baseline | candidate | Candidate change |
+| --- | --- | --- | --- |
+| Rust one message at a time (messages/s) | 10,530 [10,517–10,613], n=3 | 9,185 [9,069–9,245], n=3 | 13% slower |
+| Rust feed and follow in batches of 64 (messages/s) | 1.x has no Rust batch API | 301,057 [291,558–305,145], n=3 | — |
+| Retained CI logs, local (s) | 1.35 [1.23–1.35], n=3 | 1.22 [1.09–1.26], n=3 | 10% less time |
+| Retained CI logs, HTTPS (s) | 1.3 HTTPS replay did not finish before its server was stopped at 166 s | 1.54 [1.48–1.55], n=3 | — |
+| 192 KiB PNG in a 64 MiB pool (messages retained) | 334 [334–334], n=1 | 251 [251–251], n=1 | 25% fewer |
+| PYTHON small JSON handoff (messages/s) | 8,325 [8,239–8,408], n=3 | 13,098 [12,854–13,260], n=3 | 57% faster |
+| PYTHON small JSON feed call (calls/s) | 9,751 [9,623–9,826], n=3 | 17,945 [17,589–18,150], n=3 | 84% faster |
+| PYTHON small JSON read call (calls/s) | 59,231 [58,750–60,373], n=3 | 54,603 [53,518–55,405], n=3 | 7.8% slower |
+| NODE small JSON replay (messages/s) | 1.3.0 only published an x64 Windows package | 55,044 [54,739–58,578], n=3 | — |
+| NODE small JSON feed call (calls/s) | — | 16,545 [16,516–16,747], n=3 | — |
+| NODE small JSON read call (calls/s) | — | 53,486 [53,167–54,540], n=3 | — |
+| GO small JSON replay (messages/s) | The Windows Go cgo binding has no supported SDK integration | The Windows Go cgo binding has no supported SDK integration | — |
+| uvx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 418.91 [391.68–505.16], n=3 | — |
+| npx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 1,162 [1,096–1,186], n=3 | — |
+| Quiet CLI reader, 1 waiting (% of one core per reader) | 0 [0–0.16], n=3 | 0 [0–0], n=3 | No CPU time recorded |
+| Quiet PYTHON reader, 1 waiting (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | No CPU time recorded |
+| Quiet PYTHON reader, 16 waiting (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | No CPU time recorded |
+| Quiet NODE reader, 1 waiting (% of one core per reader) | 1.3.0 only published an x64 Windows package | 0.78 [0.47–0.78], n=3 | — |
+| Quiet NODE reader, 16 waiting (% of one core per reader) | 1.3.0 only published an x64 Windows package | 0.39 [0.35–0.59], n=3 | — |
+
+In a separate pipe round, the 2.0 writer exited after 0.50 s and the last of 100,000 checked messages arrived after 0.92 s. The checker used 0.55 s of CPU. The 1.3 writer and reader both finished in 8.83 s. The headline includes the wait for the last check.
+
+Restore `release-scorecard-2.0.0/windows-arm64` for the complete tables and checked samples.
+
+## Capped Debian ARM64 VM
+
+Debian 13 ARM64 VMware Fusion VM, ext4, Plasmite on 25% of guest CPU 2 with 512 MiB, verifier on guest CPU 3.
+
+| Measure | baseline | candidate | Candidate change |
+| --- | --- | --- | --- |
+| Retained CI logs, local (s) | 1.29 [1.15–1.58], n=3 | 0.47 [0.43–0.56], n=3 | 2.7× faster |
+| Verifier CPU time, local (ms) | 415.52 [386.01–469.56], n=3 | 373.8 [363.19–445.36], n=3 | 10% less time |
+| Server and reader CPU time, local (ms) | 310 [280–370], n=3 | 100 [90–130], n=3 | 3.1× faster |
+| Retained CI logs, HTTPS (s) | 7.21 [6.92–9.3], n=3 | 1.71 [1.61–1.89], n=3 | 4.2× faster |
+| Verifier CPU time, HTTPS (ms) | 640.16 [620.73–644.6], n=3 | 468.2 [406.78–470.16], n=3 | 27% less time |
+| Server and reader CPU time, HTTPS (ms) | 1,730 [1,650–2,270], n=3 | 420 [390–440], n=3 | 4.1× faster |
+
+The verifier checked every record on a separate guest CPU, outside the Plasmite quota. The tables separate its CPU time from the server and reader process CPU time. Both scoped runs reached the 512 MiB ceiling and completed without an out-of-memory kill.
+
+Restore `release-scorecard-2.0.0/debian-capped` for the complete tables and checked samples.
+
 ## How to read the release claims
 
-- **Sub-millisecond delivery.** At five messages per second on the Mac, local delivery went from 51.21 ms to 0.48 ms at p95. Sixteen local readers reached 0.84 ms at p95, while sixteen HTTPS readers reached 3.86 ms. Both figures stop after the last reader checks the message. The image workload took 5.01 ms at p95.
+- **Local delivery.** With one local reader at five messages per second, p95 went from 51.21 ms to 0.48 ms on the Mac and 49.47 ms to 1.70 ms on Windows ARM64. On the Mac, sixteen local readers reached 0.84 ms at p95, while sixteen HTTPS readers reached 3.86 ms and the image workload took 5.01 ms.
 - **More history.** The default pool held 3,173 small readings versus 1,826, or 1.74 times as many. It held 1,763 agent handoffs versus 1,223. A 64 MiB pool held 251 PNGs versus 334 because 2.0 stores the bytes as Base64.
 - **Throughput.** The Mac verified 527,279 piped CLI messages per second in 2.0, up from 42,477. Rust reached 540,713 with batches of 64 and 127,438 one at a time. Node reading small retained messages one at a time fell from about 140,000 to 74,000 messages per second on the Mac.
+- **Waiting.** Sixteen quiet CLI readers used about 0.96% of one core in total in 2.0 on the Mac. On Windows, the CLI and Python counters registered no CPU time during the observation windows, while sixteen Node readers used about 6.25% of one core.
 - **Wi-Fi delivery.** The paced link alone reached 141 ms at p95. In the same runs, 2.0 reached 137 ms over HTTPS and 139 ms over UDP. Across both releases, each transport delivered all 180 sent messages in order. These figures describe this Wi-Fi link.
 
 ## Coverage
+
+The 1.3.0 native Windows ARM64 Node package and the 1.3.0 ARM64 `uvx` and `npx` packages for Linux and Windows are absent. The Windows Go cgo binding has no supported SDK integration.
+
+The first capped Debian run used RAM-backed scratch storage and hit the 512 MiB ceiling while filling pools. Restore `release-scorecard-2.0.0/debian-tmpfs-cap` for the runner and the kernel's memory-limit logs.
 
 The scorecard includes HTTPS MCP timings for 1.3.0. A timed 2.0.0 HTTPS MCP session needs a public benchmark client metadata document. The physical small-device result waits for a separate Raspberry Pi check.

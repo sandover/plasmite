@@ -3,12 +3,14 @@
   "collections": [
     {
       "id": "release-scorecard-2.0.0",
-      "description": "Matched, verified 1.3.0 and 2.0.0 release scorecard, including paced local and physical Wi-Fi delivery.",
+      "description": "Matched, verified 1.3.0 and 2.0.0 release scorecard, with paced local and physical Wi-Fi delivery and capped Debian replay.",
       "labels": [
         "1.3.0",
         "2.0.0",
         "release",
         "macOS",
+        "Debian",
+        "Windows",
         "ARM64",
         "LAN",
         "Wi-Fi"
@@ -21,6 +23,24 @@
           "archive": "plasmite-release-scorecard-2.0.0-mac-2026-12-02.tar.gz",
           "prefix": "mac-verified",
           "sha256": "c71ea5c64e931ff755790aedce794168260efc080bfb380ad1de5321c4379166"
+        },
+        {
+          "id": "windows-arm64",
+          "archive": "plasmite-release-scorecard-2.0.0-windows-2026-12-02.tar.gz",
+          "prefix": "windows-results",
+          "sha256": "68ab65e7f1a3957cbb438e78e8a9064cf3db8cec7fc93edb48f4dd094d1fdc84"
+        },
+        {
+          "id": "debian-capped",
+          "archive": "plasmite-release-scorecard-2.0.0-debian-capped-ext4-2026-12-02.tar.gz",
+          "prefix": "debian-ext4-capped",
+          "sha256": "0ed57e64f0475da657b7104baaf8a865338bf27d5e8617c6f8aef9e7110cffa4"
+        },
+        {
+          "id": "debian-tmpfs-cap",
+          "archive": "plasmite-release-scorecard-2.0.0-debian-2026-12-02.tar.gz",
+          "prefix": "debian-capped",
+          "sha256": "0da1e5f259efcf92f96401ced2063e762752bf12e27effd6a2b02dc33eb13ec7"
         }
       ]
     },
