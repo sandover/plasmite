@@ -2017,3 +2017,7 @@
 {"version":1,"task_id":"RDLCCL","kind":"claim","at":"2026-12-02T22:10:09.348617Z","agent":"sol@mac"}
 {"version":1,"task_id":"RDLCCL","kind":"result","at":"2026-12-02T22:10:43.802689Z","agent":"sol@mac","text":"Build-only run 46982149191 for frozen f7003bfebe1a5107483869f2863dc9cfc9aba05d."}
 {"version":1,"task_id":"HP34XY","kind":"done","at":"2026-12-02T22:11:40.392234Z","agent":"sol@mac","text":"Consolidated Node replay and fixed inbound anchors. The archived Mac comparison checks all records for 0, 1, 2, 8 and 17 tags using optimized f7003bfe against published 1.3.0. The catalog verified 184 archives."}
+{"version":1,"task_id":"SODKK6","kind":"result","at":"2026-12-02T22:18:58.881535Z","text":"Superseding freeze d3520e3c956b900bb7fb0b9be2379dfba859d8be: preserve Windows Python CLI exit codes; just check passed."}
+{"version":1,"task_id":"RDLCCL","kind":"result","at":"2026-12-02T22:18:58.92617Z","agent":"sol@mac","text":"Run 46982149191 found a Windows Python launcher exit-code bug. Build-only run 46983679263 builds the verified fix."}
+{"version":1,"task_id":"RDLCCL","kind":"done","at":"2026-12-02T22:32:08.176439Z","agent":"sol@mac","text":"Build-only run 46983679263 succeeded at d3520e3c956b900bb7fb0b9be2379dfba859d8be. Staged its SDK, native Python wheel and assembled npm package on the Mac, Debian ARM64 and Windows ARM64. The CLIs report 2.0.1 and the staged manifests record the run, source commit and binary checksums."}
+{"version":1,"task_id":"SFHWCI","kind":"claim","at":"2026-12-02T22:32:08.205132Z","agent":"sol@mac"}
