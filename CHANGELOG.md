@@ -6,35 +6,47 @@ All notable changes to this project will be documented in this file.
 
 ## [2.0.0] - 2026-12-01
 
-Plasmite 2.0 gives programs, agents, and devices the same three operations everywhere. Use `feed` to write a message, `follow` to wait for new ones, and `fetch` to read retained history and stop. Pools now store readable JSON on disk.
+**Upgrading from 1.x?** 2.0 can't open 1.x pools, and HTTP clients and servers must upgrade together. See [Upgrading from 1.x](#upgrading-from-1x).
 
-**Upgrading from 1.x?** Export any history you want to keep with 1.3, then import it into a new 2.0 pool. Upgrade HTTP clients and servers together. The [upgrade guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/upgrading-2.0.md) covers command replacements, library updates, and signing in again.
+## Highlights
 
-### Read, write, and recover messages
+### Plaintext pools
 
-- **Inspect a pool with ordinary tools.** A stopped pool exposes its retained JSON messages to tools like `grep` and `jq`. The documented file format and independent reader let you verify and recover retained messages. JSON keeps signed 64-bit integers exact and carries byte fields with explicit type information. [Pool file format](https://github.com/sandover/plasmite/blob/v2.0.0/spec/plaintext/v1/SPEC.md)
-- **Resume where you left off.** Start by sequence, time, or recent count, and filter by tags. Save the last sequence you handled and pass it as `after`. Local and HTTPS readers report the missing range if the pool has overwritten messages. [Reading and resuming](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cli.md#reading)
-- **Connect ordinary commands and libraries.** The terminal shows one compact line per message. Pipes carry complete JSON, including tags and typed bytes, so you can forward a message without reconstructing it. Local and HTTPS writes return a sequence and time. You can validate and commit a whole batch over either path. [CLI guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cli.md) · [API examples](https://github.com/sandover/plasmite/blob/v2.0.0/docs/api-examples.md)
+Pools are now plaintext files of JSON messages, replacing 1.x's binary format, so you can read them with `grep`, `jq` or any text tool. [Specification of the format.](https://github.com/sandover/plasmite/blob/v2.0.0/spec/plaintext/v1/SPEC.md)
 
-### Share pools with agents and devices
+### Faster for most workloads
 
-- **Give agents a shared inbox and a progress page.** The MCP tools support the same feed, follow, and fetch model, with tag filters and a position to resume from. The browser can show what an agent is doing, accept answers, and display the first live event from the app. OpenCode can also start a turn from a matching pool message through the MCP Events beta. [Agent setup guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/setup-with-an-agent.md) · [Agent coordination and event support](https://github.com/sandover/plasmite/blob/v2.0.0/docs/agents.md)
-- **Share a pool with a person or a program.** Add a description and sample message. Give readers read-only access, or let a writer post under a named key. HTTPS keeps quiet follows open, and the server records the key name on authenticated writes. Devices and libraries can set a separate source label. [Serving guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/serving.md)
-- **Connect small devices over UDP or serial.** UDP devices can send JSON or raw bytes with no storage acknowledgment. A serial bridge on macOS and Linux can collect readings into one pool and send commands from another. [Device recipes](https://github.com/sandover/plasmite/blob/v2.0.0/docs/cookbook.md#collect-sensor-readings-over-udp)
+Compared with 1.3, most workloads see lower latency, higher throughput, and lower CPU use. Waiting on a message takes negligible CPU. [Performance reports](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/2.0-decision.md)
 
-### Use it from your language and platform
+### MCP for agents, with nothing to install
 
-- **Keep a message and read only what you need.** Rust, C, Go, Python, and Node return messages that outlive the reader. Inspect metadata or one field without decoding the whole payload, or forward the message to another pool. Python has an asyncio API, Go supports context deadlines, and Node can connect over HTTP without a native add-on. [API reference](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/vocabulary.md)
-- **Run without a global install.** Use `uvx plasmite` or `npx -y plasmite`. Linux and Windows ARM64 now have native Python and npm packages with a bundled CLI, plus downloadable CLI and C SDK archives. Linux ARM64 requires glibc 2.35 or newer. [Install options](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/distribution.md#install-matrix)
+Agents' access to pools is improved with a better Plasmite MCP server; MCP clients don't need to install Plasmite. [Plasmite for agents](https://github.com/sandover/plasmite/blob/v2.0.0/docs/agents.md)
 
-### Performance differences when upgrading from 1.3
+### Share a pool with a key
 
-- **Live delivery takes less idle work.** Local writers wake waiting readers on Linux, Windows, and macOS 14.4 or newer. In one Windows VM comparison, sixteen idle CLI followers used 0.31% of a core, down from 2.37%. HTTPS delivered every matching message to more than 1,000 readers at 20 writes per second in the tested workload. Windows x64 fell behind at 100 writes per second. [Live delivery measurements](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/language-boundary-results/wakeups/README.md) · [Server capacity](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/watcher-capacity/README.md)
-- **Some workloads have trade-offs.** The measured Node replay of 14,000 small, untagged messages took 24% longer on macOS and 41% longer on the Debian ARM64 VM. A same-size plaintext pool held about 25% fewer of the test PNGs, and saturated Python image handoffs processed about 22% fewer images per second. On the quarter-core Debian VM, replaying 10,000 HTTPS logs took 5.11 s with the verifier sharing the quota and 1.40 s with it on another CPU. [Replay and constrained-host measurements](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/language-interfaces.md#feed-and-replay-changes) · [Image workload](https://github.com/sandover/plasmite/blob/v2.0.0/docs/performance/2.0-decision.md#misses-and-recommended-responses)
+Sharing a pool over HTTPS is now based on keys: create a key on the server and give it to the remote user. Remote access can be read-only. Each key's name is recorded on the messages written with it; you can revoke one key without affecting the others. [Serving guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/serving.md)
 
-### Compatibility changes
+### UDP and serial devices without Plasmite installed
 
-2.0 removes binary pools, direct reads of 1.x pools, and Lite3 input and output. The `tap` command and several legacy read, replay, and server flags are gone. Go imports move to `/v2`, C callers need to rebuild against the 2.0 SDK, and old environment overrides need to come out of startup scripts. See the [upgrade guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/upgrading-2.0.md) for the full list and the export and import procedure.
+A device can send messages as plain UDP datagrams, in JSON or raw bytes, without Plasmite installed on the device. The new `pls bridge` command does the same for serial devices on macOS and Linux, and can send commands back. [Device wire protocol](https://github.com/sandover/plasmite/blob/v2.0.0/spec/udp/v2/SPEC.md)
+
+### One API across languages
+
+The CLI, Rust, C, Go, Python and Node now use the same verbs, read options and message fields, so code reads alike in every language. Python gains an asyncio API, and Go reads accept context deadlines. [API examples](https://github.com/sandover/plasmite/blob/v2.0.0/docs/api-examples.md)
+
+### More platforms
+
+Native Python and npm packages now cover macOS, Linux and Windows on both x64 and ARM64, with the CLI bundled. Release archives add Linux ARM64 and Windows ARM64, plus a preview build for 32-bit Raspberry Pis. [Install options](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/distribution.md#install-matrix)
+
+## Upgrading from 1.x
+
+The [upgrade guide](https://github.com/sandover/plasmite/blob/v2.0.0/docs/record/upgrading-2.0.md) covers each step. In short:
+
+- **Pools:** 2.0 can't open 1.x pool files. Export the history you want to keep with 1.3, then feed it into a new 2.0 pool.
+- **Commands:** 2.0 removes `tap`, `--where`, `--retry`, `--replay`, `-f/--file`, `--create-size`, `--data-only`, `duplex --me` and the options that skipped lost messages. Reads now always report lost messages. Lite3 input and output are gone; use JSON.
+- **Servers and clients:** upgrade HTTP clients and servers together. Browser users sign in again, and HTTPS MCP clients need Client ID Metadata Document support.
+- **Libraries:** Go imports move to `github.com/sandover/plasmite/bindings/go/v2`. C programs rebuild against the 2.0 header, where the `plsm_` prefix becomes `pls_`. Replay calls and the `max_messages` and `timeout_ms` read options are gone.
+- **Environment:** remove `PLASMITE_ACCESS_HOME` and `PLASMITE_LIB_DIR`. Run `pls access connect` once for each server instead.
 
 ## [1.3.0] - 2026-11-10
 

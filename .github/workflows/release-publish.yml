@@ -354,19 +354,7 @@ jobs:
 
           ## Install
 
-          ### Homebrew (macOS and Linux x64)
-          \`\`\`bash
-          brew install sandover/tap/plasmite
-          \`\`\`
-
-          ### Manual install
-          Linux ARMv7 SDK tarballs are preview builds.
-          Download the SDK archive for your platform and verify it against \`sha256sums.txt\` before extracting it. See the [distribution guide](https://github.com/${{ github.repository }}/blob/${TAG}/docs/record/distribution.md) for platform requirements and SDK setup.
-
-          ### From source
-          \`\`\`bash
-          cargo install --locked --git https://github.com/${{ github.repository }} --tag ${TAG} plasmite
-          \`\`\`
+          See the [README](https://github.com/${{ github.repository }}/blob/${TAG}/README.md#install). The archives below hold the CLI and C SDK for each platform; check them against \`sha256sums.txt\`.
           BODY
           # Trim leading whitespace from heredoc indentation.
           sed 's/^          //' /tmp/release-body.md > /tmp/release-body-clean.md

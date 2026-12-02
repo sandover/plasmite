@@ -20,7 +20,7 @@ Before you start, note the target (`vX.Y.Z`), the previous release tag, and whet
 ### 1. Prepare the candidate
 
 1. Check `gh auth status`, and keep a clean checkout of `../homebrew-tap` beside this one.
-2. Read the diff since the previous release and finish the changelog (see [Release notes](#release-notes)). Give the release its date and add an empty `[Unreleased]` heading above it. The publish workflow uses that section as the release notes and adds install instructions.
+2. Read the diff since the previous release and finish the changelog (see [Release notes](#release-notes)). Give the release its date and add an empty `[Unreleased]` heading above it. The publish workflow uses that section as the release notes and adds a link to the README's install section.
 3. Run `bash scripts/bump_version.sh <version>`, then `bash scripts/check-version-alignment.sh`.
 4. Run `just release-gate` and `just audit`. For hot-path or storage changes, compare against the previous release on the same host as [benchmarking](../performance/benchmarking.md) describes; routine patches need no benchmark.
 5. A local dry run stops here. Otherwise commit and push the candidate with a clean working tree, then wait for CI on that exact commit:
