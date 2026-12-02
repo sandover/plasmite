@@ -2638,3 +2638,7 @@
 {"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-02T02:23:35.379787Z","data":{"id":"AXU7WQ","agent_id":"codex","ts":"2026-12-02T02:23:35.379787Z"}},{"type":"state","ts":"2026-12-02T02:23:35.379787Z","data":{"id":"AXU7WQ","state":"doing","ts":"2026-12-02T02:23:35.379787Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-12-02T02:26:51.218295Z","data":{"id":"AXU7WQ","ts":"2026-12-02T02:26:51.218295Z"}},{"type":"state","ts":"2026-12-02T02:26:51.218295Z","data":{"id":"AXU7WQ","state":"done","ts":"2026-12-02T02:26:51.218295Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-12-02T02:28:00.800614Z","data":{"id":"KL3GBM","ts":"2026-12-02T02:28:00.800614Z"}},{"type":"state","ts":"2026-12-02T02:28:00.800614Z","data":{"id":"KL3GBM","state":"done","ts":"2026-12-02T02:28:00.800614Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-02T17:40:15.865252Z","data":{"id":"JGB6OP","state":"canceled","ts":"2026-12-02T17:40:15.865252Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-02T17:48:01.487044Z","data":{"id":"473WRH","state":"done","ts":"2026-12-02T17:48:01.487044Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-02T17:48:01.516562Z","data":{"id":"LKMOXH","state":"done","ts":"2026-12-02T17:48:01.516562Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-02T17:48:01.54475Z","data":{"id":"PB6BSW","state":"done","ts":"2026-12-02T17:48:01.54475Z"}}]}

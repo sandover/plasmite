@@ -39,9 +39,11 @@ Or register the MCP server in your harness yourself. (`uvx` runs plasmite withou
 
 ```bash
 uvx plasmite pool create project
-claude mcp add --transport stdio plasmite -- uvx plasmite mcp
+claude mcp add --scope local --transport stdio plasmite -- uvx plasmite mcp
 codex mcp add plasmite -- uvx plasmite mcp
 ```
+
+Restart any agent sessions that were open when you registered the server. If a client times out on its first launch, run `uvx plasmite --version` in the same environment to warm its cache, then restart the session.
 
 ### Usage
 
@@ -57,10 +59,12 @@ You can watch the action in a terminal:
 
 ```console
 $ uvx plasmite follow project
-12:16:02  #1  claude-code  task  {"from":"lead","text":"Fix the login redirect. auth takes the code, tests takes the tests."}
-12:31:47  #2  claude-code  handoff  {"from":"auth","text":"Redirect fixed on branch fix-login"}
-12:40:15  #3  claude-code  handoff  {"from":"tests","text":"Login tests pass on fix-login"}
+12:16:02  #1  instruction  {"from":"lead","text":"Fix the login redirect. auth takes the code, tests takes the tests."}
+12:31:47  #2  handoff  {"from":"auth","text":"Redirect fixed on branch fix-login"}
+12:40:15  #3  handoff  {"from":"tests","text":"Login tests pass on fix-login"}
 ```
+
+To watch in a browser, run `uvx plasmite serve`, open the local `/ui` address it prints, and select `project`.
 
 [Plasmite for agents](docs/agents.md) covers handoffs, asking and waiting for an answer, and more patterns.
 

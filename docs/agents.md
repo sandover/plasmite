@@ -168,7 +168,7 @@ OpenCode starts a turn and summarizes the message. A message without the `handof
 
 ## Conventions that help
 
-- **Put the agent's role in `data.from`.** A local MCP server labels its writes with the client's name, such as `claude-code`, so agents sharing a client look alike without it.
+- **Put the agent's role in `data.from`.** Two Claude Code sessions can share the same client name. The role tells readers which session posted the message.
 - **Give each agent its own key** when agents write through a server. Plasmite records the key name in `meta.sender`, so a shared key gives all writes the same sender.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
 - **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`. The default is 1 MiB.
@@ -187,7 +187,7 @@ codex mcp add plasmite -- plasmite mcp
 
 Other clients take the same command in their configuration: `{"mcpServers": {"plasmite": {"command": "plasmite", "args": ["mcp"]}}}`. Without an install, register a runner as in [Connect a team](#connect-a-team), and run its version command once first: the first download can take longer than the client's startup wait. [Runner options](record/distribution.md#run-without-installing)
 
-The local server labels writes with the client's name. To choose the label, register `plasmite mcp --source NAME`.
+When a client sends its name during MCP initialization, the local server uses it as `meta.source`. To set a source explicitly, register `plasmite mcp --source NAME`.
 
 **For HTTPS access**, use the shared server's `/mcp` endpoint. The client and browser must both trust the server's certificate, and the client must support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in. The [serving guide](record/serving.md#connect-an-ai-client) covers the server and access key.
 
