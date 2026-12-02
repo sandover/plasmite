@@ -18,17 +18,17 @@ Pools are now plaintext files of JSON messages, replacing 1.x's binary format, s
 
 Compared with 1.3, most workloads see lower latency, higher throughput, and lower CPU use. Waiting on a message takes negligible CPU. [Comparison with 1.3](https://github.com/sandover/plasmite/blob/main/docs/performance/2.0-vs-1.3.md)
 
-### A better MCP server for agents
-
-Agents reach pools through Plasmite's improved MCP server. The server runs Plasmite; the agents' MCP clients don't need it. A client on another machine connects to the server over HTTPS. A client on the server's machine starts it with `uvx plasmite mcp` or `npx -y plasmite mcp`, which fetch Plasmite on first use with no separate install. [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
-
 ### Share a pool with a key
 
-Sharing a pool over HTTPS is now based on keys: create a key on the server and give it to the remote user. Remote access can be read-only. Each key's name is recorded on the messages written with it; you can revoke one key without affecting the others. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
+Sharing a pool over HTTPS is now based on keys: create a key on the server and give it to the remote user. Access can be read-only, and can be revoked. Each key's name is recorded on the messages written with it. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
+
+### MCP access with nothing to install
+
+When you serve pools, other people's agents can use them -- even without installing Plasmite. Give them the server's address and an access key, and their MCP client connects over HTTPS. [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
 
 ### UDP and serial devices without Plasmite installed
 
-A device can send messages as plain UDP datagrams, in JSON or raw bytes, without Plasmite installed on the device. The new `pls bridge` command does the same for serial devices on macOS and Linux, and can send commands back. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
+A device can send messages as plain UDP datagrams, in JSON or raw bytes, without Plasmite installed on the device. For a device on a USB serial or UART line, the new `pls bridge` command runs on the computer it's plugged into: it stores the device's readings in one pool and sends messages from a second pool back to the device as commands. It runs on macOS and Linux. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
 
 ### One API across languages
 
