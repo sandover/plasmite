@@ -208,7 +208,8 @@ function createMessageView(backend, seq, timestampNs) {
     seq: normalizeMessageSeq(seq),
     time: timestampNs,
   };
-  Object.defineProperties(message, messageProperties);
+  Object.defineProperty(message, "data", messageProperties.data);
+  Object.defineProperty(message, "meta", messageProperties.meta);
   messages.set(message, new MessageReference(backend));
   return Object.freeze(message);
 }

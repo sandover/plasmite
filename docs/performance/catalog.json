@@ -1522,6 +1522,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "node-replay-getters-utf8-mac-2026-12-02",
+          "archive": "node-replay-getters-utf8-mac-2026-12-02.tar.gz",
+          "prefix": "node-replay-getters-utf8-mac-2026-12-02",
+          "sha256": "2bdaf919ac75975d5afbafa932a4a9ea7a0841016ad1f249de12d037af44164f"
+        },
+        {
           "id": "node-replay-2.0.1-f7003bfe-mac",
           "archive": "node-replay-2.0.1-f7003bfe-mac.tar.gz",
           "prefix": "node-replay-2.0.1-f7003bfe-mac",

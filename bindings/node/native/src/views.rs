@@ -242,13 +242,8 @@ impl NativeView {
             }
             3 => env.create_double(value.integer as f64)?.into_unknown(),
             4 => env.create_double(value.real)?.into_unknown(),
-            5 => env
-                .create_string(
-                    std::str::from_utf8(unsafe {
-                        std::slice::from_raw_parts(value.bytes, value.len)
-                    })
-                    .map_err(|e| Error::from_reason(e.to_string()))?,
-                )?
+            // The checked snapshot owns this UTF-8 span for the call.
+            5 => unsafe { env.create_string_from_c_char(value.bytes.cast(), value.len) }?
                 .into_unknown(),
             _ => return Err(Error::from_reason("unsupported view scalar")),
         })

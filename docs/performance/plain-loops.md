@@ -125,6 +125,36 @@ The two-tag runs overlap. The other four shapes were faster in every measured pa
 python3 scripts/benchmark_catalog.py restore plain-loops node-replay-2.0.1-f7003bfe-mac OUTPUT
 ```
 
+### Two short tags and oversized tags
+
+A follow-up on the M5 Pro Mac compared published 1.3.0, a local 2.0.1 release
+build at `c8522ff7`, and a candidate with two Node binding changes. The
+candidate defines the message's two lazy getters individually. Each message
+previously paid for JavaScript to enumerate a collection of property
+descriptors. The add-on also passes string bytes directly to V8. The snapshot
+parser has already checked their UTF-8 encoding.
+
+Twelve rounds on Node 26.13.0 rotated all six build orders twice after a
+warm-up. Each fresh process checked every sequence, payload and tag in order
+through the public retained reader. Times are median milliseconds with
+minimum and maximum in parentheses.
+
+| Tags per message | Messages | 1.3.0 | 2.0.1 before | Local candidate |
+| --- | ---: | ---: | ---: | ---: |
+| 2 short | 14,000 | 78.3 (76.0–80.9) | 78.1 (76.1–83.1) | 70.0 (67.1–76.3) |
+| 128 short | 3,200 | 113.5 (111.1–130.4) | 81.6 (80.0–85.5) | 74.6 (72.6–75.9) |
+| 2, including an 8 KiB tag | 2,000 | 29.1 (28.2–29.8) | 32.3 (30.0–33.5) | 31.3 (28.7–32.6) |
+
+The candidate beat both earlier builds in every round with two or 128 short
+tags. With the 8 KiB tag last, reading both tags still took 7.5% longer than
+1.3. Stopping after the first tag took 25.2 ms on the candidate and 27.6 ms
+on 1.3. The archive includes the zero-, one-, eight- and seventeen-tag
+comparisons, metadata-only and payload-only reads, and a 16 KiB payload.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-replay-getters-utf8-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader closes or the pool overwrites the record. A read now takes the snapshot and its metadata location in one call across the Go and native boundary. When callers ask for tags, Go decodes the metadata from its existing copy. The JSON writer now serializes checked data directly, preserving sorted keys, the last value of a repeated key, and native byte fields as Base64. `Data()` still returns a copy the caller can modify.
