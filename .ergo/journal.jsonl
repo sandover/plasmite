@@ -1931,3 +1931,6 @@
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:30:50.819103Z","agent":"codex","text":"The guide now covers blocked server discovery and project MCP config. Final page choices and Claude sign-in are pending."}
 {"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:32:26.759959Z","agent":"codex","text":"The Debian npm registry passed a separate fresh npm install and a native feed/read. Claude Code 2.1.334 is installed."}
 {"version":1,"task_id":"W46LPI","kind":"block","at":"2026-12-02T01:32:26.789065Z","agent":"codex","text":"Claude Code still needs terminal sign-in. The Codex progress page awaits the two optional installation choices."}
+{"version":1,"task_id":"W46LPI","kind":"open","at":"2026-12-02T01:37:42.394333Z","text":"Resume the Debian rehearsal with the signed-in Codex client and a Node-only environment."}
+{"version":1,"task_id":"W46LPI","kind":"claim","at":"2026-12-02T01:37:42.424868Z","agent":"codex"}
+{"version":1,"task_id":"W46LPI","kind":"result","at":"2026-12-02T01:37:49.99634Z","agent":"codex","text":"Brandon decided (Dec 1): this rehearsal blocks publishing 2.0."}
