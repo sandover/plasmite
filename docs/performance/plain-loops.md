@@ -422,6 +422,27 @@ messages. The archive also covers repeated iteration and dense short lists.
 python3 scripts/benchmark_catalog.py restore plain-loops node-bulk-tag-iteration-mac-2026-12-02 OUTPUT
 ```
 
+### Multi-tag Node replay against 1.3.0
+
+Twelve alternating rounds compared the published 1.3.0 Node package with a
+local release build of 2.0 at `c182cb4a` on a physical M5 Pro Mac running
+macOS 27.2.1 and Node 26.13.0. Each fresh process replayed 14,000 small
+messages and checked every sequence number, payload and tag in order. The
+loop checked the tag array directly on 1.3 and spread the tag view into an
+array on 2.0. Each message carried the same short labels. The table gives
+median elapsed milliseconds (minimum–maximum), excluding one warm-up per
+build and tag count.
+
+| Tags per message | 1.3.0, ms | Local 2.0, ms | 2.0 elapsed time | Rounds 2.0 won |
+| ---: | ---: | ---: | ---: | ---: |
+| 2 | 76.1 (75.1–80.4) | 82.2 (81.3–88.4) | +8.1% | 0/12 |
+| 8 | 94.0 (92.5–96.6) | 88.0 (86.5–97.6) | −6.3% | 10/12 |
+| 17 | 123.2 (121.6–130.8) | 96.5 (95.2–100.8) | −21.7% | 12/12 |
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops node-multi-tag-head-to-head-mac-2026-12-02 OUTPUT
+```
+
 ## Go replay with direct JSON output
 
 Go keeps one snapshot copy so a message stays valid after the reader
