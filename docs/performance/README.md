@@ -2,7 +2,8 @@
 
 Plasmite measures how fast programs can write, deliver and read messages, what a waiting reader costs, and how much history a pool holds.
 
-- [Compare 2.0 with 1.3](2.0-vs-1.3.md) for the release results and trade-offs.
+- [Read the release scorecard for 2.0.0 and 1.3.0](scorecard-2.0.0.md) for the runs on the release tags.
+- [Compare 2.0 with 1.3](2.0-vs-1.3.md) for the performance trade-offs and their context.
 - [Run the release scorecard](scorecard.md) to compare two builds with the same checked workloads.
 - [Read the benchmark rules and restore samples](benchmarking.md) using the [catalog](catalog.json).
 

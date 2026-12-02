@@ -316,6 +316,10 @@ def summarize(rows):
     ]
 
 
+def multiple(value):
+    return f"{value:,.0f}" if value >= 10 else f"{value:.2g}"
+
+
 def change(baseline, candidate, unit):
     if not baseline or not candidate or "median" not in baseline or "median" not in candidate:
         return "—"
@@ -331,14 +335,14 @@ def change(baseline, candidate, unit):
     proportion = f"{percent:.0f}%" if percent >= 10 else f"{percent:.1f}%"
     if unit in ("ns", "ms", "s"):
         if 0 < ratio <= 0.5:
-            return f"{1 / ratio:.2g}× faster"
+            return f"{multiple(1 / ratio)}× faster"
         return f"{proportion} {'less time' if ratio < 1 else 'longer'}"
     if unit in ("calls/s", "messages/s"):
         if ratio >= 2:
-            return f"{ratio:.2g}× faster"
+            return f"{multiple(ratio)}× faster"
         return f"{proportion} {'slower' if ratio < 1 else 'faster'}"
     if unit == "messages retained" and ratio >= 1:
-        return f"{ratio:.3g}× as many"
+        return f"{amount(ratio)}× as many"
     if unit == "% of one core per reader":
         return f"{proportion} {'less' if ratio < 1 else 'more'} CPU"
     return f"{proportion} {'fewer' if ratio < 1 else 'more'}"
@@ -347,9 +351,8 @@ def change(baseline, candidate, unit):
 def amount(value):
     if abs(value) >= 1_000:
         return f"{value:,.0f}"
-    if abs(value) >= 0.1:
-        return f"{value:.2f}".rstrip("0").rstrip(".")
-    return f"{value:.3g}"
+    precision = 2 if abs(value) >= 0.1 else 5
+    return f"{value:.{precision}f}".rstrip("0").rstrip(".")
 
 
 def display(sample):

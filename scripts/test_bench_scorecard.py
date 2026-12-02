@@ -37,6 +37,7 @@ class ScorecardTests(unittest.TestCase):
         self.assertEqual(change({"median": 0}, {"median": 5}, "ms"), "Rose from zero")
         self.assertEqual(change({"median": 100}, {"median": 53}, "messages/s"), "47% slower")
         self.assertEqual(change({"median": 50}, {"median": 100}, "s"), "100% longer")
+        self.assertEqual(change({"median": 50}, {"median": 0.5}, "ms"), "100× faster")
         self.assertEqual(change({"median": 59_850}, {"median": 126_700}, "messages/s"), "2.1× faster")
         self.assertEqual(change({"median": 1_826}, {"median": 3_173}, "messages retained"), "1.74× as many")
         self.assertEqual(display({"median": 12458, "min": 1.2, "max": 13500, "n": 3}),

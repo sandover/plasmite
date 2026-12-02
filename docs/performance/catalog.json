@@ -2,6 +2,29 @@
   "version": 1,
   "collections": [
     {
+      "id": "release-scorecard-2.0.0",
+      "description": "Matched, verified 1.3.0 and 2.0.0 release scorecard, including paced local and physical Wi-Fi delivery.",
+      "labels": [
+        "1.3.0",
+        "2.0.0",
+        "release",
+        "macOS",
+        "ARM64",
+        "LAN",
+        "Wi-Fi"
+      ],
+      "report": "docs/performance/scorecard-2.0.0.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "plasmite-release-scorecard-2.0.0-mac-2026-12-02.tar.gz",
+          "prefix": "mac-verified",
+          "sha256": "c71ea5c64e931ff755790aedce794168260efc080bfb380ad1de5321c4379166"
+        }
+      ]
+    },
+    {
       "id": "pool-formats",
       "description": "Matched feed, checked read, live delivery, memory, retention, and durability.",
       "labels": [
