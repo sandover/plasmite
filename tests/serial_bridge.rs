@@ -162,6 +162,29 @@ fn serial_bridge_keeps_reading_after_an_oversized_frame() {
     logs.join().unwrap();
 }
 
+#[test]
+fn an_idle_serial_bridge_wakes_on_shutdown() {
+    let dir = tempfile::tempdir().unwrap();
+    let client = LocalClient::new().with_pool_dir(dir.path());
+    for name in ["readings", "commands"] {
+        client
+            .create_pool(&PoolRef::name(name), PoolOptions::new(65536))
+            .unwrap();
+    }
+    let (mut child, _port, _log, logs) = start_bridge(dir.path());
+    // The bridge has announced readiness and can be blocked in its work wait.
+    // SAFETY: This process owns the child and has not reaped it.
+    assert_eq!(
+        unsafe { libc::kill(child.0.id() as libc::pid_t, libc::SIGTERM) },
+        0
+    );
+    assert!(
+        support::cli::wait_within(&mut child.0, Duration::from_secs(2), "serial shutdown")
+            .success()
+    );
+    logs.join().unwrap();
+}
+
 fn start_bridge(
     directory: &std::path::Path,
 ) -> (

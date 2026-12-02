@@ -35,15 +35,16 @@ mod native {
     use plasmite::api::internal::{
         LocalPoolTransport, SerialDecoder, SerialEvent, decode_device_feed, encode_serial_command,
     };
+    use plasmite::api::notify::SharedPoolWaiters;
     use plasmite::api::{Cursor, CursorResult, Durability, Pool};
     use std::fs::{File, OpenOptions};
     use std::io::{self, Read, Write};
     use std::os::fd::AsRawFd;
     use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    use std::os::unix::net::UnixStream;
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::time::Duration;
 
     #[derive(Default)]
     struct Counts {
@@ -81,12 +82,38 @@ mod native {
         }
         let mut port = open_port(&endpoint, options.baud)?;
         let stop = Arc::new(AtomicBool::new(false));
+        let (mut wake, notify) = wake_pair().map_err(|error| {
+            serial_error(&endpoint, "could not open the serial wake socket", error)
+        })?;
+        let mut signals = SignalHandlers(Vec::new());
         for signal in [libc::SIGINT, libc::SIGTERM] {
-            signal_hook::flag::register(signal, stop.clone()).map_err(|error| {
-                serial_error(&endpoint, "could not install shutdown handler", error)
+            signals.0.push(
+                signal_hook::flag::register(signal, stop.clone()).map_err(|error| {
+                    serial_error(&endpoint, "could not install shutdown handler", error)
+                })?,
+            );
+            let writer = notify.try_clone().map_err(|error| {
+                serial_error(
+                    &endpoint,
+                    "could not open the serial shutdown socket",
+                    error,
+                )
             })?;
+            signals.0.push(
+                signal_hook::low_level::pipe::register(signal, writer).map_err(|error| {
+                    serial_error(&endpoint, "could not install shutdown wake", error)
+                })?,
+            );
         }
         let start = commands.header_from_mmap()?;
+        let (_, _subscription) = SharedPoolWaiters::default().subscribe(
+            &commands,
+            || Pool::open(commands.path()).map(Arc::new),
+            move |_| {
+                // A full socket is already readable.
+                let _ = (&notify).write(&[1]);
+            },
+        )?;
         let mut cursor = Cursor::new();
         cursor.seek_to(start.head_off as usize);
         let mut next_seq = start.newest_seq.saturating_add(1);
@@ -199,10 +226,64 @@ mod native {
                 }
             }
             if !active {
-                std::thread::sleep(Duration::from_millis(1));
+                wait_for_work(&port, &mut wake, !pending.is_empty()).map_err(|error| {
+                    serial_error(&endpoint, "could not wait for serial activity", error)
+                })?;
             }
         }
         Ok(CommandResult::ok())
+    }
+
+    struct SignalHandlers(Vec<signal_hook::SigId>);
+
+    impl Drop for SignalHandlers {
+        fn drop(&mut self) {
+            for handler in self.0.drain(..) {
+                signal_hook::low_level::unregister(handler);
+            }
+        }
+    }
+
+    fn wake_pair() -> io::Result<(UnixStream, UnixStream)> {
+        let (reader, writer) = UnixStream::pair()?;
+        reader.set_nonblocking(true)?;
+        writer.set_nonblocking(true)?;
+        Ok((reader, writer))
+    }
+
+    fn wait_for_work(port: &File, wake: &mut UnixStream, writing: bool) -> io::Result<()> {
+        let mut descriptors = [
+            libc::pollfd {
+                fd: port.as_raw_fd(),
+                events: libc::POLLIN | if writing { libc::POLLOUT } else { 0 },
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: wake.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: Both descriptors stay open and the array is writable.
+        if unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) } < 0 {
+            let error = io::Error::last_os_error();
+            return if error.kind() == io::ErrorKind::Interrupted {
+                Ok(())
+            } else {
+                Err(error)
+            };
+        }
+        if descriptors[1].revents & libc::POLLIN != 0 {
+            let mut buffer = [0; 256];
+            // One drain is enough. If a burst fills the socket, the remaining
+            // bytes keep it readable on the next idle turn.
+            match wake.read(&mut buffer) {
+                Ok(_) => {}
+                Err(error) if retry(&error) => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(())
     }
 
     fn publish(
