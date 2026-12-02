@@ -157,6 +157,11 @@ JS
     exit 2
   fi
   "$smoke_python" "$ROOT/scripts/packaged_serve_smoke.py" --cli "$cli_binary" --scratch "$WORKDIR"
+  shim="$WORKDIR/app/node_modules/plasmite/bin/plasmite.js"
+  "$smoke_python" "$ROOT/scripts/packaged_serve_smoke.py" --node-shim "$shim" --scratch "$WORKDIR"
+  version="$(node "$shim" --version | tr -d '\r')"
+  [[ "$version" == 'plasmite '* ]]
+  "$smoke_python" "$ROOT/scripts/package_runner_smoke.py" npx "$TARBALL" "${version#plasmite }"
 )
 
 echo "[smoke] node pack install + runtime ok"

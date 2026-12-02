@@ -78,7 +78,7 @@ class ConsoleCliTests(unittest.TestCase):
                 mock.patch.object(cli.sys, "argv", [str(first), "--version"]), \
                 mock.patch.object(cli.sys, "stderr", stderr), \
                 mock.patch.object(cli.subprocess, "run") as run:
-            self.assertEqual(cli.main(), 1)
+            self.assertEqual(cli.main(), 3)
             run.assert_not_called()
         self.assertIn("install the Plasmite system SDK", stderr.getvalue())
 
@@ -116,7 +116,7 @@ class ConsoleCliTests(unittest.TestCase):
                 mock.patch.object(cli.sys, "argv", [str(wrapper), "--version"]), \
                 mock.patch.object(cli.sys, "stderr", stderr), \
                 mock.patch.object(cli.subprocess, "run") as run:
-            self.assertEqual(cli.main(), 1)
+            self.assertEqual(cli.main(), 3)
             run.assert_not_called()
         self.assertIn("install the Plasmite system SDK", stderr.getvalue())
         self.assertIn("PATH", stderr.getvalue())
@@ -127,10 +127,16 @@ class ConsoleCliTests(unittest.TestCase):
         with mock.patch.object(cli, "_bundled_cli_path", return_value=bundled), \
                 mock.patch.object(cli, "_system_cli_path") as fallback, \
                 mock.patch.object(cli.sys, "argv", args), \
+                mock.patch.object(cli.os, "execv", return_value=7) as replace, \
                 mock.patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 7)) as run:
             self.assertEqual(cli.main(), 7)
             fallback.assert_not_called()
-            run.assert_called_once_with([str(bundled), *args[1:]], check=False)
+            if os.name == "nt":
+                run.assert_called_once_with([str(bundled), *args[1:]], check=False)
+                replace.assert_not_called()
+            else:
+                replace.assert_called_once_with(str(bundled), [str(bundled), *args[1:]])
+                run.assert_not_called()
 
     def test_system_sdk_fallback_forwards_arguments(self) -> None:
         sdk = self.executable("sdk", b"\x7fELFnative-sdk")
@@ -138,9 +144,25 @@ class ConsoleCliTests(unittest.TestCase):
         with mock.patch.object(cli, "_bundled_cli_path", return_value=self.root / "missing"), \
                 mock.patch.object(cli.os, "get_exec_path", return_value=[str(sdk.parent)]), \
                 mock.patch.object(cli.sys, "argv", args), \
+                mock.patch.object(cli.os, "execv", return_value=0) as replace, \
                 mock.patch.object(cli.subprocess, "run", return_value=subprocess.CompletedProcess([], 0)) as run:
             self.assertEqual(cli.main(), 0)
-            run.assert_called_once_with([str(sdk.resolve()), *args[1:]], check=False)
+            if os.name == "nt":
+                run.assert_called_once_with([str(sdk.resolve()), *args[1:]], check=False)
+            else:
+                replace.assert_called_once_with(str(sdk.resolve()), [str(sdk.resolve()), *args[1:]])
+
+    def test_failed_launch_reports_permission_without_a_traceback(self) -> None:
+        bundled = self.executable("bundled", b"\x7fELFbundled")
+        stderr = io.StringIO()
+        denied = PermissionError(13, "Permission denied")
+        with mock.patch.object(cli, "_bundled_cli_path", return_value=bundled), \
+                mock.patch.object(cli.os, "execv", side_effect=denied), \
+                mock.patch.object(cli.subprocess, "run", side_effect=denied), \
+                mock.patch.object(cli.sys, "stderr", stderr):
+            self.assertEqual(cli.main(), 6)
+        self.assertIn("Permission denied", stderr.getvalue())
+        self.assertEqual(len(stderr.getvalue().splitlines()), 1)
 
 
 if __name__ == "__main__":

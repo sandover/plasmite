@@ -53,7 +53,26 @@ uvx plasmite mcp
 npx -y plasmite mcp
 ```
 
-Replace `mcp` with any command. The first run downloads the package, which can take longer than an MCP client waits for startup; if the client times out, run any command once beforehand. If a cache or global install runs an older version, use `uvx plasmite@latest` or `npx -y plasmite@latest`.
+The first run downloads the package. If an MCP client times out waiting for startup, run the runner's `--version` command once beforehand. If a cache or global install runs an older version, use `uvx plasmite@latest` or `npx -y plasmite@latest`.
+
+On Windows, use `uvx plasmite serve` for a foreground server you stop with Ctrl+C. If you only have Node, find the cached package with `npx.cmd` and launch Plasmite directly from PowerShell. `npx.cmd` exits before the server starts, so Ctrl+C reaches Plasmite without the batch-job prompt.
+
+```powershell
+$shim = npx.cmd -y --package plasmite -- where.exe plasmite.cmd | Select-Object -First 1
+$launcher = Join-Path (Split-Path -Parent $shim) '..\plasmite\bin\plasmite.js'
+node $launcher serve
+```
+
+With an npm project install, run `node node_modules/plasmite/bin/plasmite.js serve`. Use either Node command for `follow` and `duplex` as well.
+
+On macOS and Linux, use the native executable for interactive `follow` and `duplex`. If you use uv and want to run from the cache, locate the executable first so `uvx` exits before you start the reader.
+
+```bash
+plasmite_bin="$(uvx --from plasmite python -c 'from importlib.metadata import distribution; print(distribution("plasmite").locate_file("plasmite/_native/plasmite"))')" &&
+  "$plasmite_bin" follow events
+```
+
+For a supervisor that signals one PID on macOS or Linux, use the native executable for its shutdown status. npm may report the signal status of its shell. For boot-time operation, use [`serve install`](serving.md#start-a-server-at-boot).
 
 Without uv or npm, download your platform's archive and `sha256sums.txt` from the [GitHub release](https://github.com/sandover/plasmite/releases), check the checksum, extract the archive, and run `bin/plasmite`. The [Linux ARM](#install-the-linux-arm-sdk) and [Windows ARM64](#install-the-windows-arm64-sdk) sections show the commands. Windows x64 has no archive, so use a package runner there.
 

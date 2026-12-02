@@ -1018,7 +1018,11 @@ fn permission_denied_matrix_for_write_paths() {
         .args(["--format", "json"])
         .output()
         .expect("delete denied");
-    assert_eq!(output_delete.status.code(), Some(8));
+    assert_eq!(output_delete.status.code(), Some(6));
+    assert_eq!(
+        parse_error_json(&output_delete.stdout)["failed"][0]["error"]["kind"],
+        "Permission"
+    );
 
     let restore = std::fs::Permissions::from_mode(original_mode);
     std::fs::set_permissions(&pool_dir, restore).expect("unset perms");

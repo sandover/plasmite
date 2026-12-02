@@ -11,6 +11,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
+use crate::cli::output::stdout_error;
 use plasmite::api::{Error, ErrorKind};
 use plasmite::mcp::{
     DispatchOutcome, JsonRpcError, JsonRpcId, McpDispatcher, PlasmiteMcpHandler, parse_jsonrpc_line,
@@ -26,16 +27,16 @@ struct Job {
 }
 
 pub(super) fn serve(pool_dir: PathBuf, source: Option<String>) -> Result<(), Error> {
-    let pending = InFlight::default();
+    let pending = Arc::new(InFlight::default());
     let (sender, receiver) = mpsc::channel();
-    std::thread::scope(|scope| {
-        let worker = scope.spawn(|| dispatch_requests(receiver, &pending, pool_dir, source));
-        let input = read_requests(sender, &pending);
-        let output = worker.join().map_err(|_| {
-            Error::new(ErrorKind::Internal).with_message("MCP request worker failed")
-        })?;
-        input.and(output)
-    })
+    let reader_pending = Arc::clone(&pending);
+    let reader = std::thread::spawn(move || read_requests(sender, &reader_pending));
+    // If the client closes stdout, stdin may remain open. Return the write
+    // error to the CLI so it can exit without waiting for another request.
+    dispatch_requests(receiver, &pending, pool_dir, source)?;
+    reader
+        .join()
+        .map_err(|_| Error::new(ErrorKind::Internal).with_message("MCP request reader failed"))?
 }
 
 fn read_requests(sender: mpsc::Sender<Job>, pending: &InFlight) -> Result<(), Error> {
@@ -175,20 +176,15 @@ fn write_json_line(
     payload: &impl serde::Serialize,
 ) -> Result<(), Error> {
     serde_json::to_writer(&mut *writer, payload).map_err(|err| {
+        if err.is_io() {
+            return stdout_error(io::Error::from(err));
+        }
         Error::new(ErrorKind::Internal)
             .with_message("failed to encode MCP message")
             .with_source(err)
     })?;
-    writer.write_all(b"\n").map_err(|err| {
-        Error::new(ErrorKind::Io)
-            .with_message("failed to write MCP message")
-            .with_source(err)
-    })?;
-    writer.flush().map_err(|err| {
-        Error::new(ErrorKind::Io)
-            .with_message("failed to flush MCP message")
-            .with_source(err)
-    })
+    writer.write_all(b"\n").map_err(stdout_error)?;
+    writer.flush().map_err(stdout_error)
 }
 
 fn write_parse_error(

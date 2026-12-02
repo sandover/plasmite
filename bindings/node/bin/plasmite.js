@@ -14,8 +14,9 @@ if (unsupportedNode) {
   process.exit(1);
 }
 
-const { spawnSync } = require("node:child_process");
+const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const { constants } = require("node:os");
 const path = require("node:path");
 
 const PLATFORM_DIRS = Object.freeze({
@@ -44,12 +45,37 @@ if (!target || !fs.existsSync(target)) {
     `plasmite: native CLI is unavailable for ${process.platform}-${process.arch}. ` +
       "This package supports remote-only mode without native binaries on unsupported platforms.",
   );
-  process.exit(1);
+  process.exit(3);
 }
 
-const result = spawnSync(target, process.argv.slice(2), { stdio: "inherit" });
-if (result.error) {
-  console.error(`plasmite: failed to execute ${target}: ${result.error.message}`);
-  process.exit(1);
+const child = spawn(target, process.argv.slice(2), { stdio: "inherit" });
+const signals = process.platform === "win32" ? ["SIGINT", "SIGBREAK"] : ["SIGINT", "SIGTERM"];
+for (const signal of signals) {
+  process.on(signal, () => {
+    // Windows delivers console events to the child itself. child.kill() would
+    // terminate it forcibly instead of letting it handle the event.
+    if (process.platform !== "win32") child.kill(signal);
+  });
 }
-process.exit(result.status ?? 1);
+
+if (process.platform === "linux" && process.env.npm_lifecycle_event === "npx") {
+  // npm forwards SIGTERM to its shell. If the shell exits without relaying
+  // the signal, Linux reparents this launcher while the native CLI keeps running.
+  const shell = process.ppid;
+  const checkParent = setInterval(() => {
+    if (process.ppid !== shell) {
+      clearInterval(checkParent);
+      child.kill("SIGTERM");
+    }
+  }, 100);
+  checkParent.unref();
+}
+
+child.on("error", error => {
+  console.error(`plasmite: could not start ${target}: ${error.message}`);
+  process.exitCode = error.code === "ENOENT" ? 3 :
+    error.code === "EACCES" || error.code === "EPERM" ? 6 : 8;
+});
+child.on("exit", (status, signal) => {
+  process.exitCode = status ?? (signal ? 128 + constants.signals[signal] : 1);
+});

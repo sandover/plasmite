@@ -157,10 +157,6 @@ pub(super) fn run(command: PoolCommand, context: &CliContext) -> Result<CommandR
                                     .with_message("pool not found")
                                     .with_path(&path)
                                     .with_hint("Create the pool first or check --dir.")
-                            } else if err.kind() == ErrorKind::Permission {
-                                Error::new(ErrorKind::Io)
-                                    .with_message("failed to delete pool")
-                                    .with_path(&path)
                             } else {
                                 err
                             }

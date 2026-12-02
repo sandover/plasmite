@@ -63,6 +63,8 @@ The Rust, Go, Node and Python UDP tests share `tests/fixtures/conformance/udp-so
 
 Run `just mcp-smoke` to check MCP interoperability with the pinned Python SDK. It builds the CLI and checks automatic discovery, then exercises tool calls and resource reads over stdio with both protocol revisions. CI runs it on Linux. When OAuth or client setup changes, repeat the HTTPS sign-in and pool read with Claude Code and Codex using their default protocol settings. See the [agent setup guide](../agents.md#connect-an-agent).
 
+Release package checks open both loopback listeners, verify HTTPS health, stop the foreground server, check its exit status and output, and confirm that both ports close. They also interrupt live readers and check errors such as a missing pool, a busy listener, and a retention gap. The checks exercise both documented cache paths that locate Plasmite before starting a foreground command. On Windows, they send Ctrl+C in a private console. On Unix, they send SIGTERM to the native executable or launcher PID and send Ctrl+C to the runner's process group. ARMv7 runs the native checks under QEMU.
+
 ### Damaged plaintext pools
 
 `just check` runs two probes against the debug CLI. `scripts/check_plaintext_process_recovery.py` kills writers mid-append and checks every retained receipt after each reopen. `scripts/check_plaintext_persisted_sectors.py` mixes old and new 4 KiB chunks of a pool across one wrapped append and checks that the CLI and the independent extractor open the intact snapshots and report damage in the rest. Pass `target/release/plasmite` to probe a release build.

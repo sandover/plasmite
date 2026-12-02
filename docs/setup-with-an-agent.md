@@ -14,7 +14,7 @@ Run `<plasmite> --version` first and confirm it prints 2.x. If it prints an olde
 
 Use the same pool directory for the server, the app, the runner and the MCP server. If your sandbox cannot write to the default pool directory, choose a writable project directory such as `.plasmite/pools` and pass its absolute path with `--dir` on every command. Give the app that path too.
 
-Start `<plasmite> serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0` in a supervised background terminal for this session. Port 0 lets the OS choose free ports, so a server already on the default port keeps running. The server prints a local address ending in `/ui`. Keep the terminal and its stop command available to the person. If a sandbox blocks the server discovery entry under `~/.plasmite/servers`, ask the person to run the same server command in their terminal and share its local address. Keep the page setup pending until the server starts.
+Start `<plasmite> serve --bind 127.0.0.1:0 --remote-bind 127.0.0.1:0` in a supervised background terminal for this session. Port 0 lets the OS choose free ports, so a server already on the default port keeps running. The server prints a local address ending in `/ui`. Keep the terminal and its stop command available to the person. If a sandbox blocks the server discovery entry under `~/.plasmite/servers`, ask the person to run the same server command in their terminal and share its local address. Keep the page setup pending until the server starts. On Windows with an npm runner, locate the cached launcher first and start the server with Node so the person can stop it with Ctrl+C. [Foreground and supervisor instructions](record/distribution.md#run-without-installing)
 
 Create a progress pool, then write the plan and the first update:
 

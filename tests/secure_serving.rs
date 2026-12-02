@@ -345,6 +345,40 @@ fn mcp_stdio_negotiates_legacy_and_still_validates_modern_requests() {
 }
 
 #[test]
+fn mcp_exits_successfully_when_client_closes_stdout() {
+    let directory = tempfile::tempdir().expect("tempdir");
+    let mut child = cli()
+        .arg("--dir")
+        .arg(directory.path())
+        .arg("mcp")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("start MCP server");
+    let mut stdin = child.stdin.take().expect("MCP stdin");
+    drop(child.stdout.take().expect("MCP stdout"));
+    send_mcp(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{
+            "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}
+        }}),
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while child.try_wait().expect("wait for MCP process").is_none() {
+        if Instant::now() >= deadline {
+            child.kill().expect("stop stuck MCP process");
+            child.wait().expect("reap MCP process");
+            panic!("MCP waited for stdin after stdout closed");
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let output = child.wait_with_output().expect("read MCP output");
+    assert!(output.status.success(), "MCP exited with {}", output.status);
+    assert!(output.stderr.is_empty(), "MCP wrote {:?}", output.stderr);
+}
+
+#[test]
 fn two_mcp_stdio_connections_label_messages_in_the_same_pool() {
     let directory = tempfile::tempdir().expect("tempdir");
     for (index, source) in ["claude:api", "codex:docs"].into_iter().enumerate() {

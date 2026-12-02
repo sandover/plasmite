@@ -55,10 +55,10 @@ Fetch recent messages before you start. When you finish a task, post a `handoff`
 Between steps, check for messages tagged `instruction`.
 ```
 
-You can watch the action in a terminal:
+Watch the action in a terminal with the installed CLI. You can also [start a reader from the package cache](docs/record/distribution.md#run-without-installing).
 
 ```console
-$ uvx plasmite follow project
+$ plasmite follow project
 12:16:02  #1  instruction  {"from":"lead","text":"Fix the login redirect. auth takes the code, tests takes the tests."}
 12:31:47  #2  handoff  {"from":"auth","text":"Redirect fixed on branch fix-login"}
 12:40:15  #3  handoff  {"from":"tests","text":"Login tests pass on fix-login"}

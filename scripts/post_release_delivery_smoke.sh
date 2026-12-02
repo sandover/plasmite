@@ -206,6 +206,10 @@ check_crates_channel() {
   local actual
   actual="$("$cargo_root/bin/plasmite" --version)" || return 1
   [[ "$actual" == "plasmite $VERSION" ]] || return 1
+  if [[ "${VERSION%%.*}" -ge 2 ]]; then
+    python "$script_dir/packaged_serve_smoke.py" --cli "$cargo_root/bin/plasmite" \
+      --scratch "$scratch_root/crates-lifecycle" || return 1
+  fi
 }
 
 run_channel_with_retry() {

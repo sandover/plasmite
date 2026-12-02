@@ -20,12 +20,9 @@ wheels=("$root"/bindings/python/dist/plasmite-*-manylinux_2_35_aarch64*.whl)
 abi3=("$root"/bindings/python/dist/plasmite-*-cp311-abi3-*manylinux_2_35_aarch64*.whl)
 [[ "${#abi3[@]}" -eq 1 && -f "${abi3[0]}" ]]
 cp "${wheels[@]}" "$output/"
-wheel="$output/$(basename "${abi3[0]}")"
 tarball="$(cd "$root/bindings/node" && npm pack --ignore-scripts --silent --pack-destination "$output")"
 
 "$root/scripts/node_pack_smoke.sh" "$output/$tarball"
-python3 "$root/scripts/package_runner_smoke.py" uvx "$wheel" "$version"
-python3 "$root/scripts/package_runner_smoke.py" npx "$output/$tarball" "$version"
 (
   cd "$output"
   sha256sum ./*.whl "./$tarball" > sha256sums.txt

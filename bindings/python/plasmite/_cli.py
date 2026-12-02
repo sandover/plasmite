@@ -13,6 +13,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import zipfile
@@ -79,10 +80,28 @@ def main() -> int:
                 "and add its bin directory to PATH, or reinstall a wheel with bundled assets",
                 file=sys.stderr,
             )
-            return 1
+            return 3
         cli_path = str(discovered)
-    completed = subprocess.run([cli_path, *sys.argv[1:]], check=False)
-    return int(completed.returncode)
+    argv = [cli_path, *sys.argv[1:]]
+    try:
+        if os.name != "nt":
+            return os.execv(cli_path, argv)
+        # Windows delivers console events to the native child too. Wait for its
+        # exit status instead of turning Ctrl-C into a Python exception.
+        signals = (signal.SIGINT, signal.SIGBREAK)
+        previous = {event: signal.signal(event, lambda *_: None) for event in signals}
+        try:
+            return subprocess.run(argv, check=False).returncode
+        finally:
+            for event, handler in previous.items():
+                signal.signal(event, handler)
+    except OSError as error:
+        print(f"plasmite: could not start {cli_path}: {error.strerror}", file=sys.stderr)
+        if isinstance(error, FileNotFoundError):
+            return 3
+        if isinstance(error, PermissionError):
+            return 6
+        return 8
 
 
 if __name__ == "__main__":

@@ -57,7 +57,7 @@ impl StdError for StdoutFailure {
         Some(self.source.as_ref())
     }
 }
-fn stdout_error(source: impl StdError + Send + Sync + 'static) -> Error {
+pub(crate) fn stdout_error(source: impl StdError + Send + Sync + 'static) -> Error {
     fn closed(error: &(dyn StdError + 'static)) -> bool {
         error
             .downcast_ref::<io::Error>()

@@ -151,6 +151,8 @@ Errors go to stderr, as readable text in a terminal and JSON in a pipe.
 | 8 | `Io` | a disk or network failure |
 | 9 | `RetentionGap` | the read needed messages the pool already overwrote |
 
+The native CLI shuts down a foreground `serve` or serial `bridge` on Ctrl+C and returns 0. On macOS and Linux, a supervisor can send SIGTERM to the native executable for the same result. Ctrl+C interrupts `follow` and `duplex` with the platform's interrupt status (130 in Unix shells). A timeout or a closed output pipe ends a read successfully. The [runner guide](record/distribution.md#run-without-installing) covers which command to use under a supervisor or in a Windows console.
+
 ## Duplex
 
 `duplex POOL` feeds what you type and follows the pool in one session, which makes a two-way chat:

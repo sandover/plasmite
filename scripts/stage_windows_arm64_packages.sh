@@ -94,8 +94,6 @@ read -r product version < <("$sdk/bin/plasmite.exe" --version | tr -d '\r')
 [[ "$product" == plasmite && -n "$version" ]]
 wheel=("$output"/plasmite-*-cp311-abi3-win_arm64.whl)
 [[ "${#wheel[@]}" -eq 1 && -f "${wheel[0]}" ]]
-python scripts/package_runner_smoke.py uvx "$(cygpath -m "${wheel[0]}")" "$version"
-python scripts/package_runner_smoke.py npx "$(cygpath -m "$output/$tarball")" "$version"
 (
   cd "$output"
   sha256sum plasmite.exe windows-arm64-sdk.tar.gz ./*.whl "./$tarball" > sha256sums.txt

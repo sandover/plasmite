@@ -206,6 +206,10 @@ PY
   if [[ "$variant" == abi3 ]]; then
     BUNDLED_CLI="$(python -c 'from plasmite._cli import _bundled_cli_path; print(_bundled_cli_path())' | tr -d '\r')"
     python "$ROOT/scripts/packaged_serve_smoke.py" --cli "$BUNDLED_CLI" --scratch "$WORKDIR"
+    python "$ROOT/scripts/packaged_serve_smoke.py" --python-module --scratch "$WORKDIR"
+    version="$(plasmite --version | tr -d '\r')"
+    [[ "$version" == 'plasmite '* ]]
+    python "$ROOT/scripts/package_runner_smoke.py" uvx "$wheel_file" "${version#plasmite }"
   fi
   deactivate
 done

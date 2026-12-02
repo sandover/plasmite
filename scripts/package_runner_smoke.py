@@ -1,19 +1,20 @@
 """Exercise the bundled CLI through an isolated uvx or npx cache."""
 
 import argparse
-from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
-import re
 import signal
 import subprocess
 import sys
 import sysconfig
 import tempfile
 import time
-import urllib.error
 import urllib.request
+
+from packaged_serve_smoke import (
+    check_exit_codes, check_stream_interrupts, checked_command, foreground_server, prepare_console,
+)
 
 
 def run_runner(kind, package, version):
@@ -24,27 +25,40 @@ def run_runner(kind, package, version):
             interpreter = sys.executable if sysconfig.get_platform() == "win-arm64" else "3.11"
             runner = ["uvx", "--python", interpreter, "--from", package, "plasmite"]
             env["UV_CACHE_DIR"] = str(root / "uv-cache")
+            env["UV_TOOL_DIR"] = str(root / "uv-tools")
             offline = {"UV_OFFLINE": "true"}
         else:
             runner = ["npx.cmd" if os.name == "nt" else "npx", "-y", "--package", package, "plasmite"]
             env["npm_config_cache"] = str(root / "npm-cache")
+            env["npm_config_update_notifier"] = "false"
             offline = {"npm_config_offline": "true"}
         # An empty working directory keeps npx from selecting a project dependency.
-        options = dict(cwd=root, env=env, text=True)
+        options = dict(cwd=root, env=env)
         cli = runner + ["--dir", str(root / "pools"), "--format", "json"]
 
         def check(args, *, input=None):
-            return subprocess.check_output(args, input=input, stderr=subprocess.PIPE, timeout=60, **options)
+            return checked_command(args, options, [], input=input)
 
         start = time.monotonic()
         expected = "plasmite " + version
-        assert check(runner + ["--version"]).strip() == expected
+        cold = subprocess.run(runner + ["--version"], **options, text=True, capture_output=True, timeout=60)
+        cold.check_returncode()
+        if cold.stdout.strip() != expected:
+            raise RuntimeError(f"expected {expected}, got {cold.stdout.strip()}")
+        # uv may report its first download and install. Once cached, the same
+        # command must run without any diagnostics from the runner or launcher.
+        progress_prefixes = ("Downloading ", "Downloaded ", "Installed ")
+        unexpected = [line for line in cold.stderr.splitlines()
+                      if kind == "npx" or not line.lstrip().startswith(progress_prefixes)]
+        if unexpected:
+            raise RuntimeError(f"{kind} printed unexpected startup diagnostics: {unexpected}")
         print(f"{kind} first run: {time.monotonic() - start:.2f}s", flush=True)
         env.update(offline)
         start = time.monotonic()
         assert check(runner + ["--version"]).strip() == expected
         print(f"{kind} cached run: {time.monotonic() - start:.2f}s", flush=True)
 
+        check_exit_codes(runner, options, root)
         check(cli + ["pool", "create", "progress", "--about", "Runner smoke check"])
         prompt_list, prompt, plan = call_mcp(
             check, cli,
@@ -70,7 +84,33 @@ def run_runner(kind, package, version):
         tag = "answer:" + str(question["seq"])
         read = cli + ["follow", "progress", "--since", str(question["seq"]), "--tag", tag, "--one", "--timeout", "60ms"]
         assert not check(read).strip(), "a quiet follow should end without a message"
-        with running_server(cli, options, root) as address:
+        server_runner = runner
+        exit_codes = (0,)
+        if os.name == "nt" and kind == "npx":
+            # Look up the cached package before starting the server so no batch
+            # shell is running when the user presses Ctrl-C.
+            locations = checked_command(runner[:-1], options, ["--", "where.exe", "plasmite.cmd"]).splitlines()
+            if not locations:
+                raise RuntimeError("npm did not print a plasmite.cmd path")
+            shim = Path(locations[0]).parent.parent / "plasmite" / "bin" / "plasmite.js"
+            if not shim.is_file():
+                raise RuntimeError(f"could not find the npm cache launcher: {shim}")
+            server_runner = ["node", str(shim)]
+        elif kind == "npx":
+            # npm may report SIGINT from its own command shell.
+            exit_codes = (0, -signal.SIGINT, 128 + signal.SIGINT)
+        reader_runner = server_runner
+        if os.name != "nt" and kind == "uvx":
+            # The documented Unix reader path uses uvx to locate the cache
+            # entry before starting an interruptible native reader.
+            lookup = ('from importlib.metadata import distribution; '
+                      'print(distribution("plasmite").locate_file("plasmite/_native/plasmite"))')
+            native = checked_command(runner[:-1], options, ["python", "-c", lookup]).strip()
+            reader_runner = [native]
+        check_stream_interrupts(reader_runner, options, root)
+        with foreground_server(server_runner, options, root, root / "pools", interrupt=True,
+                               exit_codes=exit_codes) as page:
+            address = page.removesuffix("/ui")
             request = urllib.request.Request(
                 address + "/pools/progress/feed",
                 data=json.dumps({"data": {"answer": "West"}, "tags": [tag]}).encode(),
@@ -110,6 +150,14 @@ def run_runner(kind, package, version):
             assert last["data"] == done
             assert last["meta"]["tags"] == ["step"]
 
+        if os.name != "nt":
+            # npm can exit on SIGTERM before its shell's child stops. Require
+            # both listeners to close even if npm reports its own signal status.
+            shutdown_codes = (0,) if kind == "uvx" else (0, -signal.SIGTERM, 128 + signal.SIGTERM)
+            with foreground_server(runner, options, root, root / "pools", interrupt=False,
+                                   exit_codes=shutdown_codes):
+                pass
+
         print(f"{kind} pool, feed, follow, fetch, MCP setup and browser answer checks passed", flush=True)
 
 
@@ -136,63 +184,6 @@ def call_mcp(check, cli, *calls):
     return results
 
 
-@contextmanager
-def running_server(cli, options, root):
-    log = root / "server.log"
-    windows = os.name == "nt"
-    group = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if windows else dict(start_new_session=True)
-    with log.open("w") as output:
-        process = subprocess.Popen(
-            cli + ["serve", "--bind", "127.0.0.1:0", "--remote-bind", "127.0.0.1:0"],
-            stdout=output, stderr=subprocess.STDOUT, **options, **group,
-        )
-    address = None
-
-    def signal_group(sig):
-        if windows:
-            if process.poll() is None:
-                process.send_signal(sig)
-            return
-        try:
-            os.killpg(process.pid, sig)
-        except ProcessLookupError:
-            pass
-
-    try:
-        deadline = time.monotonic() + 30
-        while time.monotonic() < deadline and process.poll() is None:
-            match = re.search(r"Local: (http://127\.0\.0\.1:\d+)/ui", log.read_text(errors="replace"))
-            if match:
-                address = match[1]
-                try:
-                    with urllib.request.urlopen(address + "/ui/pools/progress", timeout=1) as response:
-                        assert b'id="progress"' in response.read()
-                    break
-                except (urllib.error.URLError, TimeoutError):
-                    pass
-            time.sleep(0.1)
-        else:
-            raise RuntimeError("server did not serve the progress page")
-        yield address
-        signal_group(signal.CTRL_BREAK_EVENT if windows else signal.SIGINT)
-        process.wait(timeout=15)
-        try:
-            with urllib.request.urlopen(address + "/ui", timeout=2):
-                raise RuntimeError("server still accepts requests after its runner stopped")
-        except urllib.error.URLError:
-            pass
-    except BaseException:
-        print(log.read_text(errors="replace"), flush=True)
-        raise
-    finally:
-        if windows:
-            if process.poll() is None:
-                subprocess.run(["taskkill", "/pid", str(process.pid), "/t", "/f"], check=False, capture_output=True)
-        else:
-            signal_group(signal.SIGKILL)
-        process.wait(timeout=5)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("runner", choices=("uvx", "npx"))
@@ -200,9 +191,12 @@ def main():
     parser.add_argument("version", help="expected Plasmite version")
     args = parser.parse_args()
     try:
+        prepare_console()
         run_runner(args.runner, args.package, args.version)
     except subprocess.CalledProcessError as error:
-        raise SystemExit(f"{error}\n{error.stderr}") from error
+        parser.exit(1, f"{error}\n{error.stderr}")
+    except (OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+        parser.exit(1, f"{error}\n")
 
 
 if __name__ == "__main__":

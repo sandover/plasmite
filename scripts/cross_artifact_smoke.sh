@@ -141,9 +141,13 @@ C
     else
       LD_LIBRARY_PATH="$extract_dir/lib" "$WORKDIR/sdk-smoke" "$WORKDIR"
     fi
-    python3 "$ROOT/scripts/packaged_serve_smoke.py" \
-      --cli "$extract_dir/bin/plasmite" --scratch "$WORKDIR/serve-smoke"
   fi
+  local -a lifecycle_options=()
+  if [[ "$target" == "armv7-unknown-linux-gnueabihf" ]]; then
+    lifecycle_options=(--armv7-sysroot /usr/arm-linux-gnueabihf)
+  fi
+  python3 "$ROOT/scripts/packaged_serve_smoke.py" \
+    --cli "$extract_dir/bin/plasmite" --scratch "$WORKDIR/serve-smoke" "${lifecycle_options[@]}"
   echo "[smoke] release tarball SDK layout ok: $tarball"
 }
 

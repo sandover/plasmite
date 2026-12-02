@@ -120,6 +120,9 @@ jobs:
   homebrew-smoke:
     runs-on: macos-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: v${{ inputs.release_version }}
       - name: Install the released Homebrew formula
         shell: bash
         env:
@@ -131,4 +134,7 @@ jobs:
           if [[ "$actual" != "plasmite $VERSION" ]]; then
             echo "error: expected plasmite $VERSION from Homebrew, got '$actual'." >&2
             exit 1
+          fi
+          if [[ "${VERSION%%.*}" -ge 2 ]]; then
+            python3 scripts/packaged_serve_smoke.py --cli "$(command -v plasmite)" --scratch .scratch
           fi

@@ -4,6 +4,9 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Shut down foreground servers cleanly through the Python and npm launchers. The Python launcher reports start failures without a traceback and preserves the native command's exit status.
+- Exit quietly when a stdio MCP client closes its reply pipe. Report permission errors from `pool delete` with exit code 6.
+
 ## [2.0.0] - 2026-12-01
 
 **Upgrading from 1.x?** 2.0 can't open 1.x pools, and HTTP clients and servers must upgrade together. See [Upgrading from 1.x](#upgrading-from-1x).
