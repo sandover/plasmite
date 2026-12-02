@@ -562,8 +562,9 @@ fn follow_since_a_future_time_waits_for_a_new_message() {
 
 #[cfg(unix)]
 #[test]
-fn follow_exits_when_a_socket_stdout_closes() {
+fn follow_keeps_writing_to_a_half_closed_socket_until_it_disconnects() {
     use plasmite::api::{Feed, Pool, PoolOptions};
+    use std::net::Shutdown;
     use std::os::fd::OwnedFd;
     use std::os::unix::net::UnixStream;
     let temp = tempfile::tempdir().unwrap();
@@ -587,6 +588,17 @@ fn follow_exits_when_a_socket_stdout_closes() {
     assert_eq!(
         serde_json::from_str::<serde_json::Value>(&line).unwrap()["seq"],
         1
+    );
+    parent.get_ref().shutdown(Shutdown::Write).unwrap();
+    thread::sleep(Duration::from_millis(75));
+    assert!(follower.0.try_wait().unwrap().is_none());
+    pool.feed(&json!({"after_half_close":true}), Feed::new())
+        .unwrap();
+    line.clear();
+    parent.read_line(&mut line).unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&line).unwrap()["data"],
+        json!({"after_half_close":true})
     );
     drop(parent);
     assert!(wait_within(&mut follower.0, Duration::from_secs(2), "socket follow").success());

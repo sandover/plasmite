@@ -59,7 +59,7 @@ fn stdout_closed() -> bool {
 }
 
 #[cfg(target_os = "macos")]
-struct PipeWatch {
+struct OutputWatch {
     // Closing this end wakes the helper when follow finishes on its own.
     stop: Option<std::os::unix::net::UnixStream>,
     worker: Option<std::thread::JoinHandle<()>>,
@@ -67,50 +67,40 @@ struct PipeWatch {
 }
 
 #[cfg(target_os = "macos")]
-impl PipeWatch {
+impl OutputWatch {
     fn start() -> Option<Self> {
         use std::os::fd::AsRawFd;
         use std::os::unix::net::UnixStream;
         use std::sync::Arc;
 
         let mut stat = std::mem::MaybeUninit::<libc::stat>::uninit();
-        // Only pipes can use this poll unambiguously. A socket peer can close
-        // its write side while it continues to consume stdout.
-        if unsafe { libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) } != 0
-            || unsafe { stat.assume_init() }.st_mode & libc::S_IFMT != libc::S_IFIFO
-        {
+        // SAFETY: a successful fstat initializes the supplied buffer.
+        if unsafe { libc::fstat(libc::STDOUT_FILENO, stat.as_mut_ptr()) } != 0 {
             return None;
         }
+        let is_socket = match unsafe { stat.assume_init() }.st_mode & libc::S_IFMT {
+            libc::S_IFIFO => false,
+            libc::S_IFSOCK => true,
+            _ => return None,
+        };
         let (stop, input) = UnixStream::pair().ok()?;
+        let socket = if is_socket {
+            Some(watch_socket(input.as_raw_fd())?)
+        } else {
+            None
+        };
         let cancel = Arc::new(plasmite::api::internal::CancelSignal::default());
         let wake = Arc::clone(&cancel);
         let worker = std::thread::Builder::new()
-            .name("plasmite-pipe".into())
+            .name("plasmite-output".into())
             .spawn(move || {
-                let mut descriptors = [
-                    libc::pollfd {
-                        fd: input.as_raw_fd(),
-                        events: libc::POLLIN,
-                        revents: 0,
-                    },
-                    libc::pollfd {
-                        fd: libc::STDOUT_FILENO,
-                        events: libc::POLLHUP | libc::POLLERR,
-                        revents: 0,
-                    },
-                ];
-                loop {
-                    // The stop endpoint stays owned by this thread through poll.
-                    let ready = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) };
-                    if ready < 0
-                        && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
-                    {
-                        continue;
-                    }
-                    if descriptors[0].revents == 0 {
-                        wake.cancel();
-                    }
-                    break;
+                let closed = if let Some(queue) = socket {
+                    wait_for_socket_close(queue.as_raw_fd(), input.as_raw_fd())
+                } else {
+                    wait_for_pipe_close(input.as_raw_fd())
+                };
+                if closed {
+                    wake.cancel();
                 }
             })
             .ok()?;
@@ -123,11 +113,130 @@ impl PipeWatch {
 }
 
 #[cfg(target_os = "macos")]
-impl Drop for PipeWatch {
+impl Drop for OutputWatch {
     fn drop(&mut self) {
         drop(self.stop.take());
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_pipe_close(stop: libc::c_int) -> bool {
+    let mut descriptors = [
+        libc::pollfd {
+            fd: stop,
+            events: libc::POLLIN,
+            revents: 0,
+        },
+        libc::pollfd {
+            fd: libc::STDOUT_FILENO,
+            events: libc::POLLHUP | libc::POLLERR,
+            revents: 0,
+        },
+    ];
+    loop {
+        // SAFETY: both entries remain valid for the duration of the call.
+        let ready = unsafe { libc::poll(descriptors.as_mut_ptr(), 2, -1) };
+        if ready < 0 && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+            continue;
+        }
+        return descriptors[0].revents == 0;
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn socket_event(fd: libc::c_int, filter: i16, flags: u16) -> libc::kevent {
+    libc::kevent {
+        ident: fd as libc::uintptr_t,
+        filter,
+        flags,
+        fflags: 0,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn watch_socket(stop: libc::c_int) -> Option<std::os::fd::OwnedFd> {
+    use std::os::fd::FromRawFd;
+    // Keep the private event queue in the watcher and close it on setup failure.
+    let queue = unsafe { libc::kqueue() };
+    if queue < 0 {
+        return None;
+    }
+    let owned = unsafe { std::os::fd::OwnedFd::from_raw_fd(queue) };
+    let flags = libc::EV_ADD | libc::EV_CLEAR;
+    let changes = [
+        socket_event(stop, libc::EVFILT_READ, flags),
+        socket_event(libc::STDOUT_FILENO, libc::EVFILT_READ, flags),
+    ];
+    set_socket_events(queue, &changes).then_some(owned)
+}
+
+#[cfg(target_os = "macos")]
+fn set_socket_events(queue: libc::c_int, changes: &[libc::kevent]) -> bool {
+    // SAFETY: kevent reads the supplied changes. A null event list asks it
+    // to return after applying them.
+    unsafe {
+        libc::kevent(
+            queue,
+            changes.as_ptr(),
+            changes.len() as libc::c_int,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+        ) == 0
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn wait_for_socket_close(queue: libc::c_int, stop: libc::c_int) -> bool {
+    loop {
+        let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+        // SAFETY: kevent can write one event and returns its count.
+        let ready = unsafe {
+            libc::kevent(
+                queue,
+                std::ptr::null(),
+                0,
+                event.as_mut_ptr(),
+                1,
+                std::ptr::null(),
+            )
+        };
+        if ready != 1 {
+            if ready < 0
+                && std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+            {
+                continue;
+            }
+            return true;
+        }
+        let event = unsafe { event.assume_init() };
+        if event.ident == stop as libc::uintptr_t {
+            return false;
+        }
+        if event.flags & libc::EV_EOF == 0 {
+            continue;
+        }
+        if event.filter == libc::EVFILT_WRITE {
+            return true;
+        }
+        // Read EOF can mean the peer shut down only its send side. Watch
+        // for write EOF, which the kernel also reports if it already happened.
+        // Starting with the read filter avoids writable events during output.
+        let changes = [
+            socket_event(libc::STDOUT_FILENO, libc::EVFILT_READ, libc::EV_DELETE),
+            socket_event(
+                libc::STDOUT_FILENO,
+                libc::EVFILT_WRITE,
+                libc::EV_ADD | libc::EV_CLEAR,
+            ),
+        ];
+        if !set_socket_events(queue, &changes) {
+            return true;
         }
     }
 }
@@ -155,9 +264,9 @@ pub(super) fn follow_local(
     let mut options = read.tags(args.tags.clone());
     let watch = watches_stdout();
     #[cfg(target_os = "macos")]
-    let pipe = if watch { PipeWatch::start() } else { None };
+    let output = if watch { OutputWatch::start() } else { None };
     #[cfg(target_os = "macos")]
-    let watch = watch && pipe.is_none();
+    let watch = watch && output.is_none();
     let deadline = args
         .timeout
         .and_then(|duration| Instant::now().checked_add(duration));
@@ -165,8 +274,8 @@ pub(super) fn follow_local(
         let result = (|| {
             let reader = pool.follow(options)?;
             #[cfg(target_os = "macos")]
-            let reader = if let Some(pipe) = &pipe {
-                reader.with_cli_cancel(pipe.cancel.clone())
+            let reader = if let Some(output) = &output {
+                reader.with_cli_cancel(output.cancel.clone())
             } else {
                 reader
             };
