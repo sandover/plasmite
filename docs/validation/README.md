@@ -8,6 +8,7 @@ Repeat a check before applying its result to a different version or host.
 - [MCP client connections](mcp-clients.md): Claude Code and Codex connecting over stdio and HTTPS with default settings (November 2026, `2.0.0-dev`).
 - [MCP resource notifications and agent wake-up](mcp-wake-up.md): resource notification experiments, native OpenCode wake-up with MCP Events, and the client compatibility findings (November 2026, `2.0.0-dev`).
 - [Windows and Mac services](windows-boot-validation.md): native Windows service startup before sign-in, updates and rollback, and a macOS LaunchDaemon trial (October 2026, `1.1.0-dev`).
+- [Plaintext pool recovery](plaintext-recovery.md) covers independent extraction, killed writers, and interrupted disk snapshots.
 - [Debian VM services](debian-vm-validation.md): startup before login, reboot recovery, connection failures and retained sensor history (November 2026, `1.3.0-dev`).
 
 ## Recording a check

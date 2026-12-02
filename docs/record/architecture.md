@@ -96,6 +96,12 @@ A plaintext pool has a guide and description, two publication controls, a wake h
 
 Each ring record starts on a 64-byte boundary and contains an integrity line and the complete JSON message line. The publication controls name the retained range. Checkpoints give readers a place to start scanning. If a checkpoint fails validation, the reader scans from an earlier valid position. See the [plaintext file specification](../../spec/plaintext/v1/SPEC.md#layout).
 
+### File size and time starts
+
+Plasmite maps the entire file. The format permits 32.5 TiB, but a running process needs enough contiguous address space and ARMv7 cannot map more than 2,147,483,647 bytes. Independent readers can seek through a stopped file without mapping it. The 2.0 reader requires the actual file length to match the guide. The compatibility rule for a future growable pool allows a required feature marker and a newer reader. That reader must still open fixed-size 2.0 pools. [Large-pool measurements](../performance/pool-formats/layout-study.md#large-pools)
+
+A time start scans retained records in bounded chunks and releases the pool lock between chunks. It returns the first retained record at or after the requested time in sequence order, even if the clock went backward. A time index can derive block maxima from retained records. It does not require a change to the record layout.
+
 ## Write and read paths
 
 An append runs in this order (`core/pool.rs`):
@@ -268,7 +274,8 @@ The public C header defines the supported interface. This inventory lists the ex
 | `pls_internal_reader_try_next_view` | Native Node, async Python | Tries a bounded single-message read without waiting for a lock or a new message. |
 | `pls_internal_stream_next_wait` | Native Node and Go JSON stream paths | Returns a serialized message after a blocking or time-limited read. |
 | `pls_internal_udp_pool_feed_device` | Python | Sends a device datagram in the selected JSON or raw format. |
-| `pls_internal_udp_pool_feed_view` | Go, native Node, Python extension and fallback | Checks the size and forwards a message with its data, byte types, tags and declared source. The datagram omits the sender. |
+| `pls_internal_udp_client_open_pool` | Go, native Node | Opens a UDP pool and validates its optional source label. |
+| `pls_internal_udp_pool_feed_view` | Go, native Node, Python extension and fallback | Sends the view’s data, byte types and tags. It preserves the source for forwarded messages and applies the pool’s source to new messages. The datagram omits the sender. |
 | `pls_internal_view_external_bytes` | Native Node | Reports snapshot memory to V8 for garbage-collection accounting. |
 | `pls_internal_view_from_snapshot` | Native Node, Python extension and fallback | Copies incoming snapshot bytes into a checked native owner with sequence and time. |
 | `pls_internal_view_snapshot` | Native Node, Python extension and fallback | Borrows snapshot bytes from an owner for explicit export. |
@@ -297,14 +304,6 @@ Go has seven private library exports. Their cgo callers keep descriptor memory v
 | `pls_go_prepare_decoder` | Collects the new decoder, status and error. |
 | `pls_go_udp_event_destroy` | Frees a UDP event passed by value from Go. |
 | `pls_go_udp_next` | Collects a UDP read's status, event, message owner and error. |
-
-### Recommendations for review
-
-- **Use receipt-only writes where the caller consumes only a receipt.** Ordinary typed Go, Node and Python feeds share the native receipt commit. Explicit JSON uses `pls_pool_feed_json`. Go's public options can run caller code, so Go snapshots caller-owned JSON before invoking them. JSON that Go just marshaled already belongs to the binding. [Python receipt measurements](../performance/language-boundary-results/owned-views/python/README.md#native-receipt-without-a-message-view)
-- **Keep Node's bounded inline read and its worker path.** A ready read can avoid a thread hop. Keep lock contention, long scans and idle waits off the event loop. The 14,000-record Debian replay took a median of 638 ms with a handoff per record and 72 ms with the bounded inline path in a later run of the same workload. An unrestricted inline experiment blocked on a held file lock for 150 ms. Use the ordinary README loop for further profiling because view creation and full data decoding still add work. [Node scheduling and read measurements](../performance/language-boundary-results/node-views/README.md#ready-local-reads-after-the-fix)
-- **Remove parallel JSON-result adapters once benchmarks and callers no longer need them.** The internal JSON feed and stream outputs coexist with public receipts and owned readers. Audit the benchmark controls and Go's private uses before deleting either export. Where a benchmark needs just JSON bytes, compare the public reader plus explicit JSON output against the private stream function. Keep the private path only if it supports a measured workload or a needed behavior. [C read comparisons](../performance/language-boundary-results/c-json/README.md)
-- **Use the shared checked encoder for portable HTTP object feeds.** The WebAssembly parser extracts message identity and checks data on reads. JavaScript handles timestamps and stream controls. On writes, the checked encoder builds request JSON directly and preserves exact integers and typed byte fields. Keep the native builder for local writes. [Complete HTTPS feed measurements](../performance/language-interfaces.md#node-single-feeds-and-ready-reads-on-macos)
-- **Keep the shared local change signal where many readers sleep.** Python and the HTTP server already share a wait per pool file. Go uses the sync C reader, while Node has private workers and per-reader waits so idle readers stay off Node's shared filesystem and DNS pool. Compare active delivery, idle resource use and cancellation before moving Node to the shared signal. The wait strategy has a cost for idle readers and an observed benefit for a rare active reader. [Node wait measurements](../performance/language-boundary-results/node-views/README.md)
 
 ## Server state and access
 
