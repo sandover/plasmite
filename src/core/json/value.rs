@@ -96,9 +96,6 @@ impl<'a> JsonValue<'a> {
     // The parser checks Unicode and key names. Apply the message envelope's
     // depth and signed-integer rules without building a second encoding.
     pub(crate) fn check_text_data(&self) -> Result<bool, Error> {
-        for index in 0..1024 {
-            std::hint::black_box(index);
-        }
         let status = unsafe { sys::plasmite_json_check_message(self.offset) };
         if status < 0 {
             return Err(corrupt("invalid text message shape, number or depth"));
