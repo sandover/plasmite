@@ -2,6 +2,47 @@
   "version": 1,
   "collections": [
     {
+      "id": "release-scorecard-2.0.1",
+      "description": "Verified release scorecard comparing 1.3.0 with the hosted 2.0.1 candidate across macOS, Debian and Windows.",
+      "labels": [
+        "1.3.0",
+        "2.0.1",
+        "release",
+        "macOS",
+        "Debian",
+        "Windows",
+        "ARM64"
+      ],
+      "report": "docs/performance/scorecard-2.0.1.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "plasmite-release-scorecard-2.0.1-mac-2026-12-02.tar.gz",
+          "prefix": "mac",
+          "sha256": "efab0e7a268306bbd5527bd2d82b93e8eb429e85f40ecb1bd18ee33280363d9f"
+        },
+        {
+          "id": "debian-arm64",
+          "archive": "plasmite-release-scorecard-2.0.1-debian-arm64-2026-12-02.tar.gz",
+          "prefix": "debian-arm64",
+          "sha256": "9cf789193244b41066b1af856379ec341e31e71f45a75a2cd77b6e4607e5de9c"
+        },
+        {
+          "id": "windows-arm64",
+          "archive": "plasmite-release-scorecard-2.0.1-windows-arm64-2026-12-02.tar.gz",
+          "prefix": "windows-arm64",
+          "sha256": "7f411a2cafaec82776356c02f99290fef65aa4c5cc78d824d25cf8992586ae38"
+        },
+        {
+          "id": "debian-capped",
+          "archive": "plasmite-release-scorecard-2.0.1-debian-capped-2026-12-02.tar.gz",
+          "prefix": "debian-capped",
+          "sha256": "15c6a8bac1605e5cf4a27b2dce653d24a5e8e76463ebfad713b8dcf45bde1852"
+        }
+      ]
+    },
+    {
       "id": "scorecard-idle-methods",
       "description": "Mac comparison of separate and simultaneous quiet-reader CPU sampling on 1.3.0 and the d3520e3c 2.0.1 candidate.",
       "labels": ["macOS", "ARM64", "scorecard", "idle"],

@@ -107,90 +107,29 @@ python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-retained-
 
 ## Node replay
 
-The ordinary Node iterator returns lazy views over a message snapshot. In the first 2.0 builds, reading the payload and tags created several views and crossed into the add-on repeatedly for each record. The add-on now shares default metadata, asks V8 to parse eligible short JSON payloads, and returns the tag location and count with the first metadata lookup. Iterating short multi-tag lists reads the tags in one call. Long lists and strings still use bounded iteration. The npm build now uses the optimized add-on.
+Node returns lazy views over an immutable message snapshot. Early 2.0 builds spent much of each read building views and calling the add-on for metadata and tags. The current add-on ships optimized, shares common metadata, and reads short tag lists in one call. It sends eligible small JSON directly to V8. For large strings it passes ASCII directly and converts other UTF-8 to UTF-16 before handing it to V8.
 
-Twelve alternating rounds on the M5 Pro Mac compared the published 1.3.0 Node package with a local optimized 2.0.1 build at `f7003bfe`. Each round started a fresh Node 26.13.0 process and checked the sequence, full payload and tag order of all 14,000 small records. The table shows median milliseconds and the observed range.
+The release scorecard ran three alternating rounds on each host. Every round checked the sequence, payload and ordered tags. The table shows messages per second, with the observed range and round count.
 
-| Tags per record | 1.3.0, ms | 2.0.1 local release build, ms |
-| ---: | ---: | ---: |
-| 0 | 68.51 (67.69–71.98) | 45.70 (44.76–47.17) |
-| 1 | 72.97 (71.89–74.85) | 66.60 (64.91–71.41) |
-| 2 | 76.84 (75.33–77.76) | 75.09 (73.95–80.95) |
-| 8 | 95.25 (94.25–99.85) | 80.49 (78.81–92.55) |
-| 17 | 124.56 (122.78–131.36) | 88.29 (86.79–89.47) |
+| Host | Payload and tags | 1.3.0 | 2.0.1 |
+| --- | --- | ---: | ---: |
+| Mac | Small JSON, no tags | 212,632 [212,128–215,734], n=3 | 335,309 [327,397–337,542], n=3 |
+| Mac | Small JSON, one tag | 196,732 [195,986–199,721], n=3 | 227,947 [227,817–228,681], n=3 |
+| Mac | Small JSON, two tags | 186,901 [185,570–187,021], n=3 | 210,997 [199,898–215,306], n=3 |
+| Mac | 256 KiB UTF-8 text | 1,675 [1,667–1,691], n=3 | 3,909 [3,793–3,911], n=3 |
+| Debian ARM64 VM | Small JSON, no tags | 222,224 [212,959–223,715], n=3 | 314,098 [305,364–315,946], n=3 |
+| Debian ARM64 VM | Small JSON, one tag | 202,872 [198,758–208,488], n=3 | 203,384 [196,929–205,890], n=3 |
+| Debian ARM64 VM | Small JSON, two tags | 188,336 [186,511–188,437], n=3 | 165,257 [164,673–182,844], n=3 |
+| Debian ARM64 VM | 256 KiB UTF-8 text | 1,656 [1,627–1,664], n=3 | 2,905 [2,848–2,955], n=3 |
+| Windows ARM64 VM | Small JSON, no tags | — | 184,207 [183,285–184,675], n=3 |
+| Windows ARM64 VM | Small JSON, one tag | — | 113,960 [112,154–116,161], n=3 |
+| Windows ARM64 VM | Small JSON, two tags | — | 102,463 [101,769–105,056], n=3 |
+| Windows ARM64 VM | 256 KiB UTF-8 text | — | 872.99 [824.62–881.52], n=3 |
 
-The two-tag runs overlap. The other four shapes were faster in every measured pair. This focused run covers local replay on the Mac.
-
-```sh
-python3 scripts/benchmark_catalog.py restore plain-loops node-replay-2.0.1-f7003bfe-mac OUTPUT
-```
-
-### Two short tags and oversized tags
-
-A follow-up on the M5 Pro Mac compared published 1.3.0, a local 2.0.1 release
-build at `c8522ff7`, and a candidate with two Node binding changes. The
-candidate defines the message's two lazy getters individually. Each message
-previously paid for JavaScript to enumerate a collection of property
-descriptors. The add-on also passes string bytes directly to V8. The snapshot
-parser has already checked their UTF-8 encoding.
-
-Twelve rounds on Node 26.13.0 rotated all six build orders twice after a
-warm-up. Each fresh process checked every sequence, payload and tag in order
-through the public retained reader. Times are median milliseconds with
-minimum and maximum in parentheses.
-
-| Tags per message | Messages | 1.3.0 | 2.0.1 before | Local candidate |
-| --- | ---: | ---: | ---: | ---: |
-| 2 short | 14,000 | 78.3 (76.0–80.9) | 78.1 (76.1–83.1) | 70.0 (67.1–76.3) |
-| 128 short | 3,200 | 113.5 (111.1–130.4) | 81.6 (80.0–85.5) | 74.6 (72.6–75.9) |
-| 2, including an 8 KiB tag | 2,000 | 29.1 (28.2–29.8) | 32.3 (30.0–33.5) | 31.3 (28.7–32.6) |
-
-The candidate beat both earlier builds in every round with two or 128 short
-tags. With the 8 KiB tag last, reading both tags still took 7.5% longer than
-1.3. Stopping after the first tag took 25.2 ms on the candidate and 27.6 ms
-on 1.3. The archive includes the zero-, one-, eight- and seventeen-tag
-comparisons, metadata-only and payload-only reads, and a 16 KiB payload.
+The 1.3.0 npm package for Windows contains an x64 add-on. The Windows ARM64 rows show 2.0.1 alone. [Release scorecard](scorecard-2.0.1.md)
 
 ```sh
-python3 scripts/benchmark_catalog.py restore plain-loops node-replay-getters-utf8-mac-2026-12-02 OUTPUT
-```
-
-### Large strings in Node message data
-
-An 8 KiB ASCII string in the payload already replayed faster in 2.0 than
-in 1.3. Dense non-ASCII strings took longer. Sampling the checked replay
-loop on macOS located the extra work in V8's UTF-8 decoder when the native
-binding returned a payload field. On strings of at least 1,024 UTF-8 bytes,
-the local candidate copies ASCII directly into a one-byte JavaScript string.
-For non-ASCII text it uses `encoding_rs` to convert the snapshot's checked
-bytes to UTF-16 before passing them to V8.
-
-Twelve rounds on a physical M5 Pro Mac with Node 26.13.0 compared published
-1.3.0, the local release build at `4ecd47ee`, and the candidate. Each message
-carried two short tags and a text field inside an object. Each process
-checked every sequence, payload and tag. The table gives median elapsed
-milliseconds (minimum–maximum). All six build orders ran twice.
-
-| Payload text | Messages | 1.3.0, ms | 2.0 before, ms | Candidate, ms |
-| --- | ---: | ---: | ---: | ---: |
-| 8 KiB ASCII | 2,000 | 34.1 (33.6–37.1) | 28.4 (27.3–31.4) | 28.4 (26.8–30.5) |
-| 8 KiB Japanese | 2,000 | 41.4 (41.1–45.8) | 54.7 (53.4–64.5) | 27.3 (27.0–29.2) |
-| 8 KiB emoji | 2,000 | 41.4 (39.8–45.2) | 58.1 (56.0–61.7) | 31.6 (29.7–35.8) |
-| 8 KiB accented Latin | 2,000 | 42.4 (41.1–52.1) | 60.2 (58.1–68.7) | 33.4 (30.8–41.6) |
-| 8 KiB ASCII ending in one emoji | 2,000 | 40.8 (40.2–50.5) | 38.0 (30.5–39.3) | 36.8 (29.5–40.8) |
-| 256 KiB Japanese | 160 | 68.4 (65.6–75.3) | 105.6 (101.6–112.0) | 33.3 (31.7–35.8) |
-| 1 MiB ASCII | 48 | 55.3 (54.7–64.3) | 28.7 (28.0–30.5) | 28.2 (27.4–30.0) |
-
-Short tag lists, early exit from a list with an 8 KiB tag, and reading only
-metadata had overlapping timing ranges with the previous build. The archive
-also covers mixed scripts, escaped text and the conversion threshold. For
-long non-ASCII text the conversion uses a temporary buffer of up to two bytes
-per input byte. In eight separate runs of the 256 KiB Japanese workload,
-median peak process memory was 337 MiB before and
-336 MiB after, including the reference fixture.
-
-```sh
-python3 scripts/benchmark_catalog.py restore plain-loops node-large-payload-strings-mac-2026-12-02 OUTPUT
+python3 scripts/benchmark_catalog.py restore release-scorecard-2.0.1/mac OUTPUT
 ```
 
 ## Go replay with direct JSON output
