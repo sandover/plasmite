@@ -18,9 +18,9 @@
       "datasets": [
         {
           "id": "mac",
-          "archive": "plasmite-release-scorecard-2.0.1-mac-2026-12-02.tar.gz",
+          "archive": "plasmite-release-scorecard-2.0.1-mac-wifi-2026-12-02.tar.gz",
           "prefix": "mac",
-          "sha256": "efab0e7a268306bbd5527bd2d82b93e8eb429e85f40ecb1bd18ee33280363d9f"
+          "sha256": "f48519e03266d47fcf2193fb85ae07cd4de5d60c7777986f027bdacf22347e97"
         },
         {
           "id": "debian-arm64",

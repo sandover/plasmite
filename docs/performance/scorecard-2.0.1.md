@@ -16,21 +16,29 @@ In the local latency test, one CLI sends five messages per second. The clock sta
 
 Physical Mac, Apple M5 Pro (Mac17,9), macOS 27.2.1, 48 GiB, APFS.
 
-| Measure | baseline | candidate | Candidate change |
-| --- | --- | --- | --- |
-| Rust peak sustained feed and follow (messages/s) | 90,864 [90,738–94,053], n=3 | 692,137 [686,813–730,188], n=3 | 7.6× faster |
-| CLI peak sustained pipe feed and follow (messages/s) | 65,427 [64,912–66,197], n=3 | 915,229 [877,354–924,591], n=3 | 14× faster |
-| Waiting reader p50 (ms) | 31.31 [20.32–33.45], n=3 | 0.45 [0.45–0.49], n=3 | 69× faster |
-| Waiting reader p95 (ms) | 56.45 [55.27–57.61], n=3 | 0.56 [0.56–0.58], n=3 | 101× faster |
-| CLI feed process p50 (ms) | 3.97 [3.96–3.97], n=3 | 3.09 [3.04–3.12], n=3 | 22% less time |
-| uvx cold start p50 (ms) | 1,536 [1,525–2,409], n=3 | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx cold start p50 (ms) | 3,425 [3,073–3,553], n=3 | 2.0.1 is a prerelease candidate and is not on npm | — |
-| MCP stdio feed call p50 (ms) | 0.05404 [0.05367–0.05533], n=3 | 0.06235 [0.05123–0.06431], n=3 | 15% longer |
-| MCP HTTPS feed call p50 (ms) | 0.24 [0.23–0.26], n=3 | 0.24 [0.23–0.27], n=3 | 0.1% longer |
-| Quiet CLI reader, 16 waiting (% of one core per reader) | 0.04968 [0.04391–0.05071], n=3 | 0.0035 [0.00348–0.0035], n=3 | 93% less CPU |
-| small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | 1.74× as many |
-| agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | 1.44× as many |
-| Physical ARM board ingest, delivery and idle (board) | Physical board measurements are tracked separately | Physical board measurements are tracked separately | — |
+The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Both Macs used Wi-Fi.
+
+| Measure | baseline | candidate | network | Candidate change |
+| --- | --- | --- | --- | --- |
+| Rust peak sustained feed and follow (messages/s) | 90,864 [90,738–94,053], n=3 | 692,137 [686,813–730,188], n=3 | — | 7.6× faster |
+| CLI peak sustained pipe feed and follow (messages/s) | 65,427 [64,912–66,197], n=3 | 915,229 [877,354–924,591], n=3 | — | 14× faster |
+| Waiting reader p50 (ms) | 31.31 [20.32–33.45], n=3 | 0.45 [0.45–0.49], n=3 | — | 69× faster |
+| Waiting reader p95 (ms) | 56.45 [55.27–57.61], n=3 | 0.56 [0.56–0.58], n=3 | — | 101× faster |
+| CLI feed process p50 (ms) | 3.97 [3.96–3.97], n=3 | 3.09 [3.04–3.12], n=3 | — | 22% less time |
+| uvx cold start p50 (ms) | 1,536 [1,525–2,409], n=3 | 2.0.1 is a prerelease candidate and is not on PyPI | — | — |
+| npx cold start p50 (ms) | 3,425 [3,073–3,553], n=3 | 2.0.1 is a prerelease candidate and is not on npm | — | — |
+| MCP stdio feed call p50 (ms) | 0.05404 [0.05367–0.05533], n=3 | 0.06235 [0.05123–0.06431], n=3 | — | 15% longer |
+| MCP HTTPS feed call p50 (ms) | 0.24 [0.23–0.26], n=3 | 0.24 [0.23–0.27], n=3 | — | 0.1% longer |
+| LAN TCP echo p50 (ms) | — | — | 9.71 [8.99–11.34], n=3 | — |
+| LAN TCP echo p95 (ms) | — | — | 135.5 [134.29–139.68], n=3 | — |
+| LAN HTTPS delivery round trip p50 (ms) | 46.69 [46.22–49.66], n=3 | 12.03 [11.29–12.82], n=3 | — | 3.9× faster |
+| LAN HTTPS delivery round trip p95 (ms) | 156.71 [145.53–197.85], n=3 | 121.76 [119.58–123.64], n=3 | — | 22% less time |
+| LAN UDP delivery round trip p95 (ms) | 165.5 [158.91–176.06], n=3 | 126.83 [111.36–131.52], n=3 | — | 23% less time |
+| LAN HTTPS catch-up p50 (ms) | 250.62 [175.31–303.64], n=3 | 248.59 [92.52–293.52], n=3 | — | 0.8% less time |
+| Quiet CLI reader, 16 waiting (% of one core per reader) | 0.04968 [0.04391–0.05071], n=3 | 0.0035 [0.00348–0.0035], n=3 | — | 93% less CPU |
+| small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | — | 1.74× as many |
+| agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | — | 1.44× as many |
+| Physical ARM board ingest, delivery and idle (board) | Physical board measurements are tracked separately | Physical board measurements are tracked separately | — | — |
 
 | Measure | baseline | candidate | Candidate change |
 | --- | --- | --- | --- |
@@ -54,6 +62,13 @@ Physical Mac, Apple M5 Pro (Mac17,9), macOS 27.2.1, 48 GiB, APFS.
 | Quiet PYTHON reader, 16 waiting (% of one core per reader) | 0.04915 [0.04808–0.0508], n=3 | 0.00329 [0.00284–0.00343], n=3 | 93% less CPU |
 | Quiet NODE reader, 1 waiting (% of one core per reader) | 0.07697 [0.07529–0.07835], n=3 | 0.00615 [0.00587–0.00615], n=3 | 92% less CPU |
 | Quiet NODE reader, 16 waiting (% of one core per reader) | 0.04871 [0.04765–0.04998], n=3 | 0.00339 [0.00331–0.00372], n=3 | 93% less CPU |
+| LAN HTTPS delivery round trip: missing (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
+| LAN HTTPS delivery round trip: duplicates (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
+| LAN HTTPS delivery round trip: reordered (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
+| LAN UDP delivery round trip p50 (ms) | 42.24 [40.71–51.05], n=3 | 10.11 [9.84–11.29], n=3 | 4.2× faster |
+| LAN UDP delivery round trip: missing (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
+| LAN UDP delivery round trip: duplicates (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
+| LAN UDP delivery round trip: reordered (messages) | 0 [0–0], n=3 | 0 [0–0], n=3 | Same |
 
 ### Tagged messages
 
@@ -120,8 +135,6 @@ Physical Mac, Apple M5 Pro (Mac17,9), macOS 27.2.1, 48 GiB, APFS.
 | CLI 256 KiB text delivery p95 (ms) | 60.27 [56.78–61.21], n=3 | 6.06 [5.46–6.12], n=3 | 9.9× faster |
 | CLI 256 KiB text wait CPU (% of one core per reader) | 0.58 [0.56–0.61], n=3 | 0.22 [0.22–0.22], n=3 | 62% less CPU |
 | 256 KiB text in an 8 MiB pool (messages retained) | 29 [29–29], n=1 | 30 [30–30], n=1 | 1.03× as many |
-
-The Wi-Fi pair completed the 1.3.0 setup, but the staged 2.0.1 binary timed out in the TLS handshake before the first timed message. The candidate passed the same TLS check over loopback. Physical Wi-Fi results await the firewall allowance.
 
 Restore `release-scorecard-2.0.1/mac` for the complete tables and checked samples.
 
