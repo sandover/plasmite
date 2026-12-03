@@ -11,13 +11,28 @@ on:
       - 'scripts/bench_instructions.py'
       - 'scripts/bench_local_load.py'
       - 'scripts/performance/load_schedule.py'
-      - 'src/api/feed_numbers.rs'
-      - 'src/core/json/**'
-      - 'src/view.rs'
-      - 'src/view/**'
+      - 'src/**'
+      - 'rust-toolchain.toml'
+      - 'vendor/**'
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/benchmark-instructions.yml'
+      - 'Cargo.*'
+      - 'build.rs'
+      - 'c/**'
+      - 'examples/bench_instructions.rs'
+      - 'scripts/bench_instructions.py'
+      - 'scripts/bench_local_load.py'
+      - 'scripts/performance/load_schedule.py'
+      - 'src/**'
       - 'rust-toolchain.toml'
       - 'vendor/**'
   workflow_dispatch:
+    inputs:
+      baseline:
+        description: 'Optional base revision for an instruction-count comparison'
+        required: false
 
 permissions:
   contents: read
@@ -25,12 +40,14 @@ permissions:
 jobs:
   count:
     runs-on: ubuntu-latest
+    env:
+      BASE_REV: ${{ github.event.pull_request.base.sha || github.event.before || inputs.baseline }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
-        if: github.event_name == 'pull_request'
+        if: env.BASE_REV != '' && env.BASE_REV != '0000000000000000000000000000000000000000'
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          ref: ${{ env.BASE_REV }}
           path: instruction-base
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
@@ -38,7 +55,7 @@ jobs:
       - run: cargo +stable build --locked --release --example bench_instructions
       - name: Build the same probe against the base revision
         id: baseline
-        if: github.event_name == 'pull_request'
+        if: env.BASE_REV != '' && env.BASE_REV != '0000000000000000000000000000000000000000'
         working-directory: instruction-base
         shell: bash
         run: |
@@ -58,10 +75,11 @@ jobs:
           args=(target/release/examples/bench_instructions)
           {
             printf 'Candidate %s\n\n' "$(git rev-parse HEAD)"
-            if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            if [[ -d instruction-base ]]; then
               printf 'Base %s\n\n' "$(git -C instruction-base rev-parse HEAD)"
               if [[ "$BASELINE_AVAILABLE" == true ]]; then
-                args+=(--baseline instruction-base/target/release/examples/bench_instructions)
+                args+=(--baseline instruction-base/target/release/examples/bench_instructions
+                       --threshold-percent 3)
               else
                 printf 'The base revision has no JSON message view API. Showing candidate counts.\n\n'
               fi
@@ -71,7 +89,7 @@ jobs:
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
   cli-smoke:
-    if: github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch' && inputs.baseline == ''
     strategy:
       matrix:
         os: [ubuntu-latest, windows-latest]
