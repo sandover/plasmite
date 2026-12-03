@@ -48,7 +48,7 @@ def collect(binary, operation, fixture, profile):
 
 def print_report(rows, baseline, threshold):
     if not baseline:
-        print("**Candidate instruction counts**\n")
+        print("**No comparison: showing candidate instruction counts**\n")
         print("| Workload | Operation | Instructions |")
         print("| --- | --- | ---: |")
         for name, label, _, candidate in rows:
@@ -61,7 +61,10 @@ def print_report(rows, baseline, threshold):
         print("**Comparison for threshold calibration**\n")
     else:
         count = sum(change > threshold for _, _, _, _, change in changes)
-        print(f"**{count} of {len(changes)} operations above the {threshold:g}% instruction threshold**\n")
+        if count:
+            print(f"**Possible regression: {count} of {len(changes)} rows exceed the {threshold:g}% threshold**\n")
+        else:
+            print(f"**No regression flagged at the {threshold:g}% threshold**\n")
     print("| Workload | Operation | Base | Candidate | Change |")
     print("| --- | --- | ---: | ---: | ---: |")
     for name, label, base, candidate, change in changes:

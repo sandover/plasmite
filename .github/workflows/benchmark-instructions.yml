@@ -78,7 +78,8 @@ jobs:
             if [[ -d instruction-base ]]; then
               printf 'Base %s\n\n' "$(git -C instruction-base rev-parse HEAD)"
               if [[ "$BASELINE_AVAILABLE" == true ]]; then
-                args+=(--baseline instruction-base/target/release/examples/bench_instructions)
+                args+=(--baseline instruction-base/target/release/examples/bench_instructions
+                       --threshold-percent 3)
               else
                 printf 'The base revision has no JSON message view API. Showing candidate counts.\n\n'
               fi
