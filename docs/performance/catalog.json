@@ -39,6 +39,30 @@
           "archive": "plasmite-release-scorecard-2.0.1-debian-capped-2026-12-02.tar.gz",
           "prefix": "debian-capped",
           "sha256": "15c6a8bac1605e5cf4a27b2dce653d24a5e8e76463ebfad713b8dcf45bde1852"
+        },
+        {
+          "id": "startup-mac",
+          "archive": "plasmite-release-scorecard-2.0.1-startup-mac-2026-12-02.tar.gz",
+          "prefix": "startup-mac",
+          "sha256": "a1d181aaeff8d15ef87505cdff28d31de01e8c46281bb670860d6592080cc57d"
+        },
+        {
+          "id": "startup-debian-arm64",
+          "archive": "plasmite-release-scorecard-2.0.1-startup-debian-arm64-2026-12-02.tar.gz",
+          "prefix": "startup-debian-arm64",
+          "sha256": "3c7506f76056a74846794f7e6dddfeb057d507e4f6d9d22580bd2b0ce8d7d361"
+        },
+        {
+          "id": "startup-windows-arm64",
+          "archive": "plasmite-release-scorecard-2.0.1-startup-windows-arm64-2026-12-02.tar.gz",
+          "prefix": "startup-windows-arm64",
+          "sha256": "e28b13dc740181af94d7155c7863338cfaa2e68b25aba4fe62ff05395233403d"
+        },
+        {
+          "id": "startup-debian-capped",
+          "archive": "plasmite-release-scorecard-2.0.1-startup-debian-capped-2026-12-02.tar.gz",
+          "prefix": "startup-debian-capped",
+          "sha256": "ecf41f41f3103cad369dd109913f2ab8fbe7c99d825d2002f7563037ac621130"
         }
       ]
     },

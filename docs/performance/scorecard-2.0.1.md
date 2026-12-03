@@ -6,7 +6,7 @@ The candidate uses the SDK, Python wheel and npm package from the same build run
 
 The Mac and its guests took turns. Build and test work finished before measurements began. The Windows VM remained on during the Mac run, with routine background desktop activity.
 
-The candidate's package-runner rows await publication. The release task will measure fresh downloads from npm and PyPI.
+The package-runner rows use three rounds of fresh and cached launches of the published 2.0.1 packages from [release build 47014187541](https://github.com/sandover/plasmite/actions/runs/47014187541). The catalog stores these trials separately.
 
 In the local latency test, one CLI sends five messages per second. The clock starts at feed and stops after a waiting reader checks the payload. The Wi-Fi delivery clock starts on the sending Mac and includes an acknowledgement from the checking Mac. Bare TCP echo runs at the same ten messages per second as LAN delivery, once per round.
 
@@ -25,8 +25,8 @@ The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Bot
 | Waiting reader p50 (ms) | 31.31 [20.32–33.45], n=3 | 0.45 [0.45–0.49], n=3 | — | 69× faster |
 | Waiting reader p95 (ms) | 56.45 [55.27–57.61], n=3 | 0.56 [0.56–0.58], n=3 | — | 101× faster |
 | CLI feed process p50 (ms) | 3.97 [3.96–3.97], n=3 | 3.09 [3.04–3.12], n=3 | — | 22% less time |
-| uvx cold start p50 (ms) | 1,536 [1,525–2,409], n=3 | 2.0.1 is a prerelease candidate and is not on PyPI | — | — |
-| npx cold start p50 (ms) | 3,425 [3,073–3,553], n=3 | 2.0.1 is a prerelease candidate and is not on npm | — | — |
+| uvx cold start p50 (ms) | 1,690 [1,154–1,822], n=3 | 1,393 [1,384–1,487], n=3 | — | 18% less time |
+| npx cold start p50 (ms) | 2,576 [2,157–2,840], n=3 | 3,603 [3,541–3,665], n=3 | — | 40% longer |
 | MCP stdio feed call p50 (ms) | 0.05404 [0.05367–0.05533], n=3 | 0.06235 [0.05123–0.06431], n=3 | — | 15% longer |
 | MCP HTTPS feed call p50 (ms) | 0.24 [0.23–0.26], n=3 | 0.24 [0.23–0.27], n=3 | — | 0.1% longer |
 | LAN TCP echo p50 (ms) | — | — | 9.71 [8.99–11.34], n=3 | — |
@@ -55,8 +55,8 @@ The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Bot
 | NODE small JSON feed call (calls/s) | 62,615 [60,592–62,920], n=3 | 166,907 [162,480–167,229], n=3 | 2.7× faster |
 | NODE small JSON read call (calls/s) | 227,172 [226,883–229,086], n=3 | 332,548 [324,240–332,791], n=3 | 46% faster |
 | GO small JSON replay (messages/s) | 382,630 [380,926–388,514], n=3 | 524,847 [511,389–526,433], n=3 | 37% faster |
-| uvx warm start p50 (ms) | 59.47 [58.47–64.67], n=3 | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx warm start p50 (ms) | 412.73 [409.38–433.78], n=3 | 2.0.1 is a prerelease candidate and is not on npm | — |
+| uvx warm start p50 (ms) | 65.13 [64.08–65.15], n=3 | 61.63 [61.63–62.73], n=3 | 5.4% less time |
+| npx warm start p50 (ms) | 458.66 [410.15–477.94], n=3 | 465.11 [450.57–493.04], n=3 | 1.4% longer |
 | Quiet CLI reader, 1 waiting (% of one core per reader) | 0.07175 [0.07085–0.07773], n=3 | 0.00459 [0.00448–0.00567], n=3 | 94% less CPU |
 | Quiet PYTHON reader, 1 waiting (% of one core per reader) | 0.07523 [0.07433–0.07772], n=3 | 0.00616 [0.00534–0.00672], n=3 | 92% less CPU |
 | Quiet PYTHON reader, 16 waiting (% of one core per reader) | 0.04915 [0.04808–0.0508], n=3 | 0.00329 [0.00284–0.00343], n=3 | 93% less CPU |
@@ -149,8 +149,8 @@ Debian 13 ARM64 VMware Fusion VM, kernel 6.12.118+deb13-arm64, 4 vCPUs, 8 GiB, e
 | Waiting reader p50 (ms) | 3.97 [3.3–4.01], n=3 | 0.55 [0.54–0.63], n=3 | 7.2× faster |
 | Waiting reader p95 (ms) | 5.88 [5.4–6.13], n=3 | 0.72 [0.68–0.76], n=3 | 8.2× faster |
 | CLI feed process p50 (ms) | 0.39 [0.39–0.41], n=3 | 0.39 [0.38–0.39], n=3 | 0.8% less time |
-| uvx cold start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx cold start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 2.0.1 is a prerelease candidate and is not on npm | — |
+| uvx cold start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 1,249 [1,145–1,414], n=3 | — |
+| npx cold start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 3,085 [2,490–3,153], n=3 | — |
 | MCP stdio feed call p50 (ms) | 0.05713 [0.05667–0.05804], n=3 | 0.07927 [0.07721–0.08027], n=3 | 39% longer |
 | MCP HTTPS feed call p50 (ms) | 0.26 [0.22–0.27], n=3 | 0.21 [0.2–0.21], n=3 | 20% less time |
 | Quiet CLI reader, 16 waiting (% of one core per reader) | 0.15 [0.14–0.16], n=3 | 0 [0–0], n=3 | Candidate median zero |
@@ -173,8 +173,8 @@ Debian 13 ARM64 VMware Fusion VM, kernel 6.12.118+deb13-arm64, 4 vCPUs, 8 GiB, e
 | NODE small JSON feed call (calls/s) | 86,244 [84,366–87,432], n=3 | 187,651 [184,925–188,995], n=3 | 2.2× faster |
 | NODE small JSON read call (calls/s) | 240,618 [231,254–243,480], n=3 | 344,370 [335,750–345,905], n=3 | 43% faster |
 | GO small JSON replay (messages/s) | 505,017 [501,922–524,453], n=3 | 541,938 [539,251–543,445], n=3 | 7.3% faster |
-| uvx warm start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx warm start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 2.0.1 is a prerelease candidate and is not on npm | — |
+| uvx warm start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 27.26 [26.24–28.41], n=3 | — |
+| npx warm start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 353 [310.88–355.89], n=3 | — |
 | Quiet CLI reader, 1 waiting (% of one core per reader) | 0.4 [0.3–0.4], n=3 | 0 [0–0], n=3 | Candidate median zero |
 | Quiet PYTHON reader, 1 waiting (% of one core per reader) | 0.2 [0.09999–0.2], n=3 | 0 [0–0.09999], n=3 | Candidate median zero |
 | Quiet PYTHON reader, 16 waiting (% of one core per reader) | 0.01875 [0.0125–0.03124], n=3 | 0.00625 [0–0.00625], n=3 | 67% less CPU |
@@ -260,8 +260,8 @@ Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
 | Waiting reader p50 (ms) | 24.34 [22.44–26.96], n=3 | 1.29 [1.26–1.32], n=3 | 19× faster |
 | Waiting reader p95 (ms) | 50.18 [47.67–50.89], n=3 | 21.51 [1.67–22.79], n=3 | 2.3× faster |
 | CLI feed process p50 (ms) | 15.88 [15.47–15.92], n=3 | 15.58 [15.53–15.88], n=3 | 1.9% less time |
-| uvx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 2.0.1 is a prerelease candidate and is not on npm | — |
+| uvx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 1,382 [1,363–1,483], n=3 | — |
+| npx cold start p50 (ms) | 1.3.0 only published an x64 Windows package | 3,988 [3,287–13,036], n=3 | — |
 | MCP stdio feed call p50 (ms) | 0.18 [0.18–0.19], n=3 | 0.2 [0.2–0.21], n=3 | 9.8% longer |
 | MCP HTTPS feed call p50 (ms) | 0.47 [0.47–0.49], n=3 | 0.42 [0.35–0.43], n=3 | 11% less time |
 | Quiet CLI reader, 16 waiting (% of one core per reader) | 0.01953 [0–0.03906], n=3 | 0 [0–0.00976], n=3 | Candidate median zero |
@@ -284,8 +284,8 @@ Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
 | NODE small JSON feed call (calls/s) | — | 26,974 [26,226–27,154], n=3 | — |
 | NODE small JSON read call (calls/s) | — | 93,445 [90,441–94,286], n=3 | — |
 | GO small JSON replay (messages/s) | The Windows Go cgo binding has no supported SDK integration | The Windows Go cgo binding has no supported SDK integration | — |
-| uvx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 2.0.1 is a prerelease candidate and is not on PyPI | — |
-| npx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 2.0.1 is a prerelease candidate and is not on npm | — |
+| uvx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 286.03 [266.72–299.29], n=3 | — |
+| npx warm start p50 (ms) | 1.3.0 only published an x64 Windows package | 732.29 [712.46–757.18], n=3 | — |
 | Quiet CLI reader, 1 waiting (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | Both medians zero |
 | Quiet PYTHON reader, 1 waiting (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | Both medians zero |
 | Quiet PYTHON reader, 16 waiting (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | Both medians zero |
@@ -379,4 +379,15 @@ Debian 13 ARM64 VMware Fusion VM, ext4, Plasmite on 25% of guest CPU 2 with 512 
 
 The verifier checked every record on a separate guest CPU, outside the Plasmite quota. The tables separate its CPU time from the server and reader process CPU time. The scope allowed 512 MiB and completed without an out-of-memory kill.
 
+The package-runner tests used the same CPU and memory limits. They checked the version each time the CLI launched.
+
+| Measure | baseline | candidate | Candidate change |
+| --- | --- | --- | --- |
+| uvx cold start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 1,409 [1,308–1,678], n=3 | — |
+| uvx warm start p50 (ms) | 1.3.0 PyPI has no Linux ARM64 wheel | 182.44 [106.81–183.11], n=3 | — |
+| npx cold start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 5,096 [4,597–6,606], n=3 | — |
+| npx warm start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 999.85 [897.95–1,103], n=3 | — |
+
 Restore `release-scorecard-2.0.1/debian-capped` for the complete tables and checked samples.
+
+Restore `release-scorecard-2.0.1/startup-debian-capped` for the package-runner samples.

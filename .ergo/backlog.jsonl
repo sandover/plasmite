@@ -2731,3 +2731,6 @@
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-03T01:30:00.175852Z","data":{"id":"FNO4JR","state":"done","ts":"2026-12-03T01:30:00.175852Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-03T01:30:00.205879Z","data":{"id":"JWIQGO","state":"done","ts":"2026-12-03T01:30:00.205879Z"}}]}
 {"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-03T01:30:00.233937Z","data":{"id":"FIZVFN","state":"done","ts":"2026-12-03T01:30:00.233937Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"state","ts":"2026-12-03T01:32:49.229923Z","data":{"id":"ZLUZ3L","state":"done","ts":"2026-12-03T01:32:49.229923Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"claim","ts":"2026-12-03T01:32:49.265458Z","data":{"id":"PHI373","agent_id":"sol@mac","ts":"2026-12-03T01:32:49.265458Z"}},{"type":"state","ts":"2026-12-03T01:32:49.265458Z","data":{"id":"PHI373","state":"doing","ts":"2026-12-03T01:32:49.265458Z"}}]}
+{"type":"transaction","version":1,"events":[{"type":"unclaim","ts":"2026-12-03T02:14:27.611836Z","data":{"id":"PHI373","ts":"2026-12-03T02:14:27.611836Z"}},{"type":"state","ts":"2026-12-03T02:14:27.611836Z","data":{"id":"PHI373","state":"done","ts":"2026-12-03T02:14:27.611836Z"}}]}
