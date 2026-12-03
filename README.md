@@ -27,7 +27,7 @@ The plasmite server provides HTTPS, UDP, and MCP access. For local IPC, you don'
 
 ## Coordinate a team of agents
 
-A pool, as an ordered stream of messages, is a natural medium for AI agent coordination. It's high-performance (100k+ messages/s), low-overhead (0.1% of a core to wait), inspectable by humans, and at bottom it's just an mmap'ed text file. Scripts, CI jobs and other programs can all post to the same pool, and pools are watchable from a terminal or a browser.
+A pool, as an ordered stream of messages, is a natural medium for AI agent coordination. It's high-performance (100k+ messages/s), low-overhead (almost no CPU to wait), inspectable by humans, and at bottom it's just an mmap'ed text file. Scripts, CI jobs and other programs can all post to the same pool, and pools are watchable from a terminal or a browser.
 
 ### Setup
 
@@ -166,14 +166,15 @@ Plasmite suits recent, shared history: coordination, telemetry, logs, handoffs. 
 
 ## Performance
 
-Measured on an Apple M5 Mac:
+Measured on an Apple M5 Pro Mac:
 
-- **Reading history:** Rust and C read retained messages at over a million a second.
-- **Handoffs:** feeding a small message and reading it back runs at over 100,000 a second in Rust, C, Python and Go, and about 50,000 in Node.
-- **Delivery:** at 250 messages a second, a message reached a waiting reader in 0.13 ms at p95.
-- **Waiting:** a reader waiting on a quiet pool uses under 0.1% of one CPU core.
+- **Throughput:** JSON lines piped into `pls feed` reached 915,000 messages a second, and Rust feeding in batches reached 692,000. [Throughput](docs/performance/2.0-vs-1.3.md#throughput)
+- **Reading history:** Rust and C read and checked over a million small retained messages a second. [Scorecard](docs/performance/scorecard-2.0.1.md#mac)
+- **Handoffs:** feeding a small message and reading it back runs at over 100,000 a second in Rust, C, Python, Go and Node. [Throughput](docs/performance/2.0-vs-1.3.md#throughput)
+- **Delivery:** sixteen waiting readers each got a new message in 0.76 ms at the median, against 54 ms in 1.3. [Delivery](docs/performance/2.0-vs-1.3.md#delivery-to-a-waiting-reader)
+- **Waiting:** a reader waiting on a quiet pool uses under 0.01% of one CPU core. [Waiting cost](docs/performance/2.0-vs-1.3.md#waiting-cost)
 
-The [performance reports](docs/performance/README.md) cover Linux and Windows, HTTPS, UDP and MCP.
+The [comparison with 1.3](docs/performance/2.0-vs-1.3.md) adds Linux, Windows, Wi-Fi and the cases that got slower.
 
 ## Install
 

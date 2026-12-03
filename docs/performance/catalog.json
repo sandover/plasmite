@@ -1578,6 +1578,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "windows-arm64-rust-16k-recheck",
+          "archive": "windows-arm64-rust-16k-recheck.tar.gz",
+          "prefix": "windows-arm64-rust-16k-recheck",
+          "sha256": "ef248493d54953583ebb4814797bd3427b79a8bfaa6d75f3b799c3e8b606a079"
+        },
+        {
           "id": "node-large-payload-strings-mac-2026-12-02",
           "archive": "node-large-payload-strings-mac-2026-12-02.tar.gz",
           "prefix": "node-large-payload-strings-mac-2026-12-02",

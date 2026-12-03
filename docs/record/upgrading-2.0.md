@@ -1,6 +1,6 @@
 # Upgrade to Plasmite 2.0
 
-This guide copies a 1.x pool's messages into 2.0. The [2.0.0 release notes](../../CHANGELOG.md#upgrading-from-1x) list the other changes: removed commands and options, library updates and server changes.
+This guide copies a 1.x pool's messages into 2.0. The [2.0 release notes](../../CHANGELOG.md#upgrading-from-1x) list the other changes: removed commands and options, library updates and server changes.
 
 ## Open a new pool for 2.0
 

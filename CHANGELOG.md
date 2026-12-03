@@ -4,23 +4,22 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Shut down foreground servers cleanly through the Python and npm launchers. The Python launcher reports start failures without a traceback and preserves the native command's exit status.
-- Exit quietly when a stdio MCP client closes its reply pipe. Report permission errors from `pool delete` with exit code 6.
-- Build the native Node addon with release optimizations for npm packages.
+## [2.0.1] - 2026-12-02
 
-## [2.0.0] - 2026-12-01
-
-**Upgrading from 1.x?** 2.0 can't open 1.x pools, and HTTP clients and servers must upgrade together. See [Upgrading from 1.x](#upgrading-from-1x).
+**Upgrading from 1.x?** 2.0 can't open 1.x pools, and HTTP clients and servers must upgrade together. See [Upgrading from 1.x](https://github.com/sandover/plasmite/blob/v2.0.1/CHANGELOG.md#upgrading-from-1x).
 
 ## Highlights
 
 * **Upgraded API**: Across all languages (C, Rust, Go, Node, Python) the API is [more consistent, more idiomatic, and more functional](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md).
-* **Plaintext Pools**: [Text is the universal interface](https://scale.com/blog/text-universal-interface). For the long term, I feel it’s important for pools to be transparent, portable, recoverable, non-proprietary. So in 2.0, pools are still ring buffers, but they are [ring buffers of JSON](https://github.com/sandover/plasmite/blob/main/spec/plaintext/v1/SPEC.md) that you can ply with tools like `grep` and `jq`. Typical JSON messages also take less space than in 1.x’s Lite3 format, so a pool holds about twice as many small messages. (Base64 can, on the other hand, inflate a bit more.) And JSON parsing is so well optimized that 2.0 actually ends up with better...
-* **Performance**: Plasmite is faster now for most workloads, with lower latency (from 50ms to under 1ms), message await that is almost free, and much higher throughput in many cases. [Comparison with 1.3](https://github.com/sandover/plasmite/blob/main/docs/performance/2.0-vs-1.3.md)
-* **Agent-friendly**: Plasmite 2.0 is a great tool for agents to (transparently) coordinate, with an improved MCP server, a better MCP onboarding experience, and no need for MCP clients to install Plasmite.  Note: MCP clients will get more capable as harnesses implement the latest MCP spec, which lets a new message wake up an agent. [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
-* **Simpler security**: Secure pool serving via HTTPS is now based on keys: create a key on the server and hand it to a remote user, one user at a time. Remote access now can be read-only; and is revokable. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
-* **UDP mode**: if guaranteed and orderly delivery matters less, you can do UDP. Bonus: UDP senders don’t need Plasmite installed; they can send plain UDP datagrams, in JSON or raw bytes. There’s also a new serial bridge for devices on a USB or UART line. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
-* **More platforms**: native Python and npm packages for macOS, Linux and Windows on both x64 and ARM64, release builds for Linux ARM64 and Windows ARM64, and a preview build for 32-bit Raspberry Pis. [Install options](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md#install-matrix)
+* **Plaintext Pools**: [Text is the universal interface](https://scale.com/blog/text-universal-interface). For the long term, I feel it’s important for pools to be transparent, portable, recoverable and non-proprietary. So in 2.0, pools are still ring buffers, but they are [ring buffers of JSON](https://github.com/sandover/plasmite/blob/main/spec/plaintext/v1/SPEC.md) that you can ply with tools like `grep` and `jq`. Typical JSON messages also take less space than in 1.x’s Lite3 format, so a pool holds about twice as many small messages. (Base64 byte fields, on the other hand, take a bit more.) And JSON parsing is so well optimized that 2.0 actually ends up with better...
+* **Performance**: 2.0 is significantly faster for most workloads. A waiter now hears about a new message in under a millisecond on macOS and Linux, down from about 50 ms. Peak throughput is 7–28× higher, depending on platform, easily reaching hundreds of thousands of messages per second. Waiting costs almost no CPU. See the [comparison with 1.3](https://github.com/sandover/plasmite/blob/main/docs/performance/2.0-vs-1.3.md) for more details.
+* **Agent-friendly**: Plasmite 2.0 is a great tool for agents to (transparently) coordinate, with an improved MCP server, easier setup, and no need for MCP clients to install Plasmite. Note: *MCP clients will get more capable as harnesses implement the latest MCP spec, which lets a new message wake up an agent. Stay tuned!* [Plasmite for agents](https://github.com/sandover/plasmite/blob/main/docs/agents.md)
+* **Simpler security**: Secure pool serving over HTTPS now uses keys in a straightforward way: you just create a key on the server and hand it to a remote user, one user at a time. Remote access can be read-only, and is revocable. [Serving guide](https://github.com/sandover/plasmite/blob/main/docs/record/serving.md)
+* **UDP mode**: if guaranteed and orderly delivery matters less, you can use UDP. Bonus: UDP senders don’t need Plasmite installed; they can send plain UDP datagrams, in JSON or raw bytes. There’s also a new serial bridge (`pls bridge`) for devices on a USB or UART line. [Device wire protocol](https://github.com/sandover/plasmite/blob/main/spec/udp/v2/SPEC.md)
+* **More platforms** ([Matrix](https://github.com/sandover/plasmite/blob/main/docs/record/distribution.md#install-matrix)):
+  * native Python and npm packages for macOS, Linux and Windows, on both x64 and ARM64
+  * release builds for Linux ARM64 and Windows ARM64
+  * a preview build for 32-bit Raspberry Pis
 
 ## Upgrading from 1.x
 
@@ -29,6 +28,16 @@ All notable changes to this project will be documented in this file.
 - **Servers and clients:** upgrade HTTP clients and servers together. Browser users sign in again, and HTTPS MCP clients need Client ID Metadata Document support.
 - **Libraries:** Go imports move to `github.com/sandover/plasmite/bindings/go/v2`. C programs rebuild against the 2.0 header, where the `plsm_` prefix becomes `pls_`. Replay calls and the library read options `max_messages` and `timeout_ms` are gone.
 - **Environment:** remove `PLASMITE_ACCESS_HOME` and `PLASMITE_LIB_DIR`. Run `pls access connect` once for each server instead.
+
+## Changes since 2.0.0
+
+- Node reads faster, and waiting readers use less CPU.
+- `pool delete` exits with code 6 on a permission error.
+- Fixes for shutting down through the Python and npm launchers, and for the stdio MCP server when its client disconnects.
+
+## [2.0.0] - 2026-12-01
+
+The first 2.0 release. Version 2.0.1 includes everything in it, with faster Node reads and a few fixes; read its notes instead.
 
 ## [1.3.0] - 2026-11-10
 

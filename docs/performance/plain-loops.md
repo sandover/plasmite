@@ -105,6 +105,21 @@ Every comparable median exceeded its 1.3 reference. Rust's large-record ranges o
 python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-retained-1577cfaa OUTPUT
 ```
 
+### Windows 2.0.1 scorecard recheck
+
+The [2.0.1 scorecard](scorecard-2.0.1.md#windows-arm64-vm) measured 2.60× the 1.3.0 median elapsed time for Rust replay of 2,400 untagged 16 KiB text messages. A focused rerun on the same Windows ARM64 Fusion VM used the same worker binaries and fixture, verified by SHA-256. Both rounds of testing alternated versions and checked every sequence, payload and tag list.
+
+| Run | 1.3.0 median, ms (min–max) | 2.0.1 median, ms (min–max) |
+| --- | ---: | ---: |
+| Original scorecard, 3 pairs | 60.7 (57.4–61.2) | 158.1 (65.4–180.9) |
+| Focused rerun, 8 pairs | 52.2 (49.7–65.2) | 54.3 (48.4–81.3) |
+
+Each version won four pairs in the rerun. The original two slow samples account for the large scorecard gap. The runs did not isolate what delayed those samples.
+
+```sh
+python3 scripts/benchmark_catalog.py restore plain-loops windows-arm64-rust-16k-recheck OUTPUT
+```
+
 ## Node replay
 
 Node returns lazy views over an immutable message snapshot. Early 2.0 builds spent much of each read building views and calling the add-on for metadata and tags. The current add-on ships optimized, shares common metadata, and reads short tag lists in one call. It sends eligible small JSON directly to V8. For large strings it passes ASCII directly and converts other UTF-8 to UTF-16 before handing it to V8.
