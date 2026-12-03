@@ -23,6 +23,12 @@
           "sha256": "f48519e03266d47fcf2193fb85ae07cd4de5d60c7777986f027bdacf22347e97"
         },
         {
+          "id": "mac-wifi-recheck",
+          "archive": "plasmite-scorecard-2.0.1-wifi-recheck-2026-12-03.tar.gz",
+          "prefix": "mac-wifi-recheck",
+          "sha256": "94b0ded0b4158efe6613e302469e3349779eea38a4d3bee1f2025142c6758cf6"
+        },
+        {
           "id": "debian-arm64",
           "archive": "plasmite-release-scorecard-2.0.1-debian-arm64-2026-12-02.tar.gz",
           "prefix": "debian-arm64",
@@ -33,6 +39,12 @@
           "archive": "plasmite-release-scorecard-2.0.1-windows-arm64-2026-12-02.tar.gz",
           "prefix": "windows-arm64",
           "sha256": "7f411a2cafaec82776356c02f99290fef65aa4c5cc78d824d25cf8992586ae38"
+        },
+        {
+          "id": "windows-latency-recheck",
+          "archive": "plasmite-scorecard-2.0.1-windows-latency-recheck-2026-12-03.tar.gz",
+          "prefix": "windows-recheck",
+          "sha256": "0f50428978ec1eec4eac5bae133d42ea6685af172d586645c47dc0e5c2bde5dc"
         },
         {
           "id": "debian-capped",
@@ -63,6 +75,51 @@
           "archive": "plasmite-release-scorecard-2.0.1-startup-debian-capped-2026-12-02.tar.gz",
           "prefix": "startup-debian-capped",
           "sha256": "ecf41f41f3103cad369dd109913f2ab8fbe7c99d825d2002f7563037ac621130"
+        }
+      ]
+    },
+    {
+      "id": "scorecard-2.0.1-follow-up",
+      "description": "Matched large-text and tagged replay checks, npm package comparison, log catch-up and HTTPS reader tests.",
+      "labels": ["1.3.0", "2.0.1", "scorecard", "ARM64"],
+      "report": "docs/performance/scorecard-2.0.1-follow-up.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac",
+          "archive": "plasmite-scorecard-2.0.1-follow-up-2026-12-03.tar.gz",
+          "prefix": "mac",
+          "sha256": "d2655ba01d41f6f9dff9aad40c8b10a778191efe98c28d0608960beac4de4152"
+        },
+        {
+          "id": "debian-arm64",
+          "archive": "plasmite-scorecard-2.0.1-follow-up-2026-12-03.tar.gz",
+          "prefix": "debian-arm64",
+          "sha256": "d2655ba01d41f6f9dff9aad40c8b10a778191efe98c28d0608960beac4de4152"
+        },
+        {
+          "id": "windows-arm64-smoke",
+          "archive": "plasmite-scorecard-2.0.1-follow-up-2026-12-03.tar.gz",
+          "prefix": "windows-arm64-smoke",
+          "sha256": "d2655ba01d41f6f9dff9aad40c8b10a778191efe98c28d0608960beac4de4152"
+        },
+        {
+          "id": "go-profile-mac",
+          "archive": "plasmite-scorecard-2.0.1-go-profile-mac-2026-12-03.tar.gz",
+          "prefix": "go-profile",
+          "sha256": "394635d9f5550dacee5511d52f45f426c5aa037629c3a59bebe11cb928dfd700"
+        },
+        {
+          "id": "https-readers-debian-arm64",
+          "archive": "plasmite-scorecard-2.0.1-serve-vm-2026-12-03.tar.gz",
+          "prefix": "debian-arm64",
+          "sha256": "35c572b4daabf6a27326be90a98baa82f95678e22b6b1361f1bf59a805bc8027"
+        },
+        {
+          "id": "https-readers-windows-arm64",
+          "archive": "plasmite-scorecard-2.0.1-serve-vm-2026-12-03.tar.gz",
+          "prefix": "windows-arm64",
+          "sha256": "35c572b4daabf6a27326be90a98baa82f95678e22b6b1361f1bf59a805bc8027"
         }
       ]
     },

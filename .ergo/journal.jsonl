@@ -2069,3 +2069,43 @@
 {"version":1,"task_id":"PHI373","kind":"result","at":"2026-12-03T02:05:33.737396Z","agent":"sol@mac","text":"Mac upgraded from Homebrew 1.2.1; both CLI names passed. Public Go module and Mac SDK round trip passed."}
 {"version":1,"task_id":"PHI373","kind":"result","at":"2026-12-03T02:14:27.580969Z","agent":"sol@mac","text":"Public installs passed across the release matrix in 47016736041. Public npm and PyPI startup measured on all hosts."}
 {"version":1,"task_id":"PHI373","kind":"done","at":"2026-12-03T02:14:27.611836Z","agent":"sol@mac","text":"Verified v2.0.1 as GitHub latest with the tagged changelog, and v2.0.0 notes now point to it. Live publish run 47016121355 succeeded for crates.io, PyPI and npm. Homebrew ecd461b and the matching Go tag are public. Post-release delivery 47016736041 passed. Go passed a round trip against the released SDK. The scorecard and evidence catalog hold matched first-launch results from Mac, Debian ARM64, capped Debian ARM64 and Windows ARM64."}
+{"version":1,"task_id":"P2A34D","kind":"created","at":"2026-12-03T18:28:38.275943Z"}
+{"version":1,"task_id":"MQVKUF","kind":"created","at":"2026-12-03T18:28:38.275964Z"}
+{"version":1,"task_id":"5TSFAZ","kind":"created","at":"2026-12-03T18:28:38.275967Z"}
+{"version":1,"task_id":"JNGAPB","kind":"created","at":"2026-12-03T18:28:38.275969Z"}
+{"version":1,"task_id":"MCBLSR","kind":"created","at":"2026-12-03T18:28:38.275972Z"}
+{"version":1,"task_id":"UKETAN","kind":"created","at":"2026-12-03T18:28:38.275974Z"}
+{"version":1,"task_id":"IXY3KY","kind":"created","at":"2026-12-03T18:28:38.275976Z"}
+{"version":1,"task_id":"TPNJCO","kind":"created","at":"2026-12-03T18:29:06.172047Z"}
+{"version":1,"task_id":"F6EVD4","kind":"created","at":"2026-12-03T18:29:06.202386Z"}
+{"version":1,"task_id":"GJOGTX","kind":"created","at":"2026-12-03T18:29:06.23203Z"}
+{"version":1,"task_id":"23Y6DP","kind":"created","at":"2026-12-03T18:29:06.260644Z"}
+{"version":1,"task_id":"DJ2L2O","kind":"created","at":"2026-12-03T18:29:06.287857Z"}
+{"version":1,"task_id":"OFSO63","kind":"created","at":"2026-12-03T21:06:10.891044Z"}
+{"version":1,"task_id":"SUVHGJ","kind":"created","at":"2026-12-03T21:06:10.927794Z"}
+{"version":1,"task_id":"MAIJDA","kind":"cancel","at":"2026-12-03T21:06:22.487225Z","text":"Merged into HWMW4Q, which now covers the sensor-hub scenario and the Mac-to-Pi network cases."}
+{"version":1,"task_id":"Q5KJQK","kind":"cancel","at":"2026-12-03T21:06:22.527946Z","text":"Merged into K4K7AJ, which installs the archive on the Pi and tries secure sharing end to end."}
+{"version":1,"task_id":"HWMW4Q","kind":"open","at":"2026-12-03T21:06:22.570956Z","text":"Now waits on ZJNCXR through a dependency instead of a manual block."}
+{"version":1,"task_id":"6HR42V","kind":"cancel","at":"2026-12-03T21:06:26.069789Z","text":"Retired: its tasks moved to OFSO63 (Raspberry Pi), SUVHGJ (Brygg), APYPDY (MCP Events) and P2TPJG (scorecard)."}
+{"version":1,"task_id":"JJAFRP","kind":"created","at":"2026-12-03T21:08:00.23723Z"}
+{"version":1,"task_id":"73O5DC","kind":"created","at":"2026-12-03T21:08:00.271295Z"}
+{"version":1,"task_id":"Y6OTNE","kind":"created","at":"2026-12-03T21:08:00.304411Z"}
+{"version":1,"task_id":"KEZ6BE","kind":"cancel","at":"2026-12-03T21:08:00.357505Z","text":"Split into JJAFRP (wider coverage on every change), 73O5DC (noise threshold and verdict) and Y6OTNE (blocking decision). The quiet-host timing part is covered by the release scorecard on the idle Mac and RZGJL4."}
+{"version":1,"task_id":"TPNJCO","kind":"done","at":"2026-12-03T21:27:14.786215Z","text":"Added the matched Mac cold uvx and npx figures, explained why 1.3.0 has no ARM64 VM package rows, and linked the npx warm-cache workaround and packaging follow-up."}
+{"version":1,"task_id":"6RPG3D","kind":"done","at":"2026-12-03T21:27:14.815532Z","text":"Rebuilt the performance index around the current release scorecard, updated the docs map, and moved focused investigations behind the benchmarking guide. The evidence catalog verifies."}
+{"version":1,"task_id":"F6EVD4","kind":"result","at":"2026-12-03T21:27:42.973805Z","text":"Added noise flags and cataloged the eight-pair Windows rerun. The Wi-Fi peer needs access for its rerun."}
+{"version":1,"task_id":"5TSFAZ","kind":"result","at":"2026-12-03T21:27:43.000437Z","text":"Eight pairs found no repeatable two-tag replay gain. Archived the prototype and kept the released path."}
+{"version":1,"task_id":"MQVKUF","kind":"result","at":"2026-12-03T21:27:43.028953Z","text":"Rust beats both releases on Mac and Debian for 256 KiB handoff. Go replay still trails 1.3.0 by 8–9%."}
+{"version":1,"task_id":"IXY3KY","kind":"result","at":"2026-12-03T21:27:43.054296Z","text":"Stripping macOS copies cut the npm package from 52.3 to 49.3 MB. Packed launches still trail 1.3.0."}
+{"version":1,"task_id":"JNGAPB","kind":"result","at":"2026-12-03T21:27:43.080582Z","text":"Windows traces locate the tail before the writer receipt. The cause within the feed and Node idle cost remain open."}
+{"version":1,"task_id":"UKETAN","kind":"result","at":"2026-12-03T21:27:43.10593Z","text":"Mac and Debian matched pairs still show a 16 KiB local catch-up gap. Archived trials and linked Linux pipe traces."}
+{"version":1,"task_id":"DJ2L2O","kind":"result","at":"2026-12-03T21:27:43.132556Z","text":"Added the HTTPS scenario. One full Mac pass and Linux/Windows VM smokes passed. Full release runs remain."}
+{"version":1,"task_id":"RZGJL4","kind":"result","at":"2026-12-03T21:27:43.15934Z","text":"Added the scorecard release step and repeatable host conditions. Wording awaits Brandon’s review."}
+{"version":1,"task_id":"23Y6DP","kind":"result","at":"2026-12-03T21:27:43.185611Z","text":"Regenerated the 2.0.1 scorecard from saved summaries with versions and plain names. The page awaits Brandon’s review."}
+{"version":1,"task_id":"GJOGTX","kind":"result","at":"2026-12-03T21:27:43.211618Z","text":"Mapped the standing claims to named scorecard rows and regenerated the 2.0.1 values. The list awaits Brandon’s review."}
+{"version":1,"task_id":"JJAFRP","kind":"result","at":"2026-12-03T21:27:43.238784Z","text":"Added pool append and replay probes and a main-push comparison. Hosted execution and timing remain open."}
+{"version":1,"task_id":"F6EVD4","kind":"done","at":"2026-12-03T21:35:36.115076Z","text":"Added and tested the noise flags. Cataloged eight matched Windows and Mac Wi-Fi pairs. The Windows tail still varies and the Wi-Fi ranges overlap. Both reports state the measured ranges."}
+{"version":1,"task_id":"DJ2L2O","kind":"result","at":"2026-12-03T21:46:27.835268Z","text":"Full Mac and Debian runs passed at 20 writes/s with 1,024 readers. Windows timed out at 64 readers and 100 writes/s."}
+{"version":1,"task_id":"MQVKUF","kind":"result","at":"2026-12-03T21:46:27.859304Z","text":"Archived a Mac Go profile showing a second JSON parse and formatting pass in Data() during large replay."}
+{"version":1,"task_id":"DJ2L2O","kind":"result","at":"2026-12-03T21:59:09.334223Z","text":"The full IPv4 loopback pass reached all six Windows cases. At 64 readers, both releases delivered all 500 writes."}
+{"version":1,"task_id":"IXY3KY","kind":"done","at":"2026-12-03T21:59:09.361764Z","text":"Documented what each tarball downloads and runs. Native Unix stripping saved 3 MB from the Mac-only packing test and passed the npm package checks. The platform support matrix is the same."}

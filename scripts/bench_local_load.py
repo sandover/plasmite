@@ -272,7 +272,7 @@ def await_ready(workers):
 
 
 def start_network(stack, cli, scratch, *, https, udp, udp_follow, shared_port=None,
-                  network_host="127.0.0.1", enroll_local=True):
+                  network_host="127.0.0.1", enroll_local=True, dns_loopback=True):
     home = scratch / "home"
     access = {"HOME": str(home), "APPDATA": str(home), "XDG_CONFIG_HOME": str(home / ".config")}
     environment = {**os.environ, **access}
@@ -283,7 +283,7 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow, shared_port=No
     command = [cli, "--dir", pool_directory]
     port = shared_port or 0
     server_args = ["serve", "--bind", "127.0.0.1:0", "--remote-bind", f"{network_host}:{port}"]
-    share_name = "localhost" if network_host == "127.0.0.1" else network_host
+    share_name = "localhost" if network_host == "127.0.0.1" and dns_loopback else network_host
     if https:
         server_args += ["--shared-address", f"https://{share_name}:{shared_port or 9743}"]
     if udp:
@@ -328,7 +328,7 @@ def start_network(stack, cli, scratch, *, https, udp, udp_follow, shared_port=No
                 stdout=subprocess.DEVNULL, check=True, timeout=10,
             )
         origins["https"] = origin
-    return origins, access, pool_directory
+    return origins, access, pool_directory, server
 
 
 def create(build, path, size):
@@ -494,7 +494,7 @@ def measure(build, workload, writer_count, reader_count, rate, layout, clock, te
         reader_driver = replace(reader_driver, environment={**reader_driver.environment, **fixture})
         origins = {}
         if transports != {"local"}:
-            origins, access, pool_directory = start_network(
+            origins, access, pool_directory, _ = start_network(
                 children, build.cli, pool_directory, https="https" in transports, udp="udp" in transports,
                 udp_follow=datagram_read,
             )

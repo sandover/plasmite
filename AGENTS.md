@@ -45,10 +45,11 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
-├── performance/README.md                      — Read when comparing measured workloads and finding their reports
+├── performance/README.md                      — Read for the latest scorecard, release comparison, and links to focused measurements
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
 ├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
 ├── performance/scorecard-2.0.1.md              — Read when checking the measured 1.3.0 and 2.0.1 release headlines
+├── performance/scorecard-2.0.1-follow-up.md    — Read for the large-text, npm startup, and HTTPS reader tests after 2.0.1
 ├── performance/scorecard-2.0.0.md              — Read when checking the measured 1.3.0 and 2.0.0 release headlines
 ├── performance/strategy.md                    — Read when choosing workloads, load levels, platforms, or checks
 ├── performance/catalog.json                   — Read when finding saved results and exact source revisions

@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from bench_local_load import validate
 from bench_plain_loop import FIXTURES, LARGE_TEXT_BYTES
-from bench_scorecard import LIVE, change, display, invoke, live_workload, parse_args, row, summarize, table
+from bench_scorecard import LIVE, change, comparison, display, invoke, live_workload, parse_args, row, summarize, table, unsettled, watchers
 from performance.scorecard_calls import runner_samples
 from performance.scorecard_scenarios import fixtures
 from performance.scorecard_tag_wait import check_message, envelope
@@ -38,11 +38,13 @@ class ScorecardTests(unittest.TestCase):
             for value in values
         )
         self.assertEqual(rows[0]["builds"]["baseline"], {"median": 5, "min": 3, "max": 7, "n": 3})
-        self.assertIn("2.5× faster", table(rows))
+        self.assertIn("Unsettled", table(rows))
+        self.assertEqual(change({"median": 5}, {"median": 2}, "ms"), "2.5× faster")
         self.assertEqual(change({"median": 0}, {"median": 5}, "ms"), "Rose from zero")
         self.assertEqual(change({"median": 100}, {"median": 53}, "messages/s"), "47% slower")
         self.assertEqual(change({"median": 0.1}, {"median": 0}, "% of one core per reader"),
-                         "Candidate median zero")
+                         "Too low to measure")
+        self.assertEqual(change({"median": 0}, {"median": 0}, "% of one core per reader"), "—")
         self.assertEqual(change({"median": 50}, {"median": 100}, "s"), "100% longer")
         self.assertEqual(change({"median": 50}, {"median": 0.5}, "ms"), "100× faster")
         self.assertEqual(change({"median": 59_850}, {"median": 126_700}, "messages/s"), "2.1× faster")
@@ -50,7 +52,34 @@ class ScorecardTests(unittest.TestCase):
         self.assertEqual(display({"median": 12458, "min": 1.2, "max": 13500, "n": 3}),
                          "12,458 [1.2–13,500], n=3")
         self.assertEqual(display({"median": 0.1276, "min": 0.1228, "max": 0.1316, "n": 3}),
-                         "0.13 [0.12–0.13], n=3")
+                         "0.128 [0.123–0.132], n=3")
+
+    def test_unsettled_comparisons(self):
+        # Flag a row only when its noise could change the conclusion.
+        cases = [
+            # Overlapping ranges: wide spread or a 10% median gap leaves the answer open.
+            ([175, 251, 304], [93, 249, 294], "ms", "Unsettled"),
+            ([90, 100, 110], [106, 120, 127], "messages/s", "Unsettled"),
+            ([90, 100, 110], [100, 105, 120], "messages/s", "5.0% faster"),
+            # Separate, tight ranges: the median change stands.
+            ([90, 100, 110], [120, 130, 140], "messages/s", "30% faster"),
+            # Separate ranges with a wide one: report the closest rounds.
+            ([20.3, 31.3, 33.5], [0.451, 0.455, 0.486], "ms", "At least 42× faster"),
+            ([47.4, 48.8, 50.8], [1.36, 10.0, 22.0], "ms", "At least 2.2× faster"),
+            # Two stalled rounds: the closest rounds differ by under 10%.
+            ([39_203, 39_511, 41_805], [13_269, 15_177, 36_700], "messages/s", "Unsettled"),
+            ([1, 2], [4, 5], "ms", "200% longer"),
+            ([0, 1, 2], [0, 0, 0], "% of one core per reader", "Too low to measure"),
+        ]
+        for before, after, unit, expected in cases:
+            with self.subTest(before=before, after=after, unit=unit):
+                sample, = summarize([
+                    *(row("workload", unit, "baseline", value) for value in before),
+                    *(row("workload", unit, "candidate", value) for value in after),
+                ])
+                self.assertEqual(comparison(sample), expected)
+                self.assertEqual(unsettled(sample), expected == "Unsettled")
+                self.assertIn(f"| {expected} |", table([sample]))
 
     def test_unavailable_does_not_become_zero(self):
         rows = summarize([row("rate", "messages/s", "baseline", reason="No released native addon"),
@@ -67,6 +96,19 @@ class ScorecardTests(unittest.TestCase):
             ("uvx cold start", "No wheel"), ("uvx warm start", "No wheel"),
             ("npx cold start", "No CLI"), ("npx warm start", "No CLI"),
         ])
+
+    def test_reader_timeout_keeps_the_other_builds_result(self):
+        trials = [
+            {"build": "baseline", "readers": 64, "rate": 100, "error": "Reader trial exceeded 45 seconds"},
+            {"build": "candidate", "readers": 64, "rate": 100, "opened": 64, "committed": 100,
+             "p95_ms": 4, "missing": 0, "late": 0, "committed_per_second": 100,
+             "server_core_percent": 15, "client_core_percent": 20, "server_rss_mib": 32},
+        ]
+        with TemporaryDirectory() as directory, patch("bench_scorecard.watcher_trials", return_value=trials):
+            rows = summarize(watchers(Path(directory), [], None))
+        delivery = next(item for item in rows if item["metric"].endswith("delivery p95"))
+        self.assertEqual(delivery["builds"]["baseline"]["reason"], "Reader trial exceeded 45 seconds")
+        self.assertEqual(delivery["builds"]["candidate"]["median"], 4)
 
     def test_capacity_fixture(self):
         cases = fixtures()

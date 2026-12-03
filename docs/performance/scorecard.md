@@ -3,7 +3,7 @@
 Run the scorecard to compare two builds on the same host. The report starts with the fastest sustained feed and read rate, waiting-reader latency, quiet CPU cost, and retained history per pool. The detail tables show the median, the observed range, and the number of matched rounds.
 
 ```bash
-uv run --no-project --python 3.12 --with psutil python -B scripts/bench_scorecard.py \
+uv run --no-project --python 3.12 --with psutil --with httpx python -B scripts/bench_scorecard.py \
   --baseline v1.3.0 /path/to/baseline-release \
   --candidate v2.0.0 /path/to/candidate-release \
   --host 'Physical Mac, Apple M5 Pro, macOS, APFS' \
@@ -13,6 +13,22 @@ uv run --no-project --python 3.12 --with psutil python -B scripts/bench_scorecar
 Use Python 3.11 or newer and a new output directory. Add `--scenario capacity` to run one scenario, or list several by repeating the option. `--smoke --rounds 1` shrinks the workload to check the setup. Label a guest as a VM, with its architecture, CPU and memory limits, and filesystem. Run the measurements without competing builds or benchmarks on the host.
 
 The runner creates temporary fixtures and pools inside the output directory. Put it on the filesystem you want to measure.
+
+Render a saved result with `python3 scripts/bench_scorecard.py --render path/to/summary.json`.
+
+## Release hosts
+
+Run one host at a time. Finish builds, tests and downloads before timing, and leave the Mac and its other guests idle. Use these ARM64 hosts for the release comparison.
+
+| Host | Setup |
+| --- | --- |
+| Physical Mac | Apple M5 Pro, 48 GiB, APFS |
+| Debian 13 VM | VMware Fusion, 4 vCPUs, 8 GiB, ext4 |
+| Capped Debian VM | Same guest. Give Plasmite 25% of one guest CPU and 512 MiB. Run the verifier on a different guest CPU outside the cap. |
+| Windows 11 VM | VMware Fusion, 3 vCPUs, 7 GiB, NTFS |
+| Physical Wi-Fi pair | Apple M5 Pro Mac and Apple M3 MacBook Air, both on Wi-Fi |
+
+Record the OS versions, build hashes, resource limits and network link. If another job, VM activity or a network interruption disturbs a round, record what happened with the samples and rerun the matched pair.
 
 ## Build inputs
 
@@ -33,6 +49,7 @@ Use `--unavailable baseline node 'No native 1.3 npm addon for Linux ARM64'` to r
 | `large-text-loops`, `large-text` | Feed and replay a 256 KiB UTF-8 string across the bindings. Pace CLI delivery at five messages a second, and check how many records an 8 MiB pool retains. |
 | `latency` | One CLI writer sends five messages per second. The reader checks every committed message. p50 and p95 start when the feed begins and end after the reader's check. |
 | `agent-team`, `agent-team-https` | Sixteen readers receive and check each handoff. HTTPS runs on loopback. |
+| `serve-readers` | One producer offers small JSON at 20 and 100 messages a second to 64, 256 and 1,024 HTTPS readers on loopback. Each reader opens an HTTP/1.1 connection and checks every sequence, payload and tag list. The report shows the achieved write rate, streams opened, missed or late deliveries, p95 to the last reader, CPU for the server and verifier, and the highest server resident memory sampled once a second. A delivery is late when it takes longer than one send interval. Record the host's open-file limit because it bounds how many connections can open. |
 | `device-hub`, `fan-in`, `image-handoff` | Four device writers, four fan-in writers and readers, and a writer sending image-sized byte fields. Results count checked messages and show any scheduled writes that never committed. |
 | `logs-local`, `logs-https` | One CLI reads and checks 10,000 retained 16 KiB lines, then receives a live line. The headline stops at the last retained record. |
 | `cli-call` | A fresh process feeds or reads one checked record. The first call warms executable and filesystem caches. |
@@ -49,3 +66,16 @@ Keep the generated `summary.json`, `summary.md`, and raw samples together. Archi
 In `bulk.jsonl`, the feed exit and last reader check mark the two ends of the timed work. The later of the two sets the reported rate. The reader also records its own CPU time. A zero median in the idle CPU table means the process counters recorded zero CPU time in at least half the observation windows.
 
 In three matched Mac rounds, putting all idle reader groups in the same windows lowered the measured CPU for every group. The scorecard uses separate windows to compare groups at the same reader count. Restore `scorecard-idle-methods/mac` for the raw samples and prototype patch.
+
+## Release claims
+
+Use the claims section at the end of a saved scorecard to check the figures in the changelog and README.
+
+| Claim | Scorecard source |
+| --- | --- |
+| Peak throughput and its gain over 1.3 | `bulk`, CLI pipe and the fastest measured Rust method. The 2.0.1 changelog's low end comes from the Debian ARM64 VM's CLI pipe. Its high end comes from Rust on the Windows ARM64 VM. The README's absolute rates come from the Mac. |
+| Over a million reads per second, over 100,000 handoffs per second | `loops`, small JSON replay in Rust and C and small JSON handoff in Rust, C, Python, Go and Node on the Mac. |
+| Delivery fell from about 50 ms to under 1 ms | `agent-team`, p50 to the last of sixteen local readers, on the Mac and Debian. Report Windows separately. |
+| Quiet waiting costs almost no CPU | `idle`, CPU per CLI reader with sixteen waiting. The README's under-0.01% figure comes from the Mac. |
+| Pools retain about twice as much small JSON and fewer images | `capacity`, small readings in 1 MiB and 192 KiB PNGs in 64 MiB. Compare the same fixture and pool size. |
+| Delivery improves for tags and large text | `tag-wait`, median CLI and Python delivery to a reader waiting for a tag, and `large-text`, median CLI delivery of 256 KiB text. |

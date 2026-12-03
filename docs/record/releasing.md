@@ -22,7 +22,7 @@ Before you start, note the target (`vX.Y.Z`), the previous release tag, and whet
 1. Check `gh auth status`, and keep a clean checkout of `../homebrew-tap` beside this one.
 2. Read the diff since the previous release and finish the changelog (see [Release notes](#release-notes)). Give the release its date and add an empty `[Unreleased]` heading above it. The publish workflow uses that section as the release notes and adds a link to the README's install section.
 3. Run `bash scripts/bump_version.sh <version>`, then `bash scripts/check-version-alignment.sh`.
-4. Run `just release-gate` and `just audit`. For hot-path or storage changes, compare against the previous release on the same host as [benchmarking](../performance/benchmarking.md) describes; routine patches need no benchmark.
+4. Run `just release-gate` and `just audit`. Run the [release scorecard](../performance/scorecard.md) for every major and minor release and for patches that touch hot paths or storage. Ask Brandon which baseline to use before each run. The standing reference is 1.3.0. Use the [release host setup](../performance/scorecard.md#release-hosts). Save the report as `docs/performance/scorecard-X.Y.Z.md` and record the raw archive checksums in the catalog. Keep the archives in `../plasmite-evidence`.
 5. A local dry run stops here. Otherwise commit and push the candidate with a clean working tree, then wait for CI on that exact commit:
 
    ```bash
@@ -94,6 +94,8 @@ Then check the Go module on macOS or Linux with Go, a C compiler and `pkg-config
 
 Record both results on the release task. A missing or failed channel means the release isn't done.
 
+If the release required a scorecard, measure cold and warm startup from the published npm and PyPI packages and add those results to the scorecard and catalog.
+
 ## Recover
 
 1. Read the failure with `gh run view <run ID> --log-failed`. An HTTP 403 means an authorization problem, not that something published.
@@ -109,7 +111,7 @@ Dispatch `ci.yml` on a candidate branch to run the full CI suite, including the 
 
 ## Release notes
 
-Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Keep investigation detail in Ergo. Scope each performance claim to what its measurements support.
+Add release-worthy outcomes to `CHANGELOG.md` under Unreleased as work lands, then move them into a versioned section when preparing the release. Say what users can rely on, which failure or cost changed, and any action an upgrade requires. Group implementation work around those outcomes. Keep investigation detail in Ergo. Use the current release's scorecard for performance claims and name the ARM64 hosts that support them. Label measurements from VMware Fusion as VM results.
 
 ## Support tiers
 

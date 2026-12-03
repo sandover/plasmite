@@ -122,7 +122,7 @@ def https(build, directory, client_id):
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        origins, access, pools = start_network(
+        origins, access, pools, _ = start_network(
             stack, build.paths[0], directory, https=True, udp=False, udp_follow=False, shared_port=port,
         )
         command = [build.paths[0], "--dir", pools]

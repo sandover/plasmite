@@ -376,7 +376,7 @@ def main():
             if args.transport == "https":
                 server = directory / f"server-{index}"
                 server.mkdir()
-                origins, build.access, pool_directory = start_network(
+                origins, build.access, pool_directory, _ = start_network(
                     servers, build.cli, server, https=True, udp=False, udp_follow=False,
                 )
                 build.origin = origins["https"]

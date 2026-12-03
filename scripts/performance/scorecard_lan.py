@@ -109,7 +109,7 @@ def trial(args, build, ssh, peer_cli, directory):
         with socket.socket() as reserved:
             reserved.bind((address, 0))
             https_port = reserved.getsockname()[1]
-        origins, _, pools = start_network(
+        origins, _, pools, _ = start_network(
             stack, bind.cli, Path(scratch), https=True, udp=True, udp_follow=False,
             shared_port=https_port, network_host=address, enroll_local=False,
         )
