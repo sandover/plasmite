@@ -52,6 +52,14 @@ class ViewStreams(unittest.TestCase):
             self.pool.feed({"index": 1})
             self.assertEqual(next(stream).seq, 2)
 
+    def test_ready_read_keeps_order_when_a_large_record_needs_the_normal_path(self):
+        rows = [{"index": 1}, {"padding": "x" * 65536}, {"index": 3}]
+        with self.pool.follow() as reader, patch.object(reader, "_try_ready", True):
+            for row in rows:
+                self.pool.feed(row)
+            self.assertEqual([next(reader).data for _ in rows], rows)
+            self.assertIsNone(reader.get(timeout=0))
+
     def test_byte_budget_ignores_records_before_requested_sequence(self):
         self.pool.feed({"padding": "x" * 65536})
         sent = self.pool.feed({"index": 2})

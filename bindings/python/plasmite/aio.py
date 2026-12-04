@@ -317,8 +317,6 @@ def _open_reader(pool, live, since, after, last, tags, token):
     return ViewStream(_Stream(stream))
 
 
-_LIB.pls_internal_pool_is_remote.argtypes = [c.POINTER(pls_pool_t)]
-_LIB.pls_internal_pool_is_remote.restype = c.c_bool
 _LIB.pls_internal_local_async_read.argtypes = [
     c.POINTER(pls_pool_t), c.POINTER(pls_read_options_t), c.c_bool, _WakeCallback, c.c_uint64,
     c.POINTER(c.POINTER(pls_reader_t)), c.POINTER(c.POINTER(pls_error_t)),

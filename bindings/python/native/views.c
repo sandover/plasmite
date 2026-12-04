@@ -587,10 +587,8 @@ static PyObject *try_next_snapshot(PyObject *module, PyObject *arg) {
         return NULL;
     const pls_message_view_t *owner = NULL;
     pls_error_t *error = NULL;
-    int status;
-    Py_BEGIN_ALLOW_THREADS
-    status = stream_try_next(reader, &owner, &error);
-    Py_END_ALLOW_THREADS
+    // The ready path tries the lock and bounds the bytes it checks.
+    int status = stream_try_next(reader, &owner, &error);
     return snapshot_result(status, owner, error);
 }
 

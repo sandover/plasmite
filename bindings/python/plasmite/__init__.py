@@ -446,6 +446,8 @@ for _open_reader in (
 
 _LIB.pls_internal_pool_info_json.argtypes = [POINTER(pls_pool_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
 _LIB.pls_internal_pool_info_json.restype = c_int
+_LIB.pls_internal_pool_is_remote.argtypes = [POINTER(pls_pool_t)]
+_LIB.pls_internal_pool_is_remote.restype = c_bool
 _LIB.pls_internal_pool_list_json.argtypes = [POINTER(pls_client_t), POINTER(pls_buf_t), POINTER(POINTER(pls_error_t))]
 _LIB.pls_internal_pool_list_json.restype = c_int
 _LIB.pls_pool_delete.argtypes = [POINTER(pls_client_t), c_char_p, POINTER(POINTER(pls_error_t))]
@@ -1037,7 +1039,11 @@ class Pool:
         _require_open(self._ptr, "pool")
         if open_native(self._ptr, byref(options), byref(native), byref(error)) != 0:
             raise _take_error(error)
-        return Reader(ViewStream(_Stream(native), cancel))
+        try_ready = (
+            sys.platform == "win32" and not encoded_tags and cancel is None
+            and not _LIB.pls_internal_pool_is_remote(self._ptr)
+        )
+        return Reader(ViewStream(_Stream(native), cancel), try_ready=try_ready)
 
     def fetch(self, *, since: ReadStart | None = None, after: int | None = None, last: int | None = None,
                tags: Iterable[str] | None = None, cancel: Event | None = None) -> Reader:
@@ -1104,9 +1110,10 @@ class _Stream:
 class Reader:
     """Read messages, bound a wait, or close the reader to stop it."""
 
-    def __init__(self, reader) -> None:
+    def __init__(self, reader, *, try_ready: bool = False) -> None:
         self._reader = reader
         self._read_lock = Lock()
+        self._try_ready = try_ready
 
     def __iter__(self) -> Reader:
         return self
@@ -1121,7 +1128,9 @@ class Reader:
         if not self._read_lock.acquire(blocking=False):
             raise BusyError(ErrorKind.BUSY, "a read is already in progress")
         try:
-            view = self._reader.next(timeout)
+            view = self._reader.try_next() if self._try_ready and timeout is None else None
+            if view is None:
+                view = self._reader.next(timeout)
         except StopIteration:
             self.close()
             raise

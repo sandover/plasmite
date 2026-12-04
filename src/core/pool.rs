@@ -21,6 +21,9 @@ use crate::core::error::{Error, ErrorKind};
 use crate::core::notify;
 use crate::core::text_pool;
 
+#[cfg(windows)]
+mod windows_path;
+
 const MAGIC: [u8; 4] = *b"PLSM";
 const LEGACY_POOL_MESSAGE: &str = "this is a Plasmite 1.x pool";
 const LEGACY_POOL_HINT: &str = "Read it with Plasmite 1.3, or delete it and create a new pool.";
@@ -331,6 +334,8 @@ pub struct Pool {
     file: File,
     #[cfg(unix)]
     file_identity: (u64, u64),
+    #[cfg(windows)]
+    file_path: windows_path::FilePath,
     mmap: MmapMut,
     header: PoolHeader,
     layout: text_pool::Layout,
@@ -438,6 +443,8 @@ impl Pool {
         let pool = Self {
             #[cfg(unix)]
             file_identity: unix_file_identity(&file, &path)?,
+            #[cfg(windows)]
+            file_path: windows_path::FilePath::new(&file, &path),
             #[cfg(not(any(target_os = "linux", windows)))]
             notify_name: notify::pool_semaphore_name(&path),
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -546,6 +553,8 @@ impl Pool {
                 use std::os::unix::fs::MetadataExt;
                 (metadata.dev(), metadata.ino())
             },
+            #[cfg(windows)]
+            file_path: windows_path::FilePath::new(&file, &path),
             #[cfg(not(any(target_os = "linux", windows)))]
             notify_name: notify::pool_semaphore_name(&path),
             #[cfg(not(any(target_os = "linux", windows)))]
@@ -1026,7 +1035,7 @@ impl Pool {
         #[cfg(unix)]
         require_path_identity(self.file_identity, &self.path)?;
         #[cfg(windows)]
-        require_current_path(&self.file, &self.path)?;
+        self.file_path.check(&self.file, &self.path)?;
         #[cfg(windows)]
         let previous = layout.header(&self.mmap)?.newest_seq;
         let header = match messages {
@@ -1275,12 +1284,27 @@ fn require_path_identity(expected: (u64, u64), path: &Path) -> Result<(), Error>
 
 #[cfg(windows)]
 fn require_current_path(file: &File, path: &Path) -> Result<(), Error> {
+    require_windows_path(file, path, None)
+}
+
+#[cfg(windows)]
+fn require_windows_path(
+    file: &File,
+    path: &Path,
+    expected: Option<(u32, u32, u32)>,
+) -> Result<(), Error> {
     let current = File::open(path).map_err(|err| {
         Error::new(map_io_error_kind(&err))
             .with_path(path)
             .with_source(err)
     })?;
-    require_same_file(file, &current, path)
+    if let Some(expected) = expected {
+        let actual = windows_file_identity(&current)
+            .map_err(|err| Error::new(ErrorKind::Io).with_path(path).with_source(err))?;
+        require_identity_matches(expected == actual, path)
+    } else {
+        require_same_file(file, &current, path)
+    }
 }
 
 fn require_same_file(expected: &File, current: &File, path: &Path) -> Result<(), Error> {
@@ -1350,6 +1374,35 @@ fn file_incarnation(file: &File) -> io::Result<String> {
         Err(before) => -(before.duration().as_nanos() as i128),
     };
     Ok(format!("{identity}:{stamp}"))
+}
+
+#[cfg(windows)]
+fn ntfs_file_identity(file: &File) -> Option<(u32, u32, u32)> {
+    use std::os::windows::io::AsRawHandle;
+    use std::ptr::null_mut;
+    use windows_sys::Win32::Storage::FileSystem::GetVolumeInformationByHandleW;
+
+    // NTFS keeps the ID stable while the file exists. FAT can change it on rename.
+    const NTFS: [u16; 5] = [b'N' as u16, b'T' as u16, b'F' as u16, b'S' as u16, 0];
+    let mut name = [0; NTFS.len()];
+    // SAFETY: The name buffer has the supplied capacity. All other outputs are optional.
+    let found = unsafe {
+        GetVolumeInformationByHandleW(
+            file.as_raw_handle(),
+            null_mut(),
+            0,
+            null_mut(),
+            null_mut(),
+            null_mut(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+        )
+    };
+    if found != 0 && name == NTFS {
+        windows_file_identity(file).ok()
+    } else {
+        None
+    }
 }
 
 #[cfg(windows)]
@@ -2154,10 +2207,14 @@ mod tests {
     fn public_append_guard_rejects_a_replaced_path() {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pool.plasmite");
-        let pool = Pool::create(&path, PoolOptions::new(64 * 1024)).expect("create");
+        let mut pool = Pool::create(&path, PoolOptions::new(64 * 1024)).expect("create");
         std::fs::rename(&path, dir.path().join("old.plasmite")).expect("rename");
         let _replacement = Pool::create(&path, PoolOptions::new(64 * 1024)).expect("replacement");
         assert!(matches!(pool.append_lock(), Err(error) if error.kind() == ErrorKind::NotFound));
+        let body = br#"{"meta":{"tags":[]},"data":{}}"#;
+        assert!(
+            matches!(pool.try_append_prepared_text(body), Err(error) if error.kind() == ErrorKind::NotFound)
+        );
     }
 
     #[test]
