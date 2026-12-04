@@ -14,7 +14,7 @@ use napi_derive::napi;
 use std::ffi::{CStr, CString, c_void};
 use std::mem::MaybeUninit;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 mod completion;
 mod input;
 mod views;
@@ -166,14 +166,82 @@ fn check_plasmite_abi(_exports: napi::JsObject) -> napi::Result<()> {
     Ok(())
 }
 
+type ReadyViews = unsafe extern "C" fn(
+    *mut pls_reader_t,
+    usize,
+    *mut *const views::Owner,
+    *mut usize,
+    *mut *mut pls_error_t,
+) -> i32;
+
+fn ready_views() -> Option<ReadyViews> {
+    static READY_VIEWS: OnceLock<Option<ReadyViews>> = OnceLock::new();
+    *READY_VIEWS.get_or_init(|| {
+        let symbol = ready_views_symbol();
+        // The loader found this named C function in the linked library.
+        (!symbol.is_null())
+            .then(|| unsafe { std::mem::transmute::<*const c_void, ReadyViews>(symbol) })
+    })
+}
+
+#[cfg(unix)]
+fn ready_views_symbol() -> *const c_void {
+    // Use the owner of the linked ABI symbol, rather than searching other 2.x
+    // libraries that the process may also have loaded.
+    unsafe {
+        let mut library = std::mem::zeroed::<libc::Dl_info>();
+        if libc::dladdr(pls_abi_major as *const () as *const c_void, &mut library) == 0
+            || library.dli_fname.is_null()
+        {
+            return ptr::null();
+        }
+        let handle = libc::dlopen(library.dli_fname, libc::RTLD_LAZY | libc::RTLD_NOLOAD);
+        if handle.is_null() {
+            return ptr::null();
+        }
+        let symbol = libc::dlsym(handle, c"pls_internal_reader_try_next_views".as_ptr());
+        let mut owner = std::mem::zeroed::<libc::Dl_info>();
+        let found = !symbol.is_null()
+            && libc::dladdr(symbol, &mut owner) != 0
+            && owner.dli_fbase == library.dli_fbase;
+        libc::dlclose(handle);
+        if found { symbol } else { ptr::null() }
+    }
+}
+
+#[cfg(windows)]
+fn ready_views_symbol() -> *const c_void {
+    const FROM_ADDRESS: u32 = 4;
+    const UNCHANGED_REFCOUNT: u32 = 2;
+
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetModuleHandleExW(flags: u32, address: *const u16, module: *mut *mut c_void) -> i32;
+        fn GetProcAddress(module: *mut c_void, name: *const c_char) -> *const c_void;
+    }
+
+    let mut module = ptr::null_mut();
+    // FROM_ADDRESS takes a code address in the argument named lpModuleName.
+    // The addon already retains the module through its linked ABI symbol.
+    unsafe {
+        if GetModuleHandleExW(
+            FROM_ADDRESS | UNCHANGED_REFCOUNT,
+            pls_abi_major as *const () as *const u16,
+            &mut module,
+        ) == 0
+        {
+            return ptr::null();
+        }
+        GetProcAddress(module, c"pls_internal_reader_try_next_views".as_ptr())
+    }
+}
+
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn pls_abi_major() -> u32;
-    fn pls_internal_reader_try_next_views(
+    fn pls_internal_reader_try_next_view(
         stream: *mut pls_reader_t,
-        max_count: usize,
         out: *mut *const views::Owner,
-        count: *mut usize,
         error: *mut *mut pls_error_t,
     ) -> i32;
     #[link_name = "pls_internal_view_stream_next"]
@@ -1165,21 +1233,26 @@ impl Stream {
         };
         if let StreamPointer::View(ptr) = task.read.handle.pointer {
             let mut owners = [ptr::null(); 16];
-            let max = if take_ready_batch == Some(true) {
-                owners.len()
-            } else {
-                1
-            };
             let mut count = 0;
             let mut error = ptr::null_mut();
             let status = unsafe {
-                pls_internal_reader_try_next_views(
-                    ptr,
-                    max,
-                    owners.as_mut_ptr(),
-                    &mut count,
-                    &mut error,
-                )
+                if let Some(batch) = take_ready_batch
+                    .filter(|enabled| *enabled)
+                    .and_then(|_| ready_views())
+                {
+                    batch(
+                        ptr,
+                        owners.len(),
+                        owners.as_mut_ptr(),
+                        &mut count,
+                        &mut error,
+                    )
+                } else {
+                    let status =
+                        pls_internal_reader_try_next_view(ptr, owners.as_mut_ptr(), &mut error);
+                    count = usize::from(status == 1);
+                    status
+                }
             };
             if status != 0 {
                 let bytes = match count {

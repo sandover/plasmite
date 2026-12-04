@@ -220,6 +220,9 @@ type tagsOption []string
 func Tags(tags ...string) tagsOption { return tagsOption(tags) }
 
 func (option tagsOption) applyFeed(config *feedOptions) {
+	if config.tags == nil {
+		config.tags = []string{}
+	}
 	config.tags = append(config.tags, option...)
 }
 

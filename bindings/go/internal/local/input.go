@@ -131,15 +131,9 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 func captureBatchValue(value reflect.Value, tags []string) (*C.pls_builder_t, error) {
 	var input nativeInput
 	defer input.pin.Unpin()
-	if err := input.collect(value, ^uintptr(0), "", false, 1); err != nil {
+	tagSpans, err := input.collectTaggedValue(value, tags)
+	if err != nil {
 		return nil, err
-	}
-	if err := input.tagValues(tags); err != nil {
-		return nil, err
-	}
-	var tagSpans *C.pls_go_input_span_t
-	if len(input.tags) > 0 {
-		tagSpans = &input.tags[0]
 	}
 	result := C.pls_go_capture_input(&input.nodes[0], C.size_t(len(input.nodes)), tagSpans, C.size_t(len(input.tags)))
 	runtime.KeepAlive(input)
@@ -147,6 +141,19 @@ func captureBatchValue(value reflect.Value, tags []string) (*C.pls_builder_t, er
 		return nil, fromCError(result.error)
 	}
 	return result.builder, nil
+}
+
+func (in *nativeInput) collectTaggedValue(value reflect.Value, tags []string) (*C.pls_go_input_span_t, error) {
+	if err := in.collect(value, ^uintptr(0), "", false, 1); err != nil {
+		return nil, err
+	}
+	if err := in.tagValues(tags); err != nil {
+		return nil, err
+	}
+	if len(in.tags) > 0 {
+		return &in.tags[0], nil
+	}
+	return nil, nil
 }
 
 func (p *Pool) appendValue(value any, tags []string, receiptOnly bool, options ...FeedOption) (C.pls_go_input_result_t, error) {

@@ -1361,6 +1361,40 @@ mod tests {
     }
 
     #[test]
+    fn history_reads_start_at_the_next_sequence_after_every_record_was_retired() {
+        use crate::api::Since;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("events");
+        let layout = Layout::create(MIN_FILE).unwrap();
+        let mut raw = vec![b' '; MIN_FILE as usize];
+        layout
+            .initialize(&mut raw, &PoolDescription::default(), 180)
+            .unwrap();
+        std::fs::write(&path, raw).unwrap();
+
+        let pool = Pool::open(&path).unwrap();
+        let mut writer = Pool::open(&path).unwrap();
+        let mut oldest = pool.follow(Read::since(Since::Oldest)).unwrap();
+        let mut last = pool.follow(Read::last(1)).unwrap();
+        assert!(pool.fetch(Read::default()).unwrap().next().is_none());
+
+        let missed = pool
+            .follow(Read::after(179))
+            .err()
+            .expect("sequence 180 was retired");
+        assert_eq!(
+            (missed.missing(), missed.next_seq()),
+            (Some(180), Some(181))
+        );
+
+        let message = writer.feed(&json!({"new":true}), Feed::default()).unwrap();
+        assert_eq!(message.seq, 181);
+        assert_eq!(oldest.next_message().unwrap().unwrap().seq, 181);
+        assert_eq!(last.next_message().unwrap().unwrap().seq, 181);
+    }
+
+    #[test]
     fn info_checks_boundary_message_data() {
         use crate::core::pool::{AppendOptions, Durability};
         let dir = tempfile::tempdir().unwrap();

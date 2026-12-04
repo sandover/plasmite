@@ -69,9 +69,10 @@ smoke_release_tarball() {
     exit 1
   fi
 
+  local pkg_config_flags=""
   if command -v pkg-config >/dev/null 2>&1; then
     PKG_CONFIG_PATH="$extract_dir/lib/pkgconfig" pkg-config --modversion plasmite >/dev/null
-    PKG_CONFIG_PATH="$extract_dir/lib/pkgconfig" pkg-config --cflags --libs plasmite >/dev/null
+    pkg_config_flags="$(PKG_CONFIG_PATH="$extract_dir/lib/pkgconfig" pkg-config --cflags --libs plasmite)"
   else
     # Keep local smoke usable on minimal environments that lack pkg-config.
     if [[ "$HAS_RG" -eq 1 ]]; then
@@ -108,6 +109,31 @@ smoke_release_tarball() {
     fi
     "$extract_dir/bin/plasmite" --version >/dev/null
     "$extract_dir/bin/pls" --help >/dev/null
+  fi
+
+  if [[ "$shared_lib" == *.dylib ]]; then
+    cat > "$WORKDIR/sdk-smoke.c" <<'C'
+#include "plasmite.h"
+
+int main(void) {
+    return pls_abi_major() == PLS_ABI_MAJOR ? 0 : 1;
+}
+C
+    if [[ -n "$pkg_config_flags" ]]; then
+      python3 - "$WORKDIR/sdk-smoke.c" "$WORKDIR/sdk-smoke" "$pkg_config_flags" <<'PYTHON'
+import shlex
+import subprocess
+import sys
+
+source, output, flags = sys.argv[1:]
+subprocess.run(["cc", source, *shlex.split(flags), "-o", output], check=True)
+PYTHON
+    else
+      grep -Fq -- '-Wl,-rpath,${libdir}' "$extract_dir/lib/pkgconfig/plasmite.pc"
+      cc -I"$extract_dir/include" -L"$extract_dir/lib" "-Wl,-rpath,$extract_dir/lib" \
+        -lplasmite.2 "$WORKDIR/sdk-smoke.c" -o "$WORKDIR/sdk-smoke"
+    fi
+    env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK_LIBRARY_PATH "$WORKDIR/sdk-smoke"
   fi
 
   if [[ "$target" == "armv7-unknown-linux-gnueabihf" || "$target" == "aarch64-unknown-linux-gnu" ]]; then

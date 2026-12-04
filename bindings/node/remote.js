@@ -72,13 +72,14 @@ class RemoteClient {
    * @param {string} pool
    * @returns {Promise<RemotePool>}
    */
-  async openPool(pool, { create = false, source } = {}) {
+  async openPool(pool, { create = false, source, token } = {}) {
     try { validateSource(source); } catch (err) {
       throw remoteError({ kind: "Usage", message: err.message }, 400);
     }
-    const url = buildUrl(this.baseUrl, ["pools", pool]);
-    await this._requestJson(create ? "PUT" : "GET", url, null, parsePoolInfo);
-    return new RemotePool(this, pool, source);
+    const client = token === undefined ? this : new RemoteClient(this.baseUrl.href, { token });
+    const url = buildUrl(client.baseUrl, ["pools", pool]);
+    await client._requestJson(create ? "PUT" : "GET", url, null, parsePoolInfo);
+    return new RemotePool(client, pool, source);
   }
 
   /**

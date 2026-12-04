@@ -17,6 +17,25 @@ function fixture(t) {
 
 const feedView = async (pool, ...args) => createNativeMessage(await pool._appendOwner(...args));
 
+test('inline feed turns preserve caller data and tags', async t => {
+  const { pool } = fixture(t);
+  for (let sent = 0; sent < 65; sent++) {
+    const data = { sent };
+    const tags = [String(sent)];
+    const pending = pool.feed(data, { tags });
+    data.sent = -1;
+    tags[0] = 'changed';
+    assert.equal((await pending).seq, sent + 1);
+  }
+  let seen = 0;
+  for await (const message of await pool.fetch()) {
+    assert.equal(message.data.sent, seen);
+    assert.deepEqual([...message.meta.tags], [String(seen)]);
+    seen++;
+  }
+  assert.equal(seen, 65);
+});
+
 test('small receipt feeds commit inline and yield during a sequence of writes', async t => {
   const { pool } = fixture(t);
   const put = (data, durability) => captureNativeInput(pool._inner.prepareAppend(durability, true), data, []);

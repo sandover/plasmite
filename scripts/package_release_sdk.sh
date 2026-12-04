@@ -44,7 +44,7 @@ cp "$root_dir/LICENSE" "$root_dir/THIRD_PARTY_NOTICES.md" "$sdk_dir/"
 
 if [[ -f "$release_dir/libplasmite.dylib" ]]; then
   cp "$release_dir/libplasmite.dylib" "$sdk_dir/lib/libplasmite.2.dylib"
-  sdk_link="-lplasmite.2"
+  sdk_link='-Wl,-rpath,${libdir} -lplasmite.2'
 elif [[ -f "$release_dir/libplasmite.so" ]]; then
   cp "$release_dir/libplasmite.so" "$sdk_dir/lib/libplasmite.so.2"
   sdk_link="-l:libplasmite.so.2"

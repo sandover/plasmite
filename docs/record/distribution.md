@@ -190,4 +190,4 @@ LICENSE
 THIRD_PARTY_NOTICES.md
 ```
 
-To compile a C program on macOS or Linux, set `PKG_CONFIG_PATH` to the SDK's `lib/pkgconfig` and use `pkg-config --cflags --libs plasmite`. On Linux, add the SDK's `lib` directory to `LD_LIBRARY_PATH` when you run the program. To link statically, pass the path to `libplasmite.a` and add the system libraries from `pkg-config --static --libs plasmite`.
+To compile a C program on macOS or Linux, set `PKG_CONFIG_PATH` to the SDK's `lib/pkgconfig` and use `pkg-config --cflags --libs plasmite`. On macOS, the archive's linker flags record the SDK's library directory in your executable. Relink if you move the SDK. On Linux, add the SDK's `lib` directory to `LD_LIBRARY_PATH` when you run the program. To link statically, pass the path to `libplasmite.a` and add the system libraries from `pkg-config --static --libs plasmite`.

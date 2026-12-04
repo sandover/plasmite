@@ -99,6 +99,16 @@ class Views(unittest.TestCase):
             hash(data)
         self.assertLess(len(repr(data)), 100)
 
+    def test_field_lookup_uses_the_string_value(self):
+        class Key(str):
+            def encode(self, *args, **kwargs):
+                return b"absent"
+
+        key = Key("power")
+        message = plasmite.Message(self.message)
+        self.assertEqual(message.field(key), 7)
+        self.assertIn(key, self.message.data)
+
     def test_arrays_and_slices(self):
         data = self.message.data["samples"]
         self.assertEqual(data[-1], 4)

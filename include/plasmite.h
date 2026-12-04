@@ -475,14 +475,16 @@ int pls_value_to_json_stored(pls_value_ref_t value, pls_buf_t *out, pls_error_t 
 /* Complete seq/time/meta/data envelope, with no intermediate native object tree. */
 int pls_message_to_json(const pls_message_view_t *view, pls_buf_t *out, pls_error_t **err);
 
-/* Native input walkers. All calls on a builder require caller serialization.
+/* Native input walkers. Internal bindings publish builder contents. Public C
+ * clients can publish with pls_pool_feed_json or pls_pool_feed_many_json.
+ * All calls on a builder require caller serialization.
  * Text spans borrow input for the call only; embedded NUL is valid in values
  * and tags, but object keys reject it. NULL key means an array element; a
  * non-NULL empty span names the empty object key. Kinds match pls_view_value_t.
  * Nodes are opaque handles, not byte offsets; pass them back unchanged and
  * use only nodes returned by this builder. Container puts return a child node.
- * A successful feed consumes the builder contents. Free the handle once
- * afterward. A build error stops publication.
+ * A successful internal feed consumes the builder contents. Free the handle
+ * once afterward. A build error stops publication.
  * A flush error can follow publication, as for other appends. */
 typedef struct pls_builder pls_builder_t;
 #ifdef PLS_INTERNAL_ABI

@@ -312,9 +312,8 @@ class BindingTests(unittest.TestCase):
             self.assertEqual(plasmite.default_pool_dir(), os.path.join(home, ".plasmite", "pools"))
 
     def test_default_client_creates_pool_dir_in_fresh_home(self) -> None:
-        import tempfile
-
-        home = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="plasmite-py-home-")))
+        home = self.temp / "home"
+        home.mkdir()
         expected_pool_dir = home / ".plasmite" / "pools"
         expected_pool_path = expected_pool_dir / "work.plasmite"
         self.assertFalse(expected_pool_dir.exists())

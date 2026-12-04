@@ -15,7 +15,7 @@ import "C"
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -141,11 +141,23 @@ func (p *Pool) Feed(value any, tags []string, opts ...api.FeedOption) error {
 			payload = append([]byte(nil), payload...)
 		}
 	default:
-		var err error
-		payload, err = json.Marshal(value)
+		owner, err := local.OpenValueOwner(value, tags)
 		if err != nil {
+			var native *api.Error
+			if errors.As(err, &native) {
+				return err
+			}
 			return invalidArgument(err.Error())
 		}
+		view := (*C.pls_message_t)(owner)
+		defer C.pls_message_release(view)
+		if p == nil {
+			return closedError("UDP pool")
+		}
+		if err := checkViewDurability(opts); err != nil {
+			return err
+		}
+		return p.sendView(view, true)
 	}
 	if p == nil {
 		return closedError("UDP pool")
@@ -179,8 +191,8 @@ func (p *Pool) forwardMessage(input *api.Message, opts ...api.FeedOption) error 
 	if input == nil {
 		return invalidArgument("message is required")
 	}
-	if api.ApplyFeedOptions(opts...).Durability != api.DurabilityFast {
-		return invalidArgument("UDP feed supports fast durability only")
+	if err := checkViewDurability(opts); err != nil {
+		return err
 	}
 	owner, err := local.OpenMessageOwner(input)
 	if err != nil {
@@ -188,13 +200,24 @@ func (p *Pool) forwardMessage(input *api.Message, opts ...api.FeedOption) error 
 	}
 	view := (*C.pls_message_t)(owner)
 	defer C.pls_message_release(view)
+	return p.sendView(view, false)
+}
+
+func checkViewDurability(opts []api.FeedOption) error {
+	if api.ApplyFeedOptions(opts...).Durability != api.DurabilityFast {
+		return invalidArgument("UDP feed supports fast durability only")
+	}
+	return nil
+}
+
+func (p *Pool) sendView(view *C.pls_message_t, applySource bool) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.ptr == nil {
 		return closedError("UDP pool")
 	}
 	var nativeErr *C.pls_error_t
-	if C.pls_internal_udp_pool_feed_view(p.ptr, view, false, &nativeErr) != 0 {
+	if C.pls_internal_udp_pool_feed_view(p.ptr, view, C.bool(applySource), &nativeErr) != 0 {
 		return fromCError(nativeErr)
 	}
 	return nil

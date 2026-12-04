@@ -189,6 +189,9 @@ func TestPoolSourceIsDeclaredAndSurvivesForwarding(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer destination.Close()
+	if _, err := destination.Feed(ctx, message, plasmite.Tags()); !errors.Is(err, plasmite.ErrUsage) {
+		t.Fatalf("forward with an explicit empty tag list returned %v", err)
+	}
 	forwarded, err := destination.Feed(ctx, message)
 	if err != nil {
 		t.Fatal(err)

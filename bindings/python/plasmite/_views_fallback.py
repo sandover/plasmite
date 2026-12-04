@@ -287,7 +287,7 @@ class ObjectView(Mapping):
             hash(key)
             raise KeyError(key)
         try:
-            text = key.encode("utf-8")
+            text = str.encode(key, "utf-8")
         except UnicodeEncodeError:
             raise KeyError(key) from None
         out = Ref()
@@ -301,7 +301,7 @@ class ObjectView(Mapping):
             hash(key)
             return False
         try:
-            text = key.encode("utf-8")
+            text = str.encode(key, "utf-8")
         except UnicodeEncodeError:
             return False
         out = Ref()

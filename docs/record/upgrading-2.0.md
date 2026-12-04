@@ -17,3 +17,19 @@ If `uvx` can't find a 1.3 wheel for your platform, use your existing 1.3 executa
 The original pool stays intact. The copy keeps data and tags and assigns new sequence numbers and timestamps. Compare message counts before switching applications, and reset any saved reader checkpoints. If the copy fails partway through, retry into a fresh pool. Then [install 2.0](distribution.md#install-matrix) as usual and point your applications at the new pool directory.
 
 If you can start with an empty 2.0 pool, skip the copy.
+
+### If a legacy message has an empty tag
+
+1.3 allowed an empty string as a tag. 2.0 rejects it and stops the import at that message. If the copy reports `tags must not contain an empty string`, export the original history and remove empty tags while keeping the messages and their other tags.
+
+```bash
+uvx --no-build plasmite@1.3.0 --dir ./old follow events --no-follow --format json > old.jsonl &&
+python3 -c 'import json, sys
+for line in sys.stdin:
+    message = json.loads(line)
+    message["meta"]["tags"] = [tag for tag in message["meta"]["tags"] if tag != ""]
+    print(json.dumps(message, allow_nan=False))
+' < old.jsonl > import.jsonl
+```
+
+Create a fresh 2.0 pool and feed it from `import.jsonl`. Compare the message counts before switching applications.

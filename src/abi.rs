@@ -826,8 +826,10 @@ pub(crate) fn fail(out_err: *mut *mut pls_error, err: Error) -> i32 {
 
 fn to_c_string(input: &str) -> *mut c_char {
     CString::new(input)
-        .map(|s| s.into_raw())
-        .unwrap_or(ptr::null_mut())
+        .unwrap_or_else(|_| {
+            CString::new(input.replace('\0', "\\0")).expect("all NUL bytes escaped")
+        })
+        .into_raw()
 }
 
 fn error_kind_code(kind: ErrorKind) -> i32 {
@@ -1652,6 +1654,26 @@ mod tests {
 
     use super::*;
     use std::ffi::{CStr, CString};
+
+    #[test]
+    fn c_error_escapes_nul_in_message() {
+        let mut error = ptr::null_mut();
+        let result = fail(
+            &mut error,
+            Error::new(ErrorKind::Usage).with_message("before\0after"),
+        );
+        assert_eq!(result, -1);
+        assert!(!error.is_null());
+        let (kind, message) = unsafe {
+            let error = &*error;
+            assert!(!error.message.is_null());
+            (error.kind, CStr::from_ptr(error.message).to_owned())
+        };
+        pls_error_free(error);
+
+        assert_eq!(kind, 2);
+        assert_eq!(message.as_bytes(), br"before\0after");
+    }
 
     fn parse_buf(buf: &pls_buf) -> Value {
         let slice = unsafe { std::slice::from_raw_parts(buf.data, buf.len) };

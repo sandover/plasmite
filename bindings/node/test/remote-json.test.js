@@ -21,6 +21,24 @@ function responseChunks(chunks, cancelled = () => {}) {
   }));
 }
 
+test("a per-pool token covers the open and later requests without changing the client", async () => {
+  const client = new RemoteClient("https://example.com", { token: "client-key" });
+  const info = () => new Response(JSON.stringify({ pool: { name: "events", size_bytes: 1048576 } }));
+  let pool;
+  await stub(info(), async (getCall) => {
+    pool = await client.openPool("events", { token: "pool-key" });
+    assert.equal(getCall().options.headers.Authorization, "Bearer pool-key");
+  });
+  await stub(info(), async (getCall) => {
+    await pool.info();
+    assert.equal(getCall().options.headers.Authorization, "Bearer pool-key");
+  });
+  await stub(info(), async (getCall) => {
+    await client.poolInfo("events");
+    assert.equal(getCall().options.headers.Authorization, "Bearer client-key");
+  });
+});
+
 test("JSON HTTP reads preserve exact values across arbitrary transport boundaries", async () => {
   const payload = Buffer.from([0, 255, 23, 0, 9]);
   const seq = 9007199254740990n;

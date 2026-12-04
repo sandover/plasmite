@@ -173,7 +173,7 @@ export class UdpPool {
   [Symbol.asyncDispose](): Promise<void>
 }
 
-export class UdpFollow<T = unknown> implements Reader<Message<T>> {
+export class UdpFollow<T = unknown> implements AsyncIterableIterator<Message<T>> {
   readonly finished: boolean
   nextEvent(timeoutMs?: number, options?: UdpWaitOptions): Promise<UdpEvent<T> | null>
   next(): Promise<IteratorResult<Message<T>, undefined>>

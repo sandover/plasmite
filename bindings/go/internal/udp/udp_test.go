@@ -16,6 +16,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -189,11 +190,32 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 	if got := fromJSON.Source(); got != sourceCase.Source {
 		t.Fatalf("unexpected JSON source: %q", got)
 	}
-	if err := udpPool.Feed(map[string]int{"value": 9}, nil); err != nil {
+	typedInput := map[string]any{"value": 9, "bytes": []byte{0, 255}, "text": "AP8="}
+	if err := udpPool.Feed(typedInput, nil, api.WithDurability(api.DurabilityFlush)); !isUsage(err) {
+		t.Fatalf("typed UDP feed with flush returned %v", err)
+	}
+	if err := udpPool.Feed(typedInput, []string{"typed"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := nextFrame(t, follow).Message.Source(); got != sourceCase.Source {
+	typed := nextFrame(t, follow).Message
+	if got := typed.Source(); got != sourceCase.Source {
 		t.Fatalf("unexpected typed input source: %q", got)
+	}
+	if got := typed.Tags(); !slices.Equal(got, []string{"typed"}) {
+		t.Fatalf("unexpected typed input tags: %v", got)
+	}
+	encoded, err := typed.JSON()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var envelope struct {
+		Meta struct{ Types map[string]string }
+	}
+	if err := json.Unmarshal(encoded, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	if types := envelope.Meta.Types; len(types) != 1 || types["/data/bytes"] != "bytes/base64" {
+		t.Fatalf("typed UDP feed lost its byte marker or marked the plain string: %#v", types)
 	}
 	storedJSON, err := fetchStored(localPool, fromJSON.Seq())
 	if err != nil {
@@ -205,6 +227,10 @@ func TestSDKSendsJSONAndForwardsAMessageThroughServer(t *testing.T) {
 
 	if err := udpPool.Feed(original, []string{}); !isUsage(err) {
 		t.Fatalf("expected Usage for a tag override, got %v", err)
+	}
+	if err := udpPool.Feed(&api.Message{}, nil, api.WithDurability(api.DurabilityFlush)); !isUsage(err) ||
+		!strings.Contains(err.Error(), "fast durability only") {
+		t.Fatalf("forward with flush must reject durability before opening the message: %v", err)
 	}
 	if err := udpPool.Feed(original, nil); err != nil {
 		t.Fatalf("forward message: %v", err)

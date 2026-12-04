@@ -6,7 +6,6 @@
     "strict": true,
     "isolatedModules": true,
     "noEmit": true,
-    "skipLibCheck": true,
     "types": ["node"]
   },
   "files": ["typecheck.ts", "test/views-types.ts"]

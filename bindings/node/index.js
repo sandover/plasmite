@@ -246,11 +246,12 @@ class Pool {
   }
 
   async feed(data, options) {
-    if (this._inlineFeeds === 64) {
-      this._inlineFeeds = 0;
-      await yieldToEventLoop();
-    }
-    const receipt = await this._appendOwner(data, options, true);
+    const pending = this._appendOwner(data, options, true);
+    // Capture the caller's data and tags before giving timers and I/O a turn.
+    const yieldTurn = this._inlineFeeds === 64;
+    if (yieldTurn) this._inlineFeeds = 0;
+    const receipt = await pending;
+    if (yieldTurn) await yieldToEventLoop();
     return { seq: normalizeMessageSeq(receipt.seq), time: receipt.time };
   }
 

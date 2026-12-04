@@ -649,9 +649,10 @@ impl Pool {
         let (first, upper) = {
             let lock = self.read_lock()?;
             let (header, last) = self.header_with_last_locked()?;
-            let oldest = header.oldest_seq.max(1);
+            let oldest = (header.oldest_seq != 0).then_some(header.oldest_seq);
             let newest = header.newest_seq;
             let next = newest.checked_add(1);
+            let earliest = oldest.or(next);
             if until.is_some_and(|until| until > newest) {
                 return Err(Error::new(ErrorKind::Usage)
                     .with_message("invalid fetch continuation boundary"));
@@ -662,9 +663,11 @@ impl Pool {
             };
             let first = match start {
                 ReadStart::Default if live => next,
-                ReadStart::Default | ReadStart::Since(Since::Oldest) => Some(oldest),
+                ReadStart::Default | ReadStart::Since(Since::Oldest) => earliest,
                 ReadStart::Last(0) => next,
-                ReadStart::Last(count) => Some(newest.saturating_sub(count - 1).max(oldest)),
+                ReadStart::Last(count) => oldest
+                    .map(|oldest| newest.saturating_sub(count - 1).max(oldest))
+                    .or(next),
                 ReadStart::Since(Since::Seq(seq)) => {
                     if seq == 0 || next.is_some_and(|next| seq > next) {
                         return Err(Error::new(ErrorKind::Usage)
@@ -686,12 +689,14 @@ impl Pool {
                 }
             };
             if let Some(first) = first {
-                if first < oldest {
-                    return Err(Error::retention_gap(first, oldest));
+                if let Some(earliest) = earliest
+                    && first < earliest
+                {
+                    return Err(Error::retention_gap(first, earliest));
                 }
                 if Some(first) == next {
                     cursor.seek_to(header.head_off as usize);
-                } else if first > oldest
+                } else if oldest.is_some_and(|oldest| first > oldest)
                     && matches!(start, ReadStart::Last(_) | ReadStart::Since(Since::Seq(_)))
                 {
                     self.seek_index_locked(&mut cursor, header, first, last);

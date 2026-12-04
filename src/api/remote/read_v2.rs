@@ -457,10 +457,18 @@ impl AsyncRead {
         &mut self,
         select: impl FnOnce(u64, u64, String) -> ApiResult<T>,
     ) -> ApiResult<Option<T>> {
+        // Cancellation may have dropped the previous call while it opened
+        // this continuation. Resume from the saved cursor on the next read.
+        if self.body.is_none() && self.stream.resumed.is_some() {
+            self.reopen().await?;
+        }
         while self.body.is_some() {
             let record = self.read_record().await?;
             match self.stream.accept(record)? {
-                RecordAction::Complete => self.body = None,
+                RecordAction::Complete => {
+                    self.body = None;
+                    self.stream.resumed = None;
+                }
                 RecordAction::Continue => {
                     self.body = None;
                     self.reopen().await?;
@@ -606,6 +614,69 @@ mod tests {
         assert_eq!((received[1].seq, received[1].time), (3, 124));
         assert!(reader.next().await.unwrap().is_none());
         server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn cancelled_async_fetch_resumes_its_pending_continuation() {
+        use axum::{Router, response::IntoResponse, routing::get};
+        use std::sync::{Mutex, atomic::AtomicUsize};
+        use tokio::sync::oneshot;
+
+        let requests = Arc::new(AtomicUsize::new(0));
+        let (continuation, started) = oneshot::channel();
+        let continuation = Arc::new(Mutex::new(Some(continuation)));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client =
+            RemoteClient::new(format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let pool = client.pool_for_read(&PoolRef::name("events")).unwrap();
+        let app = Router::new().route(
+            "/pools/events/fetch",
+            get(move |uri: hyper::Uri| {
+                let request = requests.fetch_add(1, Ordering::Relaxed);
+                let continuation = continuation.clone();
+                async move {
+                    let body = if request == 0 {
+                        assert_eq!(uri.query(), None);
+                        "{\"type\":\"cutoff\",\"next_seq\":2,\"until\":3}\n"
+                    } else {
+                        assert_eq!(uri.query(), Some("since=2&until=3&incarnation=original"));
+                        if request == 1 {
+                            continuation.lock().unwrap().take().unwrap().send(()).unwrap();
+                            std::future::pending::<()>().await;
+                        }
+                        concat!(
+                            "{\"seq\":2,\"time\":\"1970-01-01T00:00:00.000000123Z\",\"meta\":{\"tags\":[]},\"data\":{}}\n",
+                            "{\"seq\":3,\"time\":\"1970-01-01T00:00:00.000000124Z\",\"meta\":{\"tags\":[]},\"data\":{}}\n",
+                            "{\"type\":\"complete\"}\n"
+                        )
+                    };
+                    ([("plasmite-incarnation", "original")], body).into_response()
+                }
+            }),
+        );
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let mut reader = AsyncRead::open(&pool, Selection::new(), false)
+            .await
+            .unwrap();
+        // Drop the read future only after the server sees the continuation request.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                _ = reader.next() => panic!("read returned before cancellation"),
+                result = started => result.unwrap(),
+            }
+        })
+        .await
+        .expect("continuation request reached the server");
+
+        let message = tokio::time::timeout(Duration::from_secs(2), reader.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("continue the fetch after cancellation");
+        assert_eq!(message.seq, 2);
+        assert_eq!(reader.next().await.unwrap().unwrap().seq, 3);
+        assert!(reader.next().await.unwrap().is_none());
+        server.abort();
     }
 
     #[test]
