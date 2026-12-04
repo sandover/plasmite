@@ -2,6 +2,21 @@
   "version": 1,
   "collections": [
     {
+      "id": "release-scorecard-2.0.2",
+      "description": "Matched Mac checks of the 2.0.2 release source against 2.0.1, with an eight-pair recheck of Go and Rust.",
+      "labels": ["2.0.1", "2.0.2", "scorecard", "macOS", "ARM64"],
+      "report": "docs/performance/scorecard-2.0.2.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac-final-recheck",
+          "archive": "plasmite-2.0.2-mac-final-recheck-2026-12-04.tar.gz",
+          "prefix": "mac-final-recheck",
+          "sha256": "df7cf21119bdc6c46efaff54fb9683497176dacc83793b9e781fb601b9fe7959"
+        }
+      ]
+    },
+    {
       "id": "scorecard-27150be1",
       "description": "Standing scorecard comparison of 2.0.1 with the 27150be1 candidate on macOS and the Debian and Windows ARM64 VMs, with focused reruns for the largest apparent slowdowns.",
       "labels": ["2.0.1", "2.0.2 candidate", "scorecard", "ARM64"],

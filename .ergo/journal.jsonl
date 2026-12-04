@@ -2145,3 +2145,7 @@
 {"version":1,"task_id":"Z2XEP6","kind":"created","at":"2026-12-04T20:25:52.897999Z"}
 {"version":1,"task_id":"Z2XEP6","kind":"claim","at":"2026-12-04T20:26:02.856889Z","agent":"codex"}
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T20:26:14.75854Z","agent":"codex","text":"Live v2.0.2 release. Compare with v2.0.1. Rehearse publishing because SDK and npm packaging changed."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T20:30:13.210508Z","agent":"codex","text":"v2.0.2 source fc127a261068ea4dcf570541cc3a1399d63d4334. Local release gate and advisory audit passed."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T20:30:21.700112Z","agent":"codex","text":"GitHub CI on v2.0.2 source fc127a26 is run 47419212626."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T20:33:43.709126Z","agent":"codex","text":"Mac release-source check recorded. Go 16 KiB replay was 17% slower over eight pairs.","file":{"path":"docs/performance/scorecard-2.0.2.md","sha256":"499ad404163df2d42aabfe3369bc5aa42650a8287e012cc61f0fd95f72e2f911","mtime":"2026-12-04T20:33:42.237152769Z","git_commit":"fc127a261068ea4dcf570541cc3a1399d63d4334"}}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T20:36:31.099564Z","agent":"codex","text":"CI 47419212626 found a Windows Clippy error. Spell out the Windows function-pointer type and rerun CI."}

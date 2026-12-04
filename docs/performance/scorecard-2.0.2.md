@@ -6,6 +6,14 @@ The broad [scorecard](scorecard.md) compares 2.0.1 with source revision `27150be
 
 Use the [benchmark catalog](catalog.json) to restore the complete scorecard outputs and the commands that staged the builds. The archives for each host include build identities and CLI checksums.
 
+## Mac check after the review fixes
+
+The M5 Pro Mac compared the archived 2.0.1 build with the post-review candidate at `fc127a261068ea4dcf570541cc3a1399d63d4334`. In three matched rounds, Node replayed small JSON 21% faster and two-tag messages 29% faster. Rust wrote and read 256 KiB text at 2.1× the previous rate, Go replayed 256 KiB text 12% faster, and async Python handed off small JSON 26% faster.
+
+Go replay of 16 KiB text slowed in all eight pairs of a focused recheck. The median fell 17%, from 37,738 [34,342–38,341] to 31,413 [27,621–31,874] messages per second. Go handoff of the same text also slowed in eight of eight pairs, by 5% in the median, with overlapping ranges. Rust replay with one tag was 1% faster in the median of eight pairs, with overlapping ranges.
+
+Restore `release-scorecard-2.0.2/mac-final-recheck` for the command, rounds, checksums and full results. The sections below cover the earlier build.
+
 ## Mac
 
 The Mac ran macOS 27.2.1 on an Apple M5 Pro with 48 GiB of memory and APFS. Each row shows the median and the observed range. The two starred rows use the eight-round recheck. The other rows use three matched rounds.
