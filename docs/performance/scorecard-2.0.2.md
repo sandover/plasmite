@@ -1,6 +1,6 @@
 # Plasmite 2.0.2 performance scorecard
 
-The candidate raises the rate for writing and reading 256 KiB text in Rust by 54–110% and two-tag Node replay by 29–40% across all three hosts. On Windows, individual Rust writes with a concurrent reader rose 26%, Python read calls rose 47%, and local CLI catch-up took 20% less time.
+After the review fixes, Rust writes and reads 256 KiB text at up to 2.1 times the 2.0.1 rate. Node replays small JSON 17–21% faster and messages with two tags 29–38% faster across the three hosts. The Windows ARM64 VM sustained 26% more individual Rust writes with a concurrent reader and 46% more synchronous Python read calls per second.
 
 The broad [scorecard](scorecard.md) compares 2.0.1 with source revision `27150be11b089e2d7a7daa6be0cf4c89fd9576fb`. That revision includes the performance changes and predates the final round of correctness fixes. The runner checks sequence and payload and alternates the builds in three matched rounds for most workloads. It runs capacity once per build. The Mac recheck ran eight rounds per build. The reports show medians and observed ranges. The Linux and Windows measurements use ARM64 virtual machines. Physical Wi-Fi and unpublished package download times sit outside this comparison.
 
@@ -64,7 +64,7 @@ Each build kept 3,173 small JSON records in a 1 MiB pool. The time for one CLI f
 
 Restore `scorecard-27150be1/mac-arm64` for the full scorecard and recheck.
 
-## Debian ARM64 VM
+## Debian ARM64 VM (earlier candidate)
 
 The Debian 13 guest ran in VMware Fusion with four virtual CPUs, 8 GiB of memory and ext4. Each row shows the median and observed range of three matched rounds.
 
@@ -107,7 +107,7 @@ The capped trials gave Plasmite a quarter of one virtual CPU and 512 MiB of memo
 
 Restore `scorecard-27150be1/debian-arm64` for the full and capped runs, and `scorecard-27150be1/debian-slowdown-rechecks` for the 64-reader rechecks.
 
-## Windows ARM64 VM
+## Windows ARM64 VM (earlier candidate)
 
 The Windows 11 guest ran build 26300 in VMware Fusion with three virtual CPUs, 7 GiB of memory and NTFS. Each row shows the median and observed range of three matched rounds.
 
