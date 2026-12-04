@@ -23,6 +23,7 @@ Before you start, note the target (`vX.Y.Z`), the previous release tag, and whet
 2. Read the diff since the previous release and finish the changelog (see [Release notes](#release-notes)). Give the release its date and add an empty `[Unreleased]` heading above it. The publish workflow uses that section as the release notes and adds a link to the README's install section.
 3. Run `bash scripts/bump_version.sh <version>`, then `bash scripts/check-version-alignment.sh`.
 4. Run `just release-gate` and `just audit`. Run the [release scorecard](../performance/scorecard.md) for every major and minor release and for patches that touch hot paths or storage. Ask Brandon which baseline to use before each run. The standing reference is 1.3.0. Use the [release host setup](../performance/scorecard.md#release-hosts). Save the report as `docs/performance/scorecard-X.Y.Z.md` and record the raw archive checksums in the catalog. Keep the archives in `../plasmite-evidence`.
+   Before sending the reports to Brandon, have one agent read each changed performance page end to end, including the scorecard, release comparison, index, and any follow-up. Check that figures agree across pages, headings identify what each table measures, and the samples support each slowdown or unsettled result.
 5. A local dry run stops here. Otherwise commit and push the candidate with a clean working tree, then wait for CI on that exact commit:
 
    ```bash

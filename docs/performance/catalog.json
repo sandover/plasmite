@@ -120,6 +120,159 @@
           "archive": "plasmite-scorecard-2.0.1-serve-vm-2026-12-03.tar.gz",
           "prefix": "windows-arm64",
           "sha256": "35c572b4daabf6a27326be90a98baa82f95678e22b6b1361f1bf59a805bc8027"
+        },
+        {
+          "id": "https-readers-windows-ipv4",
+          "archive": "plasmite-scorecard-2.0.1-serve-windows-ipv4-2026-12-03.tar.gz",
+          "prefix": "windows-https",
+          "sha256": "bcbf3b4969bb6b695d82407b8dccba1881254718999785e6051879f9a47d939b"
+        },
+        {
+          "id": "replay-mac",
+          "archive": "plasmite-scorecard-2.0.1-replay-and-log-diagnostics-2026-12-03.tar.gz",
+          "prefix": "replay-mac",
+          "sha256": "5c0fd51543048d78d68acb474ccf27cf41920708e62b20b50283f19896155fc6"
+        },
+        {
+          "id": "replay-debian-arm64",
+          "archive": "plasmite-scorecard-2.0.1-replay-and-log-diagnostics-2026-12-03.tar.gz",
+          "prefix": "replay-debian",
+          "sha256": "5c0fd51543048d78d68acb474ccf27cf41920708e62b20b50283f19896155fc6"
+        },
+        {
+          "id": "mac-log-profile",
+          "archive": "plasmite-scorecard-2.0.1-replay-and-log-diagnostics-2026-12-03.tar.gz",
+          "prefix": "log-catch-up",
+          "sha256": "5c0fd51543048d78d68acb474ccf27cf41920708e62b20b50283f19896155fc6"
+        },
+        {
+          "id": "windows-waiting",
+          "archive": "plasmite-scorecard-2.0.1-windows-waiting-follow-up-2026-12-03.tar.gz",
+          "prefix": "windows-waiting",
+          "sha256": "b7f8470c92a81228d26e0522432c1fe97882045ceaf6c9a2c616a74f45ef4536"
+        },
+        {
+          "id": "node-iterator",
+          "archive": "plasmite-scorecard-node-iterator-and-log-sinks-2026-12-03.tar.gz",
+          "prefix": "untagged-node",
+          "sha256": "0304e9b0d44a431140f5a881f51541762a630ed0bf3486251a8c58fe8f1b701e"
+        },
+        {
+          "id": "mac-log-output-sinks",
+          "archive": "plasmite-scorecard-node-iterator-and-log-sinks-2026-12-03.tar.gz",
+          "prefix": "mac-log-sinks",
+          "sha256": "0304e9b0d44a431140f5a881f51541762a630ed0bf3486251a8c58fe8f1b701e"
+        },
+        {
+          "id": "mac-pipe-diagnostics",
+          "archive": "plasmite-scorecard-pipe-and-windows-calls-2026-12-03.tar.gz",
+          "prefix": "mac-pipe-diagnostics",
+          "sha256": "76b153ce4d69a560d9eca9387a2300bd411f93942cdcc5c9bd258455e27146a3"
+        },
+        {
+          "id": "windows-single-calls",
+          "archive": "plasmite-scorecard-pipe-and-windows-calls-2026-12-03.tar.gz",
+          "prefix": "windows-single-calls",
+          "sha256": "76b153ce4d69a560d9eca9387a2300bd411f93942cdcc5c9bd258455e27146a3"
+        },
+        {
+          "id": "debian-pipe-and-rust-replay",
+          "archive": "plasmite-scorecard-debian-pipe-and-rust-replay-2026-12-03.tar.gz",
+          "prefix": "debian-pipe-and-rust-replay",
+          "sha256": "e5c52684771aeaf094e343b63e2372084e5b17881271c11be5c7244860b8151d"
+        },
+        {
+          "id": "call-stage-rechecks",
+          "archive": "plasmite-scorecard-call-stage-rechecks-2026-12-03.tar.gz",
+          "prefix": "call-stage-rechecks",
+          "sha256": "9922fd03291658415fd54e3fad44c3f0984d77b40586f58d4fb5c6d635206d00"
+        },
+        {
+          "id": "arm-checksums-and-pipe-writes",
+          "archive": "plasmite-scorecard-arm-checksums-and-pipe-writes-2026-12-03.tar.gz",
+          "prefix": "arm-checksums-and-pipe-writes",
+          "sha256": "0e0b2212664f0bf7c840732e235b083104e5da84545ed954072ff29f7d473c29"
+        },
+        {
+          "id": "final-pipe-and-windows-path",
+          "archive": "plasmite-scorecard-final-pipe-and-windows-path-2026-12-03.tar.gz",
+          "prefix": "final-pipe-and-windows-path",
+          "sha256": "56727159c860465fbcba6519b8179dd5454bedc9e331baa46c239ea86e761947"
+        },
+        {
+          "id": "final-debian-log-catch-up",
+          "archive": "plasmite-scorecard-final-debian-log-catch-up-2026-12-03.tar.gz",
+          "prefix": "final-debian-log-catch-up",
+          "sha256": "2d4984fa98fd06dd08fb59d4d1f720e5f1daf59866b9eecd3abbc7512821779a"
+        },
+        {
+          "id": "debian-follow-receivers",
+          "archive": "plasmite-scorecard-debian-follow-receivers-2026-12-03.tar.gz",
+          "prefix": "debian-follow-receivers",
+          "sha256": "0c58329816d51cf22e542e5fb9b883d0d476c4c105d0b87c7d6c6472e9026177"
+        },
+        {
+          "id": "debian-follow-cpu-placement",
+          "archive": "plasmite-scorecard-debian-follow-cpu-placement-2026-12-03.tar.gz",
+          "prefix": "debian-follow-cpu-placement",
+          "sha256": "579ca7e8c02eed89888e11989425ecd6aa5dfbfa646579a36b5b3f9ddc4227db"
+        },
+        {
+          "id": "debian-pipe-write-timing",
+          "archive": "plasmite-scorecard-debian-pipe-write-timing-2026-12-03.tar.gz",
+          "prefix": "debian-pipe-write-timing",
+          "sha256": "f88974b187f4bd477af480476614d16e7f18cddcfcdaf8ae49f671c8fc88295e"
+        },
+        {
+          "id": "debian-pipe-cadence",
+          "archive": "plasmite-scorecard-debian-pipe-cadence-2026-12-03.tar.gz",
+          "prefix": "debian-pipe-cadence",
+          "sha256": "55c17b125c0791b7a95aa4f973085702c2fd4840dfa97ee67e694c89663ab6e1"
+        },
+        {
+          "id": "debian-pipe-receiver-steps",
+          "archive": "plasmite-scorecard-debian-pipe-receiver-steps-2026-12-03.tar.gz",
+          "prefix": "debian-pipe-receiver-steps",
+          "sha256": "e57ff32dceac9b4c1009ab10f719ae5812fa5a204420249cfcae930b6a8b5fc6"
+        },
+        {
+          "id": "debian-build-comparison",
+          "archive": "plasmite-scorecard-debian-build-comparison-2026-12-03.tar.gz",
+          "prefix": "debian-build-comparison",
+          "sha256": "088a6a798416583d094cfa8b4a4133d49099d16b63c47a7643d3dbb19ce0be9f"
+        },
+        {
+          "id": "macos-release-gate",
+          "archive": "plasmite-scorecard-macos-release-gate-2026-12-03.tar.gz",
+          "prefix": "macos-release-gate",
+          "sha256": "7af58899e8dbc5bce34de7de974248bc8081c98dc5e457cd763193c6fc0ca9c7"
+        },
+        {
+          "id": "debian-core-check",
+          "archive": "plasmite-scorecard-debian-core-check-2026-12-03.tar.gz",
+          "prefix": "debian-core-check",
+          "sha256": "8d17ef0ea0774985fbb545c986ce2ae6ac55be68736aa7fa12a36751cb5c8921"
+        }
+      ]
+    },
+    {
+      "id": "instruction-counts",
+      "description": "GitHub-hosted Callgrind variation, unchanged-core comparisons and a deliberately slower positive control.",
+      "labels": ["CI", "Callgrind", "Linux", "x64"],
+      "report": "docs/performance/README.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "github-calibration",
+          "archive": "plasmite-instruction-calibration-github-2026-12-03.tar.gz",
+          "prefix": "instruction-calibration",
+          "sha256": "a983bb49a1cfa5023140daefff8e1a19cfc01f9fbe97de1086b2778f83a55604"
+        },
+        {
+          "id": "github-main-first-push",
+          "archive": "plasmite-instructions-main-first-push-2026-12-03.tar.gz",
+          "prefix": "instruction-main",
+          "sha256": "4cf9e828e2a1ac7a1909faa1e9cfebfae4eab926ee12b075ad7af3c97cffff20"
         }
       ]
     },

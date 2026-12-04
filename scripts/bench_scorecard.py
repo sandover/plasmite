@@ -220,6 +220,10 @@ def live_workload(name, smoke):
     workload["rates"] = [rate]
     workload["quiet_rate"] = min(workload["quiet_rate"], rate - 1)
     workload["seconds"] = seconds
+    if name in ("latency", "agent-team", "agent-team-https"):
+        # These short rounds fit in 1 MiB. Using a 64 MiB legacy pool can
+        # delay writes in the following Windows round.
+        workload["pools"]["bytes"] = 1 << 20
     if transport == "https":
         for role in ("writers", "readers"):
             workload[role].update(language="cli", transport="https")
@@ -569,7 +573,8 @@ def claims_table(result):
         before, after = (item["builds"][label] for label in BUILD_LABELS)
         unit = item["unit"]
         delta = comparison(item)
-        delta = delta[0].lower() + delta[1:] if delta.startswith(("Unsettled", "At least")) else delta
+        if delta.startswith(("Unsettled", "At least", "Too low")):
+            delta = delta[0].lower() + delta[1:]
         values = " → ".join(amount(sample["median"]) for sample in (before, after))
         note = f" ({delta})" if delta != "—" else ""
         lines.append(f'| {metric_name(item["metric"])} ({unit}) | {values}{note} |')
@@ -602,7 +607,7 @@ def markdown(result):
         lines.append(table([item for item in measured if set(item["builds"]) != {"network"}], versions))
         network = [item for item in measured if set(item["builds"]) == {"network"}]
         if network:
-            lines.extend(("", "Bare network round trip", "", table(network, versions)))
+            lines.extend(("", "### Bare network round trip", "", table(network, versions)))
     for name, rows in groups.items():
         if name == "small-device":
             continue

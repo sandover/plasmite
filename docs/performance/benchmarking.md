@@ -169,17 +169,6 @@ python3 -B scripts/bench_live_matrix.py cli /tmp/plasmite-cli-matrix -- \
 
 The [retained-history harness](retained-reads.md) measures draining saved records and receiving the next live record. Use its `--surface cli --lane follow-lookback --seed-records 10000 --depth 10000` options for the log catch-up scenario.
 
-### Count codec instructions on Linux
+### Count instructions on Linux
 
-The advisory **Benchmark instructions** workflow counts instructions to prepare a JSON feed and to export the checked data as JSON. For a pull request, it builds the same probe against the base and proposed merge, then compares each operation using the same runner, compiler, fixtures and Valgrind version. A positive change means the proposed merge executes more instructions. When the base revision predates the JSON message view API, the workflow reports candidate counts.
-
-Callgrind counts the codec work. Fixture setup, disk access, live wakeups and latency stay outside the measured region. Check live latency and throughput on an idle Mac before a release or after changing a live path. A manual run of the workflow also checks the live CLI workload shapes on native Linux and Windows x64 runners.
-
-```sh
-cargo build --locked --release --example bench_instructions
-python3 -B scripts/bench_instructions.py target/release/examples/bench_instructions
-```
-
-Pass `--baseline /path/to/bench_instructions` to compare with a second release build. Build both executables from the same probe source and use the same toolchain and target.
-
-The older Debian counts cover JSON-to-Lite3 and Lite3-to-JSON. The `local-rust-load/debian-codec-instructions` dataset preserves that probe and runner. Its probe matches `3082eea5` and the measured library came from `bc3d78ac`. [Restore the historical run](local-load.md#restore-the-workload-traces) to repeat those operations.
+See [Instruction counts](README.md#instruction-counts) for the current workflow and local command. The [historical Debian run](local-load.md#restore-the-workload-traces) covers JSON-to-Lite3 and Lite3-to-JSON.

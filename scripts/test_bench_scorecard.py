@@ -131,6 +131,8 @@ class ScorecardTests(unittest.TestCase):
                 with self.subTest(name=name, smoke=smoke):
                     validate(live_workload(name, smoke))
         self.assertEqual(live_workload("latency", False)["rates"], [5])
+        for name in ("latency", "agent-team", "agent-team-https"):
+            self.assertEqual(live_workload(name, False)["pools"]["bytes"], 1 << 20)
 
     def test_workload_uses_the_results_filesystem_for_its_pools(self):
         with TemporaryDirectory() as directory, patch("bench_scorecard.subprocess.run") as run:

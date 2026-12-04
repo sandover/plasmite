@@ -22,6 +22,8 @@ Physical Mac, Apple M5 Pro (Mac17,9), macOS 27.2.1, 48 GiB, APFS.
 
 The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Both Macs used Wi-Fi.
 
+### Headline numbers
+
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
 | Rust peak sustained feed and follow (messages/s) | 90,864 [90,738–94,053], n=3 | 692,137 [686,813–730,188], n=3 | 7.6× faster |
@@ -41,7 +43,7 @@ The LAN peer was a physical Apple M3 MacBook Air (Mac15,12) on macOS 27.2.1. Bot
 | small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | 1.74× as many |
 | agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | 1.44× as many |
 
-Bare Wi-Fi round trip
+### Bare Wi-Fi round trip
 
 | Measure | Network only |
 | --- | --- |
@@ -50,7 +52,7 @@ Bare Wi-Fi round trip
 
 The link varied too widely to compare the time to fetch a full pool. Both builds completed every fetch.
 
-### More workloads
+### Small messages, logs, startup, quiet readers and Wi-Fi checks
 
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
@@ -163,6 +165,8 @@ Each release had fetches above and below 200 ms. The spread leaves the catch-up 
 
 Debian 13 ARM64 VMware Fusion VM, kernel 6.12.118+deb13-arm64, 4 vCPUs, 8 GiB, ext4, uncapped by the harness.
 
+### Headline numbers
+
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
 | Rust peak sustained feed and follow (messages/s) | 114,733 [114,716–114,807], n=3 | 859,979 [853,438–865,982], n=3 | 7.5× faster |
@@ -178,7 +182,7 @@ Debian 13 ARM64 VMware Fusion VM, kernel 6.12.118+deb13-arm64, 4 vCPUs, 8 GiB, e
 | small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | 1.74× as many |
 | agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | 1.44× as many |
 
-### More workloads
+### Small messages, logs, startup and quiet readers
 
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
@@ -274,6 +278,8 @@ Restore `release-scorecard-2.0.1/debian-arm64` and `release-scorecard-2.0.1/star
 
 Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
 
+### Headline numbers
+
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
 | Rust peak sustained feed and follow (messages/s) | 16,157 [15,934–16,167], n=3 | 458,559 [444,441–465,852], n=3 | 28× faster |
@@ -289,7 +295,7 @@ Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
 | small JSON in a 1 MiB pool (messages retained) | 1,826 [1,826–1,826], n=1 | 3,173 [3,173–3,173], n=1 | 1.74× as many |
 | agent handoff in a 1 MiB pool (messages retained) | 1,223 [1,223–1,223], n=1 | 1,763 [1,763–1,763], n=1 | 1.44× as many |
 
-### More workloads
+### Small messages, logs, startup and quiet readers
 
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
@@ -350,7 +356,7 @@ Windows 11 ARM64 VMware Fusion VM, build 26300, 3 vCPUs, 7 GiB, NTFS.
 | CLI tag-filtered delivery p50 (ms) | 18.4 [7.23–27], n=3 | 1.67 [1.59–2.41], n=3 | At least 3× faster |
 | CLI tag-filtered delivery p95 (ms) | 31.9 [29.7–35.9], n=3 | 2.64 [1.95–2.81], n=3 | 12× faster |
 | CLI tag-filtered wait CPU (% of one core per reader) | 0.311 [0.311–0.312], n=3 | 0.156 [0.156–0.469], n=3 | 50% less CPU |
-| Python tag-filtered delivery p50 (ms) | 28.4 [20.1–30.8], n=3 | 2.09 [2.01–2.29], n=3 | At least 8.8× faster |
+| Python tag-filtered delivery p50 (ms) | 28.4 [20.1–30.8], n=3 | 2.09 [2.01–2.29], n=3 | At least 8.7× faster |
 | Python tag-filtered delivery p95 (ms) | 41.5 [32.9–42.5], n=3 | 2.58 [2.09–2.8], n=3 | 16× faster |
 | Python tag-filtered wait CPU (% of one core per reader) | 0 [0–0], n=3 | 0 [0–0], n=3 | — |
 | CLI fetch last 20 matches (ms) | 22.4 [21.8–22.5], n=3 | 18 [18–18.3], n=3 | 20% less time |
@@ -401,9 +407,13 @@ In the slow rounds, a delay of 16–25 ms hit about every seventh message, rough
 
 Restore `release-scorecard-2.0.1/windows-latency-recheck` for the new samples.
 
+[After the release, a smaller benchmark pool removed the run-order effect.](scorecard-2.0.1-follow-up.md#waiting-on-the-windows-arm64-vm)
+
 ## Capped Debian ARM64 VM
 
 Debian 13 ARM64 VMware Fusion VM, ext4, Plasmite on 25% of guest CPU 2 with 512 MiB, verifier on guest CPU 3.
+
+### Cold package startup and MCP calls
 
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
@@ -411,7 +421,7 @@ Debian 13 ARM64 VMware Fusion VM, ext4, Plasmite on 25% of guest CPU 2 with 512 
 | npx cold start p50 (ms) | 1.3.0 npm has no Linux ARM64 CLI | 5,096 [4,597–6,606], n=3 | — |
 | MCP HTTPS feed call p50 (ms) | 0.185 [0.129–0.194], n=3 | 0.129 [0.111–0.135], n=3 | Unsettled |
 
-### More workloads
+### Log catch-up and warm package startup
 
 | Measure | 1.3.0 | 2.0.1 | Change |
 | --- | --- | --- | --- |
@@ -490,5 +500,5 @@ Use the [metric definitions](scorecard.md#release-claims) to match each claim to
 | small JSON in a 1 MiB pool (messages retained) | 1,826 → 3,173 (1.74× as many) |
 | 192 KiB PNG in a 64 MiB pool (messages retained) | 334 → 251 (25% fewer) |
 | CLI tag-filtered delivery p50 (ms) | 18.4 → 1.67 (at least 3× faster) |
-| Python tag-filtered delivery p50 (ms) | 28.4 → 2.09 (at least 8.8× faster) |
+| Python tag-filtered delivery p50 (ms) | 28.4 → 2.09 (at least 8.7× faster) |
 | CLI 256 KiB text delivery p50 (ms) | 45.5 → 14.2 (3.2× faster) |
