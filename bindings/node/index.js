@@ -337,7 +337,7 @@ class Pool {
         stream.close();
         throw abortError(signal);
       }
-      return new Reader(stream, signal);
+      return new Reader(stream, signal, finite && labels.length === 0);
     } catch (err) {
       throw wrapNativeError(err);
     }
@@ -399,11 +399,13 @@ function usageError(message) {
 }
 
 class Reader {
-  constructor(stream, signal) {
+  constructor(stream, signal, takeReadyBatch) {
     this._stream = stream;
     this._signal = signal;
     this._reading = false;
     this._inlineReads = 0;
+    this._takeReadyBatch = takeReadyBatch;
+    this._ready = undefined;
     this._abort = () => this.close();
     if (signal?.aborted) this.close();
     else signal?.addEventListener("abort", this._abort, { once: true });
@@ -447,13 +449,28 @@ class Reader {
         await yieldToEventLoop();
       }
       while (this._stream) {
+        const ready = this._ready;
+        if (ready?.length) {
+          this._inlineReads++;
+          // Keep the same cancellation point as the native ready read.
+          await undefined;
+          if (!this._stream) break;
+          const value = count === undefined
+            ? ownedMessage(ready.pop())
+            : ready.splice(-count).reverse().map(ownedMessage);
+          return { done: false, value };
+        }
         const pending = count === undefined
-          ? stream.nextJsonWait(wait)
+          ? stream.nextJsonWait(wait, this._takeReadyBatch)
           : stream.nextManyWait(wait, count);
         this._inlineReads = pending.status === 1 ? this._inlineReads + 1 : 0;
         const result = await pending;
         if (!this._stream || result.status === 2 || result.status === 3) break;
         if (result.status === 1) {
+          if (count === undefined && result.views) {
+            this._ready = result.views.reverse();
+            return { done: false, value: ownedMessage(this._ready.pop()) };
+          }
           const value = count === undefined
             ? ownedMessage(result.view)
             : (result.views ?? [result.view]).map(ownedMessage);
@@ -474,6 +491,7 @@ class Reader {
     this._signal?.removeEventListener("abort", this._abort);
     const stream = this._stream;
     this._stream = null;
+    this._ready = undefined;
     stream?.close();
   }
 

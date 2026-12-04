@@ -169,9 +169,11 @@ fn check_plasmite_abi(_exports: napi::JsObject) -> napi::Result<()> {
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn pls_abi_major() -> u32;
-    fn pls_internal_reader_try_next_view(
+    fn pls_internal_reader_try_next_views(
         stream: *mut pls_reader_t,
+        max_count: usize,
         out: *mut *const views::Owner,
+        count: *mut usize,
         error: *mut *mut pls_error_t,
     ) -> i32;
     #[link_name = "pls_internal_view_stream_next"]
@@ -1152,6 +1154,7 @@ impl Stream {
         &self,
         env: Env,
         timeout_ms: Either<u32, BigInt>,
+        take_ready_batch: Option<bool>,
     ) -> Result<Either<StreamWait, napi::JsObject>> {
         let timeout_ms = to_u64(timeout_ms, "timeout_ms")?;
         let read = stream_read(&self.state)?;
@@ -1161,13 +1164,38 @@ impl Stream {
             count: 1,
         };
         if let StreamPointer::View(ptr) = task.read.handle.pointer {
-            let mut owner = ptr::null();
+            let mut owners = [ptr::null(); 16];
+            let max = if take_ready_batch == Some(true) {
+                owners.len()
+            } else {
+                1
+            };
+            let mut count = 0;
             let mut error = ptr::null_mut();
-            let status = unsafe { pls_internal_reader_try_next_view(ptr, &mut owner, &mut error) };
+            let status = unsafe {
+                pls_internal_reader_try_next_views(
+                    ptr,
+                    max,
+                    owners.as_mut_ptr(),
+                    &mut count,
+                    &mut error,
+                )
+            };
             if status != 0 {
+                let bytes = match count {
+                    0 => None,
+                    1 => Some(StreamPayload::View(views::Owned::new(owners[0]))),
+                    _ => Some(StreamPayload::Views(
+                        owners
+                            .into_iter()
+                            .take(count)
+                            .map(views::Owned::new)
+                            .collect(),
+                    )),
+                };
                 let output = StreamReadOutput {
                     status,
-                    bytes: (status == 1).then(|| StreamPayload::View(views::Owned::new(owner))),
+                    bytes,
                     error: error as usize,
                 };
                 return task.resolve(env, output).map(Either::A);

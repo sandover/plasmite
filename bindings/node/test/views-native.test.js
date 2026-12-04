@@ -125,7 +125,7 @@ test('single-tag views preserve descriptors, detached iteration and native copie
   }
 });
 
-test('multi-tag iteration reads compact metadata once and streams oversized lists', async t => {
+test('multi-tag iteration reuses compact tags and streams oversized lists', async t => {
   const { messageReference } = require('../views');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'plasmite-tag-iterator-'));
   const client = new Client(dir), pool = client.createPool('views', 65536);
@@ -157,9 +157,14 @@ test('multi-tag iteration reads compact metadata once and streams oversized list
     assert.deepEqual(partial.next(), { done: false, value: expected[0] });
     partial.return();
     assert.deepEqual([...iterate()], expected);
-    const kind = compact ? 'string' : 'object';
-    assert.deepEqual(calls, [kind, kind]);
+    assert.deepEqual(calls, compact ? [] : ['object', 'object']);
     assert.throws(() => tags.push('changed'), TypeError);
+    if (compact) {
+      const again = await pool._getView(BigInt(seq));
+      assert.notEqual(again.meta.tags, tags);
+      assert.deepEqual([...again.meta.tags], expected);
+      assert.deepEqual(toNative(again.meta), { tags: expected });
+    }
   }
 });
 

@@ -232,10 +232,24 @@ impl NativeView {
         } else {
             env.create_uint32(count as u32)?.into_unknown()
         };
-        let mut fields = env.create_array_with_length(3)?;
+        let mut len = 0;
+        let encoded = if count > 1 {
+            let ptr = unsafe { pls_internal_message_metadata_json(self.owner.0, &mut len) };
+            if !ptr.is_null() && len <= 256 {
+                Some(unsafe { env.create_string_from_c_char(ptr.cast(), len) }?)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        let mut fields = env.create_array_with_length(3 + usize::from(encoded.is_some()))?;
         fields.set_element(0, env.create_uint32(meta.offset as u32)?)?;
         fields.set_element(1, env.create_uint32(tags.offset as u32)?)?;
         fields.set_element(2, tag_or_count)?;
+        if let Some(encoded) = encoded {
+            fields.set_element(3, encoded)?;
+        }
         Ok(Some(fields))
     }
     fn scalar(&self, env: Env, value: Value) -> Result<JsUnknown> {

@@ -127,6 +127,7 @@ const readonlyFields = {
 };
 
 function* singleTagIterator(tag) { yield tag; }
+function* tagIterator(target) { yield* target; }
 
 class TagArrayHandler {
   get(target, key, receiver) {
@@ -293,6 +294,19 @@ function toJson(value) {
 }
 
 const parseJson = JSON.parse;
+// Reuse a small backing array when consecutive messages carry the same tags.
+// Each view still has its own proxy and reference to its message's snapshot.
+let lastInlineTags;
+function inlineTagArray(encoded) {
+  if (lastInlineTags?.encoded !== encoded) {
+    const target = Object.defineProperty(parseJson(encoded).tags, "length", { writable: false });
+    const handler = new TagArrayHandler();
+    handler.iterator = tagIterator.bind(undefined, target);
+    lastInlineTags = { encoded, target, handler };
+  }
+  return new Proxy(lastInlineTags.target, lastInlineTags.handler);
+}
+
 class NativeBackend {
   constructor(owner, defaultMetadata) {
     this.owner = owner;
@@ -303,13 +317,14 @@ class NativeBackend {
     const descriptor = this.owner.metadata(this.defaultMetadata !== undefined);
     if (descriptor === null) return this.defaultMetadata();
     if (Array.isArray(descriptor)) {
-      const [node, tagsNode, tag] = descriptor;
-      if (typeof tag === "number") {
+      const [node, tagsNode, tag, encoded] = descriptor;
+      if (typeof tag === "number" && encoded === undefined) {
         const tags = { kind: "array", node: tagsNode, count: tag };
         return message.createView({ kind: "object", node, tags }, MetadataHandler);
       }
-      const target = Object.defineProperty([tag], "length", { writable: false });
-      const tags = new Proxy(target, new TagArrayHandler());
+      const tags = encoded === undefined
+        ? new Proxy(Object.defineProperty([tag], "length", { writable: false }), new TagArrayHandler())
+        : inlineTagArray(encoded);
       const meta = new Proxy({ __proto__: null, tags }, readonlyFields);
       refs.set(tags, { backend: this, node: tagsNode });
       refs.set(meta, { backend: this, node });

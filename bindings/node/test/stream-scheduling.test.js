@@ -209,6 +209,31 @@ test('a retained replay allows an event-loop turn before it finishes', async () 
   });
 });
 
+test('retained readers keep order across prefetched and explicit reads', async () => {
+  await fixture(async pool => {
+    const items = Array.from({ length: 24 }, (_, id) => ({ id }));
+    items[7].text = 'x'.repeat(32768);
+    await pool.feedMany(items);
+    const reader = await pool.fetch();
+    try {
+      const first = (await reader.next()).value;
+      const batch = await reader.readMany({ max: 4 });
+      const tail = [];
+      for await (const message of reader) tail.push(message);
+      const messages = [first, ...batch, ...tail];
+      assert.ok(batch.length > 0 && batch.length <= 4);
+      assert.deepEqual(messages.map(message => message.seq), items.map(({ id }) => id + 1));
+      assert.deepEqual(messages.map(message => message.data), items);
+
+      const closing = await pool.fetch();
+      await closing.next();
+      const pending = closing.next();
+      closing.close();
+      assert.deepEqual(await pending, { done: true, value: undefined });
+    } finally { reader.close(); }
+  });
+});
+
 test('async hooks can close a stream during channel or Promise creation', async () => {
   const { createHook } = require('node:async_hooks');
   await fixture(async pool => {

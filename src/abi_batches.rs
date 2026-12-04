@@ -108,12 +108,25 @@ pub extern "C" fn pls_internal_reader_try_next_view(
     out: *mut *const pls_message_view,
     error: *mut *mut pls_error,
 ) -> i32 {
-    if out.is_null() {
+    let mut count = 0;
+    pls_internal_reader_try_next_views(stream, 1, out, &mut count, error)
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_reader_try_next_views(
+    stream: *mut pls_reader,
+    max_count: usize,
+    out: *mut *const pls_message_view,
+    count: *mut usize,
+    error: *mut *mut pls_error,
+) -> i32 {
+    if out.is_null() || count.is_null() || max_count == 0 {
         return fail(
             error,
-            Error::new(ErrorKind::Usage).with_message("output is null"),
+            Error::new(ErrorKind::Usage).with_message("missing output or zero batch size"),
         );
     }
+    unsafe { *count = 0 };
     let stream = match borrow_stream(stream, error) {
         Ok(stream) => stream,
         Err(code) => return code,
@@ -126,7 +139,18 @@ pub extern "C" fn pls_internal_reader_try_next_view(
     };
     match state.try_next_view(pool) {
         Ok(TailOutcome::Item(view)) => {
-            publish(view, out).map_or_else(|err| fail(error, err), |()| 1)
+            publish(view, out).expect("checked owner output");
+            let mut written = 1;
+            while written < max_count && state.has_read_ahead() {
+                // Return the valid prefix. The next read reports a saved error.
+                let Ok(TailOutcome::Item(view)) = state.try_next_view(pool) else {
+                    break;
+                };
+                publish(view, unsafe { out.add(written) }).expect("valid batch slot");
+                written += 1;
+            }
+            unsafe { *count = written };
+            1
         }
         Ok(TailOutcome::WaitExpired) => 0,
         Ok(TailOutcome::Finished) => 2,
@@ -243,6 +267,55 @@ pub extern "C" fn pls_view_stream_next(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ready_batch_returns_the_valid_prefix_before_a_saved_error() {
+        use crate::abi_views::{pls_message_release, pls_message_seq};
+        use crate::core::pool::AppendOptions;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut core =
+            Pool::create(dir.path().join("ready.plasmite"), PoolOptions::new(32768)).unwrap();
+        core.append_stored(
+            br#"{"meta":{"tags":[]},"data":{"value":1}}"#,
+            AppendOptions::new(0, Durability::Fast),
+        )
+        .unwrap();
+        core.append_stored(
+            br#"{"meta":{"tags":[]},"data":[]}"#,
+            AppendOptions::new(0, Durability::Fast),
+        )
+        .unwrap();
+        let mut pool = pls_pool { pool: core.into() };
+        let mut reader = ptr::null_mut();
+        assert_eq!(
+            pls_pool_fetch(&mut pool, ptr::null(), &mut reader, ptr::null_mut()),
+            0
+        );
+
+        let mut batch = [ptr::null(); 4];
+        let mut count = 0;
+        let read = |batch: &mut [_], count: &mut _, error| {
+            pls_internal_reader_try_next_views(
+                reader,
+                batch.len(),
+                batch.as_mut_ptr(),
+                count,
+                error,
+            )
+        };
+        assert_eq!(read(&mut batch, &mut count, ptr::null_mut()), 1);
+        assert_eq!(count, 1);
+        assert_eq!(unsafe { pls_message_seq(batch[0]) }, 1);
+        unsafe { pls_message_release(batch[0]) };
+
+        let mut error = ptr::null_mut();
+        assert!(read(&mut batch, &mut count, &mut error) < 0);
+        assert_eq!(count, 0);
+        assert!(!error.is_null());
+        crate::abi::pls_error_free(error);
+        pls_reader_free(reader);
+    }
 
     #[test]
     fn c_batch_rejects_invalid_input_and_returns_owned_messages() {

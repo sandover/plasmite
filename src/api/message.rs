@@ -952,6 +952,10 @@ impl TailState {
         result
     }
 
+    pub(crate) fn has_read_ahead(&self) -> bool {
+        !self.ahead.is_empty()
+    }
+
     fn advance(&mut self, seq: u64) {
         self.expected_seq = seq.checked_add(1);
         // Sequence space cannot advance after the last u64 value.
