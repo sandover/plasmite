@@ -133,10 +133,12 @@ class ThreadSafetyTests(unittest.TestCase):
         reader = self.pool.follow(since=message.seq)
         native = reader._reader._stream
         self.addCleanup(reader.close)
-        original = _views.backend.next_message
+        # Windows can take a ready message without calling the waiting reader.
+        method = "try_next_message" if reader._try_ready else "next_message"
+        original = getattr(_views.backend, method)
         with mock.patch.object(plasmite._LIB, "pls_reader_cancel"):
             received = self._assert_close_waits(
-                native, lambda: next(reader), "plasmite._views.backend.next_message",
+                native, lambda: next(reader), f"plasmite._views.backend.{method}",
                 "pls_reader_free", original,
             )
         self.assertEqual(received.data, {"copy": "before close"})
