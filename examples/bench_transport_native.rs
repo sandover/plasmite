@@ -33,7 +33,7 @@ struct Options {
 }
 
 enum PoolAccess {
-    Local(Pool),
+    Local(Box<Pool>),
     Remote(RemotePool),
 }
 
@@ -43,7 +43,7 @@ impl PoolAccess {
         let pool = match connection {
             Connection::Local { dir } => {
                 let client = LocalClient::new().with_pool_dir(dir);
-                Self::Local(client.open_pool(&pool_ref, false)?)
+                Self::Local(Box::new(client.open_pool(&pool_ref, false)?))
             }
             Connection::Remote {
                 server,
