@@ -89,7 +89,10 @@ impl ByName {
                     return None;
                 }
                 let address = GetProcAddress(module, c"GetFileInformationByName".as_ptr().cast())?;
-                Some(std::mem::transmute::<_, Lookup>(address))
+                Some(std::mem::transmute::<
+                    unsafe extern "system" fn() -> isize,
+                    Lookup,
+                >(address))
             }
         }))?;
         let mut info = FILE_ID_INFO::default();
