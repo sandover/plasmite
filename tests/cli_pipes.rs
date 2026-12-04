@@ -546,6 +546,39 @@ fn broken_pipe_stops_after_the_batch_being_written() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn large_lookback_exits_when_the_receiver_closes() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("events.plasmite");
+    let pool = plasmite::Pool::options()
+        .create(true)
+        .open(path.as_path())
+        .unwrap();
+    let data = serde_json::json!({ "log": "x".repeat(16 * 1024) });
+    for _ in 0..10 {
+        pool.feed(&data).unwrap();
+    }
+    let mut child = KillOnDrop(
+        cmd()
+            .args([
+                "follow",
+                path.to_str().unwrap(),
+                "--last",
+                "10",
+                "--format",
+                "json",
+            ])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let stdout = child.0.stdout.take().unwrap();
+    let first = read_line_with_timeout(stdout, Duration::from_secs(5));
+    assert_eq!(parse_json(&first)["data"], data);
+    assert!(wait_within(&mut child.0, Duration::from_secs(2), "large lookback pipe").success());
+}
+
 #[test]
 fn ordinary_partial_and_reserved_objects_use_the_same_rule_for_all_sources() {
     let temp = tempfile::tempdir().unwrap();

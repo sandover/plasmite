@@ -77,14 +77,98 @@ fn extend_crc32c(crc: u32, bytes: &[u8]) -> u32 {
 }
 
 #[cfg(target_arch = "aarch64")]
+const CRC_BLOCK: usize = 1024;
+
+// Build the linear transform for appending CRC_BLOCK zero bytes.
+#[cfg(target_arch = "aarch64")]
+const fn make_crc_block_shift() -> [[u32; 256]; 4] {
+    let byte_table = make_crc_table();
+    let mut shift = [[0; 256]; 4];
+    let mut byte = 0;
+    while byte < 4 {
+        let mut bit = 0;
+        while bit < 8 {
+            let mut crc = 1 << (8 * byte + bit);
+            let mut n = 0;
+            while n < CRC_BLOCK {
+                crc = byte_table[(crc & 255) as usize] ^ (crc >> 8);
+                n += 1;
+            }
+            let mut value = 0;
+            while value < 256 {
+                if value & (1 << bit) != 0 {
+                    shift[byte][value] ^= crc;
+                }
+                value += 1;
+            }
+            bit += 1;
+        }
+        byte += 1;
+    }
+    shift
+}
+
+#[cfg(target_arch = "aarch64")]
+fn shift_crc_block(crc: u32) -> u32 {
+    static SHIFT: [[u32; 256]; 4] = make_crc_block_shift();
+    let [a, b, c, d] = crc.to_le_bytes();
+    SHIFT[0][usize::from(a)]
+        ^ SHIFT[1][usize::from(b)]
+        ^ SHIFT[2][usize::from(c)]
+        ^ SHIFT[3][usize::from(d)]
+}
+
+#[cfg(target_arch = "aarch64")]
 #[target_feature(enable = "crc")]
-fn crc_arm(crc: u32, bytes: &[u8]) -> u32 {
+fn crc_arm(mut crc: u32, bytes: &[u8]) -> u32 {
     use std::arch::aarch64::{__crc32cb, __crc32cd};
-    let (words, tail) = bytes.as_chunks::<8>();
+    let (blocks, tail) = bytes.as_chunks::<{ CRC_BLOCK * 3 }>();
+    for block in blocks {
+        let (groups, _) = block.as_chunks::<CRC_BLOCK>();
+        let (a, _) = groups[0].as_chunks::<8>();
+        let (b, _) = groups[1].as_chunks::<8>();
+        let (c, _) = groups[2].as_chunks::<8>();
+        let mut second = 0;
+        let mut third = 0;
+        // Independent checksums fill the gaps between dependent CRC instructions.
+        for ((a, b), c) in a.iter().zip(b).zip(c) {
+            crc = __crc32cd(crc, u64::from_le_bytes(*a));
+            second = __crc32cd(second, u64::from_le_bytes(*b));
+            third = __crc32cd(third, u64::from_le_bytes(*c));
+        }
+        // Appending a block shifts the previous checksum, then XORs the
+        // block's checksum computed from zero.
+        crc = shift_crc_block(shift_crc_block(crc) ^ second) ^ third;
+    }
+    let (words, tail) = tail.as_chunks::<8>();
     let crc = words
         .iter()
         .fold(crc, |crc, word| __crc32cd(crc, u64::from_le_bytes(*word)));
     tail.iter().fold(crc, |crc, &byte| __crc32cb(crc, byte))
+}
+
+#[cfg(all(test, target_arch = "aarch64"))]
+#[test]
+fn parallel_crc_matches_byte_checksums() {
+    let bytes: Vec<_> = (0..65_537u32)
+        .map(|index| (index.wrapping_mul(419) ^ (index >> 7)) as u8)
+        .collect();
+    let table = make_crc_table();
+    for start in 0..9 {
+        for length in [0, 1, 7, 8, 9, 255, 256, 3071, 3072, 3073, 16_384, 65_528] {
+            let input = &bytes[start..start + length];
+            for seed in [!0, 0xe306_9283] {
+                let expected = input.iter().fold(seed, |crc, &byte| {
+                    table[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
+                });
+                assert_eq!(
+                    extend_crc32c(seed, input),
+                    expected,
+                    "seed {seed:x}, offset {start}, length {length}"
+                );
+            }
+        }
+    }
 }
 
 #[cfg(target_arch = "x86_64")]

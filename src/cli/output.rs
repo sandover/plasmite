@@ -112,7 +112,74 @@ pub(crate) fn emit_json_line(
     super::output_support::emit_message(value, mode, color)
 }
 
+// Let the receiver drain part of a full pipe before starting the next large write.
+#[cfg(target_os = "macos")]
+fn wait_for_pipe_space() {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::sync::OnceLock;
+
+    static QUEUE: OnceLock<Option<OwnedFd>> = OnceLock::new();
+    let Some(queue) = QUEUE.get_or_init(|| {
+        let mut status = std::mem::MaybeUninit::<libc::stat>::uninit();
+        // SAFETY: fstat writes one stat on success.
+        if unsafe { libc::fstat(libc::STDOUT_FILENO, status.as_mut_ptr()) } != 0
+            || (unsafe { status.assume_init() }.st_mode & libc::S_IFMT) != libc::S_IFIFO
+        {
+            return None;
+        }
+        let fd = unsafe { libc::kqueue() };
+        if fd < 0 {
+            return None;
+        }
+        // SAFETY: kqueue returned a fresh descriptor owned by this process.
+        let queue = unsafe { OwnedFd::from_raw_fd(fd) };
+        let change = libc::kevent {
+            ident: libc::STDOUT_FILENO as _,
+            filter: libc::EVFILT_WRITE,
+            flags: libc::EV_ADD,
+            fflags: libc::NOTE_LOWAT,
+            data: 48 * 1024,
+            udata: std::ptr::null_mut(),
+        };
+        // SAFETY: kevent reads one initialized change and writes no events here.
+        let result = unsafe {
+            libc::kevent(
+                queue.as_raw_fd(),
+                &change,
+                1,
+                std::ptr::null_mut(),
+                0,
+                std::ptr::null(),
+            )
+        };
+        (result == 0).then_some(queue)
+    }) else {
+        return;
+    };
+    let mut event = std::mem::MaybeUninit::<libc::kevent>::uninit();
+    // Keep the ordinary write path when the reader needs more time to drain.
+    let timeout = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 5_000_000,
+    };
+    // SAFETY: kevent may write one event into the supplied buffer.
+    unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            std::ptr::null(),
+            0,
+            event.as_mut_ptr(),
+            1,
+            &timeout,
+        );
+    }
+}
+
 pub(crate) fn write_json_lines(lines: &[Vec<u8>]) -> Result<(), Error> {
+    #[cfg(target_os = "macos")]
+    if lines.first().is_some_and(|line| line.len() >= 16 * 1024) {
+        wait_for_pipe_space();
+    }
     // On Windows, use one contiguous write even for a single record.
     #[cfg(not(windows))]
     if lines.len() < 2 {
