@@ -2156,3 +2156,14 @@
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:25:55.559581Z","agent":"codex","text":"v2.0.2 candidate 6492671f352fdb96252f84ffde59919a11fcf908. Full local release checks and audit passed."}
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:26:02.28686Z","agent":"codex","text":"GitHub CI for candidate 6492671f is run 47428539602."}
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:28:54.099851Z","agent":"codex","text":"CI 47428539602 found a Windows-only benchmark enum size lint. Allocate the local handle outside timing."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:33:28.909668Z","agent":"codex","text":"Candidate 1dd61ae92a7365d4f085ec45c1360122d2c93d0a passed the full local release checks and audit."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:33:37.065768Z","agent":"codex","text":"GitHub CI for candidate 1dd61ae9 is run 47429757523."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:45:40.600109Z","agent":"codex","text":"CI 47429757523 passed on exact v2.0.2 source 1dd61ae9."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:45:53.591184Z","agent":"codex","text":"v2.0.2 tag points to 1dd61ae9. Release build run 47431737501."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T21:58:39.31945Z","agent":"codex","text":"Release build 47431737501 passed all targets. Publish rehearsal is run 47433731400."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:01:53.258011Z","agent":"codex","text":"Publish rehearsal 47433731400 passed. Starting live publication from build 47431737501."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:02:01.09934Z","agent":"codex","text":"Live publication of v2.0.2 is run 47434272833."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:07:00.983519Z","agent":"codex","text":"Publish 47434272833 passed. Homebrew bc0d8e4 and Go tag pushed. Public delivery run 47435075403."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:08:29.230645Z","agent":"codex","text":"Public Mac SDK checksum verified. Fresh Go v2.0.2 module install and SDK round trip passed."}
+{"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:10:08.69667Z","agent":"codex","text":"Public install CI 47435075403 passed on all hosts. Published npm and PyPI startup samples are in the 2.0.2 scorecard.","file":{"path":"docs/performance/scorecard-2.0.2.md","sha256":"15ba754b81e988e62728d1eb96e1bacc4e18e23195418b5af88fce8d069d82aa","mtime":"2026-12-04T22:09:56.330122159Z","git_commit":"1dd61ae92a7365d4f085ec45c1360122d2c93d0a"}}
+{"version":1,"task_id":"Z2XEP6","kind":"done","at":"2026-12-04T22:10:08.730559Z","agent":"codex","text":"Released v2.0.2. GitHub SDK, npm, PyPI, crates.io, Homebrew and Go installs verified."}

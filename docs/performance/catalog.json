@@ -31,6 +31,12 @@
           "archive": "plasmite-2.0.2-windows-affected-2026-12-04.tar.gz",
           "prefix": "windows-arm64",
           "sha256": "91958dd49b31f705181b4d42408861f0a1033738a37004aaa92820f4d2f43ed8"
+        },
+        {
+          "id": "startup-mac",
+          "archive": "plasmite-2.0.2-startup-mac-2026-12-04.tar.gz",
+          "prefix": "public-startup-mac",
+          "sha256": "13cf9c1474af027da8d19683c80315d536e8d3ea6e2feeb75a427b3cec39bace"
         }
       ]
     },

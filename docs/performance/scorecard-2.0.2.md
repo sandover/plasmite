@@ -6,6 +6,19 @@ The broad [scorecard](scorecard.md) compares 2.0.1 with source revision `27150be
 
 Use the [benchmark catalog](catalog.json) to restore the complete scorecard outputs and the commands that staged the builds. The archives for each host include build identities and CLI checksums.
 
+## Public package startup on Mac
+
+On the M5 Pro Mac, each runner installed the pinned public package into an empty cache and ran `plasmite --version`. The next call reused that cache. The table gives the median and range in milliseconds across five matched rounds. The ranges overlap for all four comparisons.
+
+| Runner and cache | 2.0.1 | 2.0.2 |
+| --- | ---: | ---: |
+| npm via `npx`, empty | 2,907 [2,561–3,177] | 2,737 [2,525–3,117] |
+| npm via `npx`, warm | 399 [391–415] | 416 [399–539] |
+| PyPI via `uvx`, empty | 1,192 [1,054–2,970] | 1,377 [1,109–1,699] |
+| PyPI via `uvx`, warm | 60.2 [52.0–62.1] | 58.5 [51.3–61.6] |
+
+Restore `release-scorecard-2.0.2/startup-mac` for the commands, package runner versions and samples.
+
 ## Mac check after the review fixes
 
 The M5 Pro Mac compared the archived 2.0.1 build with the post-review candidate at `fc127a261068ea4dcf570541cc3a1399d63d4334`. In three matched rounds, Node replayed small JSON 21% faster and two-tag messages 29% faster. Rust wrote and read 256 KiB text at 2.1× the previous rate, Go replayed 256 KiB text 12% faster, and async Python handed off small JSON 26% faster.
