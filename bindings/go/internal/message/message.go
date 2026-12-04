@@ -83,7 +83,13 @@ func (m *Message) Sender() string { return m.record.metadata().Sender }
 func (m *Message) Source() string { return m.record.metadata().Source }
 
 func (r *record) dataJSON() (json.RawMessage, error) {
-	r.dataOnce.Do(func() { r.data, r.dataErr = r.encoding.DataJSON() })
+	r.dataOnce.Do(func() {
+		if immutable, ok := r.encoding.(interface{ ImmutableDataJSON() ([]byte, error) }); ok {
+			r.data, r.dataErr = immutable.ImmutableDataJSON()
+		} else {
+			r.data, r.dataErr = r.encoding.DataJSON()
+		}
+	})
 	return r.data, r.dataErr
 }
 

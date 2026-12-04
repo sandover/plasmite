@@ -1,6 +1,7 @@
 package local
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"os/exec"
@@ -9,6 +10,60 @@ import (
 	"sync"
 	"testing"
 )
+
+func TestLargeMessageDataKeepsFormattingAndReturnsACopy(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "large-data")
+	text := strings.Repeat(`café\npipe\"quote\\slash `, 3500)
+	for _, fixture := range []struct {
+		name   string
+		data   string
+		borrow bool
+	}{
+		{"sorted", `{"id":-7,"log":"` + text + `","ok":true}`, true},
+		{"unsorted", `{"log":"` + text + `","id":7}`, false},
+		{"duplicate", `{"id":1,"id":2,"log":"` + text + `"}`, false},
+		{"escaped key", `{"\u0069d":1,"log":"` + text + `"}`, false},
+		{"unicode escape", `{"log":"` + text + `\u00e9"}`, false},
+		{"float", `{"id":1.0,"log":"` + text + `"}`, false},
+		{"nested", `{"id":[1],"log":"` + text + `"}`, false},
+	} {
+		t.Run(fixture.name, func(t *testing.T) {
+			receiptJSON, err := pool.feedJSON([]byte(fixture.data), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var receipt struct{ Seq uint64 }
+			if err := json.Unmarshal(receiptJSON, &receipt); err != nil {
+				t.Fatal(err)
+			}
+			view, err := pool.getView(receipt.Seq)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snapshot := view.text[view.dataStart : view.dataStart+view.dataLen]
+			borrowed, err := view.ImmutableDataJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := &borrowed[0] == &snapshot[0]; got != fixture.borrow {
+				t.Fatalf("borrowed snapshot = %v, want %v", got, fixture.borrow)
+			}
+			want, err := view.DataJSON()
+			if err != nil {
+				t.Fatal(err)
+			}
+			message := view.message()
+			exported := message.Data()
+			if !bytes.Equal(exported, want) {
+				t.Fatal("public data export changed JSON formatting")
+			}
+			exported[0] = 'x'
+			if !bytes.Equal(message.Data(), want) {
+				t.Fatal("editing the export changed the cached message")
+			}
+		})
+	}
+}
 
 func TestManagedViewRetainsSnapshotAndCopiesExports(t *testing.T) {
 	client := newTestClient(t)

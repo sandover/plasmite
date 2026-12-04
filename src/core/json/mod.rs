@@ -5,6 +5,7 @@ pub(crate) mod sys;
 pub(crate) mod text_base64;
 mod value;
 pub(crate) use value::JsonValue;
+pub(crate) use value::quote_long_string;
 
 pub(crate) const MAX_JSON_BYTES: usize = 256 * 1024 * 1024;
 

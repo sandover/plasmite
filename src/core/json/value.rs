@@ -181,7 +181,7 @@ fn json_escape_offset(bytes: &[u8]) -> usize {
             .unwrap_or(tail.len())
 }
 
-fn quote_long_string(quoted: &mut Vec<u8>, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn quote_long_string(quoted: &mut Vec<u8>, bytes: &[u8]) -> std::io::Result<()> {
     let mut formatter = CompactFormatter;
     formatter.begin_string(quoted)?;
     let mut bytes = bytes;

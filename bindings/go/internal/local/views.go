@@ -6,6 +6,7 @@ package local
 import "C"
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -78,6 +79,99 @@ func (v *messageView) DataJSON() ([]byte, error) {
 		return nil, fromCError(nativeErr)
 	}
 	return copyNativeJSON(output), nil
+}
+
+// ImmutableDataJSON may borrow the already checked snapshot. Message.Data
+// still returns an independent slice, as does DataJSON above.
+func (v *messageView) ImmutableDataJSON() ([]byte, error) {
+	if v != nil && v.dataLen >= 64*1024 {
+		end := v.dataStart + v.dataLen
+		body := v.text[v.dataStart:end:end]
+		if alreadyFormattedData(body) {
+			return body, nil
+		}
+	}
+	return v.DataJSON()
+}
+
+// Prove that the formatter would emit these same bytes. The snapshot parser
+// has already checked the JSON. Nested values, floats, and other spellings
+// follow the normal formatting path.
+func alreadyFormattedData(body []byte) bool {
+	if len(body) < 2 || body[0] != '{' {
+		return false
+	}
+	rest := body[1:]
+	var previous []byte
+	for {
+		if len(rest) == 0 || rest[0] != '"' {
+			return false
+		}
+		end := bytes.IndexAny(rest[1:], "\"\\") + 1
+		if end == 0 || rest[end] != '"' || len(rest) <= end+1 || rest[end+1] != ':' {
+			return false
+		}
+		key := rest[1:end]
+		if previous != nil && bytes.Compare(previous, key) >= 0 {
+			return false
+		}
+		after := afterFormattedValue(rest[end+2:])
+		if len(after) == 1 && after[0] == '}' {
+			return true
+		}
+		if len(after) == 0 || after[0] != ',' {
+			return false
+		}
+		previous, rest = key, after[1:]
+	}
+}
+
+func afterFormattedValue(value []byte) []byte {
+	if len(value) > 0 && value[0] == '"' {
+		rest := value[1:]
+		for {
+			quote := bytes.IndexByte(rest, '"')
+			if quote < 0 {
+				return nil
+			}
+			segment := rest[:quote]
+			for {
+				escape := bytes.IndexByte(segment, '\\')
+				if escape < 0 {
+					return rest[quote+1:]
+				}
+				if escape+1 == len(segment) {
+					break // The quote ends an escape, so the string continues.
+				}
+				if !strings.ContainsRune("\\bfnrt", rune(segment[escape+1])) {
+					return nil
+				}
+				segment = segment[escape+2:]
+			}
+			rest = rest[quote+1:]
+		}
+	}
+	end := bytes.IndexAny(value, ",}")
+	if end < 0 {
+		return nil
+	}
+	switch string(value[:end]) {
+	case "true", "false", "null", "0":
+		return value[end:]
+	}
+	digits := value[:end]
+	if len(digits) > 0 && digits[0] == '-' {
+		digits = digits[1:]
+	}
+	if len(digits) == 0 || digits[0] < '1' || digits[0] > '9' {
+		return nil
+	}
+	for _, digit := range digits {
+		if digit < '0' || digit > '9' {
+			return nil
+		}
+	}
+	return value[end:]
 }
 
 // MetaJSON borrows immutable bytes for the message metadata decoder.

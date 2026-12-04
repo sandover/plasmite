@@ -70,7 +70,6 @@ fn begin_text_body(meta: &StoredMetadata, data_len: usize) -> Result<Vec<u8>, Er
     Ok(body)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn builder_text_body(
     data: &[u8],
     tags: Vec<String>,
@@ -90,6 +89,16 @@ pub(super) fn builder_text_body(
     body.extend_from_slice(data);
     body.push(b'}');
     Ok(body)
+}
+
+pub(super) fn view_from_builder(
+    data: &[u8],
+    tags: Vec<String>,
+    source: Option<&str>,
+    types: BTreeMap<String, String>,
+) -> Result<MessageView, Error> {
+    let body = builder_text_body(data, tags, source, types)?;
+    MessageView::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
 }
 
 pub(super) struct TextSnapshot {

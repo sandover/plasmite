@@ -163,13 +163,12 @@ impl JsonWriter {
     }
 
     pub(crate) fn finish(self, tags: &[&str], source: Option<&str>) -> Result<MessageView, Error> {
-        let raw: &serde_json::value::RawValue = serde_json::from_slice(&self.data)
-            .map_err(|error| Error::new(ErrorKind::Usage).with_source(error))?;
-        MessageView::from_typed_json_bytes(
-            raw,
+        // This writer emits compact JSON and checks integers as it writes them.
+        // The snapshot parser checks the finished object and its byte fields.
+        super::text::view_from_builder(
+            &self.data,
             tags.iter().map(|tag| (*tag).to_owned()).collect(),
-            source.map(str::to_owned),
-            None,
+            source,
             self.types,
         )
     }
@@ -243,8 +242,12 @@ impl ValueWriter for JsonWriter {
                 let bytes =
                     unsafe { std::slice::from_raw_parts(value.text.cast(), value.text_len) };
                 if value.kind == sys::TYPE_STRING {
-                    let text = std::str::from_utf8(bytes).map_err(invalid)?;
-                    serde_json::to_writer(output, text).map_err(invalid)?;
+                    if bytes.len() >= 1024 {
+                        crate::core::json::quote_long_string(output, bytes).map_err(invalid)?;
+                    } else {
+                        let text = std::str::from_utf8(bytes).map_err(invalid)?;
+                        serde_json::to_writer(output, text).map_err(invalid)?;
+                    }
                 } else {
                     use base64::{Engine, engine::general_purpose::STANDARD};
                     let len = base64::encoded_len(bytes.len(), true)
