@@ -4,6 +4,28 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.2] - 2026-12-04
+
+Faster reads and writes, mostly for large messages, Node and Windows. Drop-in upgrade from 2.0.1. (Coming from 1.x? Read the [upgrade notes](https://github.com/sandover/plasmite/blob/main/CHANGELOG.md#upgrading-from-1x) first.)
+
+- Rust: writes and reads 256 KiB text at up to 2.1× the previous rate
+- Node: reads saved small JSON messages 16–21% faster, or 29–40% faster with two tags
+- Python: async programs pass small JSON messages along 54% faster on Mac, and individual reads of small JSON run 47% faster on Windows
+- Go: reads large text messages 13–15% faster
+- Windows: Rust writes run 26% faster with a concurrent reader, and the CLI reads a local backlog of 16 KiB logs in 20% less time
+- npm: smaller package
+
+Measured against 2.0.1 on an M5 Pro Mac plus Debian and Windows ARM64 VMs, using the 2.0.2 build from before the final correctness review. [Full results](https://github.com/sandover/plasmite/blob/main/docs/performance/scorecard-2.0.2.md)
+
+Fixes:
+
+- HTTP reads resume where they stopped after a cancel
+- Local reads keep their place after an interrupted write
+- Node: `openPool` honors a per-pool token, and `feed` writes your data as it was when you called it. The add-on can also read with the 2.0.1 native library.
+- Go: UDP feeds preserve byte fields, and message forwarding rejects a replacement tag list, even an empty one
+- C SDK: standalone macOS builds find the library at run time, and error messages no longer come back empty
+- Python: field lookups behave the same with or without the compiled extension
+
 ## [2.0.1] - 2026-12-02
 
 **Upgrading from 1.x?** 2.0 can't open 1.x pools, and HTTP clients and servers must upgrade together. See [Upgrading from 1.x](https://github.com/sandover/plasmite/blob/v2.0.1/CHANGELOG.md#upgrading-from-1x).

@@ -1,8 +1,8 @@
-# Performance check for a potential 2.0.2
+# Plasmite 2.0.2 performance scorecard
 
 The candidate raises the rate for writing and reading 256 KiB text in Rust by 54–110% and two-tag Node replay by 29–40% across all three hosts. On Windows, individual Rust writes with a concurrent reader rose 26%, Python read calls rose 47%, and local CLI catch-up took 20% less time.
 
-The [standing scorecard](scorecard.md) compares 2.0.1 with source revision `27150be11b089e2d7a7daa6be0cf4c89fd9576fb`. The runner checks sequence and payload and alternates the builds in three matched rounds for most workloads. It runs capacity once per build. The Mac recheck ran eight rounds per build. The reports show medians and observed ranges. The Linux and Windows measurements use ARM64 virtual machines. Physical Wi-Fi and unpublished package download times sit outside this comparison.
+The broad [scorecard](scorecard.md) compares 2.0.1 with source revision `27150be11b089e2d7a7daa6be0cf4c89fd9576fb`. That revision includes the performance changes and predates the final round of correctness fixes. The runner checks sequence and payload and alternates the builds in three matched rounds for most workloads. It runs capacity once per build. The Mac recheck ran eight rounds per build. The reports show medians and observed ranges. The Linux and Windows measurements use ARM64 virtual machines. Physical Wi-Fi and unpublished package download times sit outside this comparison.
 
 Use the [benchmark catalog](catalog.json) to restore the complete scorecard outputs and the commands that staged the builds. The archives for each host include build identities and CLI checksums.
 

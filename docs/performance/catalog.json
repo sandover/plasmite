@@ -5,7 +5,7 @@
       "id": "scorecard-27150be1",
       "description": "Standing scorecard comparison of 2.0.1 with the 27150be1 candidate on macOS and the Debian and Windows ARM64 VMs, with focused reruns for the largest apparent slowdowns.",
       "labels": ["2.0.1", "2.0.2 candidate", "scorecard", "ARM64"],
-      "report": "docs/performance/scorecard-2.0.2-candidate.md",
+      "report": "docs/performance/scorecard-2.0.2.md",
       "evidence": [],
       "datasets": [
         {

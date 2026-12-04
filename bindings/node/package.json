@@ -1,13 +1,19 @@
 {
   "name": "plasmite",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "description": "Persistent JSON message queues for Node.js - native bindings for local and remote IPC",
   "license": "MIT",
   "main": "index.js",
   "types": "types.d.ts",
   "exports": {
-    ".": { "types": "./types.d.ts", "default": "./index.js" },
-    "./advanced": { "types": "./advanced.d.ts", "default": "./advanced.js" }
+    ".": {
+      "types": "./types.d.ts",
+      "default": "./index.js"
+    },
+    "./advanced": {
+      "types": "./advanced.d.ts",
+      "default": "./advanced.js"
+    }
   },
   "bin": {
     "plasmite": "bin/plasmite.js",
