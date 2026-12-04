@@ -9,13 +9,13 @@ All notable changes to this project will be documented in this file.
 Faster reads and writes, mostly for large messages, Node and Windows. Drop-in upgrade from 2.0.1. (Coming from 1.x? Read the [upgrade notes](https://github.com/sandover/plasmite/blob/main/CHANGELOG.md#upgrading-from-1x) first.)
 
 - Rust: writes and reads 256 KiB text at up to 2.1× the previous rate
-- Node: reads saved small JSON messages 16–21% faster, or 29–40% faster with two tags
-- Python: async programs pass small JSON messages along 54% faster on Mac, and individual reads of small JSON run 47% faster on Windows
-- Go: reads large text messages 13–15% faster
-- Windows: Rust writes run 26% faster with a concurrent reader, and the CLI reads a local backlog of 16 KiB logs in 20% less time
+- Node: reads saved small JSON messages 17–21% faster, or 29–38% faster with two tags
+- Python: async programs pass small JSON messages along 26% faster on Mac, and individual reads of small JSON run 46% faster on Windows
+- Go: reads saved 256 KiB text 6–12% faster on Mac and Debian
+- Windows: Rust writes run 26% faster with a concurrent reader
 - npm: smaller package
 
-Measured against 2.0.1 on an M5 Pro Mac plus Debian and Windows ARM64 VMs, using the 2.0.2 build from before the final correctness review. [Full results](https://github.com/sandover/plasmite/blob/main/docs/performance/scorecard-2.0.2.md)
+Measured against 2.0.1 on an M5 Pro Mac plus Debian and Windows ARM64 VMs, using the candidate after the correctness review. [Full results](https://github.com/sandover/plasmite/blob/main/docs/performance/scorecard-2.0.2.md)
 
 Fixes:
 

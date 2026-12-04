@@ -12,9 +12,35 @@ The M5 Pro Mac compared the archived 2.0.1 build with the post-review candidate 
 
 Go replay of 16 KiB text slowed in all eight pairs of a focused recheck. The median fell 17%, from 37,738 [34,342–38,341] to 31,413 [27,621–31,874] messages per second. Go handoff of the same text also slowed in eight of eight pairs, by 5% in the median, with overlapping ranges. Rust replay with one tag was 1% faster in the median of eight pairs, with overlapping ranges.
 
-Restore `release-scorecard-2.0.2/mac-final-recheck` for the command, rounds, checksums and full results. The sections below cover the earlier build.
+Restore `release-scorecard-2.0.2/mac-final-recheck` for the command, rounds, checksums and full results.
 
-## Mac
+### What the Go replay slowdown measures
+
+On macOS, the slower 16 KiB result followed the Go executable when we swapped the 2.0.1 and candidate native libraries. Using the same candidate library and compiling all workers with Go 1.27.3, the pre-review Go code replayed 38,270 messages per second and the post-review Go code replayed 30,742 over 12 matched rounds. The 256 KiB result still improved, from 1,642 messages per second with 2.0.1 Go code to 1,821 with the current Go code.
+
+The typed UDP change reproduced the 16 KiB slowdown on its own. The empty-tag forwarding fix did not. The replay benchmark uses a local pool, so neither run sent UDP messages.
+
+The verification method accounts for much of the gap. A separate 12-pair check ran the same local replay twice, once with the verifier decoding each payload as JSON and once with it comparing every payload byte. With JSON decoding, the pre-review and current workers ran at 35,063 and 28,840 messages per second. With byte comparison, they ran at 63,139 and 59,589, with overlapping ranges. On the Debian ARM64 VM, the ordinary JSON-verifying replay rose from 40,479 to 41,391 messages per second.
+
+The Go linker moved the standard library function that parses JSON strings when the UDP change was present. A 12-round control using the ordinary JSON verifier put the default builds at 40,395 and 32,100 messages per second. Aligning functions the same way in both workers narrowed that gap to 1% with 64-byte alignment and 2% with 128-byte alignment. Both ranges overlapped. These controls point to a code layout effect in the benchmark executable. The package keeps the typed UDP fix and the default linker settings. Restore `release-scorecard-2.0.2/mac-go-isolation` for the build variants and samples.
+
+## Debian check after the review fixes
+
+The Debian ARM64 VM compared 2.0.1 with `454e83516e774325bb79c451c32ccee0febaf95f`. In three matched rounds, Rust wrote and read 256 KiB text 90% faster, Node replayed small JSON 20% faster and two-tag messages 32% faster, and local and HTTPS log catch-up stayed within 2% of 2.0.1.
+
+The initial comparison showed Rust two-tag replay 6.8% slower and CLI handoff of 256 KiB text 7% slower. In eight alternating pairs, Rust two-tag replay was within 0.3% and CLI handoff was 2% faster. Both observed ranges overlapped. Restore `release-scorecard-2.0.2/debian-affected` for the full comparison and paired rechecks.
+
+## Windows check after the review fixes
+
+The Windows ARM64 VM compared the same two revisions as Debian. Rust wrote individual messages 26% faster with a concurrent reader. It wrote and read 256 KiB text 50% faster. Node replayed small JSON 17% faster and two-tag messages 38% faster. Individual synchronous Python read calls ran 46% faster. Local and HTTPS log catch-up were within 2% of 2.0.1.
+
+- **CLI replay of 256 KiB text.** The checked loop was 8.5% slower in the median of eight pairs, with overlapping ranges. In 12 more pairs, collecting the full output from the pipe took 210 ms on 2.0.1 and 208 ms on the candidate. Decoding and checking the captured payloads then took 51 and 48 ms. The slowdown did not persist when the benchmark measured output and verification separately.
+- **Node replay of 256 KiB text.** The eight-pair median was 18% slower with wide and overlapping ranges. A 12-round repeat put 2.0.1 at 116 ms, the candidate at 120 ms, and the same candidate with read-ahead disabled at 117 ms. All three ranges overlapped.
+- **Async Python handoff.** In eight pairs, the read call median rose from 13.3 to 14.3 µs, while the write call fell from 67.4 to 36.1 µs. The whole checked handoff was 58% faster. A separate retained replay was 2% faster in three rounds.
+
+Restore `release-scorecard-2.0.2/windows-affected` for the full comparison, read and write timings, and the focused controls. The Windows run covered the CLI, Rust, Python, Node and C.
+
+## Mac (earlier candidate)
 
 The Mac ran macOS 27.2.1 on an Apple M5 Pro with 48 GiB of memory and APFS. Each row shows the median and the observed range. The two starred rows use the eight-round recheck. The other rows use three matched rounds.
 

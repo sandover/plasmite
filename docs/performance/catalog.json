@@ -3,8 +3,8 @@
   "collections": [
     {
       "id": "release-scorecard-2.0.2",
-      "description": "Matched Mac checks of the 2.0.2 release source against 2.0.1, with an eight-pair recheck of Go and Rust.",
-      "labels": ["2.0.1", "2.0.2", "scorecard", "macOS", "ARM64"],
+      "description": "Matched checks of the post-review 2.0.2 candidates against 2.0.1 and focused performance controls.",
+      "labels": ["2.0.1", "2.0.2", "scorecard", "macOS", "Debian", "Windows", "ARM64"],
       "report": "docs/performance/scorecard-2.0.2.md",
       "evidence": [],
       "datasets": [
@@ -13,6 +13,24 @@
           "archive": "plasmite-2.0.2-mac-final-recheck-2026-12-04.tar.gz",
           "prefix": "mac-final-recheck",
           "sha256": "df7cf21119bdc6c46efaff54fb9683497176dacc83793b9e781fb601b9fe7959"
+        },
+        {
+          "id": "mac-go-isolation",
+          "archive": "plasmite-2.0.2-mac-go-isolation-2026-12-04.tar.gz",
+          "prefix": "mac-go-isolation",
+          "sha256": "ca94187db87dff3300de3735654d2e30385c714b2dd0672b3f92ece1d9da1f59"
+        },
+        {
+          "id": "debian-affected",
+          "archive": "plasmite-2.0.2-debian-affected-2026-12-04.tar.gz",
+          "prefix": "debian-arm64",
+          "sha256": "d1ed7aa4632355dd0cd4333e04351e03f597780d9dfb93e61ac512d35a8cd2ba"
+        },
+        {
+          "id": "windows-affected",
+          "archive": "plasmite-2.0.2-windows-affected-2026-12-04.tar.gz",
+          "prefix": "windows-arm64",
+          "sha256": "91958dd49b31f705181b4d42408861f0a1033738a37004aaa92820f4d2f43ed8"
         }
       ]
     },
