@@ -48,6 +48,7 @@ docs/
 ├── performance/README.md                      — Read for the latest scorecard, release comparison, and links to focused measurements
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
 ├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
+├── performance/scorecard-2.0.2-candidate.md    — Read for the broad comparison of a possible 2.0.2 with 2.0.1
 ├── performance/scorecard-2.0.1.md              — Read when checking the measured 1.3.0 and 2.0.1 release headlines
 ├── performance/scorecard-2.0.1-follow-up.md    — Read for the large-text, npm startup, and HTTPS reader tests after 2.0.1
 ├── performance/scorecard-2.0.0.md              — Read when checking the measured 1.3.0 and 2.0.0 release headlines

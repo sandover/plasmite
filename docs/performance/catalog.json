@@ -2,6 +2,45 @@
   "version": 1,
   "collections": [
     {
+      "id": "scorecard-27150be1",
+      "description": "Standing scorecard comparison of 2.0.1 with the 27150be1 candidate on macOS and the Debian and Windows ARM64 VMs, with focused reruns for the largest apparent slowdowns.",
+      "labels": ["2.0.1", "2.0.2 candidate", "scorecard", "ARM64"],
+      "report": "docs/performance/scorecard-2.0.2-candidate.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "mac-arm64",
+          "archive": "plasmite-candidate-27150be1-macos-2026-12-03.tar.gz",
+          "prefix": "mac-arm64",
+          "sha256": "70382dfa9daff5d620a7b5879c1f9d067e306be87fb39924c3e03584df32be92"
+        },
+        {
+          "id": "debian-arm64",
+          "archive": "plasmite-candidate-27150be1-debian-2026-12-03.tar.gz",
+          "prefix": "debian-arm64",
+          "sha256": "209fdbf27c564763185a4441b4b64032d275b7738a258abece0b053245de6791"
+        },
+        {
+          "id": "windows-arm64",
+          "archive": "plasmite-candidate-27150be1-windows-2026-12-03.tar.gz",
+          "prefix": "windows-arm64",
+          "sha256": "f6f7f1e024a5e09a667a009204b386760be8844499d12ac283f3fd69dc5d9cab"
+        },
+        {
+          "id": "debian-slowdown-rechecks",
+          "archive": "plasmite-candidate-27150be1-slowdown-rechecks-2026-12-04.tar.gz",
+          "prefix": "debian-slowdown-rechecks",
+          "sha256": "755f595da4b32df369e5a86eed9b2d1bceecb4b6d9ccfaea4a9edd929e6840cf"
+        },
+        {
+          "id": "windows-slowdown-rechecks",
+          "archive": "plasmite-candidate-27150be1-slowdown-rechecks-2026-12-04.tar.gz",
+          "prefix": "windows-slowdown-rechecks",
+          "sha256": "755f595da4b32df369e5a86eed9b2d1bceecb4b6d9ccfaea4a9edd929e6840cf"
+        }
+      ]
+    },
+    {
       "id": "release-scorecard-2.0.1",
       "description": "Verified release scorecard comparing 1.3.0 with the hosted 2.0.1 candidate across macOS, Debian and Windows.",
       "labels": [
