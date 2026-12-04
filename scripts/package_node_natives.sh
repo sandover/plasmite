@@ -98,4 +98,18 @@ cp "$lib_source" "$dest_dir/$lib_name"
 cp "$cli_source" "$dest_dir/$cli_name"
 chmod +x "$dest_dir/$cli_name"
 
+# Remove local symbols from the npm copies. Leave the SDK artifacts available
+# for profiling. Stripping a Mach-O file invalidates its ad hoc signature.
+case "$(uname -s):$(uname -m):$platform" in
+  Darwin:*:darwin-*)
+    for artifact in "$dest_dir/index.node" "$dest_dir/$lib_name" "$dest_dir/$cli_name"; do
+      strip -x "$artifact"
+      codesign --force --sign - "$artifact"
+    done
+    ;;
+  Linux:aarch64:linux-arm64|Linux:x86_64:linux-x64)
+    strip --strip-unneeded "$dest_dir/index.node" "$dest_dir/$lib_name" "$dest_dir/$cli_name"
+    ;;
+esac
+
 echo "ok: packaged node native artifacts into $dest_dir"
