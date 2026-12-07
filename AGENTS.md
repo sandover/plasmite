@@ -23,7 +23,7 @@ Plasmite is easy interprocess communication for programs, people and agents: nam
 
 - **Keep main green.** `just check` covers formatting, Clippy with warnings denied, the tests and the repository checks; run it before pushing, and run `just release-gate` before merging release work. Justify any new `#[allow(clippy::…)]` in the commit body.
 - **Reuse before you measure.** Search the benchmark catalog first. When you do measure, compare builds in matched, alternating rounds on the same host, check every delivered message, and report the spread as well as the median.
-- **Clean up after yourself.** Put scratch output in `.scratch/` or `tmp/` and remove it once it has served its purpose. `just check` trims `target/` when it grows past 2 GB.
+- **Clean up after yourself.** Put scratch output in `.scratch/` or `tmp/` and remove it once it has served its purpose. `just check` trims `target/` when it grows past 5 GiB.
 - **One coherent change per commit,** with a message that says what changed and why.
 - **Python tooling uses `uv`,** never `pip`.
 

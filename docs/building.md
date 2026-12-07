@@ -36,7 +36,7 @@ Verify the parser snapshot offline with `just verify-yyjson`. [Testing](record/t
 
 Development and test builds keep line-table debug information for Plasmite and drop it for dependencies, which preserves useful backtraces without paying to build and link dependency debug data. For full variable inspection, set `CARGO_PROFILE_DEV_DEBUG=2` or `CARGO_PROFILE_TEST_DEBUG=2` for that session.
 
-Cargo never deletes builds it replaces, so `target/` grows with each change to dependencies, flags or toolchain. A clean build of everything `just check` needs is about 1 GB, so `just check` runs `cargo clean` first when `target/` passes 2 GB.
+Cargo can leave old build files in `target/` when you change dependencies, flags or toolchains. `just check` runs `cargo clean` when `target/` passes 5 GiB. Below that limit, Cargo can reuse the files that still match the next build or check.
 
 [Testing](record/testing.md) says which checks to run before you push, merge and release.
 

@@ -126,11 +126,10 @@ repo-files:
 # Core, deterministic checks for every local change and pull request.
 check: fmt-check _trim-target repo-files clippy test benchmark-harness-test plaintext-reader-test serve-dev-test check-version-alignment check-release-targets verify-yyjson
 
-# Cargo never removes builds that newer ones replace, so target/ grows without bound.
-# A clean build is about 1 GB and takes under a minute, so past 2 GB start over.
+# Keep compiled files across checks and trim only after target/ grows past 5 GiB.
 _trim-target:
-	@if [ -d target ] && [ "$(du -sk target | cut -f1)" -gt 2097152 ]; then \
-	  echo "target/ is over 2 GB; running cargo clean"; \
+	@if [ -d target ] && [ "$(du -sk target | cut -f1)" -gt "$((5 * 1024 * 1024))" ]; then \
+	  echo "target/ is over 5 GiB. Running cargo clean."; \
 	  cargo clean; \
 	fi
 
