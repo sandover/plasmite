@@ -2167,3 +2167,69 @@
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:08:29.230645Z","agent":"codex","text":"Public Mac SDK checksum verified. Fresh Go v2.0.2 module install and SDK round trip passed."}
 {"version":1,"task_id":"Z2XEP6","kind":"result","at":"2026-12-04T22:10:08.69667Z","agent":"codex","text":"Public install CI 47435075403 passed on all hosts. Published npm and PyPI startup samples are in the 2.0.2 scorecard.","file":{"path":"docs/performance/scorecard-2.0.2.md","sha256":"15ba754b81e988e62728d1eb96e1bacc4e18e23195418b5af88fce8d069d82aa","mtime":"2026-12-04T22:09:56.330122159Z","git_commit":"1dd61ae92a7365d4f085ec45c1360122d2c93d0a"}}
 {"version":1,"task_id":"Z2XEP6","kind":"done","at":"2026-12-04T22:10:08.730559Z","agent":"codex","text":"Released v2.0.2. GitHub SDK, npm, PyPI, crates.io, Homebrew and Go installs verified."}
+{"version":1,"task_id":"EVZIJQ","kind":"created","at":"2026-12-09T23:18:50.794267Z"}
+{"version":1,"task_id":"NHN7UP","kind":"created","at":"2026-12-09T23:18:50.794285Z"}
+{"version":1,"task_id":"3LOWLX","kind":"created","at":"2026-12-09T23:18:50.794288Z"}
+{"version":1,"task_id":"BKWCKO","kind":"created","at":"2026-12-09T23:18:50.794292Z"}
+{"version":1,"task_id":"HD63MC","kind":"created","at":"2026-12-09T23:18:50.794294Z"}
+{"version":1,"task_id":"WP2Y4S","kind":"created","at":"2026-12-09T23:18:50.794296Z"}
+{"version":1,"task_id":"FE5B5J","kind":"created","at":"2026-12-09T23:18:50.794297Z"}
+{"version":1,"task_id":"UTD3XU","kind":"created","at":"2026-12-09T23:18:50.794299Z"}
+{"version":1,"task_id":"5JZYYQ","kind":"created","at":"2026-12-09T23:18:50.7943Z"}
+{"version":1,"task_id":"H5IXPM","kind":"created","at":"2026-12-09T23:18:50.794302Z"}
+{"version":1,"task_id":"U3QGOK","kind":"created","at":"2026-12-09T23:18:50.794304Z"}
+{"version":1,"task_id":"GAPROA","kind":"created","at":"2026-12-09T23:18:50.794306Z"}
+{"version":1,"task_id":"WSKYEW","kind":"created","at":"2026-12-09T23:18:50.794307Z"}
+{"version":1,"task_id":"QXSEH6","kind":"created","at":"2026-12-09T23:18:50.794309Z"}
+{"version":1,"task_id":"NHN7UP","kind":"open","at":"2026-12-09T23:18:59.870818Z"}
+{"version":1,"task_id":"3LOWLX","kind":"open","at":"2026-12-09T23:18:59.902553Z"}
+{"version":1,"task_id":"BKWCKO","kind":"open","at":"2026-12-09T23:18:59.930883Z"}
+{"version":1,"task_id":"HD63MC","kind":"open","at":"2026-12-09T23:18:59.959983Z"}
+{"version":1,"task_id":"WP2Y4S","kind":"open","at":"2026-12-09T23:18:59.987789Z"}
+{"version":1,"task_id":"FE5B5J","kind":"open","at":"2026-12-09T23:19:00.015332Z"}
+{"version":1,"task_id":"UTD3XU","kind":"open","at":"2026-12-09T23:19:00.044359Z"}
+{"version":1,"task_id":"5JZYYQ","kind":"open","at":"2026-12-09T23:19:00.102698Z"}
+{"version":1,"task_id":"H5IXPM","kind":"open","at":"2026-12-09T23:19:00.134231Z"}
+{"version":1,"task_id":"U3QGOK","kind":"open","at":"2026-12-09T23:19:00.162916Z"}
+{"version":1,"task_id":"GAPROA","kind":"open","at":"2026-12-09T23:19:00.19297Z"}
+{"version":1,"task_id":"WSKYEW","kind":"open","at":"2026-12-09T23:19:00.220964Z"}
+{"version":1,"task_id":"QXSEH6","kind":"open","at":"2026-12-09T23:19:00.248983Z"}
+{"version":1,"task_id":"WSKYEW","kind":"cancel","at":"2026-12-09T23:21:12.808258Z","text":"Trimmed from EVZIJQ: the 10 ms wait runs only during one lsof call about every five seconds while the Map is open, so removing it saves nothing measurable."}
+{"version":1,"task_id":"GAPROA","kind":"cancel","at":"2026-12-09T23:21:12.838044Z","text":"Trimmed from EVZIJQ: one metadata request every three seconds from a visible tab costs almost nothing, and replacing it needs retention, recreation and reconnect handling."}
+{"version":1,"task_id":"B5QGIS","kind":"created","at":"2026-12-09T23:21:22.418455Z"}
+{"version":1,"task_id":"3LOWLX","kind":"claim","at":"2026-12-09T23:24:53.215036Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"3LOWLX","kind":"result","at":"2026-12-09T23:28:09.808952Z","agent":"codex@plasmite","text":"Reuses revocation signal. Idle, blocked-send, grantless heartbeat, and loopback snapshot tests pass on macOS ARM64."}
+{"version":1,"task_id":"3LOWLX","kind":"done","at":"2026-12-09T23:28:09.836513Z","agent":"codex@plasmite","text":"Implemented event-driven revocation and verified snapshots, heartbeat, and idle or backpressured stream closure."}
+{"version":1,"task_id":"NHN7UP","kind":"claim","at":"2026-12-09T23:28:09.867596Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"B5QGIS","kind":"claim","at":"2026-12-09T23:29:15.422489Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"H5IXPM","kind":"claim","at":"2026-12-09T23:29:15.458256Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"QXSEH6","kind":"claim","at":"2026-12-09T23:29:15.489431Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"QXSEH6","kind":"result","at":"2026-12-09T23:38:21.806718Z","agent":"codex@plasmite","text":"Keep the Map sampler: lsof uses 6.2–7.3 ms CPU per request. Pushing HTTP activity would leave that cost."}
+{"version":1,"task_id":"QXSEH6","kind":"done","at":"2026-12-09T23:38:21.836002Z","agent":"codex@plasmite","text":"Measured the existing sampler and kept the simpler design."}
+{"version":1,"task_id":"B5QGIS","kind":"result","at":"2026-12-09T23:41:13.631871Z","agent":"codex@plasmite","text":"16 quiet readers used 0.90–6.26% of one core across polling lanes versus 0.072–0.076% for local CLI."}
+{"version":1,"task_id":"B5QGIS","kind":"block","at":"2026-12-09T23:41:13.656979Z","agent":"codex@plasmite","text":"Measurements complete. Waiting for Brandon to choose which cancellation changes proceed."}
+{"version":1,"task_id":"H5IXPM","kind":"result","at":"2026-12-09T23:43:36.163882Z","agent":"codex@plasmite","text":"Keep the catalog scan. At 64 pools, events cut CPU but raised threads from 17 to 81 and delayed description edits."}
+{"version":1,"task_id":"H5IXPM","kind":"done","at":"2026-12-09T23:43:36.189757Z","agent":"codex@plasmite","text":"Measured the prototype and kept the timer under the catalog gate."}
+{"version":1,"task_id":"U3QGOK","kind":"cancel","at":"2026-12-09T23:43:36.222711Z","text":"The prototype improved CPU and append latency but traded them for one thread per pool and slower metadata freshness."}
+{"version":1,"task_id":"B5QGIS","kind":"done","at":"2026-12-09T23:45:03.329126Z","text":"Brandon approved all six cancellation tasks on December 9. Order: BKWCKO then WP2Y4S (Go and HTTPS, highest cost); FE5B5J then UTD3XU and 5JZYYQ (UDP); HD63MC anytime. 5JZYYQ starts with a matched Node measurement and keeps the current path if savings are small."}
+{"version":1,"task_id":"NHN7UP","kind":"result","at":"2026-12-09T23:45:10.586952Z","agent":"codex@plasmite","text":"Local follower reads the crash commit, then sleeps. macOS just check and all 240 Debian ARM64 library tests pass."}
+{"version":1,"task_id":"NHN7UP","kind":"done","at":"2026-12-09T23:45:10.623874Z","agent":"codex@plasmite","text":"Fixed the spin while preserving missed-wake recovery. macOS and Linux ARM64 verified."}
+{"version":1,"task_id":"BKWCKO","kind":"claim","at":"2026-12-09T23:45:44.394397Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"HD63MC","kind":"claim","at":"2026-12-09T23:49:34.872742Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"BKWCKO","kind":"result","at":"2026-12-09T23:50:58.767201Z","agent":"codex@plasmite","text":"At 16 quiet C HTTPS readers, three alternating rounds went from 1.87–2.37% of one core to zero sampled CPU."}
+{"version":1,"task_id":"BKWCKO","kind":"done","at":"2026-12-09T23:50:58.796406Z","agent":"codex@plasmite","text":"Owned remote readers now await a signal. Verified open, idle read, drop, and message delivery in matched Linux ARM64 runs."}
+{"version":1,"task_id":"WP2Y4S","kind":"claim","at":"2026-12-09T23:50:58.827918Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"FE5B5J","kind":"claim","at":"2026-12-09T23:55:58.210015Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"HD63MC","kind":"result","at":"2026-12-10T00:00:27.454277Z","agent":"codex@plasmite","text":"At 16 quiet stdio followers, CPU dropped from 0.80–0.96% to 0.038–0.045%. Each now wakes about once per second."}
+{"version":1,"task_id":"HD63MC","kind":"done","at":"2026-12-10T00:00:27.508723Z","agent":"codex@plasmite","text":"Verified cancellation before dispatch and during a wait, response suppression, and a subsequent request."}
+{"version":1,"task_id":"WP2Y4S","kind":"result","at":"2026-12-10T00:07:31.075016Z","agent":"codex@plasmite","text":"16 quiet readers: local Go 2.78–3.26% to 0.054–0.061%; HTTPS 4.42–4.57% to zero sampled CPU."}
+{"version":1,"task_id":"WP2Y4S","kind":"done","at":"2026-12-10T00:07:31.103064Z","agent":"codex@plasmite","text":"064a61de. Go waits on native readiness, context cancellation, and close. The Go suite and HTTPS binding smoke passed on macOS ARM64. Matched Debian ARM64 rounds verified delivery and the old-library fallback. Local readiness uses one waiter per process and pool, which added about 16 threads in the 16-process trial."}
+{"version":1,"task_id":"FE5B5J","kind":"result","at":"2026-12-10T00:07:31.131938Z","agent":"codex@plasmite","text":"16 quiet C UDP readers: 0.559–0.785% of one core to zero sampled CPU and scheduler switches."}
+{"version":1,"task_id":"FE5B5J","kind":"done","at":"2026-12-10T00:07:31.156864Z","agent":"codex@plasmite","text":"d489009c. The shared socket runtime handles events, cancellation, deadlines, and leases. The native suite passed on macOS ARM64. Three matched four-second Debian ARM64 rounds verified delivery. Each process initialized a shared runtime thread, taking this 16-process trial from 16 to 32 threads."}
+{"version":1,"task_id":"UTD3XU","kind":"claim","at":"2026-12-10T00:07:31.184376Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"UTD3XU","kind":"result","at":"2026-12-10T00:07:31.212223Z","agent":"codex@plasmite","text":"16 quiet Go UDP readers: 2.647–3.181% of one core to zero sampled CPU in three matched rounds."}
+{"version":1,"task_id":"UTD3XU","kind":"done","at":"2026-12-10T00:07:31.236158Z","agent":"codex@plasmite","text":"c4655868. Go waits on the native UDP job and cancels one call without closing the follower. The Go suite passed on macOS ARM64, including progress after cancellation and close while pending. Matched Debian ARM64 rounds verified delivery. Older native libraries keep the timed fallback."}
+{"version":1,"task_id":"5JZYYQ","kind":"claim","at":"2026-12-10T00:07:31.262966Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"5JZYYQ","kind":"result","at":"2026-12-10T00:07:31.316373Z","agent":"codex@plasmite","text":"16 quiet Node UDP readers: 0.747–1.136% of one core to zero sampled CPU and switches in all three rounds."}
+{"version":1,"task_id":"5JZYYQ","kind":"done","at":"2026-12-10T00:07:31.341491Z","agent":"codex@plasmite","text":"c4655868. The separate Node baseline exceeded the approved threshold. The matched Node 24.18.1 comparison on Debian ARM64 checked delivery, with 192 threads in both builds across 16 processes. The macOS ARM64 Node suite passed its UDP checks, including quiet abort and a later frame on the same follower."}
+{"version":1,"task_id":"5JZYYQ","kind":"result","at":"2026-12-10T00:09:03.255048Z","text":"16 quiet Node UDP readers: 0.747–1.136% of one core to zero sampled. Timer and filesystem work passed."}
