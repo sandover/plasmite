@@ -2331,7 +2331,7 @@ async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
             .filter(|tx| tx.receiver_count() > 0)
             .map(watch::Sender::subscribe)
     };
-    let mut rx = if let Some(rx) = existing {
+    let rx = if let Some(rx) = existing {
         rx
     } else {
         let client = state.client.clone();
@@ -2359,14 +2359,23 @@ async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
     };
 
     let (tx, body_rx) = mpsc::channel::<Bytes>(8);
-    tokio::spawn(async move {
-        let mut heartbeat = tokio::time::interval(Duration::from_secs(15));
-        heartbeat.tick().await;
-        let mut revocation = tokio::time::interval(Duration::from_secs(1));
+    tokio::spawn(send_ui_pool_events(rx, tx, grant));
+    let mut response = Response::new(Body::from_stream(
+        ReceiverStream::new(body_rx).map(Ok::<_, std::io::Error>),
+    ));
+    apply_sse_headers(&mut response);
+    response
+}
+
+async fn send_ui_pool_events(
+    mut rx: watch::Receiver<Value>,
+    tx: mpsc::Sender<Bytes>,
+    grant: Option<AccessGrant>,
+) {
+    let send_events = async move {
+        let period = Duration::from_secs(15);
+        let mut heartbeat = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
         loop {
-            if grant.as_ref().is_some_and(AccessGrant::is_revoked) {
-                break;
-            }
             let snapshot = rx.borrow_and_update().clone();
             let frame = match serde_json::to_vec(&snapshot) {
                 Ok(mut payload) => {
@@ -2389,19 +2398,16 @@ async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
                     _ = heartbeat.tick() => {
                         if tx.send(Bytes::from_static(b": keep-alive\n\n")).await.is_err() { return; }
                     }
-                    _ = revocation.tick() => {
-                        if grant.as_ref().is_some_and(AccessGrant::is_revoked) { return; }
-                    }
                     _ = tx.closed() => return,
                 }
             }
         }
-    });
-    let mut response = Response::new(Body::from_stream(
-        ReceiverStream::new(body_rx).map(Ok::<_, std::io::Error>),
-    ));
-    apply_sse_headers(&mut response);
-    response
+    };
+    tokio::select! {
+        biased;
+        _ = wait_for_revocation(grant.as_ref()) => {}
+        _ = send_events => {}
+    }
 }
 
 async fn watch_ui_pools(state: Arc<AppState>, tx: watch::Sender<Value>, cache: UiPoolCache) {
@@ -2619,7 +2625,7 @@ mod tests {
     use axum::response::IntoResponse;
     use serde_json::json;
     use std::sync::{Arc, Mutex};
-    use tokio::sync::Semaphore;
+    use tokio::sync::{Semaphore, mpsc, watch};
 
     #[cfg(unix)]
     #[test]
@@ -3005,6 +3011,74 @@ mod tests {
         );
         headers.insert("Mcp-Method", HeaderValue::from_static("server/discover"));
         headers
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn dashboard_pool_stream_stops_on_revocation() {
+        let temp = tempfile::tempdir().unwrap();
+        let access = AccessStore::open(temp.path(), None, None, None).unwrap();
+        for blocked_send in [false, true] {
+            let key = access.issue("reader", super::AccessMode::ReadOnly).unwrap();
+            let keys = serde_json::to_value(access.list().unwrap()).unwrap();
+            let id = keys.as_array().unwrap().last().unwrap()["id"]
+                .as_str()
+                .unwrap();
+            let grant = access
+                .authorize_secret(key.rsplit('.').next().unwrap())
+                .unwrap();
+            let (snapshots, rx) = watch::channel(json!({"pools": []}));
+            let (tx, mut body) = mpsc::channel(1);
+            let mut stream = std::pin::pin!(super::send_ui_pool_events(rx, tx, Some(grant)));
+
+            tokio::select! {
+                biased;
+                _ = &mut stream => panic!("stream stopped before revocation"),
+                _ = std::future::ready(()) => {}
+            }
+            if blocked_send {
+                assert_eq!(body.len(), 1);
+                snapshots.send_replace(json!({"pools": ["new"]}));
+                tokio::select! {
+                    biased;
+                    _ = &mut stream => panic!("stream stopped before revocation"),
+                    _ = std::future::ready(()) => {}
+                }
+            } else {
+                assert!(body.try_recv().unwrap().starts_with(b"event: pools\n"));
+            }
+
+            access.revoke(id).unwrap();
+            tokio::time::timeout(super::Duration::from_millis(100), stream)
+                .await
+                .expect("revocation must interrupt the stream without a timer tick");
+            if blocked_send {
+                assert!(body.try_recv().unwrap().starts_with(b"event: pools\n"));
+            }
+            assert!(body.recv().await.is_none());
+            assert_eq!(snapshots.receiver_count(), 0);
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn local_dashboard_pool_stream_sends_updates_and_heartbeats_without_a_grant() {
+        let (snapshots, rx) = watch::channel(json!({"pools": []}));
+        let (tx, mut body) = mpsc::channel(1);
+        let stream = tokio::spawn(super::send_ui_pool_events(rx, tx, None));
+
+        assert_eq!(
+            body.recv().await.unwrap(),
+            "event: pools\ndata: {\"pools\":[]}\n\n"
+        );
+        snapshots.send_replace(json!({"pools": ["new"]}));
+        assert_eq!(
+            body.recv().await.unwrap(),
+            "event: pools\ndata: {\"pools\":[\"new\"]}\n\n"
+        );
+        tokio::time::advance(super::Duration::from_secs(15)).await;
+        assert_eq!(body.recv().await.unwrap(), ": keep-alive\n\n");
+        drop(body);
+        stream.await.unwrap();
+        assert_eq!(snapshots.receiver_count(), 0);
     }
 
     #[tokio::test]
