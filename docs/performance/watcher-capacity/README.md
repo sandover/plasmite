@@ -413,6 +413,47 @@ python3 -B docs/performance/watcher-capacity/run_matrix.py \
   --output /path/to/watcher-evidence
 ```
 
+## Idle cancellation and dashboard refresh
+
+In December 2026, three alternating four-second rounds per build measured
+16 independent reader processes for each lane. Each reader received a message
+before the quiet interval and another after it. The trials ran in Debian 12
+ARM64 inside Docker Desktop's LinuxKit VM. The table reports reader CPU as a
+percentage of one core, with the median followed by the observed range.
+
+| Reader | Timer | Change signal |
+| --- | ---: | ---: |
+| C HTTPS | 2.181 (1.871–2.366) | 0 |
+| C UDP | 0.768 (0.559–0.785) | 0 |
+| Go local | 2.865 (2.782–3.259) | 0.058 (0.054–0.061) |
+| Go HTTPS | 4.553 (4.421–4.570) | 0 |
+| Go UDP | 2.986 (2.647–3.181) | 0 |
+| Node UDP | 0.750 (0.747–1.136) | 0 |
+| Local stdio MCP | 0.854 (0.796–0.960) | 0.038 (0.038–0.045) |
+
+Zero means the sampler recorded no reader CPU in any of the three quiet
+intervals. Local readers still check for a missed wake once a second. These
+samples do not measure device power or span a UDP lease renewal.
+
+The Linux dashboard prototype combined directory events, one shared native
+waiter per distinct pool, and a two-second scan for changes without a hint.
+With 64 quiet pools, median CPU fell from 4.11% to 0.64% while thread count
+rose from 17 to 81 and voluntary context switches rose from 29.5 to 68.9
+per second. The 64-pool append trial improved p95 snapshot latency from
+208 to 17 ms. A description-only edit took about 1.80 s with events and
+0.20 s with the current scan. Plasmite kept the 200 ms scan to preserve
+metadata freshness and avoid the extra threads.
+
+The separate macOS Map trial measured 6.2–7.3 ms of CPU per open-handle
+sample. Pushing HTTP request activity would leave that cost, so the Map
+kept its existing sampler.
+
+The catalog can restore the probe sources, raw samples and build checksums.
+
+```sh
+python3 scripts/benchmark_catalog.py restore polling-epic december-2026 /tmp/plasmite-polling-epic
+```
+
 ## Archived evidence
 
 Restore the saved runs into an empty directory. The archive preserves the

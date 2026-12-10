@@ -2,6 +2,21 @@
   "version": 1,
   "collections": [
     {
+      "id": "polling-epic",
+      "description": "Matched idle cancellation trials and dashboard refresh experiments for Ergo EVZIJQ.",
+      "labels": ["cancellation", "catalog", "dashboard", "Debian", "macOS", "ARM64"],
+      "report": "docs/performance/watcher-capacity/README.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "december-2026",
+          "archive": "plasmite-polling-epic-2026-12-09.tar.gz",
+          "prefix": "polling-epic",
+          "sha256": "641ef3ce7c86ae52fcb42db55b05b7d97f86d3857c793a2bd395da399f601ce7"
+        }
+      ]
+    },
+    {
       "id": "release-scorecard-2.0.2",
       "description": "Matched checks of the post-review 2.0.2 candidates against 2.0.1 and focused performance controls.",
       "labels": ["2.0.1", "2.0.2", "scorecard", "macOS", "Debian", "Windows", "ARM64"],
