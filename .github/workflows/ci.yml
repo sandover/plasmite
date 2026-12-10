@@ -11,6 +11,7 @@ on:
       - 'docs/record/testing.md'
       - 'docs/record/vision.md'
   pull_request:
+  # Tagged releases use a successful manual run as proof of full CI.
   workflow_dispatch:
   schedule:
     - cron: "0 8 * * *"

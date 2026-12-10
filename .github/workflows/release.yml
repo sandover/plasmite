@@ -13,6 +13,7 @@ on:
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 env:
@@ -109,7 +110,7 @@ jobs:
             --arg source_workflow "$GITHUB_WORKFLOW" \
             '{tag:$tag,version:$version,source_sha:$source_sha,source_ref:$source_ref,source_run_id:$source_run_id,source_workflow:$source_workflow}' \
             > .scratch/release-metadata/metadata.json
-      - name: Require green ci.yml for release SHA
+      - name: Require full CI for release SHA
         if: inputs.source_sha == ''
         shell: bash
         env:
@@ -121,37 +122,47 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --workflow ci.yml \
             --commit "$RELEASE_SOURCE_SHA" \
+            --event workflow_dispatch \
+            --status success \
             --limit 5 \
-            --json headSha,status,conclusion,url)"
+            --json event,headSha,status,conclusion,url)"
 
           success_url="$(
             jq -r --arg sha "$RELEASE_SOURCE_SHA" '
-              map(select(.headSha==$sha and .status=="completed" and .conclusion=="success"))
+              map(select(.event=="workflow_dispatch" and .headSha==$sha
+                         and .status=="completed" and .conclusion=="success"))
               | first
               | .url // empty
             ' <<<"$ci_runs"
           )"
 
           if [[ -z "$success_url" ]]; then
-            echo "error: refusing release because ci.yml is not green for commit $RELEASE_SOURCE_SHA." >&2
-            echo "hint: wait for CI to complete successfully on this commit, then rerun release." >&2
-            jq -r --arg sha "$RELEASE_SOURCE_SHA" '
-              map(select(.headSha==$sha))
-              | if length == 0 then
-                  "ci runs found: none"
-                else
-                  ("ci runs found:\n" + (map("- status=" + .status + " conclusion=" + (.conclusion // "null") + " url=" + .url) | join("\n")))
-                end
-            ' <<<"$ci_runs" >&2
+            echo "error: no successful full CI run for release commit $RELEASE_SOURCE_SHA." >&2
+            echo "hint: dispatch ci.yml on a ref at this commit, wait for it to pass, then rerun release." >&2
             exit 1
           fi
 
-          echo "ci gate passed: $success_url"
+          echo "Full CI passed: $success_url"
       - uses: actions/upload-artifact@v4
         if: inputs.source_sha == ''
         with:
           name: release-metadata
           path: .scratch/release-metadata/metadata.json
+          if-no-files-found: error
+
+      - name: Record benchmark candidate source
+        if: inputs.source_sha != ''
+        shell: bash
+        env:
+          RELEASE_SOURCE_SHA: ${{ steps.ctx.outputs.source_sha }}
+        run: |
+          mkdir -p .scratch/benchmark-candidate
+          printf '%s\n' "$RELEASE_SOURCE_SHA" > .scratch/benchmark-candidate/revision.txt
+      - uses: actions/upload-artifact@v4
+        if: inputs.source_sha != ''
+        with:
+          name: benchmark-candidate
+          path: .scratch/benchmark-candidate/revision.txt
           if-no-files-found: error
 
   build-platform:

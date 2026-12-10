@@ -100,7 +100,11 @@ identity_after="$("$tmp_dir/check_build_identity" "$tmp_dir/build" | tail -n 1)"
 python3 - "$root_dir" <<'PY'
 from pathlib import Path
 import json
+import os
+import subprocess
 import sys
+import tempfile
+import textwrap
 
 root = Path(sys.argv[1])
 release = (root / ".github/workflows/release.yml").read_text()
@@ -127,8 +131,37 @@ assert "DRY_RUN_SHA: ${{ inputs.source_sha }}" in release
 assert '[[ "$GITHUB_EVENT_NAME" != workflow_dispatch || -n "$RELEASE_TAG_INPUT" || ! "$DRY_RUN_SHA" =~ ^[a-f0-9]{40}$ ]]' in release
 assert 'git -c tag.gpgSign=false tag "$RELEASE_TAG" "$RELEASE_SOURCE_SHA"' in release
 assert "if: inputs.source_sha == ''\n        with:\n          name: release-metadata" in release
-assert "name: Require green ci.yml for release SHA\n        if: inputs.source_sha == ''" in release
+full_ci_step = release.split("name: Require full CI for release SHA\n", 1)[1].split("\n      - ", 1)[0]
+assert "if: inputs.source_sha == ''" in full_ci_step
+assert "name: benchmark-candidate\n          path: .scratch/benchmark-candidate/revision.txt" in release
 assert "contents: read" in release
+
+full_ci_check = textwrap.dedent(full_ci_step.split("run: |\n", 1)[1])
+sha = "a" * 40
+passed_dispatch = dict(event="workflow_dispatch", headSha=sha, status="completed",
+                       conclusion="success", url="https://example.test/full-ci")
+with tempfile.TemporaryDirectory() as bin_dir:
+    gh = Path(bin_dir) / "gh"
+    gh.write_text("""#!/usr/bin/env bash
+set -eu
+[[ "$*" == *"--workflow ci.yml --commit $RELEASE_SOURCE_SHA --event workflow_dispatch --status success"* ]]
+printf '%s\n' "$CI_RUNS"
+""")
+    gh.chmod(0o755)
+    for runs, expected in (
+        ([], 1),
+        ([dict(passed_dispatch, event="push"), dict(passed_dispatch, event="pull_request")], 1),
+        ([dict(passed_dispatch, headSha="b" * 40)], 1),
+        ([dict(passed_dispatch, status="in_progress", conclusion=None)], 1),
+        ([dict(passed_dispatch, conclusion="failure")], 1),
+        ([passed_dispatch], 0),
+    ):
+        env = dict(os.environ, PATH=bin_dir + os.pathsep + os.environ["PATH"],
+                   GITHUB_REPOSITORY="sandover/plasmite", RELEASE_SOURCE_SHA=sha,
+                   CI_RUNS=json.dumps(runs))
+        result = subprocess.run(["bash", "-c", full_ci_check], env=env, capture_output=True, text=True)
+        expected_message = passed_dispatch["url"] if expected == 0 else "no successful full CI run"
+        assert result.returncode == expected and expected_message in result.stdout + result.stderr, result
 
 assert "RELEASE_BUILD_RUN_ID_INPUT: ${{ inputs.build_run_id }}" in publish
 assert "RELEASE_TAG_INPUT: ${{ inputs.release_tag }}" in publish
