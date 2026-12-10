@@ -3,6 +3,13 @@ name: ci
 on:
   push:
     branches: ["main"]
+    # Keep these paths in the classifier for pushes that also change other files.
+    paths-ignore:
+      - 'docs/README.md'
+      - 'docs/building.md'
+      - 'docs/record/architecture.md'
+      - 'docs/record/testing.md'
+      - 'docs/record/vision.md'
   pull_request:
   workflow_dispatch:
   schedule:
