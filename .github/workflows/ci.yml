@@ -40,9 +40,12 @@ jobs:
 
           # Only narrow the run when every changed path has a known scope.
           platforms=""
+          benchmark_report=false
           while IFS= read -r -d '' path; do
             case "$path" in
               .ergo/backlog.jsonl|.ergo/journal.jsonl|docs/README.md|docs/building.md|docs/record/architecture.md|docs/record/testing.md|docs/record/vision.md) ;;
+              docs/performance/2.0-vs-1.3.md|docs/performance/catalog.json|docs/performance/plain-loops.md|docs/performance/scorecard.md|docs/performance/scorecard-2.0.0.md|docs/performance/scorecard-2.0.1.md|docs/performance/scorecard-2.0.2.md)
+                benchmark_report=true ;;
               src/core/notify/linux.rs|scripts/arm_pool_compatibility.sh|scripts/stage_linux_arm64_packages.sh)
                 platforms+=" linux" ;;
               c/notify_shim.c)
@@ -65,11 +68,15 @@ jobs:
           {
             echo "platforms=${platforms:-none}"
             echo "unix_runners=[$unix_runners]"
+            echo "benchmark_report=$benchmark_report"
           } >> "$GITHUB_OUTPUT"
           echo "Platforms selected: ${platforms:-none}."
       - name: Check repository files
         if: steps.route.outputs.platforms != ''
         run: python3 scripts/check_repo_files.py
+      - name: Verify benchmark reports and catalog
+        if: steps.route.outputs.benchmark_report == 'true'
+        run: python3 -B scripts/benchmark_catalog.py verify
 
   plaintext-fuzz:
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -411,6 +418,31 @@ jobs:
     with:
       source_sha: ${{ github.sha }}
 
+  windows-lint:
+    needs: [pr-paths, main-paths]
+    if: >-
+      !cancelled()
+      && contains(needs.main-paths.outputs.platforms || 'windows', 'windows')
+      && (github.event_name != 'pull_request'
+          || needs.pr-paths.outputs.windows == 'true'
+          || needs.pr-paths.outputs.windows_go == 'true')
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: windows-smoke
+          save-if: 'false'
+      - name: Lint Windows targets
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo clippy --release --all-targets -- -D warnings
+
   windows-smoke:
     needs: [pr-paths, main-paths]
     if: >-
@@ -428,12 +460,6 @@ jobs:
         with:
           python-version: "3.11"
       - uses: astral-sh/setup-uv@v5
-      - name: Lint Windows targets
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo clippy --release --all-targets -- -D warnings
       - name: Build release binaries and library
         shell: pwsh
         run: |
