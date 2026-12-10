@@ -18,7 +18,8 @@ jobs:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     outputs:
-      quick_only: ${{ steps.route.outputs.quick_only }}
+      platforms: ${{ steps.route.outputs.platforms }}
+      unix_runners: ${{ steps.route.outputs.unix_runners }}
     steps:
       - uses: actions/checkout@v4
       - name: Choose checks for this push
@@ -37,17 +38,37 @@ jobs:
             exit 0
           fi
 
-          # Keep docs that tests or release scripts read out of this list.
+          # Only narrow the run when every changed path has a known scope.
+          platforms=""
           while IFS= read -r -d '' path; do
             case "$path" in
               .ergo/backlog.jsonl|.ergo/journal.jsonl|docs/README.md|docs/building.md|docs/record/architecture.md|docs/record/testing.md|docs/record/vision.md) ;;
+              src/core/notify/linux.rs|scripts/arm_pool_compatibility.sh|scripts/stage_linux_arm64_packages.sh)
+                platforms+=" linux" ;;
+              c/notify_shim.c)
+                platforms+=" macos" ;;
+              src/serve_service/unix.rs)
+                platforms+=" linux macos" ;;
+              src/core/notify/windows.rs|src/core/pool/windows_path.rs|src/serve_service/windows.rs|src/windows_private.rs|scripts/stage_windows_arm64_packages.ps1|scripts/stage_windows_arm64_packages.sh)
+                platforms+=" windows" ;;
               *) echo "This push needs full CI."; exit 0 ;;
             esac
           done < "$files"
-          echo "quick_only=true" >> "$GITHUB_OUTPUT"
-          echo "Only backlog or prose files changed. Running the repository file check."
+          platforms="${platforms# }"
+          unix_runners=""
+          if [[ "$platforms" == *linux* ]]; then
+            unix_runners='"ubuntu-latest"'
+          fi
+          if [[ "$platforms" == *macos* ]]; then
+            unix_runners+="${unix_runners:+,}\"macos-latest\""
+          fi
+          {
+            echo "platforms=${platforms:-none}"
+            echo "unix_runners=[$unix_runners]"
+          } >> "$GITHUB_OUTPUT"
+          echo "Platforms selected: ${platforms:-none}."
       - name: Check repository files
-        if: steps.route.outputs.quick_only == 'true'
+        if: steps.route.outputs.platforms != ''
         run: python3 scripts/check_repo_files.py
 
   plaintext-fuzz:
@@ -74,7 +95,7 @@ jobs:
     needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
-      && needs.main-paths.outputs.quick_only != 'true'
+      && needs.main-paths.outputs.platforms == ''
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.json_codec == 'true')
@@ -312,7 +333,7 @@ jobs:
     needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
-      && needs.main-paths.outputs.quick_only != 'true'
+      && contains(needs.main-paths.outputs.platforms || 'linux', 'linux')
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
@@ -325,7 +346,7 @@ jobs:
     needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
-      && needs.main-paths.outputs.quick_only != 'true'
+      && contains(needs.main-paths.outputs.platforms || 'linux', 'linux')
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
@@ -383,7 +404,7 @@ jobs:
     needs: [pr-paths, main-paths]
     if: >-
       ${{ !cancelled()
-      && needs.main-paths.outputs.quick_only != 'true'
+      && contains(needs.main-paths.outputs.platforms || 'windows', 'windows')
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.windows == 'true') }}
     uses: ./.github/workflows/windows-arm64-package-candidates.yml
@@ -394,7 +415,7 @@ jobs:
     needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
-      && needs.main-paths.outputs.quick_only != 'true'
+      && contains(needs.main-paths.outputs.platforms || 'windows', 'windows')
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.windows == 'true'
           || needs.pr-paths.outputs.windows_go == 'true')
@@ -522,7 +543,10 @@ jobs:
 
   full:
     needs: [main-paths]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.main-paths.outputs.quick_only != 'true' }}
+    if: >-
+      !cancelled()
+      && github.event_name != 'pull_request'
+      && needs.main-paths.outputs.unix_runners != '[]'
     runs-on: ${{ matrix.os }}
     env:
       GOCACHE: ${{ github.workspace }}/.cache/go-build
@@ -530,7 +554,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        os: ${{ fromJSON(needs.main-paths.outputs.unix_runners || '["ubuntu-latest","macos-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
