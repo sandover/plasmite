@@ -2198,6 +2198,22 @@
 {"version":1,"task_id":"GAPROA","kind":"cancel","at":"2026-12-09T23:21:12.838044Z","text":"Trimmed from EVZIJQ: one metadata request every three seconds from a visible tab costs almost nothing, and replacing it needs retention, recreation and reconnect handling."}
 {"version":1,"task_id":"B5QGIS","kind":"created","at":"2026-12-09T23:21:22.418455Z"}
 {"version":1,"task_id":"3LOWLX","kind":"claim","at":"2026-12-09T23:24:53.215036Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"Z3JKU3","kind":"created","at":"2026-12-09T23:26:33.581171Z"}
+{"version":1,"task_id":"4FPSJ3","kind":"created","at":"2026-12-09T23:26:33.581197Z"}
+{"version":1,"task_id":"AJIF5G","kind":"created","at":"2026-12-09T23:26:33.581201Z"}
+{"version":1,"task_id":"SQ7U57","kind":"created","at":"2026-12-09T23:26:33.581203Z"}
+{"version":1,"task_id":"ZEPVVK","kind":"created","at":"2026-12-09T23:26:33.581206Z"}
+{"version":1,"task_id":"WADNVK","kind":"created","at":"2026-12-09T23:26:33.581208Z"}
+{"version":1,"task_id":"ILJUUE","kind":"created","at":"2026-12-09T23:26:33.58121Z"}
+{"version":1,"task_id":"ZVSHEI","kind":"created","at":"2026-12-09T23:26:33.581211Z"}
+{"version":1,"task_id":"4FPSJ3","kind":"open","at":"2026-12-09T23:26:42.671198Z"}
+{"version":1,"task_id":"AJIF5G","kind":"open","at":"2026-12-09T23:26:42.701203Z"}
+{"version":1,"task_id":"SQ7U57","kind":"open","at":"2026-12-09T23:26:42.731268Z"}
+{"version":1,"task_id":"ZEPVVK","kind":"open","at":"2026-12-09T23:26:42.758775Z"}
+{"version":1,"task_id":"WADNVK","kind":"open","at":"2026-12-09T23:26:42.787429Z"}
+{"version":1,"task_id":"ILJUUE","kind":"open","at":"2026-12-09T23:26:42.817063Z"}
+{"version":1,"task_id":"ZVSHEI","kind":"open","at":"2026-12-09T23:26:42.847124Z"}
+{"version":1,"task_id":"AJIF5G","kind":"block","at":"2026-12-09T23:28:03.743042Z","text":"Deferred by Brandon on December 9: pull requests are about one CI run in six, and a wrong path rule can skip a needed check. Reopen if pull requests become the normal way changes land."}
 {"version":1,"task_id":"3LOWLX","kind":"result","at":"2026-12-09T23:28:09.808952Z","agent":"codex@plasmite","text":"Reuses revocation signal. Idle, blocked-send, grantless heartbeat, and loopback snapshot tests pass on macOS ARM64."}
 {"version":1,"task_id":"3LOWLX","kind":"done","at":"2026-12-09T23:28:09.836513Z","agent":"codex@plasmite","text":"Implemented event-driven revocation and verified snapshots, heartbeat, and idle or backpressured stream closure."}
 {"version":1,"task_id":"NHN7UP","kind":"claim","at":"2026-12-09T23:28:09.867596Z","agent":"codex@plasmite"}
@@ -2219,9 +2235,15 @@
 {"version":1,"task_id":"BKWCKO","kind":"result","at":"2026-12-09T23:50:58.767201Z","agent":"codex@plasmite","text":"At 16 quiet C HTTPS readers, three alternating rounds went from 1.87–2.37% of one core to zero sampled CPU."}
 {"version":1,"task_id":"BKWCKO","kind":"done","at":"2026-12-09T23:50:58.796406Z","agent":"codex@plasmite","text":"Owned remote readers now await a signal. Verified open, idle read, drop, and message delivery in matched Linux ARM64 runs."}
 {"version":1,"task_id":"WP2Y4S","kind":"claim","at":"2026-12-09T23:50:58.827918Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"ZEPVVK","kind":"claim","at":"2026-12-09T23:54:52.625735Z","agent":"codex@plasmite"}
 {"version":1,"task_id":"FE5B5J","kind":"claim","at":"2026-12-09T23:55:58.210015Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"ZEPVVK","kind":"result","at":"2026-12-09T23:59:01.639492Z","agent":"codex@plasmite","text":"Local actionlint and just check passed. Hosted validation: https://github.com/sandover/plasmite/actions/runs/48435477021"}
+{"version":1,"task_id":"SQ7U57","kind":"claim","at":"2026-12-09T23:59:26.671075Z","agent":"codex@plasmite"}
 {"version":1,"task_id":"HD63MC","kind":"result","at":"2026-12-10T00:00:27.454277Z","agent":"codex@plasmite","text":"At 16 quiet stdio followers, CPU dropped from 0.80–0.96% to 0.038–0.045%. Each now wakes about once per second."}
 {"version":1,"task_id":"HD63MC","kind":"done","at":"2026-12-10T00:00:27.508723Z","agent":"codex@plasmite","text":"Verified cancellation before dispatch and during a wait, response suppression, and a subsequent request."}
+{"version":1,"task_id":"4FPSJ3","kind":"claim","at":"2026-12-10T00:03:54.629399Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"SQ7U57","kind":"result","at":"2026-12-10T00:05:06.465725Z","agent":"codex@plasmite","text":"GitHub cancelled the superseded run: https://github.com/sandover/plasmite/actions/runs/48436109297"}
+{"version":1,"task_id":"SQ7U57","kind":"result","at":"2026-12-10T00:05:06.49686Z","agent":"codex@plasmite","text":"Replacement CI run: https://github.com/sandover/plasmite/actions/runs/48436191239"}
 {"version":1,"task_id":"WP2Y4S","kind":"result","at":"2026-12-10T00:07:31.075016Z","agent":"codex@plasmite","text":"16 quiet readers: local Go 2.78–3.26% to 0.054–0.061%; HTTPS 4.42–4.57% to zero sampled CPU."}
 {"version":1,"task_id":"WP2Y4S","kind":"done","at":"2026-12-10T00:07:31.103064Z","agent":"codex@plasmite","text":"064a61de. Go waits on native readiness, context cancellation, and close. The Go suite and HTTPS binding smoke passed on macOS ARM64. Matched Debian ARM64 rounds verified delivery and the old-library fallback. Local readiness uses one waiter per process and pool, which added about 16 threads in the 16-process trial."}
 {"version":1,"task_id":"FE5B5J","kind":"result","at":"2026-12-10T00:07:31.131938Z","agent":"codex@plasmite","text":"16 quiet C UDP readers: 0.559–0.785% of one core to zero sampled CPU and scheduler switches."}
@@ -2232,4 +2254,13 @@
 {"version":1,"task_id":"5JZYYQ","kind":"claim","at":"2026-12-10T00:07:31.262966Z","agent":"codex@plasmite"}
 {"version":1,"task_id":"5JZYYQ","kind":"result","at":"2026-12-10T00:07:31.316373Z","agent":"codex@plasmite","text":"16 quiet Node UDP readers: 0.747–1.136% of one core to zero sampled CPU and switches in all three rounds."}
 {"version":1,"task_id":"5JZYYQ","kind":"done","at":"2026-12-10T00:07:31.341491Z","agent":"codex@plasmite","text":"c4655868. The separate Node baseline exceeded the approved threshold. The matched Node 24.18.1 comparison on Debian ARM64 checked delivery, with 192 threads in both builds across 16 processes. The macOS ARM64 Node suite passed its UDP checks, including quiet abort and a later frame on the same follower."}
+{"version":1,"task_id":"ZEPVVK","kind":"done","at":"2026-12-10T00:07:40.146381Z","agent":"codex@plasmite","text":"Both hosted SDK jobs and the ARM64 package checks passed. Packaging started 4 seconds after ARM64 passed, 3m13s before ARMv7 finished.\n\nDraft PR #36. Hosted evidence: https://github.com/sandover/plasmite/actions/runs/48435477021\n\nLocal actionlint and just check passed. The existing serde_json advisory still fails the independent audit job."}
 {"version":1,"task_id":"5JZYYQ","kind":"result","at":"2026-12-10T00:09:03.255048Z","text":"16 quiet Node UDP readers: 0.747–1.136% of one core to zero sampled. Timer and filesystem work passed."}
+{"version":1,"task_id":"4FPSJ3","kind":"result","at":"2026-12-10T00:09:27.048817Z","agent":"codex@plasmite","text":"Intel Mac finished ahead of Windows ARM64 in all three 2.0.x tagged builds. Platform packaging is PR-only in normal CI."}
+{"version":1,"task_id":"4FPSJ3","kind":"result","at":"2026-12-10T00:09:27.077017Z","agent":"codex@plasmite","text":"Windows x64 and ARM64 hosted timing trial: https://github.com/sandover/plasmite/actions/runs/48436821890"}
+{"version":1,"task_id":"SQ7U57","kind":"done","at":"2026-12-10T00:15:45.015071Z","agent":"codex@plasmite","text":"Draft PR #37 proved the newer commit cancelled 11 jobs in the older run. The replacement completed its checks, and PR #36 continued.\n\nThe replacement run failed only the existing serde_json audit. Local actionlint and just check passed.\n\nOlder run https://github.com/sandover/plasmite/actions/runs/48436109297. Replacement https://github.com/sandover/plasmite/actions/runs/48436191239."}
+{"version":1,"task_id":"4FPSJ3","kind":"result","at":"2026-12-10T00:19:59.353645Z","agent":"codex@plasmite","text":"Windows x64 UDP passed all six runs. Median 56.37s serial, 32.93s at four threads. Test scope stays the same."}
+{"version":1,"task_id":"ILJUUE","kind":"claim","at":"2026-12-10T00:20:15.847935Z","agent":"codex@plasmite"}
+{"version":1,"task_id":"ILJUUE","kind":"result","at":"2026-12-10T00:20:15.902967Z","agent":"codex@plasmite","text":"Windows x64 pilot passed all 18 UDP tests in six runs. Median 56.37s serial and 32.93s at four threads."}
+{"version":1,"task_id":"WADNVK","kind":"cancel","at":"2026-12-10T00:22:59.252928Z","text":"GitHub reports 84 active caches using 10,709,503,658 bytes, about 9.97 GiB of the 10 GiB limit. This independent benchmark workflow does not determine the CI finish. Use the capacity for the current CI caches.\n\nCache inventory: https://github.com/sandover/plasmite/actions/caches"}
+{"version":1,"task_id":"4FPSJ3","kind":"result","at":"2026-12-10T00:22:59.291922Z","agent":"codex@plasmite","text":"ARM64 exact cache hit: SDK 105s, Rust tests 226s (138s build, 84s remote), wheel 41s, Node 49s, staging 77s."}
