@@ -29,6 +29,7 @@ pub struct CancelSignal {
     #[cfg(target_os = "macos")]
     address: std::sync::OnceLock<Arc<ArmedWait>>,
     flag: Arc<std::sync::atomic::AtomicBool>,
+    changed: tokio::sync::Notify,
     #[cfg(target_os = "linux")]
     event: std::sync::atomic::AtomicU32,
     #[cfg(windows)]
@@ -38,6 +39,19 @@ pub struct CancelSignal {
 impl CancelSignal {
     pub(crate) fn flag(&self) -> Arc<std::sync::atomic::AtomicBool> {
         Arc::clone(&self.flag)
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.flag.load(Ordering::Acquire)
+    }
+
+    pub(crate) async fn cancelled(&self) {
+        let notified = self.changed.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if !self.is_cancelled() {
+            notified.await;
+        }
     }
 
     pub fn cancel(&self) {
@@ -65,6 +79,7 @@ impl CancelSignal {
         }
         #[cfg(not(target_os = "macos"))]
         self.flag.store(true, Ordering::Release);
+        self.changed.notify_waiters();
         #[cfg(target_os = "linux")]
         linux::cancel(&self.event);
         #[cfg(windows)]

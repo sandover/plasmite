@@ -8,22 +8,22 @@
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, BufWriter, Write};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use crate::cli::output::stdout_error;
+use plasmite::api::internal::CancelSignal;
 use plasmite::api::{Error, ErrorKind};
 use plasmite::mcp::{
     DispatchOutcome, JsonRpcError, JsonRpcId, McpDispatcher, PlasmiteMcpHandler, parse_jsonrpc_line,
 };
 use serde_json::{Map, Value, json};
 
-type InFlight = Mutex<HashMap<JsonRpcId, Arc<AtomicBool>>>;
+type InFlight = Mutex<HashMap<JsonRpcId, Arc<CancelSignal>>>;
 
 struct Job {
     payload: Result<(Value, Option<Error>), JsonRpcError>,
     id: Option<JsonRpcId>,
-    cancel: Option<Arc<AtomicBool>>,
+    cancel: Option<Arc<CancelSignal>>,
 }
 
 pub(super) fn serve(pool_dir: PathBuf, source: Option<String>) -> Result<(), Error> {
@@ -63,9 +63,9 @@ fn read_requests(sender: mpsc::Sender<Job>, pending: &InFlight) -> Result<(), Er
             && request.get("method").and_then(Value::as_str) == Some("notifications/cancelled")
         {
             if let Some(id) = request.pointer("/params/requestId").and_then(request_id)
-                && let Some(flag) = pending.lock().unwrap().get(&id)
+                && let Some(signal) = pending.lock().unwrap().get(&id).cloned()
             {
-                flag.store(true, Ordering::Release);
+                signal.cancel();
             }
             continue;
         }
@@ -80,9 +80,9 @@ fn read_requests(sender: mpsc::Sender<Job>, pending: &InFlight) -> Result<(), Er
                 // A request ID identifies one in-flight request. Don't enqueue a duplicate.
                 continue;
             }
-            let flag = Arc::new(AtomicBool::new(false));
-            pending.insert(id.clone(), flag.clone());
-            Some(flag)
+            let signal = Arc::new(CancelSignal::default());
+            pending.insert(id.clone(), signal.clone());
+            Some(signal)
         } else {
             None
         };
@@ -138,15 +138,12 @@ fn dispatch_requests(
             })
             .flatten()
             .map(str::to_owned);
-        let cancelled = || {
-            cancel
-                .as_ref()
-                .is_some_and(|flag| flag.load(Ordering::Acquire))
-        };
+        let cancelled = || cancel.as_ref().is_some_and(|signal| signal.is_cancelled());
         let outcome = if cancelled() {
             DispatchOutcome::NoResponse
         } else {
-            let mut dispatcher = McpDispatcher::new(handler.clone().with_cancel(cancel.clone()));
+            let mut dispatcher =
+                McpDispatcher::new(handler.clone().with_cancel_signal(cancel.clone()));
             dispatcher.dispatch_checked_value(request, legacy_initialized || initialize, feed_error)
         };
         let suppress = if let Some(id) = id {

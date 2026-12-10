@@ -535,6 +535,16 @@ fn mcp_stdio_uses_modern_requests_without_handshake() {
         }}),
     );
     std::thread::sleep(Duration::from_millis(50));
+    send_mcp(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{
+            "_meta":meta, "name":"plasmite_follow","arguments":{"pool":"project","timeout_ms":3000}
+        }}),
+    );
+    send_mcp(
+        &mut stdin,
+        &json!({"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":12}}),
+    );
     let start = Instant::now();
     send_mcp(
         &mut stdin,

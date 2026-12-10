@@ -13,7 +13,6 @@ use crate::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -477,8 +476,8 @@ impl ReadOptions<'_> {
                 ReaderKind::Local(Box::new(LocalRead { pool, state }))
             }
             Storage::Remote(remote) => {
-                let cancel = Arc::new(AtomicBool::new(false));
-                let selection = self.read.cancel(Arc::clone(&cancel));
+                let cancel = Arc::new(crate::core::notify::CancelSignal::default());
+                let selection = self.read.with_cancel_signal(Arc::clone(&cancel));
                 let stream = if live {
                     remote.follow(selection)
                 } else {

@@ -1,9 +1,10 @@
 //! Remote storage and bounded reads behind the native ABI.
 use crate::api::internal::LocalPoolTransport;
 use crate::api::{Error, ErrorKind, Feed, FrameRef, Pool, RemotePool, TailOutcome};
+use crate::core::notify::CancelSignal;
 use crate::core::pool::Durability;
 use crate::view::MessageView;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
@@ -88,7 +89,7 @@ impl PoolHandle {
 // Keep that read in flight, and resume waiting for its result on the next call.
 pub(super) struct RemoteFrames {
     replies: mpsc::Receiver<Result<Option<FrameRef>, Error>>,
-    cancel: Arc<AtomicBool>,
+    cancel: Arc<CancelSignal>,
     buffered_bytes: Arc<AtomicUsize>,
     worker: std::thread::Thread,
     staged: Option<FrameRef>,
@@ -99,7 +100,7 @@ pub(super) struct RemoteFrames {
 impl RemoteFrames {
     pub(super) fn start(
         mut reader: crate::api::RemoteRead,
-        cancel: Arc<AtomicBool>,
+        cancel: Arc<CancelSignal>,
     ) -> Result<Self, Error> {
         const READ_AHEAD_BYTES: usize = 4 * 1024 * 1024;
         let (reply, replies) = mpsc::sync_channel(32);
@@ -109,7 +110,7 @@ impl RemoteFrames {
         let worker = std::thread::Builder::new()
             .name("plasmite-native-http-reader".into())
             .spawn(move || {
-                while !cancelled.load(Ordering::Acquire) {
+                while !cancelled.is_cancelled() {
                     let result = reader.next_text_frame();
                     let finished = !matches!(result, Ok(Some(_)));
                     if let Ok(Some(frame)) = &result {
@@ -120,7 +121,7 @@ impl RemoteFrames {
                     }
                     // Count alone would let a stream queue 32 large messages.
                     while queued.load(Ordering::Acquire) >= READ_AHEAD_BYTES
-                        && !cancelled.load(Ordering::Acquire)
+                        && !cancelled.is_cancelled()
                     {
                         std::thread::park();
                     }
@@ -151,7 +152,7 @@ impl RemoteFrames {
         if let Some(error) = self.failure.as_ref() {
             return Err(error.clone());
         }
-        if self.cancel.load(Ordering::Acquire) {
+        if self.cancel.is_cancelled() {
             return Ok(TailOutcome::Cancelled);
         }
         if self.complete {
@@ -172,7 +173,9 @@ impl RemoteFrames {
                     self.worker.unpark();
                     Some(frame)
                 }
-                Ok(Ok(None)) if self.cancel.load(Ordering::Acquire) => {
+                Ok(Ok(None)) | Err(mpsc::RecvTimeoutError::Disconnected)
+                    if self.cancel.is_cancelled() =>
+                {
                     return Ok(TailOutcome::Cancelled);
                 }
                 Ok(Ok(None)) => {
@@ -246,7 +249,7 @@ impl RemoteFrames {
 
 impl Drop for RemoteFrames {
     fn drop(&mut self) {
-        self.cancel.store(true, Ordering::Release);
+        self.cancel.cancel();
         self.worker.unpark();
     }
 }

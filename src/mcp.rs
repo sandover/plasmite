@@ -838,6 +838,7 @@ fn modern_params(params: Option<&Value>) -> Result<&Map<String, Value>, JsonRpcE
 pub struct PlasmiteMcpHandler {
     client: LocalClient,
     cancel: Option<Arc<AtomicBool>>,
+    cancel_signal: Option<Arc<crate::core::notify::CancelSignal>>,
     sender: Option<String>,
     source: Option<String>,
 }
@@ -851,6 +852,7 @@ impl PlasmiteMcpHandler {
         Self {
             client,
             cancel: None,
+            cancel_signal: None,
             sender: None,
             source: None,
         }
@@ -858,6 +860,17 @@ impl PlasmiteMcpHandler {
 
     pub fn with_cancel(mut self, cancel: Option<Arc<AtomicBool>>) -> Self {
         self.cancel = cancel;
+        self.cancel_signal = None;
+        self
+    }
+
+    #[doc(hidden)]
+    pub fn with_cancel_signal(
+        mut self,
+        cancel: Option<Arc<crate::core::notify::CancelSignal>>,
+    ) -> Self {
+        self.cancel = None;
+        self.cancel_signal = cancel;
         self
     }
 
@@ -1115,7 +1128,9 @@ impl PlasmiteMcpHandler {
             Ok(selection) => selection,
             Err(error) => return error,
         };
-        if let Some(cancel) = &self.cancel {
+        if let Some(signal) = &self.cancel_signal {
+            options = options.with_cancel_signal(signal.clone());
+        } else if let Some(cancel) = &self.cancel {
             options = options.cancel(cancel.clone());
         }
         let pool_ref = PoolRef::name(pool.clone());

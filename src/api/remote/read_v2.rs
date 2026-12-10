@@ -201,8 +201,7 @@ impl Stream {
 
     fn reopen(&mut self) -> ApiResult<()> {
         let (url, key) = self.request()?;
-        if let Some(body) =
-            cancellable_read::open(url, "application/jsonl", key, self.selection.cancel.clone())?
+        if let Some(body) = cancellable_read::open(url, "application/jsonl", key, &self.selection)?
         {
             self.opened(body.incarnation.clone())?;
             self.reader = Some(Box::new(body));

@@ -1265,11 +1265,7 @@ fn local_read_state(
     live: bool,
     cancel: &Arc<CancelSignal>,
 ) -> Result<StreamState, Error> {
-    #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-    let options = options.cancel(cancel.flag());
-    let state = pool.read_state(options, live)?;
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-    let state = state.with_cancel_signal(cancel.clone());
+    let state = pool.read_state(options.with_cancel_signal(cancel.clone()), live)?;
     Ok(StreamState::Local {
         pool: Arc::new(pool),
         state,
@@ -1280,15 +1276,15 @@ fn remote_read_state(
     pool: &RemotePool,
     options: Read,
     live: bool,
-    cancel: &CancelSignal,
+    cancel: &Arc<CancelSignal>,
 ) -> Result<StreamState, Error> {
-    let options = options.cancel(cancel.flag());
+    let options = options.with_cancel_signal(cancel.clone());
     let reader = if live {
         pool.follow(options)?
     } else {
         pool.fetch(options)?
     };
-    RemoteFrames::start(reader, cancel.flag()).map(StreamState::Remote)
+    RemoteFrames::start(reader, cancel.clone()).map(StreamState::Remote)
 }
 
 fn open_text(

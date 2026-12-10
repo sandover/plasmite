@@ -1,5 +1,6 @@
 //! Bridge the cancellable HTTP body into the shared synchronous frame decoder.
 use super::{ApiResult, Error, ErrorKind, REQUEST_TIMEOUT, error_response_body};
+use crate::api::Read;
 use crate::api::access::{AccessKey, access_tls_config};
 use axum::body::{Body, to_bytes};
 use bytes::{Buf, Bytes};
@@ -8,7 +9,7 @@ use hyper::{Request, header};
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioIo;
 use std::io;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::time::Duration;
 use tokio::runtime::Runtime;
@@ -63,8 +64,9 @@ pub(super) fn open(
     url: Url,
     accept: &'static str,
     key: Option<AccessKey>,
-    cancel: Option<Arc<AtomicBool>>,
+    selection: &Read,
 ) -> ApiResult<Option<Reader>> {
+    let cancel = &selection.cancel;
     if cancel
         .as_ref()
         .is_some_and(|flag| flag.load(Ordering::Acquire))
@@ -76,12 +78,15 @@ pub(super) fn open(
     let (deliver, chunks) = mpsc::channel();
     let (ready, opened) = mpsc::channel();
     let flag = cancel.clone();
+    let signal = selection.cancel_signal.clone();
     stream_runtime()?.spawn(async move {
         tokio::select! {
             biased;
             _ = stopped => {},
             _ = async {
-                if let Some(flag) = flag {
+                if let Some(signal) = signal {
+                    signal.cancelled().await;
+                } else if let Some(flag) = flag {
                     while !flag.load(Ordering::Acquire) {
                         tokio::time::sleep(Duration::from_millis(25)).await;
                     }
@@ -343,6 +348,78 @@ mod tests {
     use hyper::{Response, service::service_fn};
     use std::sync::atomic::AtomicUsize;
     use tokio::sync::Notify;
+
+    #[tokio::test]
+    async fn owned_signal_interrupts_remote_open_read_and_drop() {
+        use std::io::BufRead;
+
+        for phase in ["open", "read", "drop"] {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+            let entered = Arc::new(Notify::new());
+            let (hold, body) = async_mpsc::channel::<Result<Bytes, io::Error>>(1);
+            let server = {
+                let entered = entered.clone();
+                tokio::spawn(async move {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let body = Mutex::new(Some(body));
+                    let service = service_fn(|_: Request<hyper::body::Incoming>| async {
+                        entered.notify_one();
+                        if phase == "open" {
+                            std::future::pending::<()>().await;
+                        }
+                        let body = body.lock().unwrap().take().unwrap();
+                        Ok::<_, io::Error>(Response::new(Body::from_stream(
+                            tokio_stream::wrappers::ReceiverStream::new(body),
+                        )))
+                    });
+                    hyper::server::conn::http1::Builder::new()
+                        .serve_connection(TokioIo::new(socket), service)
+                        .await
+                })
+            };
+            let signal = Arc::new(crate::core::notify::CancelSignal::default());
+            let read = Read::new().with_cancel_signal(signal.clone());
+            let opening =
+                tokio::task::spawn_blocking(move || open(url, "application/jsonl", None, &read));
+            tokio::time::timeout(Duration::from_secs(2), entered.notified())
+                .await
+                .unwrap();
+            if phase == "open" {
+                signal.cancel();
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), opening)
+                        .await
+                        .unwrap()
+                        .unwrap()
+                        .unwrap()
+                        .is_none()
+                );
+                server.abort();
+                continue;
+            }
+            let mut reader = opening.await.unwrap().unwrap().unwrap();
+            if phase == "read" {
+                let (reading, started) = oneshot::channel();
+                let waiting = tokio::task::spawn_blocking(move || {
+                    reading.send(()).unwrap();
+                    assert!(reader.fill_buf().unwrap().is_empty());
+                });
+                started.await.unwrap();
+                signal.cancel();
+                tokio::time::timeout(Duration::from_secs(2), waiting)
+                    .await
+                    .unwrap()
+                    .unwrap();
+            } else {
+                drop(reader);
+            }
+            tokio::time::timeout(Duration::from_secs(2), hold.closed())
+                .await
+                .unwrap();
+            server.abort();
+        }
+    }
 
     #[tokio::test]
     async fn warmed_feed_reuses_only_eligible_connections_and_never_replays() {

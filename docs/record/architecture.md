@@ -139,13 +139,14 @@ Use a local filesystem for an active pool. A network filesystem or a file sync t
 
 ### Wake-ups
 
-On Linux, Windows and macOS 14.4 or later, a reader that reaches the end of the pool sets a bit in a reserved header word. The writer publishes its sequence and clears the bit under the lock, then wakes readers after unlocking if the bit was set. Readers still check the full sequence and their own position after waking.
+On Linux, Windows and macOS 14.4 or later, readers at the end of a pool wait for a native notification. The writer publishes the checked control record and updates the wake hint under the file lock, then releases the lock and wakes readers. Readers consult the checked control and their own position after waking.
 
-- Linux waits on the header word.
-- macOS waits on the full sequence with Apple's compare-and-wait call (`c/notify_shim.c`), so an older writer still wakes a newer reader. Older macOS releases use named semaphores.
-- Windows readers open a named event for the file's identity and observed sequence before setting the bit. The writer signals the event for the sequence it replaced. Readers hold the event until they finish waiting, so a signal just before a reader parks still reaches it.
+- Linux waits on part of the mapped wake hint. macOS uses Apple's compare-and-wait call on the entire hint (`c/notify_shim.c`). Older macOS releases use named semaphores.
+- Windows opens a named event keyed by the file's identity and the full committed sequence that the reader saw. The writer signals the event for the sequence it replaced. The reader opens the event before checking the hint so it can still receive an early signal.
 
-A bounded recheck recovers a commit if a writer exits before signalling or a wake-up fails. On Linux and Windows, cancellation can also wake a native C reader when the kernel supports the needed wait. Plain cancellation flags, C cancellation on macOS, and kernels limited to a single wait use a 50 ms check. Caller deadlines can shorten any wait.
+A synchronous reader samples the hint before checking for work. If the writer exits after publishing the control and before updating the hint, the reader can still park against the unchanged hint after it reads the commit. Readers recheck the pool after one second to recover commits when a writer misses the wake. Plasmite can also wake native C readers on Linux, macOS and Windows when the platform supports the wait. Plain cancellation flags and limited backends use a 50 ms check. Caller deadlines can shorten any wait.
+
+The stdio MCP request reader uses the native cancellation signal when it receives a cancellation notification. Synchronous HTTPS readers that use Plasmite's cancellation handle can wake the network task while it opens the response or reads its body. Rust callers who supply an atomic flag keep a bounded check.
 
 Correctness never depends on a wake-up. A reader that never receives one can still read retained messages and detects gaps when writers overtake it. Removing wake-ups must leave non-timing tests passing.
 

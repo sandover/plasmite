@@ -189,6 +189,7 @@ pub struct Read {
     pub(super) start: ReadStart,
     pub(super) tags: Vec<String>,
     pub(super) cancel: Option<Arc<AtomicBool>>,
+    pub(super) cancel_signal: Option<Arc<crate::core::notify::CancelSignal>>,
 }
 
 impl Read {
@@ -197,6 +198,7 @@ impl Read {
             start: ReadStart::Default,
             tags: Vec::new(),
             cancel: None,
+            cancel_signal: None,
         }
     }
 
@@ -237,6 +239,16 @@ impl Read {
 
     pub fn cancel(mut self, flag: Arc<AtomicBool>) -> Self {
         self.cancel = Some(flag);
+        self.cancel_signal = None;
+        self
+    }
+
+    pub(crate) fn with_cancel_signal(
+        mut self,
+        signal: Arc<crate::core::notify::CancelSignal>,
+    ) -> Self {
+        self.cancel = Some(signal.flag());
+        self.cancel_signal = Some(signal);
         self
     }
 }
@@ -704,7 +716,7 @@ impl Pool {
             }
             (first, (!live).then_some(until.unwrap_or(newest)))
         };
-        Ok(TailState {
+        let state = TailState {
             cursor,
             ahead: VecDeque::new(),
             tags: read.tags,
@@ -717,7 +729,12 @@ impl Pool {
                 || upper.zip(first).is_some_and(|(last, first)| first > last),
             upper,
             failure: None,
-        })
+        };
+        #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+        if let Some(signal) = read.cancel_signal {
+            return Ok(state.with_cancel_signal(signal));
+        }
+        Ok(state)
     }
 }
 
@@ -1132,6 +1149,7 @@ impl TailState {
                         let interval = poll_interval;
                         let wait_for = wait_interval(wait_deadline, interval);
                         match notify.wait_for_generation(
+                            #[cfg(windows)]
                             self.cursor.observed_generation(),
                             wait_for,
                             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
@@ -1149,7 +1167,6 @@ impl TailState {
                 CursorResult::FellBehind => {
                     continue;
                 }
-                            #[cfg(windows)]
             }
         }
     }
@@ -1771,23 +1788,6 @@ mod tests {
     use std::time::Duration;
     use tempfile::tempdir;
 
-    #[test]
-    fn time_start_searches_across_chunks_and_a_wrap() {
-        let dir = tempdir().unwrap();
-        let mut pool = Pool::create(
-            dir.path().join("time.plasmite"),
-            PoolOptions::new(1024 * 1024),
-        )
-        .unwrap();
-        for seq in 1..=5000 {
-            let time = if seq == 4999 { 2 } else { 1 };
-            pool.append_json(&json!({}), &[], AppendOptions::new(time, Durability::Fast))
-                .unwrap();
-        }
-        let oldest = pool.bounds().unwrap().oldest_seq.unwrap();
-        assert!(oldest > 1 && 4999 - oldest > 1024);
-        let messages = pool.fetch(Read::since(Since::At(2))).unwrap();
-        let positions = messages
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
     fn follower_parks_after_reading_a_commit_with_a_stale_hint() {
@@ -1843,6 +1843,23 @@ mod tests {
         assert_eq!(message.seq, 2);
     }
 
+    #[test]
+    fn time_start_searches_across_chunks_and_a_wrap() {
+        let dir = tempdir().unwrap();
+        let mut pool = Pool::create(
+            dir.path().join("time.plasmite"),
+            PoolOptions::new(1024 * 1024),
+        )
+        .unwrap();
+        for seq in 1..=5000 {
+            let time = if seq == 4999 { 2 } else { 1 };
+            pool.append_json(&json!({}), &[], AppendOptions::new(time, Durability::Fast))
+                .unwrap();
+        }
+        let oldest = pool.bounds().unwrap().oldest_seq.unwrap();
+        assert!(oldest > 1 && 4999 - oldest > 1024);
+        let messages = pool.fetch(Read::since(Since::At(2))).unwrap();
+        let positions = messages
             .map(|message| {
                 let message = message.unwrap();
                 (message.seq, message.time)
