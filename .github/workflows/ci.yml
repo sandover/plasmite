@@ -57,6 +57,7 @@ jobs:
       packaging: ${{ steps.filter.outputs.packaging }}
       arm: ${{ steps.filter.outputs.arm }}
       windows: ${{ steps.filter.outputs.windows }}
+      windows_go: ${{ steps.filter.outputs.windows_go }}
       boundary: ${{ steps.filter.outputs.boundary }}
     steps:
       - uses: actions/checkout@v4
@@ -147,6 +148,8 @@ jobs:
               - 'scripts/node_pack_smoke.sh'
               - 'scripts/packaged_serve_smoke.py'
               - '.github/workflows/**'
+            windows_go:
+              - 'bindings/go/**'
             boundary:
               - 'build.rs'
               - 'Cargo.toml'
@@ -352,7 +355,8 @@ jobs:
     if: >-
       !cancelled()
       && (github.event_name != 'pull_request'
-          || needs.pr-paths.outputs.windows == 'true')
+          || needs.pr-paths.outputs.windows == 'true'
+          || needs.pr-paths.outputs.windows_go == 'true')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -391,6 +395,7 @@ jobs:
           cargo test --release --lib --bin plasmite @serialTests --test udp_transport --no-run
           cargo test --release --lib core::notify::windows::tests
           cargo test --release --lib commit_without_notification_is_recovered
+          cargo test --release --lib follower_parks_after_reading_a_commit_with_a_stale_hint
           cargo test --release --lib independent_registered_tail_reads_publications_and_cancels
           python -B scripts/check_plaintext_process_recovery.py .\target\release\plasmite.exe
           python -B scripts/check_plaintext_persisted_sectors.py .\target\release\plasmite.exe
@@ -404,6 +409,34 @@ jobs:
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
           cargo test --release --test udp_transport -- --test-threads=4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache: false
+      - name: Test the Go bindings
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+        run: |
+          bash scripts/stage_versioned_library.sh target/release
+          sdk_dir="$(cygpath -am target/release)"
+          # Cargo embeds the unversioned DLL name. Link Go against the versioned name.
+          exports="$(objdump -p "$sdk_dir/plasmite2.dll" | awk '
+            /^[[:space:]]*\[/ {
+              sub(/\r$/, "")
+              if ($NF ~ /^pls_[[:alnum:]_]+$/) print $NF
+            }
+          ')"
+          test -n "$exports"
+          printf 'EXPORTS\n%s\n' "$exports" > "$sdk_dir/plasmite2.def"
+          dlltool -D plasmite2.dll -d "$sdk_dir/plasmite2.def" -l "$sdk_dir/libplasmite2.dll.a"
+          export PATH="$PWD/target/release:/usr/bin:$PATH"
+          export PLASMITE_BIN="$sdk_dir/plasmite.exe"
+          export CGO_LDFLAGS="-L '$sdk_dir'"
+          # cgo uses the checkout's header and the DLL from this build.
+          export PKG_CONFIG=true.exe
+          cd bindings/go
+          go test -count=1 ./...
       - name: Local pool roundtrip smoke
         timeout-minutes: 1
         shell: pwsh
