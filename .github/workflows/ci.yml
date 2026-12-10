@@ -266,7 +266,7 @@ jobs:
   arm64-sdk-smoke:
     needs: [pr-paths]
     if: >-
-      always()
+      !cancelled()
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
@@ -278,7 +278,7 @@ jobs:
   armv7-sdk-smoke:
     needs: [pr-paths]
     if: >-
-      always()
+      !cancelled()
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
