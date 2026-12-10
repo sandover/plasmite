@@ -14,6 +14,42 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  main-paths:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      quick_only: ${{ steps.route.outputs.quick_only }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Choose checks for this push
+        id: route
+        env:
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_AFTER: ${{ github.sha }}
+        shell: bash
+        run: |
+          files="$RUNNER_TEMP/push-files"
+          if [[ "$PUSH_BEFORE" == 0000000000000000000000000000000000000000 ]] ||
+             ! git fetch --no-tags --depth=1 origin "$PUSH_BEFORE" ||
+             ! git diff --no-renames --name-only -z "$PUSH_BEFORE" "$PUSH_AFTER" -- > "$files" ||
+             [[ ! -s "$files" ]]; then
+            echo "Could not verify the changed paths. Running full CI."
+            exit 0
+          fi
+
+          # Keep docs that tests or release scripts read out of this list.
+          while IFS= read -r -d '' path; do
+            case "$path" in
+              .ergo/backlog.jsonl|.ergo/journal.jsonl|docs/README.md|docs/building.md|docs/record/architecture.md|docs/record/testing.md|docs/record/vision.md) ;;
+              *) echo "This push needs full CI."; exit 0 ;;
+            esac
+          done < "$files"
+          echo "quick_only=true" >> "$GITHUB_OUTPUT"
+          echo "Only backlog or prose files changed. Running the repository file check."
+      - name: Check repository files
+        if: steps.route.outputs.quick_only == 'true'
+        run: python3 scripts/check_repo_files.py
+
   plaintext-fuzz:
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
@@ -35,9 +71,10 @@ jobs:
           -max_len=32768 -timeout=3 -rss_limit_mb=512 -max_total_time=30
 
   json-sanitizers:
-    needs: [pr-paths]
+    needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
+      && needs.main-paths.outputs.quick_only != 'true'
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.json_codec == 'true')
@@ -272,9 +309,10 @@ jobs:
           if-no-files-found: ignore
 
   arm64-sdk-smoke:
-    needs: [pr-paths]
+    needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
+      && needs.main-paths.outputs.quick_only != 'true'
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
@@ -284,9 +322,10 @@ jobs:
       platform: linux_arm64
 
   armv7-sdk-smoke:
-    needs: [pr-paths]
+    needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
+      && needs.main-paths.outputs.quick_only != 'true'
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.arm == 'true')
     uses: ./.github/workflows/arm-sdk-smoke.yml
@@ -341,9 +380,10 @@ jobs:
         run: just abi-smoke bindings-test api-examples-smoke cross-artifact-smoke
 
   windows-arm64-package-candidates:
-    needs: [pr-paths]
+    needs: [pr-paths, main-paths]
     if: >-
       ${{ !cancelled()
+      && needs.main-paths.outputs.quick_only != 'true'
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request' || needs.pr-paths.outputs.windows == 'true') }}
     uses: ./.github/workflows/windows-arm64-package-candidates.yml
@@ -351,9 +391,10 @@ jobs:
       source_sha: ${{ github.sha }}
 
   windows-smoke:
-    needs: [pr-paths]
+    needs: [pr-paths, main-paths]
     if: >-
       !cancelled()
+      && needs.main-paths.outputs.quick_only != 'true'
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.windows == 'true'
           || needs.pr-paths.outputs.windows_go == 'true')
@@ -480,7 +521,8 @@ jobs:
           if-no-files-found: ignore
 
   full:
-    if: github.event_name != 'pull_request'
+    needs: [main-paths]
+    if: ${{ !cancelled() && github.event_name != 'pull_request' && needs.main-paths.outputs.quick_only != 'true' }}
     runs-on: ${{ matrix.os }}
     env:
       GOCACHE: ${{ github.workspace }}/.cache/go-build
