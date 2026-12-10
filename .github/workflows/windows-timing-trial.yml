@@ -1,4 +1,4 @@
-name: Windows timing trial
+name: Windows ARM64 remote test timing trial
 
 on:
   push:
@@ -8,43 +8,6 @@ permissions:
   contents: read
 
 jobs:
-  windows-smoke:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          save-if: "false"
-      - name: Time Rust test builds
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          rustc -vV
-          cargo build --release --locked --timings
-          cargo test --release --locked --lib --no-run --timings
-          cargo test --release --locked --bin plasmite --no-run --timings
-          cargo test --release --locked --test secure_sharing --test udp_transport --no-run --timings
-      - name: Time secure sharing phases
-        shell: pwsh
-        run: cargo test --release --locked --test secure_sharing -- --nocapture
-      - name: Compare UDP test concurrency
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($threads in @(1, 4, 4, 1, 1, 4)) {
-            $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
-            cargo test --release --locked --test udp_transport -- --test-threads=$threads
-            Write-Host "UDP timing: threads=$threads, seconds=$($elapsed.Elapsed.TotalSeconds)"
-          }
-      - uses: actions/upload-artifact@v4
-        if: "${{ !cancelled() }}"
-        with:
-          name: windows-x64-cargo-timings
-          path: target/cargo-timings/*.html
-          if-no-files-found: ignore
   candidate-packages:
     runs-on: windows-11-arm
     steps:
@@ -56,17 +19,25 @@ jobs:
         with:
           key: windows-arm64-candidates
           save-if: "false"
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.13"
-          architecture: arm64
-      - uses: astral-sh/setup-uv@v5
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-          architecture: arm64
-          cache: npm
-          cache-dependency-path: bindings/node/package-lock.json
-      - name: Time the native ARM64 candidate pipeline
+      - name: Compare concurrency for the release remote integration target
         shell: pwsh
-        run: ./scripts/stage_windows_arm64_packages.ps1
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          $install = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.ARM64 -property installationPath
+          if (-not $install) { throw 'The runner lacks the Visual C++ ARM64 toolset' }
+          & (Join-Path $install 'Common7\Tools\Launch-VsDevShell.ps1') -Arch arm64 -HostArch arm64 -SkipAutomaticLocation
+          $env:Path = (Join-Path $env:VCToolsInstallDir 'bin\Hostarm64\arm64') + ';' + $env:Path
+          rustc -vV
+          cargo test --release --locked --target aarch64-pc-windows-msvc --test remote_integration --no-run
+          $PSNativeCommandUseErrorActionPreference = $false
+          $failures = 0
+          foreach ($threads in @(1, 4, 4, 1, 1, 4)) {
+            $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
+            cargo test --release --locked --target aarch64-pc-windows-msvc --test remote_integration -- --test-threads=$threads
+            $result = $LASTEXITCODE
+            Write-Host "Remote integration timing: threads=$threads, seconds=$($elapsed.Elapsed.TotalSeconds), exit=$result"
+            if ($result -ne 0) { $failures++ }
+          }
+          if ($failures) { throw "$failures remote integration runs failed" }
