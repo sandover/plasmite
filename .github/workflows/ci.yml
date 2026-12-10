@@ -8,6 +8,11 @@ on:
   schedule:
     - cron: "0 8 * * *"
 
+# Supersede runs on the same pull request. Other events each have their own group.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   plaintext-fuzz:
     if: github.event_name == 'pull_request' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -32,7 +37,7 @@ jobs:
   json-sanitizers:
     needs: [pr-paths]
     if: >-
-      always()
+      !cancelled()
       && github.event_name != 'schedule'
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.json_codec == 'true')
@@ -345,7 +350,7 @@ jobs:
   windows-smoke:
     needs: [pr-paths]
     if: >-
-      always()
+      !cancelled()
       && (github.event_name != 'pull_request'
           || needs.pr-paths.outputs.windows == 'true')
     runs-on: windows-latest
