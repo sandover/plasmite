@@ -16,7 +16,7 @@ Run `just fmt` to apply Rust formatting. `just check` reports formatting differe
 
 For local checks, install `just`, `jq`, Python 3, Go and the Rust and C toolchains from the [build guide](../building.md). Run `npm ci` in `bindings/node` before the integration checks. Install `cargo-audit` before `just audit`, and give it network access to refresh the advisory database.
 
-On pushes to `main`, GitHub checks the paths changed by the whole push. If the push changes only the Ergo backlog or prose on the workflow's allowlist, it runs the repository file check and the independent dependency audit. Other pushes run full CI. To request full CI for the current `main`, open the `ci` workflow in GitHub Actions and choose **Run workflow**.
+On pushes to `main`, GitHub checks the paths changed by the whole push. Backlog and allowlisted prose changes run the repository file check. A small list of platform-specific files adds the existing checks for the affected platforms. Linux includes x64, ARM64 and ARMv7, and Windows includes x64 and ARM64. If the push touches shared code or any unlisted file, or CI cannot read the diff, it runs the full suite. The independent dependency audit runs on every push. To request full CI for the current `main`, open the `ci` workflow in GitHub Actions and choose **Run workflow**.
 
 ## Rust test targets
 
