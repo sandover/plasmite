@@ -14,7 +14,7 @@ Short recipes for everyday tasks, from the shell and from Python, Node and Go. T
 - [Share a pool with a teammate](#share-a-pool-with-a-teammate)
 - [Collect sensor readings over UDP](#collect-sensor-readings-over-udp)
 - [Connect a sensor over serial](#connect-a-sensor-over-serial)
-- [Run a collector at boot](#run-a-collector-at-boot)
+- [Run a sensor script at boot](#run-a-sensor-script-at-boot)
 - [Record TouchOSC messages](#record-touchosc-messages)
 - [Ask a question and wait for the answer](#ask-a-question-and-wait-for-the-answer)
 - [Save a checkpoint in a library](#save-a-checkpoint-in-a-library)
@@ -135,25 +135,27 @@ Follow the [pool-sharing walkthrough](record/serving.md#share-your-first-pool) t
 
 ## Collect sensor readings over UDP
 
+This recipe runs Plasmite on both ends of the link. For a microcontroller that sends readings without Plasmite, start with [Send readings from a microcontroller](devices.md).
+
 ```bash
 plasmite pool create sensors
-plasmite serve --udp-follow                                                  # collector
+plasmite serve --udp-follow                                                  # server
 plasmite follow udp://127.0.0.1:9701/sensors --since oldest                   # dashboard, in another terminal
 plasmite feed udp://127.0.0.1:9701/sensors --tag sensor '{"temp_c": 21.4}'      # sensor, in a third terminal
 ```
 
-The default listener accepts only local traffic at `127.0.0.1:9701`. A successful send confirms the operating system accepted the datagram. Readings can disappear, duplicate or arrive out of order. Anyone who can reach a listener with `--udp-follow` can read and write. Use UDP on a trusted network for frequent readings, where the next reading makes up for a lost one. See the [UDP serving guide](record/serving.md#send-and-read-over-udp) for addresses and size limits.
+`--udp` lets UDP clients send; `--udp-follow` also lets them read, and turns on `--udp`. The default listener accepts only local traffic at `127.0.0.1:9701`. A successful send confirms the operating system accepted the datagram. Readings can disappear, duplicate or arrive out of order. Anyone who can reach a listener with `--udp-follow` can read and write. Use UDP on a trusted network for frequent readings, where the next reading makes up for a lost one. See the [UDP serving guide](record/serving.md#send-and-read-over-udp) for addresses and size limits.
 
 ### Send JSON without Plasmite on the device
 
-Start the collector above. From another terminal, send the pool name, one zero byte, and a JSON object containing `data`.
+Start the server above. From another terminal, send the pool name, one zero byte, and a JSON object containing `data`.
 
 ```sh
 printf 'sensors\0{"data":{"temp_c":21.4},"tags":["sensor"]}' | nc -u -w1 127.0.0.1 9701
 plasmite fetch sensors --last 1
 ```
 
-To accept readings from other machines, start the collector with `--udp=0.0.0.0:9701` or the host's network address, and send to that address. For device code, send the same bytes in one UDP datagram. [Wire format](../spec/udp/v2/SPEC.md#feed-messages)
+To accept readings from other machines, add `--udp=0.0.0.0:9701` or the host's network address to `serve`, and send to the host's network address. For device code, send the same bytes in one UDP datagram; [Send readings from a microcontroller](devices.md) has MicroPython and Arduino examples. [Wire format](../spec/udp/v2/SPEC.md#feed-messages)
 
 ### Send raw bytes without Plasmite on the device
 
@@ -180,9 +182,9 @@ plasmite follow readings
 
 Run the third command in another terminal. Substitute your serial device path for `/dev/ttyACM0`. The bridge stores readings in `readings` and sends new messages from `commands` back to the device. It uses 460,800 baud by default. Set `--baud` to one of `9600`, `19200`, `38400`, `57600`, `115200`, `230400` or `460800`. Change the 512-byte outbound limit with `--max-frame`. The bridge skips malformed input and oversized commands, and prints counts when it stops. If the device disconnects, run `bridge` again after reconnecting. Each start listens for commands written after startup. Check the device state before resending a command interrupted by a disconnect. [Serial frame contract](../spec/udp/v2/SPEC.md#serial-frames)
 
-## Run a collector at boot
+## Run a sensor script at boot
 
-On a Raspberry Pi or other Linux sensor host, let systemd start your collector and restart it if it fails. First create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite --dir /home/sensors/.plasmite/pools feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's.
+Devices that send over UDP need no script: [install the server](devices.md#keep-the-host-running) with its UDP option instead. When readings come from a program on the host, such as a script that polls a sensor wired to a Raspberry Pi, let systemd start the script and restart it if it fails. First create an executable `/home/sensors/collect.sh` for the `sensors` account. Its commands can pipe readings to `plasmite --dir /home/sensors/.plasmite/pools feed sensors --create`. Use absolute paths for binaries if the service's search path differs from your shell's.
 
 Save `/etc/systemd/system/sensor-collector.service`:
 

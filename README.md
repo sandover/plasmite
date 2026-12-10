@@ -74,22 +74,31 @@ Devices can join pools in two ways.
 
 ### Send without Plasmite on the device
 
-A microcontroller or sensor can send readings without Plasmite installed. Send a UDP datagram, or a frame over a USB serial line or UART, to a Plasmite host, which stores it as a message.
+A microcontroller can send readings without Plasmite installed. It sends each reading over Wi-Fi to a machine that runs Plasmite, the pool host, which stores it in a pool. Boards on USB serial work too.
+
+On the pool host:
 
 ```bash
 pls pool create sensors
-pls serve --udp                                                        # terminal 1: UDP port 9701 and authenticated HTTPS port 9743
-printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 127.0.0.1 9701   # terminal 2: what a device sends
-pls follow sensors --since oldest                                      # prints a line like 12:30:55  #1  {"temp_c":21.4}, then waits
+pls serve --udp=0.0.0.0:9701     # terminal 1: accept readings from your network
+pls follow sensors               # terminal 2: prints a line like 12:30:55  #1  {"temp_c":21.4}
 ```
 
-Bare `--udp` listens only on `127.0.0.1`; use `--udp=IP:PORT` to accept devices on your network. UDP has no authentication and can drop datagrams, so use it on a trusted network. Serial devices connect through `pls bridge` on macOS and Linux. The [wire protocol](spec/udp/v2/SPEC.md) specifies both formats for writing a device-side sender.
+On the device, for example an ESP32 running MicroPython:
+
+```python
+import socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+sock.sendto(b'sensors\0{"data":{"temp_c":21.4}}', ("192.168.1.20", 9701))
+```
+
+A datagram holds the pool name, a zero byte, then a JSON object whose `data` becomes the message. UDP has no authentication and can drop datagrams, so use it on a trusted network. [Send readings from a microcontroller](docs/devices.md) walks through Wi-Fi setup, Arduino code, serial links and keeping the pool host running at boot.
 
 ### Run Plasmite on the device
 
 A Linux board can run Plasmite and keep its own pools. Readings then survive program restarts and network outages, and programs on the board share them without a network. Linux ARM64 has release archives and native Python and npm packages. Raspberry Pi hardware support and the 32-bit ARMv7 build remain in preview. [Raspberry Pi setup](docs/record/distribution.md#raspberry-pi-and-linux-armv7)
 
-The [cookbook](docs/cookbook.md#collect-sensor-readings-over-udp) has recipes for sensors, serial links and running a collector at boot.
+The [cookbook](docs/cookbook.md#collect-sensor-readings-over-udp) has more recipes for sensors, serial links and scripts that start at boot.
 
 ## Using pools
 

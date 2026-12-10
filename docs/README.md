@@ -10,6 +10,7 @@ New to Plasmite? Start with the [README](../README.md): it explains the model in
 | Copy a recipe for a common task | [Cookbook](cookbook.md) |
 | Open a pool, resume a read or wait for a tagged reply | [API examples](api-examples.md) |
 | Let AI agents coordinate through pools | [Plasmite for agents](agents.md) |
+| Send sensor readings from a microcontroller | [Send readings from a microcontroller](devices.md) |
 | Predict what a command does: pool references, reads, formats, exit codes | [CLI guide](cli.md) |
 | Share pools, connect a browser or AI client, or fix access | [Serving](record/serving.md) |
 | Compare the command line and language interfaces for a workload | [Performance scenarios and evidence](performance/README.md) |

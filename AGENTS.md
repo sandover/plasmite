@@ -45,6 +45,7 @@ docs/
 ├── cookbook.md                                — Task-oriented examples; read when you want copy/paste CLI workflows
 ├── agents.md                                  — Read when connecting AI agents through MCP or designing agent handoffs
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
+├── devices.md                                 — Read when sending readings from a microcontroller over UDP or serial, or keeping a pool host running
 ├── performance/README.md                      — Read for the latest scorecard, release comparison, and links to focused measurements
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
 ├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
