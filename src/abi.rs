@@ -10,8 +10,9 @@
 //! Invariants: Error kinds map 1:1 with core error kinds.
 #![allow(clippy::result_large_err)]
 
-use crate::abi_remote::{PoolHandle, RemoteFrames};
+use crate::abi_remote::{PoolHandle, ReadWake, RemoteFrames};
 use crate::api::internal::UdpPoolTransport;
+use crate::api::notify::{PoolSubscription, SharedPoolWaiters};
 use crate::api::{
     Feed, LocalClient, PoolOptions, PoolRef, Read, RemotePool, Since, TailOutcome, TailState,
 };
@@ -25,7 +26,7 @@ use std::os::raw::c_char;
 use std::path::PathBuf;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 #[path = "abi_async.rs"]
@@ -50,8 +51,10 @@ pub struct pls_pool {
 pub struct pls_reader {
     state: Mutex<StreamState>,
     cancel: Arc<CancelSignal>,
-    _subscription: Option<crate::api::notify::PoolSubscription>,
+    subscription: OnceLock<PoolSubscription>,
 }
+
+static READ_WAITERS: OnceLock<SharedPoolWaiters> = OnceLock::new();
 
 enum StreamState {
     Local { pool: Arc<Pool>, state: TailState },
@@ -1326,7 +1329,7 @@ fn open_text_with(
     let stream = Box::new(pls_reader {
         state: Mutex::new(state),
         cancel,
-        _subscription: None,
+        subscription: OnceLock::new(),
     });
     unsafe {
         *out = Box::into_raw(stream);
@@ -1420,10 +1423,6 @@ pub extern "C" fn pls_internal_local_async_read(
     out: *mut *mut pls_reader,
     error: *mut *mut pls_error,
 ) -> i32 {
-    use crate::api::notify::SharedPoolWaiters;
-    use std::sync::OnceLock;
-
-    static WAITERS: OnceLock<SharedPoolWaiters> = OnceLock::new();
     if out.is_null() {
         return fail(
             error,
@@ -1440,11 +1439,13 @@ pub extern "C" fn pls_internal_local_async_read(
         };
         let read = parse_read(options)?;
         let (pool, subscription) = if live {
-            let (pool, sub) = WAITERS.get_or_init(SharedPoolWaiters::default).subscribe(
-                source,
-                || source.reopen().map(Arc::new),
-                move |removed| wake(token, removed),
-            )?;
+            let (pool, sub) = READ_WAITERS
+                .get_or_init(SharedPoolWaiters::default)
+                .subscribe(
+                    source,
+                    || source.reopen().map(Arc::new),
+                    move |removed| wake(token, removed),
+                )?;
             (pool, Some(sub))
         } else {
             (Arc::new(source.reopen()?), None)
@@ -1454,7 +1455,7 @@ pub extern "C" fn pls_internal_local_async_read(
         Ok(Box::new(pls_reader {
             state: Mutex::new(StreamState::Local { pool, state }),
             cancel,
-            _subscription: subscription,
+            subscription: subscription.map(OnceLock::from).unwrap_or_default(),
         }))
     })();
     match result {
@@ -1463,6 +1464,38 @@ pub extern "C" fn pls_internal_local_async_read(
             0
         }
         Err(err) => fail(error, err),
+    }
+}
+
+/// Register one readiness hint for this reader's lifetime. Callers must
+/// still try a nonblocking read before waiting for the next hint.
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_reader_watch(
+    stream: *const pls_reader,
+    wake: ReadWake,
+    token: u64,
+) -> bool {
+    let Some(stream) = (unsafe { stream.as_ref() }) else {
+        return false;
+    };
+    let Ok(state) = stream.state.lock() else {
+        return false;
+    };
+    match &*state {
+        StreamState::Local { pool, .. } => {
+            if stream.subscription.get().is_some() {
+                return false;
+            }
+            READ_WAITERS
+                .get_or_init(SharedPoolWaiters::default)
+                .subscribe(
+                    pool,
+                    || Ok(pool.clone()),
+                    move |removed| wake(token, removed),
+                )
+                .is_ok_and(|(_, subscription)| stream.subscription.set(subscription).is_ok())
+        }
+        StreamState::Remote(reader) => reader.watch(wake, token),
     }
 }
 

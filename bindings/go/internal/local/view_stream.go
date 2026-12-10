@@ -64,7 +64,7 @@ func (s *stream) NextMany(ctx context.Context, max int) ([]*api.Message, error) 
 	if max < 1 {
 		return nil, invalidArgumentError("batch count must be positive")
 	}
-	messages, err := readStream(ctx, s.reading, func(wait uint64) (*[]*api.Message, int, error) {
+	messages, err := readStream(ctx, s, func(wait uint64) (*[]*api.Message, int, error) {
 		owners := make([]*C.pls_message_t, max)
 		var count C.size_t
 		var nativeErr *C.pls_error_t
@@ -106,12 +106,12 @@ func (s *stream) NextMany(ctx context.Context, max int) ([]*api.Message, error) 
 }
 
 // Next blocks until a view arrives, the context ends, or this finite stream
-// finishes. Close interrupts an idle read. A cancellable context bounds each wait.
+// finishes. Close interrupts an idle read.
 func (s *viewStream) Next(ctx context.Context) (*messageView, error) {
 	if s == nil || s.stream == nil {
 		return nil, closedError("stream")
 	}
-	return readStream(ctx, s.stream.reading, s.nextWait)
+	return readStream(ctx, s.stream, s.nextWait)
 }
 func (s *viewStream) Close() {
 	if s != nil && s.stream != nil {

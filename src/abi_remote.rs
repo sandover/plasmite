@@ -5,7 +5,7 @@ use crate::core::notify::CancelSignal;
 use crate::core::pool::Durability;
 use crate::view::MessageView;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::Duration;
 
 pub(crate) enum PoolHandle {
@@ -87,10 +87,13 @@ impl PoolHandle {
 
 // The HTTP decoder can be partway through a frame when a caller's wait expires.
 // Keep that read in flight, and resume waiting for its result on the next call.
+pub(super) type ReadWake = extern "C" fn(u64, bool);
+
 pub(super) struct RemoteFrames {
     replies: mpsc::Receiver<Result<Option<FrameRef>, Error>>,
     cancel: Arc<CancelSignal>,
     buffered_bytes: Arc<AtomicUsize>,
+    wake: Arc<OnceLock<(ReadWake, u64)>>,
     worker: std::thread::Thread,
     staged: Option<FrameRef>,
     complete: bool,
@@ -105,6 +108,8 @@ impl RemoteFrames {
         const READ_AHEAD_BYTES: usize = 4 * 1024 * 1024;
         let (reply, replies) = mpsc::sync_channel(32);
         let buffered_bytes = Arc::new(AtomicUsize::new(0));
+        let wake = Arc::new(OnceLock::<(ReadWake, u64)>::new());
+        let notify = wake.clone();
         let queued = Arc::clone(&buffered_bytes);
         let cancelled = Arc::clone(&cancel);
         let worker = std::thread::Builder::new()
@@ -116,7 +121,13 @@ impl RemoteFrames {
                     if let Ok(Some(frame)) = &result {
                         queued.fetch_add(frame.payload.len(), Ordering::AcqRel);
                     }
-                    if reply.send(result).is_err() || finished {
+                    if reply.send(result).is_err() {
+                        break;
+                    }
+                    if let Some((wake, token)) = notify.get() {
+                        wake(*token, false);
+                    }
+                    if finished {
                         break;
                     }
                     // Count alone would let a stream queue 32 large messages.
@@ -136,11 +147,16 @@ impl RemoteFrames {
             replies,
             cancel,
             buffered_bytes,
+            wake,
             worker: worker.thread().clone(),
             staged: None,
             complete: false,
             failure: None,
         })
+    }
+
+    pub(super) fn watch(&self, wake: ReadWake, token: u64) -> bool {
+        self.wake.set((wake, token)).is_ok()
     }
 
     pub(super) fn next<T>(

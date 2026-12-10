@@ -191,7 +191,7 @@ func TestClientConcurrentOpenAndClose(t *testing.T) {
 }
 
 func TestReadNextWithBackgroundWaitsWithoutDeadline(t *testing.T) {
-	_, err := readNext(context.Background(), func(wait uint64) (*int, int, error) {
+	_, err := readNext(context.Background(), nil, nil, func(wait uint64) (*int, int, error) {
 		if wait != math.MaxUint64 {
 			t.Fatalf("idle read asked to wake after %d ms", wait)
 		}
@@ -199,6 +199,41 @@ func TestReadNextWithBackgroundWaitsWithoutDeadline(t *testing.T) {
 	})
 	if err != io.EOF {
 		t.Fatalf("read completion: got %v, want EOF", err)
+	}
+}
+
+func TestReadNextWaitsForSignalOrCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	wake := &readerWake{changed: make(chan struct{}, 1)}
+	attempts := make(chan uint64, 2)
+	done := make(chan error, 1)
+	go func() {
+		_, err := readNext(ctx, wake, nil, func(wait uint64) (*int, int, error) {
+			attempts <- wait
+			return nil, 0, nil
+		})
+		done <- err
+	}()
+	select {
+	case wait := <-attempts:
+		if wait != 0 {
+			t.Fatalf("native read blocked for %d ms", wait)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("native read did not start")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if err != context.Canceled {
+			t.Fatalf("wrong cancellation: %v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancel did not wake the read")
+	}
+	if len(attempts) != 0 {
+		t.Fatal("reader tried again without a signal")
 	}
 }
 

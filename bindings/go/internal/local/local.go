@@ -68,10 +68,13 @@ type Pool struct {
 // stream serializes native reads and Close. A stream must not be copied.
 // Pass a context to Next to bound its wait. Close interrupts an idle read and stops subsequent reads.
 type stream struct {
-	closeMu sync.Mutex
-	mu      sync.Mutex
-	reading chan struct{}
-	ptr     *C.pls_reader_t
+	closeMu        sync.Mutex
+	mu             sync.Mutex
+	reading        chan struct{}
+	closed         chan struct{}
+	ptr            *C.pls_reader_t
+	wake           *readerWake
+	watchAttempted bool
 }
 
 type Durability = api.Durability
@@ -316,11 +319,17 @@ func (s *stream) Close() {
 	if s.ptr == nil {
 		return
 	}
+	if s.closed != nil {
+		close(s.closed)
+	}
 	C.pls_reader_cancel(s.ptr)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	C.pls_reader_free(s.ptr)
 	s.ptr = nil
+	if s.wake != nil {
+		readerWatches.Delete(s.wake.token)
+	}
 }
 
 func (s *stream) nextWait(wait uint64) ([]byte, int, error) {

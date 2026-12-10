@@ -100,36 +100,36 @@ func (p *Pool) openRead(finite bool, opts []api.ReadOption) (*stream, error) {
 	if status != 0 {
 		return nil, fromCError(nativeErr)
 	}
-	return &stream{ptr: reader, reading: make(chan struct{}, 1)}, nil
+	return &stream{ptr: reader, reading: make(chan struct{}, 1), closed: make(chan struct{})}, nil
 }
 
 func (s *stream) Next(ctx context.Context) (*api.Message, error) {
 	if s == nil {
 		return nil, closedError("stream")
 	}
-	return readStream(ctx, s.reading, s.nextMessage)
+	return readStream(ctx, s, s.nextMessage)
 }
 
-func readStream[T any](ctx context.Context, reading chan struct{}, poll func(uint64) (*T, int, error)) (*T, error) {
+func readStream[T any](ctx context.Context, s *stream, poll func(uint64) (*T, int, error)) (*T, error) {
 	if ctx == nil {
 		return nil, invalidArgumentError("context is nil")
 	}
-	if reading == nil {
+	if s.reading == nil {
 		return nil, closedError("stream")
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	select {
-	case reading <- struct{}{}:
-		defer func() { <-reading }()
+	case s.reading <- struct{}{}:
+		defer func() { <-s.reading }()
 	default:
 		return nil, &Error{Kind: ErrorBusy, Message: "another read is pending"}
 	}
-	return readNext(ctx, poll)
+	return readNext(ctx, s.watch(ctx), s.closed, poll)
 }
 
-func readNext[T any](ctx context.Context, poll func(uint64) (*T, int, error)) (*T, error) {
+func readNext[T any](ctx context.Context, wake *readerWake, closed <-chan struct{}, poll func(uint64) (*T, int, error)) (*T, error) {
 	if ctx == nil {
 		return nil, invalidArgumentError("context is nil")
 	}
@@ -138,9 +138,19 @@ func readNext[T any](ctx context.Context, poll func(uint64) (*T, int, error)) (*
 			return nil, err
 		}
 		waitMS := uint64(math.MaxUint64)
-		// A context can cancel one Next without closing the native reader.
+		if wake != nil && wake.removed.Load() {
+			// Keep using the opened reader if its pathname stopped resolving.
+			wake = nil
+		}
 		deadline, hasDeadline := ctx.Deadline()
-		if hasDeadline || ctx.Done() != nil {
+		if wake != nil {
+			select {
+			case <-wake.changed:
+			default:
+			}
+			waitMS = 0
+		} else if hasDeadline || ctx.Done() != nil {
+			// Older libraries and unavailable watchers still bound the native wait.
 			wait := 50 * time.Millisecond
 			if hasDeadline {
 				remaining := time.Until(deadline)
@@ -162,6 +172,18 @@ func readNext[T any](ctx context.Context, poll func(uint64) (*T, int, error)) (*
 			return nil, io.EOF
 		case 3:
 			return nil, closedError("stream")
+		}
+		if wake != nil {
+			if wake.removed.Load() {
+				continue
+			}
+			select {
+			case <-wake.changed:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-closed:
+				return nil, closedError("stream")
+			}
 		}
 	}
 }
