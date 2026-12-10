@@ -307,6 +307,12 @@ pub struct AsyncUdpRead {
 impl AsyncUdpRead {
     pub async fn open(pool: &UdpPool, read: Read, live: bool) -> Result<Self, Error> {
         let follow = pool.reader(read, live, admit_view)?;
+        // Windows may keep blocking mode per duplicated handle, so set it on
+        // the original too. Immediate reads use the original descriptor.
+        follow
+            .socket_ref()?
+            .set_nonblocking(true)
+            .map_err(|error| socket_error("UDP socket setup failed", error))?;
         let socket = follow
             .socket_ref()?
             .try_clone()
@@ -406,8 +412,8 @@ impl AsyncUdpRead {
             return Ok(None);
         }
         self.follow.renew_if_due()?;
-        // The async socket and the original descriptor share nonblocking mode.
-        // Check the socket once, even before Tokio has seen its readiness event.
+        // The original descriptor is nonblocking. Check it once, even before
+        // Tokio has seen its readiness event.
         let length = match self.follow.socket_ref()?.recv(&mut self.buffer) {
             Ok(length) => length,
             Err(error) if is_timeout(&error) || error.kind() == io::ErrorKind::Interrupted => {

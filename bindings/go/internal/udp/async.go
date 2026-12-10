@@ -43,6 +43,7 @@ func readAsync(ctx context.Context, ptr *C.pls_udp_follow_t) (C.pls_go_udp_next_
 
 //export plsGoUdpEvent
 func plsGoUdpEvent(token C.uint64_t, result *C.pls_go_udp_next_t) {
-	value, _ := udpReads.Load(uint64(token))
-	value.(chan C.pls_go_udp_next_t) <- *result
+	if value, ok := udpReads.Load(uint64(token)); ok {
+		value.(chan C.pls_go_udp_next_t) <- *result
+	}
 }
