@@ -62,13 +62,9 @@ impl NotifyHandle {
     }
 
     pub fn wait(&mut self, timeout: Duration) -> NotifyWait {
-        let observed = match &self.inner {
-            Source::Progress { observed, .. } => *observed,
-            #[cfg(not(any(target_os = "linux", windows)))]
-            Source::Semaphore(_) => 0,
-        };
         match self.wait_for_generation(
-            observed,
+            #[cfg(windows)]
+            self.observed_progress().unwrap_or_default(),
             timeout,
             #[cfg(any(target_os = "linux", target_os = "macos", windows))]
             None,
@@ -81,7 +77,7 @@ impl NotifyHandle {
 
     pub(crate) fn wait_for_generation(
         &mut self,
-        expected: u64,
+        #[cfg(windows)] sequence: u64,
         timeout: Duration,
         #[cfg(any(target_os = "linux", target_os = "macos", windows))] cancel: Option<
             &crate::core::notify::CancelSignal,
@@ -91,15 +87,19 @@ impl NotifyHandle {
             #[cfg(not(any(target_os = "linux", windows)))]
             Source::Semaphore(semaphore) => semaphore.wait(timeout),
             Source::Progress { watch, observed } => {
+                // A local reader samples the hint before checking for work.
+                // After an interrupted append it can lag the checked control.
                 #[cfg(target_os = "macos")]
                 let result = if let Some(cancel) = cancel {
-                    cancel.wait(watch, expected, timeout)
+                    cancel.wait(watch, *observed, timeout)
                 } else {
-                    watch.wait(expected, timeout)
+                    watch.wait(*observed, timeout)
                 };
                 #[cfg(not(target_os = "macos"))]
                 let result = watch.wait(
-                    expected,
+                    #[cfg(windows)]
+                    sequence,
+                    *observed,
                     timeout,
                     #[cfg(any(target_os = "linux", windows))]
                     cancel,

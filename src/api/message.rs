@@ -1149,6 +1149,7 @@ impl TailState {
                 CursorResult::FellBehind => {
                     continue;
                 }
+                            #[cfg(windows)]
             }
         }
     }
@@ -1787,6 +1788,61 @@ mod tests {
         assert!(oldest > 1 && 4999 - oldest > 1024);
         let messages = pool.fetch(Read::since(Since::At(2))).unwrap();
         let positions = messages
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn follower_parks_after_reading_a_commit_with_a_stale_hint() {
+        if !crate::core::notify::shared_address_available() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("stale-hint.plasmite");
+        let pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+        let mut reader = pool.follow_view(Read::new()).unwrap();
+        let child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "core::text_pool::tests::process_interruption_exposes_only_published_plaintext_records",
+            ])
+            .env("PLASMITE_TEXT_INTERRUPT_TEST_POOL", &path)
+            .env("PLASMITE_TEST_INTERRUPT_TEXT_APPEND", "published")
+            .output()
+            .unwrap();
+        assert_eq!(child.status.code(), Some(93));
+        assert_eq!(pool.progress_watch().unwrap().generation(), 0);
+        assert_eq!(reader.next_view().unwrap().unwrap().seq, 1);
+
+        let mut scans = 0;
+        let outcome = reader
+            .0
+            .state
+            .next_wait_using(
+                Some(Duration::from_millis(50)),
+                None,
+                |cursor, expected, _| {
+                    scans += 1;
+                    // Allow occasional spurious wakes, but fail a busy loop at
+                    // the read boundary instead of relying on CPU measurements.
+                    assert!(scans <= 8, "reader repeatedly woke on an unchanged hint");
+                    cursor.next_snapshot(&pool, expected)
+                },
+                super::select_view,
+            )
+            .unwrap();
+        assert!(matches!(outcome, TailOutcome::WaitExpired));
+
+        let mut writer = Pool::open(&path).unwrap();
+        writer
+            .feed(&json!({"next": true}), super::Feed::new())
+            .unwrap();
+        let ReadStatus::Message(message) = reader
+            .poll_selected(Duration::from_secs(2), super::select_view)
+            .unwrap()
+        else {
+            panic!("follower missed the next append");
+        };
+        assert_eq!(message.seq, 2);
+    }
+
             .map(|message| {
                 let message = message.unwrap();
                 (message.seq, message.time)

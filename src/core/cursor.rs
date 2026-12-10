@@ -79,6 +79,7 @@ impl Cursor {
         self.observed_header = None;
     }
 
+    #[cfg(windows)]
     pub(crate) fn observed_generation(&self) -> u64 {
         self.observed_header.map_or(0, |header| header.newest_seq)
     }

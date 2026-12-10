@@ -1168,11 +1168,12 @@ impl ProgressWatch {
     #[cfg(windows)]
     pub(crate) fn wait(
         &self,
+        sequence: u64,
         expected: u64,
         timeout: std::time::Duration,
         cancel: Option<&notify::CancelSignal>,
     ) -> Result<notify::WaitOutcome, notify::NotifyError> {
-        notify::windows::wait_for_event(&self.identity, expected, timeout, cancel, || {
+        notify::windows::wait_for_event(&self.identity, sequence, timeout, cancel, || {
             text_pool::hint_word(&self.mmap).load(Ordering::Acquire)
                 == text_pool::hint_bits(expected)
         })
