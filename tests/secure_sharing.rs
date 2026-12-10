@@ -14,6 +14,13 @@ use server::TestServer;
 #[test]
 fn native_key_connects_and_reuses_server_identity()
 -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let start = std::time::Instant::now();
+    let mark = |phase| {
+        eprintln!(
+            "secure-sharing timing: {phase}: {:.3}s",
+            start.elapsed().as_secs_f64()
+        )
+    };
     let temp = tempfile::tempdir()?;
     let pool_dir = temp.path().join("pools");
     let client_home = temp.path().join("client");
@@ -31,6 +38,7 @@ fn native_key_connects_and_reuses_server_identity()
     let credentials = client_home.join(".config/plasmite/connections.json");
 
     let server = TestServer::start_with_args_and_scheme(&pool_dir, &[], "https");
+    mark("initial server ready");
     let url = server.base_url.clone();
     assert!(
         ureq::get(&format!("{}/pools", server.local_url))
@@ -95,6 +103,7 @@ fn native_key_connects_and_reuses_server_identity()
     assert!(unauthorised.list_pools().is_err());
     assert_eq!(access::status(&url)?.accepted, Some(true));
 
+    mark("initial access cases complete");
     let replacement_invite = std::process::Command::new(env!("CARGO_BIN_EXE_plasmite"))
         .args([
             "--dir",
@@ -117,8 +126,10 @@ fn native_key_connects_and_reuses_server_identity()
         .ok_or("missing replacement access key")?;
     let lock_path = credentials.with_file_name("connections.lock");
     std::fs::remove_file(&lock_path)?;
+    mark("before failed credentials save");
     std::fs::create_dir(&lock_path)?;
     let failed_save = access::connect(&url, replacement_key);
+    mark("after failed credentials save");
     std::fs::remove_dir(&lock_path)?;
     assert!(failed_save.is_err());
     assert_eq!(
@@ -178,6 +189,7 @@ fn native_key_connects_and_reuses_server_identity()
     );
     assert!(replacement_snapshot.list_pools().is_ok());
 
+    mark("credential replacement complete");
     let pool_ref = PoolRef::name("shared");
     saved_client
         .create_pool(&pool_ref, PoolOptions::new(1024 * 1024))
@@ -215,7 +227,9 @@ fn native_key_connects_and_reuses_server_identity()
     access::connect(&url, replacement_key)?;
     assert!(saved_client.list_pools().is_ok());
 
+    mark("before stopping server");
     drop(server);
+    mark("server stopped");
     access::disconnect(&url)?;
     let cli_disconnect = std::process::Command::new(env!("CARGO_BIN_EXE_plasmite"))
         .args(["access", "disconnect", &url])
@@ -234,6 +248,7 @@ fn native_key_connects_and_reuses_server_identity()
     assert!(!access::status(&url)?.credentials_saved);
     assert_eq!(access::status(&other.base_url)?.accepted, Some(true));
 
+    mark("offline disconnect complete");
     let restarted = TestServer::start_with_args_and_scheme(&pool_dir, &[], "https");
     assert!(!access::status(&restarted.base_url)?.credentials_saved);
     assert!(
@@ -255,6 +270,7 @@ fn native_key_connects_and_reuses_server_identity()
         .delete_pool(&pool_ref)
         .map_err(|error| format!("delete pool after server restart: {error:?}"))?;
 
+    mark("restart and read complete");
     let wrong_host_dir = temp.path().join("wrong-host");
     let wrong_host_cert = temp.path().join("wrong-host-cert.pem");
     let wrong_host_key = temp.path().join("wrong-host-key.pem");
@@ -275,6 +291,7 @@ fn native_key_connects_and_reuses_server_identity()
     );
     assert!(access::connect(&wrong_host.base_url, wrong_host.access_key()).is_err());
 
+    mark("wrong host case complete");
     let expired_dir = temp.path().join("expired");
     let expired_cert = temp.path().join("expired-cert.pem");
     let expired_key = temp.path().join("expired-key.pem");
@@ -296,6 +313,7 @@ fn native_key_connects_and_reuses_server_identity()
     );
     assert!(access::connect(&expired.base_url, expired.access_key()).is_err());
 
+    mark("expired cert case complete");
     let target = TcpListener::bind("127.0.0.1:0")?;
     target.set_nonblocking(true)?;
     let redirect = TcpListener::bind("127.0.0.1:0")?;
@@ -335,6 +353,7 @@ fn native_key_connects_and_reuses_server_identity()
         },
     );
     assert!(access::connect(&redirect_url, &key).is_err());
+    mark("redirect case complete");
     responder.join().expect("redirect responder")?;
     assert!(
         target.accept().is_err(),

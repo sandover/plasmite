@@ -1,0 +1,72 @@
+name: Windows timing trial
+
+on:
+  push:
+    branches: ["codex/ci-windows-timing"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: "false"
+      - name: Time Rust test builds
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustc -vV
+          cargo build --release --locked --timings
+          cargo test --release --locked --lib --no-run --timings
+          cargo test --release --locked --bin plasmite --no-run --timings
+          cargo test --release --locked --test secure_sharing --test udp_transport --no-run --timings
+      - name: Time secure sharing phases
+        shell: pwsh
+        run: cargo test --release --locked --test secure_sharing -- --nocapture
+      - name: Compare UDP test concurrency
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          foreach ($threads in @(1, 4, 4, 1, 1, 4)) {
+            $elapsed = [System.Diagnostics.Stopwatch]::StartNew()
+            cargo test --release --locked --test udp_transport -- --test-threads=$threads
+            Write-Host "UDP timing: threads=$threads, seconds=$($elapsed.Elapsed.TotalSeconds)"
+          }
+      - uses: actions/upload-artifact@v4
+        if: "${{ !cancelled() }}"
+        with:
+          name: windows-x64-cargo-timings
+          path: target/cargo-timings/*.html
+          if-no-files-found: ignore
+  candidate-packages:
+    runs-on: windows-11-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.99.1-aarch64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-arm64-candidates
+          save-if: "false"
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+          architecture: arm64
+      - uses: astral-sh/setup-uv@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          architecture: arm64
+          cache: npm
+          cache-dependency-path: bindings/node/package-lock.json
+      - name: Time the native ARM64 candidate pipeline
+        shell: pwsh
+        run: ./scripts/stage_windows_arm64_packages.ps1

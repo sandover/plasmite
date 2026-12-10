@@ -14,14 +14,19 @@ vc_bin="$(cygpath -u "$VCToolsInstallDir")/bin/Hostarm64/arm64"
 test -x "$vc_bin/cl.exe"
 export PATH="$vc_bin:$PATH"
 
+echo "::group::ARM64 timing: build CLI and SDK"
 bash scripts/build_release_artifacts.sh "$target"
 built="$root/target/$target/release"
 sdk_dir="$(cygpath -m "$built")"
 export PLASMITE_LIB_DIR="$sdk_dir"
 export PLASMITE_BIN="$sdk_dir/plasmite.exe"
+echo "::endgroup::"
+echo "::group::ARM64 timing: Rust smoke tests"
 cargo test --release --locked --target "$target" --lib core::notify::windows::tests
 cargo test --release --locked --target "$target" --bin plasmite serve_service::windows::tests -- --test-threads=1
 cargo test --release --locked --target "$target" --test cli_pipes --test remote_integration -- --test-threads=1
+echo "::endgroup::"
+echo "::group::ARM64 timing: Python bindings tests"
 (
   cd bindings/python
   python - "$sdk_dir" <<'PY'
@@ -33,7 +38,11 @@ with os.add_dll_directory(sys.argv[1]):
     unittest.main(module=None, argv=["unittest", "discover", "-s", "tests"])
 PY
 )
+echo "::endgroup::"
+echo "::group::ARM64 timing: Python wheel build and smoke"
 bash scripts/python_wheel_smoke.sh --sdk-dir "$sdk_dir"
+echo "::endgroup::"
+echo "::group::ARM64 timing: Node addon build and tests"
 (
   cd bindings/node
   npm ci
@@ -44,6 +53,8 @@ bash scripts/python_wheel_smoke.sh --sdk-dir "$sdk_dir"
   node --test --test-concurrency=1 test/*.test.js
 )
 
+echo "::endgroup::"
+echo "::group::ARM64 timing: stage SDK and packages"
 output="$root/dist/windows-arm64-packages"
 mkdir -p "$output" "$root/.scratch"
 [[ -z "$(ls -A "$output")" ]]
@@ -61,6 +72,8 @@ cp bindings/python/dist/*-win_arm64.whl "$output/"
 tarball="$(cd bindings/node && npm pack --ignore-scripts --silent --pack-destination "$(cygpath -m "$output")" | tr -d '\r')"
 bash scripts/node_pack_smoke.sh "$output/$tarball"
 
+echo "::endgroup::"
+echo "::group::ARM64 timing: verify native package architecture and C ABI"
 # Check the compiled architecture independently of the ARM64 interpreter.
 python - "$sdk" "$root/bindings/node/native/win32-arm64" <<'PY'
 import struct
@@ -90,6 +103,8 @@ C
     "$(cygpath -m "$sdk/lib/plasmite2.lib")" /Fe:check.exe
   PATH="$sdk/lib:$PATH" ./check.exe
 )
+echo "::endgroup::"
+echo "::group::ARM64 timing: verify versions and record checksums"
 read -r product version < <("$sdk/bin/plasmite.exe" --version | tr -d '\r')
 [[ "$product" == plasmite && -n "$version" ]]
 wheel=("$output"/plasmite-*-cp311-abi3-win_arm64.whl)
@@ -100,3 +115,4 @@ wheel=("$output"/plasmite-*-cp311-abi3-win_arm64.whl)
   jq -n --arg source_sha "$(git -C "$root" rev-parse HEAD)" --arg version "$version" \
     --arg target "$target" '{source_sha: $source_sha, version: $version, target: $target}' > ci-build.json
 )
+echo "::endgroup::"
