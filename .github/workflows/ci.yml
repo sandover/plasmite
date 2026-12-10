@@ -378,30 +378,25 @@ jobs:
         run: |
           $ErrorActionPreference = "Stop"
           .\target\release\plasmite.exe --version
-      - name: Test local follower wakeups and recovery
+      - name: Test Windows wakeups, recovery, private state, and secure sharing
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --release --lib core::notify::windows::tests
-          cargo test --release --lib commit_without_notification_is_recovered
-          cargo test --release --lib independent_registered_tail_reads_publications_and_cancels
-          python -B scripts/check_plaintext_process_recovery.py .\target\release\plasmite.exe
-          python -B scripts/check_plaintext_persisted_sectors.py .\target\release\plasmite.exe
-      - name: Check private state and secure sharing
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = "Stop"
-          $PSNativeCommandUseErrorActionPreference = $true
-          cargo test --release --lib windows_private::tests -- --test-threads=1
-          cargo test --release --bin plasmite serve_service::windows::tests -- --test-threads=1
-          cargo test --release --bin plasmite serve_registry::tests::pool_check_does_not_probe_an_unrelated_registration
           $serialTargets = @(
             "secure_sharing", "access_lifecycle", "browser_access", "oauth_access",
             "udp_input", "udp_client", "udp_transport_cli", "cli_yaml", "cli_yaml_stream"
           )
           $serialTests = $serialTargets | ForEach-Object { "--test"; $_ }
-          cargo test --release @serialTests --test udp_transport --no-run
+          cargo test --release --lib --bin plasmite @serialTests --test udp_transport --no-run
+          cargo test --release --lib core::notify::windows::tests
+          cargo test --release --lib commit_without_notification_is_recovered
+          cargo test --release --lib independent_registered_tail_reads_publications_and_cancels
+          python -B scripts/check_plaintext_process_recovery.py .\target\release\plasmite.exe
+          python -B scripts/check_plaintext_persisted_sectors.py .\target\release\plasmite.exe
+          cargo test --release --lib windows_private::tests -- --test-threads=1
+          cargo test --release --bin plasmite serve_service::windows::tests -- --test-threads=1
+          cargo test --release --bin plasmite serve_registry::tests::pool_check_does_not_probe_an_unrelated_registration
           cargo test --release @serialTests -- --test-threads=1
       - name: Check UDP transport
         shell: pwsh
