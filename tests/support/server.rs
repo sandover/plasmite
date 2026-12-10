@@ -117,7 +117,7 @@ impl TestServer {
             extra_args,
             scheme,
             "127.0.0.1:0",
-            "https://localhost:9743",
+            "https://127.0.0.1:9743",
             limits,
             |_| {},
         )
@@ -175,7 +175,13 @@ impl TestServer {
                     let local_path = pool_dir.join(".plasmite-serve/local.json");
                     let local: String = serde_json::from_slice(&std::fs::read(local_path)?)?;
                     let local = local.parse::<std::net::SocketAddr>()?;
-                    let remote_url = format!("https://localhost:{}", remote.port());
+                    // Use the advertised host with the port the server actually bound.
+                    let mut remote_url = url::Url::parse(shared_address)?;
+                    remote_url
+                        .set_port(Some(remote.port()))
+                        .map_err(|_| "test shared address cannot hold a port")?;
+                    let remote_url = remote_url.to_string();
+                    let remote_url = remote_url.trim_end_matches('/').to_owned();
                     let local_url = format!("http://{local}");
                     let base_url = if scheme == "https" {
                         remote_url.clone()

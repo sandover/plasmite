@@ -278,7 +278,7 @@ fn native_key_connects_and_reuses_server_identity()
     let expired_dir = temp.path().join("expired");
     let expired_cert = temp.path().join("expired-cert.pem");
     let expired_key = temp.path().join("expired-key.pem");
-    let mut params = rcgen::CertificateParams::new(vec!["localhost".into()]);
+    let mut params = rcgen::CertificateParams::new(vec!["127.0.0.1".into()]);
     params.not_before = time::OffsetDateTime::from_unix_timestamp(1_577_836_800)?;
     params.not_after = time::OffsetDateTime::from_unix_timestamp(1_609_459_200)?;
     let cert = rcgen::Certificate::from_params(params)?;
