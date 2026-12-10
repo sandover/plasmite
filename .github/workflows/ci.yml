@@ -460,7 +460,19 @@ jobs:
           cargo test --release --lib windows_private::tests -- --test-threads=1
           cargo test --release --bin plasmite serve_service::windows::tests -- --test-threads=1
           cargo test --release --bin plasmite serve_registry::tests::pool_check_does_not_probe_an_unrelated_registration
-          cargo test --release --test secure_sharing --test access_lifecycle --test browser_access --test oauth_access --test udp_input --test udp_client --test udp_transport --test udp_transport_cli --test cli_yaml --test cli_yaml_stream -- --test-threads=1
+          $serialTargets = @(
+            "secure_sharing", "access_lifecycle", "browser_access", "oauth_access",
+            "udp_input", "udp_client", "udp_transport_cli", "cli_yaml", "cli_yaml_stream"
+          )
+          $serialTests = $serialTargets | ForEach-Object { "--test"; $_ }
+          cargo test --release @serialTests --test udp_transport --no-run
+          cargo test --release @serialTests -- --test-threads=1
+      - name: Check UDP transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --release --test udp_transport -- --test-threads=4
       - name: Local pool roundtrip smoke
         timeout-minutes: 1
         shell: pwsh
