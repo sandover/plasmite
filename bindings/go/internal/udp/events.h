@@ -14,3 +14,6 @@ static inline pls_go_udp_next_t pls_go_udp_next(pls_udp_follow_t *follow,uint64_
     return result;
 }
 static inline void pls_go_udp_event_destroy(pls_udp_event_t event) { pls_udp_event_free(&event); }
+bool pls_go_udp_supports_async(void);
+int pls_go_udp_start(pls_udp_follow_t *, uint64_t, void **, pls_error_t **);
+void pls_go_udp_stop(void *);

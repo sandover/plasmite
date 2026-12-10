@@ -281,8 +281,7 @@ func (p *Pool) Close() {
 	}
 }
 
-// Next blocks until one event arrives or ctx ends. Finite follows return
-// io.EOF. Cancellation stops the current wait within 50 milliseconds.
+// Next blocks until one event arrives or ctx ends. Finite follows return io.EOF.
 func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 	if f == nil {
 		return nil, closedError("UDP follow")
@@ -307,6 +306,13 @@ func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 	ptr := f.ptr
 	f.stateMu.Unlock()
 
+	if udpSupportsAsync() {
+		result, err := readAsync(ctx, ptr)
+		if err != nil {
+			return nil, err
+		}
+		return decodeNext(ctx, result)
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -326,34 +332,33 @@ func (f *Follow) Next(ctx context.Context) (api.UDPEvent, error) {
 			}
 		}
 		result := C.pls_go_udp_next(ptr, C.uint64_t(durationMillisCeil(wait)))
-		event := result.event
-		owner := result.owner
-		rc := result.status
-		cErr := result.error
+		if result.status != 0 {
+			return decodeNext(ctx, result)
+		}
+	}
+}
 
-		switch rc {
-		case 0:
-			continue
-		case 1:
-			if event.kind == C.PLS_UDP_EVENT_FRAME {
-				message, err := local.AdoptMessage(unsafe.Pointer(owner))
-				C.pls_go_udp_event_destroy(event)
-				if err != nil {
-					return nil, err
-				}
-				return &Frame{Message: message}, nil
-			}
-			return eventFromC(event)
-		case 2:
-			return nil, io.EOF
-		case 3:
-			if err := ctx.Err(); err != nil {
+func decodeNext(ctx context.Context, result C.pls_go_udp_next_t) (api.UDPEvent, error) {
+	switch result.status {
+	case 1:
+		if result.event.kind == C.PLS_UDP_EVENT_FRAME {
+			message, err := local.AdoptMessage(unsafe.Pointer(result.owner))
+			C.pls_go_udp_event_destroy(result.event)
+			if err != nil {
 				return nil, err
 			}
-			return nil, context.Canceled
-		default:
-			return nil, fromCError(cErr)
+			return &Frame{Message: message}, nil
 		}
+		return eventFromC(result.event)
+	case 2:
+		return nil, io.EOF
+	case 3:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return nil, context.Canceled
+	default:
+		return nil, fromCError(result.error)
 	}
 }
 

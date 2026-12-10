@@ -17,6 +17,7 @@ use std::ptr;
 use std::sync::{Arc, OnceLock};
 mod completion;
 mod input;
+mod udp_wait;
 mod views;
 mod waits;
 pub use views::native_view_from_bytes;
@@ -747,7 +748,7 @@ impl Pool {
                 .cloned()
                 .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
             payload: payload.to_vec(),
-            tags: tags,
+            tags,
             durability,
         })))
     }
@@ -827,7 +828,7 @@ impl Pool {
                 .cloned()
                 .ok_or_else(|| pool_error(env, "Usage", "pool is closed"))?,
             payload: payload.to_vec(),
-            tags: tags,
+            tags,
             durability,
         })))
     }
@@ -973,6 +974,7 @@ struct StreamHandle {
     cancelled: std::sync::atomic::AtomicBool,
     finished: std::sync::atomic::AtomicBool,
     interrupted: std::sync::atomic::AtomicBool,
+    udp_job: std::sync::Mutex<usize>,
 }
 
 // SAFETY: C streams and UDP follows permit one reader plus concurrent cancel. ReadLease
@@ -1125,6 +1127,7 @@ fn stream_state(
             cancelled: std::sync::atomic::AtomicBool::new(false),
             finished: std::sync::atomic::AtomicBool::new(false),
             interrupted: std::sync::atomic::AtomicBool::new(false),
+            udp_job: std::sync::Mutex::new(0),
         })),
         channel: None,
         worker: None,
@@ -1349,6 +1352,30 @@ impl Drop for StreamReadOutput {
     }
 }
 
+fn stream_completion(
+    env: Env,
+    handle: &Arc<StreamHandle>,
+    state: &std::sync::Mutex<StreamState>,
+) -> Result<(completion::Completion, napi::JsObject)> {
+    let existing = state.lock().unwrap().channel.clone();
+    let channel = if let Some(channel) = existing {
+        channel
+    } else {
+        let handle = Arc::downgrade(handle);
+        let channel = completion::Channel::new(env, move || {
+            if let Some(handle) = handle.upgrade() {
+                handle.cancel();
+            }
+        })?;
+        let mut state = state.lock().unwrap();
+        if state.handle.is_some() {
+            state.channel = Some(Arc::clone(&channel));
+        }
+        channel
+    };
+    channel.promise(env)
+}
+
 // The absolute budget starts before queueing. Idle rotations retain the same
 // lease; only completion on the environment thread permits the next read.
 fn schedule_stream_read(
@@ -1377,24 +1404,7 @@ fn schedule_stream_read(
             }
         })
     };
-    let existing = state.lock().unwrap().channel.clone();
-    let channel = if let Some(channel) = existing {
-        channel
-    } else {
-        let handle = Arc::downgrade(&read.handle);
-        let channel = completion::Channel::new(env, move || {
-            if let Some(handle) = handle.upgrade() {
-                handle.cancel();
-            }
-        })?;
-        let mut state = state.lock().unwrap();
-        if state.handle.is_some() {
-            state.channel = Some(Arc::clone(&channel));
-        }
-        channel
-    };
-    let (deferred, promise) = channel.promise(env)?;
-    let probe = timeout_ms == 0 || !matches!(read.handle.pointer, StreamPointer::Udp(_));
+    let (deferred, promise) = stream_completion(env, &read.handle, state)?;
     let mut state = Some((
         deferred,
         StreamReadTask {
@@ -1405,7 +1415,7 @@ fn schedule_stream_read(
     ));
     waits::submit(
         worker,
-        probe,
+        true,
         Box::new(move |slice_ms| {
             let (_, task) = state.as_mut().expect("pending read");
             // Keep the ready probe nonblocking. After it, the local C reader
@@ -1893,21 +1903,13 @@ impl UdpFollow {
         env: Env,
         timeout_ms: Either<u32, BigInt>,
     ) -> Result<napi::JsObject> {
-        schedule_stream_read(
-            env,
-            stream_read(&self.state)?,
-            to_u64(timeout_ms, "timeout_ms")?,
-            1,
-            &self.state,
-        )
+        udp_wait::start(env, &self.state, to_u64(timeout_ms, "timeout_ms")?)
     }
 
     #[napi]
     pub fn interrupt_read(&self) {
         if let Some(handle) = self.state.lock().unwrap().handle.clone() {
-            handle
-                .interrupted
-                .store(true, std::sync::atomic::Ordering::Release);
+            udp_wait::interrupt(&handle);
         }
     }
 
@@ -1944,10 +1946,19 @@ fn read_udp(ptr: *mut pls_udp_follow_t, timeout: u64) -> Result<StreamReadOutput
     let mut owner = ptr::null();
     let status =
         unsafe { pls_udp_follow_next_view(ptr, timeout, &mut event, &mut owner, &mut error) };
+    udp_output(status, &event, owner, error)
+}
+
+fn udp_output(
+    status: i32,
+    event: &pls_udp_event_t,
+    owner: *const views::Owner,
+    error: *mut pls_error_t,
+) -> Result<StreamReadOutput> {
     let bytes = if status != 1 {
         None
     } else if owner.is_null() {
-        Some(StreamPayload::Udp(Box::new(udp_metadata(&event)?)))
+        Some(StreamPayload::Udp(Box::new(udp_metadata(event)?)))
     } else {
         Some(StreamPayload::View(views::Owned::new(owner)))
     };

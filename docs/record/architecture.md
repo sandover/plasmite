@@ -223,6 +223,8 @@ With `--udp-follow`, the server also serves reads. A subscriber first answers a 
 
 The client (`api/udp.rs`) delivers valid matching messages in arrival order, including late and duplicate packets. Only the server can report a known skip or retention gap. A jump in sequence numbers over UDP can mean loss or reordering, so the client delivers later arrivals without trying to repair the stream. See the [UDP receive policy](../../spec/udp/v2/SPEC.md#receive-ordering-and-notices).
 
+The C interface runs its UDP event waits on the shared network runtime. The C caller waits for the result, while Go and Node can await it through a callback. Cancelling one Go or Node call drops that wait and leaves the subscription open. Closing the reader cancels the subscription. The network runtime still wakes for lease renewals and deadlines.
+
 A serial bridge uses the same feed decoder as UDP. It verifies each serial frame, then stores readings in short batches. The bridge follows new messages in a separate command pool. It sends raw bytes for a command whose only data field is a byte field named `bytes`, and sends the stored JSON line for every other command. See the [serial frame contract](../../spec/udp/v2/SPEC.md#serial-frames).
 
 ## Binding paths
@@ -254,11 +256,12 @@ The public C header defines the supported interface. This inventory lists the ex
 | `pls_internal_async_batch_free` | Async Python | Releases a network batch container and any unclaimed messages. |
 | `pls_internal_async_batch_take` | Async Python | Transfers one message owner out of a network batch. |
 | `pls_internal_async_http_feed` | Async Python | Starts an HTTPS feed with checked input or raw JSON and returns the receipt through the completion callback. |
-| `pls_internal_async_job_free` | Async Python | Drops a pending native job's handle and signals cancellation. |
+| `pls_internal_async_job_free` | Async Python, Go, native Node | Drops a pending native job's handle and signals cancellation. |
 | `pls_internal_async_network_close` | Async Python | Releases the network reader handle. |
 | `pls_internal_async_network_next` | Async Python | Awaits one HTTPS or UDP message through the native runtime. |
 | `pls_internal_async_network_next_many` | Async Python | Returns up to a requested number of HTTPS messages through one job. |
 | `pls_internal_async_network_read` | Async Python | Opens an HTTPS or UDP reader through the native runtime. |
+| `pls_internal_async_udp_event` | Go, native Node | Starts a cancellable socket wait and reports a UDP message, skip, progress, or ending. |
 | `pls_internal_builder_finish` | Python extension and ctypes fallback | Makes a checked view from a populated native builder without writing to a pool. |
 | `pls_internal_local_async_read` | Async Python | Opens a local reader and, for follow, subscribes to the shared pool change signal. |
 | `pls_internal_message_metadata_json` | Native Node | Borrows the stored metadata JSON so an iterator can copy a compact tag list in one call. |
@@ -272,10 +275,10 @@ The public C header defines the supported interface. This inventory lists the ex
 | `pls_internal_pool_feed_view` | Go, native Node, Python extension and fallback | Commits a checked owner on the same path for both result types. A receipt skips publishing a new owner. Go rechecks its detached bytes before forwarding. |
 | `pls_internal_pool_info_json` | Go, native Node, Python | Serializes the current pool description and bounds for binding-side parsing. |
 | `pls_internal_pool_is_remote` | Async Python | Selects the local or HTTPS async adapter for a pool handle. |
+| `pls_internal_reader_watch` | Go | Registers a readiness callback on an open local or HTTPS reader. |
 | `pls_internal_pool_list_json` | Go, native Node, Python | Serializes the pool inventory for binding-side parsing. |
 | `pls_internal_reader_try_next_view` | Async Python | Tries a bounded single-message read without waiting for a lock or a new message. |
 | `pls_internal_reader_try_next_views` | Native Node | Tries a bounded ready read and can return a prefix of records already copied ahead. |
-| `pls_internal_reader_watch` | Go | Registers a readiness callback on an open local or HTTPS reader. |
 | `pls_internal_stream_next_wait` | Native Node and Go JSON stream paths | Returns a serialized message after a blocking or time-limited read. |
 | `pls_internal_udp_pool_feed_device` | Python | Sends a device datagram in the selected JSON or raw format. |
 | `pls_internal_udp_client_open_pool` | Go, native Node | Opens a UDP pool and validates its optional source label. |

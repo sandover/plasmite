@@ -1030,6 +1030,10 @@ test("UDP SDK sends JSON and forwards a message through a server process", async
     await assert.rejects(pending, (err) => err.name === "AbortError");
     // Aborting one wait leaves the follower reusable and releases its read lease.
     assert.equal(await cancelFollow.nextEvent(0), null);
+    const afterCancel = await localPool.feed({ afterCancel: true });
+    const resumed = await nextUdpFrame(cancelFollow);
+    assert.equal(resumed.seq, afterCancel.seq);
+    assert.equal(resumed.message.data.afterCancel, true);
     cancelFollow.close();
 
     const ownedFollow = await udpPool.fetch({ since: original.seq });

@@ -536,6 +536,8 @@ func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 	}
 	defer peer.Close()
 	ready := make(chan error, 1)
+	var subscriber *net.UDPAddr
+	var subscription []byte
 	go func() {
 		buffer := make([]byte, 4096)
 		n, address, e := peer.ReadFromUDP(buffer)
@@ -547,6 +549,8 @@ func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 			ready <- fmt.Errorf("short request")
 			return
 		}
+		subscriber = address
+		subscription = append([]byte(nil), buffer[8:24]...)
 		packet := append([]byte{0, 'P', 'U', 'D', 'P', 2, 4, 0}, buffer[8:24]...)
 		_, e = peer.WriteToUDP(append(packet, []byte(`{"start_seq":1,"next_seq":1,"lease_ms":30000,"terminal":false}`)...), address)
 		ready <- e
@@ -576,6 +580,16 @@ func TestFollowCancelsAndClosesWhileIdle(t *testing.T) {
 	defer cancel()
 	if _, err = follow.Next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("wrong timeout: %v", err)
+	}
+	packet := append([]byte{0, 'P', 'U', 'D', 'P', 2, 4, 0}, subscription...)
+	if _, err := peer.WriteToUDP(append(packet, []byte(`{"start_seq":1,"next_seq":2,"lease_ms":30000,"terminal":false}`)...), subscriber); err != nil {
+		t.Fatal(err)
+	}
+	resume, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	event, err := follow.Next(resume)
+	if progress, ok := event.(*Progress); err != nil || !ok || progress.NextSeq != 2 {
+		t.Fatalf("follow after timeout: %v, %v", event, err)
 	}
 	entered := make(chan struct{})
 	done := make(chan error, 1)

@@ -634,7 +634,7 @@ class UdpFollow {
     signal?.addEventListener("abort", abort, { once: true });
     try {
       const result = await this._inner.nextEventWait(timeout);
-      if (signal?.aborted) throw abortError(signal);
+      if (signal?.aborted && result.status !== 1) throw abortError(signal);
       if (result.status !== 1) return null;
       if (result.view) {
         const message = ownedMessage(result.view);
