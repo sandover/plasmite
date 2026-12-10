@@ -21,7 +21,9 @@ export PLASMITE_LIB_DIR="$sdk_dir"
 export PLASMITE_BIN="$sdk_dir/plasmite.exe"
 cargo test --release --locked --target "$target" --lib core::notify::windows::tests
 cargo test --release --locked --target "$target" --bin plasmite serve_service::windows::tests -- --test-threads=1
-cargo test --release --locked --target "$target" --test cli_pipes --test remote_integration -- --test-threads=1
+cargo test --release --locked --target "$target" --test cli_pipes --test remote_integration --no-run
+cargo test --release --locked --target "$target" --test cli_pipes -- --test-threads=1
+cargo test --release --locked --target "$target" --test remote_integration -- --test-threads=4
 (
   cd bindings/python
   python - "$sdk_dir" <<'PY'
