@@ -16,6 +16,8 @@ The runner creates temporary fixtures and pools inside the output directory. Put
 
 Render a saved result with `python3 scripts/bench_scorecard.py --render path/to/summary.json`.
 
+Run `python3 scripts/benchmark_catalog.py verify` after updating the scorecard or its evidence catalog. It checks that the catalog points to reports and evidence files that exist.
+
 ## Release hosts
 
 Run one host at a time. Finish builds, tests and downloads before timing, and leave the Mac and its other guests idle. Use these ARM64 hosts for the release comparison.
