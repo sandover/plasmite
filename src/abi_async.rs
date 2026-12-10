@@ -31,6 +31,15 @@ enum Item {
     Message(MessageView),
     Batch(NetworkBatch),
     Receipt(crate::api::FeedReceipt),
+    UdpEvent(crate::api::UdpViewEvent),
+    WaitExpired,
+    Cancelled,
+}
+
+#[repr(C)]
+struct UdpEventResult {
+    event: pls_udp_event,
+    owner: *const pls_message_view,
 }
 
 pub struct NetworkBatch(Vec<Option<MessageView>>);
@@ -91,12 +100,51 @@ fn start(
                 // The binding copies this pair during the callback.
                 report(token, 6, (&raw const value).cast(), ptr::null_mut());
             }
+            Ok(Some(Item::UdpEvent(event))) => {
+                let mut result = UdpEventResult {
+                    event: pls_udp_event::default(),
+                    owner: ptr::null(),
+                };
+                match write_udp_event(&mut result.event, &mut result.owner, event) {
+                    Ok(()) => report(token, 7, (&raw const result).cast(), ptr::null_mut()),
+                    Err(err) => report_error(token, report, err),
+                }
+            }
+            Ok(Some(Item::WaitExpired)) => report(token, 0, ptr::null(), ptr::null_mut()),
+            Ok(Some(Item::Cancelled)) => report(token, 3, ptr::null(), ptr::null_mut()),
             Ok(None) => report(token, 2, ptr::null(), ptr::null_mut()),
             Err(err) => report_error(token, report, err),
         }
     });
     unsafe { *out = Box::into_raw(Box::new(Job { _stop: stop })) };
     0
+}
+
+/// The callback copies the UDP result before returning and owns its message.
+#[unsafe(no_mangle)]
+pub extern "C" fn pls_internal_async_udp_event(
+    follow: *const pls_udp_follow,
+    timeout_ms: u64,
+    token: u64,
+    report: Report,
+    out: *mut *mut Job,
+    error: *mut *mut pls_error,
+) -> i32 {
+    let Some(follow) = (unsafe { follow.as_ref() }) else {
+        return fail(
+            error,
+            Error::new(ErrorKind::Usage).with_message("UDP follow is closed"),
+        );
+    };
+    let follow = follow.0.clone();
+    start(token, report, out, error, async move {
+        Ok(match follow.next_event(timeout_ms).await? {
+            TailOutcome::Item(event) => Some(Item::UdpEvent(event)),
+            TailOutcome::Finished => None,
+            TailOutcome::WaitExpired => Some(Item::WaitExpired),
+            TailOutcome::Cancelled => Some(Item::Cancelled),
+        })
+    })
 }
 
 fn report_error(token: u64, report: Report, err: Error) {

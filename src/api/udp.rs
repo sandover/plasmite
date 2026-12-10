@@ -397,6 +397,33 @@ impl AsyncUdpRead {
             }
         }
     }
+
+    pub(crate) fn poll_event(&mut self) -> Result<Option<UdpViewEvent>, Error> {
+        if let Some(event) = self.follow.pending.pop_front() {
+            return Ok(Some(event));
+        }
+        if self.is_finished() {
+            return Ok(None);
+        }
+        self.follow.renew_if_due()?;
+        // The async socket and the original descriptor share nonblocking mode.
+        // Check the socket once, even before Tokio has seen its readiness event.
+        let length = match self.follow.socket_ref()?.recv(&mut self.buffer) {
+            Ok(length) => length,
+            Err(error) if is_timeout(&error) || error.kind() == io::ErrorKind::Interrupted => {
+                return Ok(None);
+            }
+            Err(error) => return Err(socket_error("UDP follow receive failed", error)),
+        };
+        if let Some((op, body)) = self.follow.response(&self.buffer[..length]) {
+            self.follow.accept_response(op, body)?;
+        }
+        Ok(self.follow.pending.pop_front())
+    }
+
+    pub(crate) fn is_finished(&self) -> bool {
+        self.follow.is_finished()
+    }
 }
 
 fn check_udp_durability(durability: super::Durability) -> Result<(), Error> {

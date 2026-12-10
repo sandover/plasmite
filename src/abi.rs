@@ -11,7 +11,6 @@
 #![allow(clippy::result_large_err)]
 
 use crate::abi_remote::{PoolHandle, ReadWake, RemoteFrames};
-use crate::api::internal::UdpPoolTransport;
 use crate::api::notify::{PoolSubscription, SharedPoolWaiters};
 use crate::api::{
     Feed, LocalClient, PoolOptions, PoolRef, Read, RemotePool, Since, TailOutcome, TailState,
@@ -25,7 +24,6 @@ use std::ffi::{CStr, CString, c_void};
 use std::os::raw::c_char;
 use std::path::PathBuf;
 use std::ptr;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -85,9 +83,11 @@ pub struct pls_udp_pool {
 }
 
 #[repr(C)]
-pub struct pls_udp_follow {
-    follow: Mutex<crate::api::UdpViewFollow>,
-    cancelled: AtomicBool,
+pub struct pls_udp_follow(Arc<UdpEventRead>);
+
+struct UdpEventRead {
+    follow: tokio::sync::Mutex<crate::api::AsyncUdpRead>,
+    cancel: CancelSignal,
 }
 
 #[repr(C)]
@@ -489,37 +489,61 @@ pub extern "C" fn pls_udp_pool_free(pool: *mut pls_udp_pool) {
     }
 }
 
-fn udp_wait<T>(
-    cancelled: &AtomicBool,
-    timeout_ms: u64,
-    mut next: impl FnMut(Duration) -> Result<(Option<T>, bool), Error>,
-) -> Result<TailOutcome<T>, Error> {
-    let deadline = stream_wait(timeout_ms)
-        .map(|wait| {
-            Instant::now()
-                .checked_add(wait)
-                .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP wait is too large"))
-        })
-        .transpose()?;
-    loop {
-        if cancelled.load(Ordering::Acquire) {
-            return Ok(TailOutcome::Cancelled);
+impl UdpEventRead {
+    async fn next_event(
+        &self,
+        timeout_ms: u64,
+    ) -> Result<TailOutcome<crate::api::UdpViewEvent>, Error> {
+        let mut follow = tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => return Ok(TailOutcome::Cancelled),
+            follow = self.follow.lock() => follow,
+        };
+        if timeout_ms == 0 {
+            return Ok(match follow.poll_event()? {
+                Some(event) => TailOutcome::Item(event),
+                None if follow.is_finished() => TailOutcome::Finished,
+                None => TailOutcome::WaitExpired,
+            });
         }
-        let interval = Duration::from_millis(50);
-        let wait = deadline.map_or(interval, |deadline| {
-            deadline
-                .saturating_duration_since(Instant::now())
-                .min(interval)
-        });
-        match next(wait)? {
-            (Some(event), _) => return Ok(TailOutcome::Item(event)),
-            (None, true) => return Ok(TailOutcome::Finished),
-            (None, false) if deadline.is_some_and(|deadline| Instant::now() >= deadline) => {
-                return Ok(TailOutcome::WaitExpired);
+        let deadline = stream_wait(timeout_ms)
+            .map(|wait| {
+                Instant::now().checked_add(wait).ok_or_else(|| {
+                    Error::new(ErrorKind::Usage).with_message("UDP wait is too large")
+                })
+            })
+            .transpose()?;
+        tokio::select! {
+            biased;
+            _ = self.cancel.cancelled() => Ok(TailOutcome::Cancelled),
+            event = follow.next_event() => Ok(match event? {
+                Some(event) => TailOutcome::Item(event),
+                None => TailOutcome::Finished,
+            }),
+            _ = async {
+                if let Some(deadline) = deadline {
+                    tokio::time::sleep_until(deadline.into()).await;
+                } else {
+                    std::future::pending::<()>().await;
+                }
             }
-            _ => continue,
+            => Ok(TailOutcome::WaitExpired),
         }
     }
+}
+
+fn run_udp<T: Send + 'static>(
+    operation: impl std::future::Future<Output = Result<T, Error>> + Send + 'static,
+) -> Result<T, Error> {
+    let (send, receive) = std::sync::mpsc::sync_channel(1);
+    crate::api::stream_runtime()?.spawn(async move {
+        let _ = send.send(operation.await);
+    });
+    receive.recv().map_err(|err| {
+        Error::new(ErrorKind::Internal)
+            .with_message("UDP reader task stopped")
+            .with_source(err)
+    })?
 }
 
 /// DATA returns an independent view owner; control events return a null owner.
@@ -537,22 +561,8 @@ pub extern "C" fn pls_udp_follow_next_view(
             Error::new(ErrorKind::Usage).with_message("invalid UDP view argument"),
         );
     }
-    let follow = unsafe { &*follow };
-    if follow.cancelled.load(Ordering::Acquire) {
-        return 3;
-    }
-    let mut guard = match follow.follow.lock() {
-        Ok(guard) => guard,
-        Err(_) => {
-            return fail(
-                out_err,
-                Error::new(ErrorKind::Internal).with_message("UDP follow lock failed"),
-            );
-        }
-    };
-    match udp_wait(&follow.cancelled, timeout_ms, |wait| {
-        Ok((guard.next_event_timeout(wait)?, guard.is_finished()))
-    }) {
+    let follow = unsafe { &*follow }.0.clone();
+    match run_udp(async move { follow.next_event(timeout_ms).await }) {
         Ok(TailOutcome::Item(event)) => match write_udp_event(out_event, out_owner, event) {
             Ok(()) => 1,
             Err(err) => fail(out_err, err),
@@ -568,7 +578,7 @@ pub extern "C" fn pls_udp_follow_next_view(
 #[unsafe(no_mangle)]
 pub extern "C" fn pls_udp_follow_cancel(follow: *mut pls_udp_follow) {
     if !follow.is_null() {
-        unsafe { &*follow }.cancelled.store(true, Ordering::Release);
+        unsafe { &*follow }.0.cancel.cancel();
     }
 }
 
@@ -579,10 +589,7 @@ pub extern "C" fn pls_udp_follow_free(follow: *mut pls_udp_follow) {
         return;
     }
     let follow = unsafe { Box::from_raw(follow) };
-    follow.cancelled.store(true, Ordering::Release);
-    if let Ok(mut inner) = follow.follow.lock() {
-        inner.close();
-    }
+    follow.0.cancel.cancel();
 }
 
 #[unsafe(no_mangle)]
@@ -1618,16 +1625,14 @@ fn udp_pool_read(
         let handle = unsafe { pool.as_ref() }
             .ok_or_else(|| Error::new(ErrorKind::Usage).with_message("UDP pool is null"))?;
         let read = parse_read(options)?;
-        let follow = if live {
-            handle.pool.follow_view(read)?
-        } else {
-            handle.pool.fetch_view(read)?
-        };
+        let pool = handle.pool.clone();
+        let follow =
+            run_udp(async move { crate::api::AsyncUdpRead::open(&pool, read, live).await })?;
         unsafe {
-            *out = Box::into_raw(Box::new(pls_udp_follow {
-                follow: Mutex::new(follow),
-                cancelled: AtomicBool::new(false),
-            }));
+            *out = Box::into_raw(Box::new(pls_udp_follow(Arc::new(UdpEventRead {
+                follow: tokio::sync::Mutex::new(follow),
+                cancel: CancelSignal::default(),
+            }))));
         }
         Ok(())
     })();
