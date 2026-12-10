@@ -9,7 +9,7 @@ struct EventResult {
     owner: *const views::Owner,
 }
 
-#[cfg_attr(target_os = "windows", link(name = "plasmite2"))]
+#[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn pls_internal_async_udp_event(
         follow: *const pls_udp_follow_t,
