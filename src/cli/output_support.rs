@@ -463,7 +463,7 @@ pub(crate) fn format_relative_from_timestamp(value: &str) -> String {
     let delta = now
         .unix_timestamp_nanos()
         .saturating_sub(parsed.unix_timestamp_nanos());
-    let age_ms = (delta / 1_000_000) as u64;
+    let age_ms = (delta.max(0) / 1_000_000) as u64;
     format_relative_time(Some(age_ms))
 }
 
@@ -515,6 +515,14 @@ pub(crate) fn display_pool_dir_for_humans(pool_dir: &Path) -> String {
 mod literal_tests {
     use super::{error_text, human_literal, render_table};
     use plasmite::api::{Error, ErrorKind};
+
+    #[test]
+    fn clock_skew_does_not_wrap_the_age() {
+        assert_eq!(
+            super::format_relative_from_timestamp("2999-01-01T00:00:00Z"),
+            "1s ago"
+        );
+    }
 
     #[test]
     fn human_literals_escape_terminal_controls_and_preserve_unicode() {
