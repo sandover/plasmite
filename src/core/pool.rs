@@ -60,6 +60,15 @@ pub struct PoolHeader {
 }
 
 impl PoolHeader {
+    // A writer can retire the whole ring before publishing its next record.
+    pub(crate) fn earliest(&self) -> Option<u64> {
+        if self.oldest_seq == 0 {
+            self.newest_seq.checked_add(1)
+        } else {
+            Some(self.oldest_seq)
+        }
+    }
+
     pub(crate) fn validate(&self, actual_file_size: u64) -> Result<(), Error> {
         let matches_file = text_pool::geometry(actual_file_size).is_some_and(|expected| {
             expected.file_size == self.file_size

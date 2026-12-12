@@ -664,7 +664,7 @@ impl Pool {
             let oldest = (header.oldest_seq != 0).then_some(header.oldest_seq);
             let newest = header.newest_seq;
             let next = newest.checked_add(1);
-            let earliest = oldest.or(next);
+            let earliest = header.earliest();
             if until.is_some_and(|until| until > newest) {
                 return Err(Error::new(ErrorKind::Usage)
                     .with_message("invalid fetch continuation boundary"));

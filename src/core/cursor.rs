@@ -236,8 +236,10 @@ impl Cursor {
             {
                 let _lock = pool.read_lock()?;
                 let header = pool.header_locked()?;
-                if expected < header.oldest_seq {
-                    return Err(Error::retention_gap(expected, header.oldest_seq));
+                if let Some(first) = header.earliest()
+                    && expected < first
+                {
+                    return Err(Error::retention_gap(expected, first));
                 }
                 for _ in 0..HEADERS_PER_LOCK {
                     let read = match pool.read_frame_locked(header, offset, false)? {
@@ -298,9 +300,10 @@ impl Cursor {
         max_bytes: usize,
     ) -> Result<CursorViewResult<'p>, Error> {
         if let Some(expected) = expected
-            && expected < header.oldest_seq
+            && let Some(first) = header.earliest()
+            && expected < first
         {
-            return Err(Error::retention_gap(expected, header.oldest_seq));
+            return Err(Error::retention_gap(expected, first));
         }
         let position_may_be_stale = self.observed_header != Some(header);
         self.observed_header = Some(header);
@@ -324,7 +327,9 @@ impl Cursor {
             self.last_seq = 0;
             return Ok(CursorViewResult::FellBehind);
         }
-        if !self.started {
+        // After a wrap the old head can equal the new head. The tail
+        // gives the exact position when we need the oldest record.
+        if !self.started || (position_may_be_stale && expected == Some(header.oldest_seq)) {
             self.next_off = tail;
             self.started = true;
         }

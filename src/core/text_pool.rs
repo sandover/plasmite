@@ -1313,6 +1313,8 @@ mod tests {
                 writer.feed(&json!({"n":n}), Feed::default()).unwrap();
             }
             let last = writer.bounds().unwrap().newest_seq.unwrap();
+            let listener = Pool::open(&path).unwrap();
+            let mut snapshot = listener.fetch(Read::last(1)).unwrap();
             drop(writer);
             let mut child = std::process::Command::new(std::env::current_exe().unwrap());
             if batched {
@@ -1348,6 +1350,11 @@ mod tests {
                 }
                 assert!(reader.next_message().unwrap().is_none(), "{stage}");
             } else {
+                let gap = snapshot.next_message().unwrap_err();
+                assert_eq!(
+                    (gap.missing(), gap.next_seq()),
+                    (Some(last), Some(last + 1))
+                );
                 assert!(
                     committed == 0,
                     "{stage}: committed records must be readable"
@@ -1358,6 +1365,20 @@ mod tests {
                 .unwrap();
             assert_eq!(next.seq, expected_last + 1, "{stage}");
         }
+    }
+
+    #[test]
+    fn follow_reads_a_replacement_that_ends_at_the_previous_head() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("events");
+        let mut writer = Pool::create(&path, PoolOptions::new(32768)).unwrap();
+        let large = json!({"data":"z".repeat(10000)});
+        writer.feed(&large, Feed::default()).unwrap();
+        let listener = Pool::open(&path).unwrap();
+        let mut live = listener.follow(Read::default()).unwrap();
+        writer.feed(&large, Feed::default()).unwrap();
+        assert_eq!(writer.bounds().unwrap().oldest_seq, Some(2));
+        assert_eq!(live.next_message().unwrap().unwrap().seq, 2);
     }
 
     #[test]
