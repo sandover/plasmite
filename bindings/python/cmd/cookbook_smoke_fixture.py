@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-import shutil
 import sys
 
 from plasmite import Client, Durability, NotFoundError
@@ -21,9 +20,7 @@ def main() -> int:
     if len(sys.argv) != 2:
         raise RuntimeError("usage: cookbook_smoke_fixture.py <pool-dir>")
     pool_dir = Path(sys.argv[1])
-    if pool_dir.exists():
-        shutil.rmtree(pool_dir)
-    pool_dir.mkdir(parents=True, exist_ok=True)
+    pool_dir.mkdir()
 
     with Client(str(pool_dir)) as client:
         with client.open("cookbook-smoke", create=True) as pool:

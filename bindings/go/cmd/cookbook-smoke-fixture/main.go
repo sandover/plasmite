@@ -30,10 +30,7 @@ func run() error {
 		return errors.New("usage: cookbook-smoke-fixture <pool-dir>")
 	}
 	poolDir := os.Args[1]
-	if err := os.RemoveAll(poolDir); err != nil {
-		return fmt.Errorf("clear pool dir: %w", err)
-	}
-	if err := os.MkdirAll(poolDir, 0o755); err != nil {
+	if err := os.Mkdir(poolDir, 0o755); err != nil {
 		return fmt.Errorf("create pool dir: %w", err)
 	}
 
