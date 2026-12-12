@@ -137,14 +137,14 @@ class HandleCallbacks(unittest.TestCase):
                 plasmite.UdpClient,
                 plasmite.pls_udp_client_t,
                 "open",
-                "pls_udp_client_open_pool",
+                "pls_internal_udp_client_open_pool",
                 "name",
             ),
             (
                 plasmite.UdpPool,
                 plasmite.pls_udp_pool_t,
                 "feed",
-                "pls_internal_udp_pool_feed_device",
+                "pls_internal_udp_pool_feed_view",
                 "tags",
             ),
             (

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from base64 import b64encode
 from dataclasses import dataclass
 from ctypes import (
     CDLL,
@@ -476,13 +475,14 @@ _LIB.pls_udp_client_new.argtypes = [
 _LIB.pls_udp_client_new.restype = c_int
 _LIB.pls_udp_client_free.argtypes = [POINTER(pls_udp_client_t)]
 _LIB.pls_udp_client_free.restype = None
-_LIB.pls_udp_client_open_pool.argtypes = [
+_LIB.pls_internal_udp_client_open_pool.argtypes = [
     POINTER(pls_udp_client_t),
+    c_char_p,
     c_char_p,
     POINTER(POINTER(pls_udp_pool_t)),
     POINTER(POINTER(pls_error_t)),
 ]
-_LIB.pls_udp_client_open_pool.restype = c_int
+_LIB.pls_internal_udp_client_open_pool.restype = c_int
 _LIB.pls_udp_pool_free.argtypes = [POINTER(pls_udp_pool_t)]
 _LIB.pls_udp_pool_free.restype = None
 _LIB.pls_udp_pool_follow.argtypes = _LIB.pls_udp_pool_fetch.argtypes = [
@@ -494,6 +494,10 @@ _LIB.pls_internal_udp_pool_feed_device.argtypes = [
     POINTER(pls_udp_pool_t), c_char_p, c_size_t, POINTER(POINTER(pls_error_t)),
 ]
 _LIB.pls_internal_udp_pool_feed_device.restype = c_int
+_LIB.pls_udp_pool_feed_json.argtypes = [
+    POINTER(pls_udp_pool_t), c_char_p, c_size_t, POINTER(pls_feed_options_t), POINTER(POINTER(pls_error_t)),
+]
+_LIB.pls_udp_pool_feed_json.restype = c_int
 _LIB.pls_internal_udp_pool_feed_view.argtypes = [
     POINTER(pls_udp_pool_t), c_void_p, c_bool, POINTER(POINTER(pls_error_t)),
 ]
@@ -1215,17 +1219,15 @@ class UdpClient:
         _require_open(self._ptr, "UDP client")
         if not pool_name:
             raise UsageError(ErrorKind.USAGE, "pool_name is required")
-        if source is not None:
-            encoded = _encode_c_string(source, "source")
-            if not 1 <= len(encoded) <= 64 or any(ord(char) < 32 or 127 <= ord(char) <= 159 for char in source):
-                raise UsageError(ErrorKind.USAGE, "source must be 1 to 64 UTF-8 bytes without control characters")
+        encoded_source = None if source is None else _encode_c_string(source, "source")
         out_pool = POINTER(pls_udp_pool_t)()
         out_err = POINTER(pls_error_t)()
         encoded_name = _encode_c_string(pool_name, "pool_name")
         _require_open(self._ptr, "UDP client")
-        rc = _LIB.pls_udp_client_open_pool(
+        rc = _LIB.pls_internal_udp_client_open_pool(
             self._ptr,
             encoded_name,
+            encoded_source,
             byref(out_pool),
             byref(out_err),
         )
@@ -1269,29 +1271,37 @@ class UdpPool:
         if _durability_code(durability) != Durability.FAST:
             raise UsageError(ErrorKind.USAGE, "UDP feed supports fast durability only")
         labels = [] if tags is None else list(tags)
-        _tag_array(labels)
-        meta: dict[str, object] = {}
-        if self._source is not None:
-            meta["source"] = self._source
         if format == "raw":
             data = _ensure_bytes(value, "payload")
-            if not labels and not meta:
+            if not labels and self._source is None:
                 return self._send_device(b"\0" + data)
-            meta["types"] = {"/data/bytes": "bytes/base64"}
-            value = {"bytes": b64encode(data).decode("ascii")}
+            value = {"bytes": data}
             format = None
         value = _feed_input(value, format, tags)
-        if isinstance(value, Message):
+        forwarded = isinstance(value, Message)
+        view = None
+        if forwarded:
             view = value._view
+        elif format is None:
+            from ._views import backend
+
+            try:
+                view = _append_native(backend.append, None, value, labels, Durability.FAST)
+            except TypeError:
+                # Match local feeds for JSON-compatible subclasses.
+                value = json.dumps(value).encode("utf-8")
+        error = POINTER(pls_error_t)()
+        if view is not None:
             owner = view._owner_address
-            error = POINTER(pls_error_t)()
             _require_open(self._ptr, "UDP pool")
-            if _LIB.pls_internal_udp_pool_feed_view(self._ptr, owner, False, byref(error)) != 0:
-                raise _take_error(error)
-            return
-        payload = value if format == "json" else json.dumps(value).encode("utf-8")
-        envelope = json.dumps({"tags": labels, "meta": meta}, separators=(",", ":")).encode("utf-8")
-        self._send_device(envelope[:-1] + b',"data":' + payload + b"}")
+            rc = _LIB.pls_internal_udp_pool_feed_view(self._ptr, owner, not forwarded, byref(error))
+        else:
+            spans, keepalive = _tag_array(labels)
+            options = pls_feed_options_t(sizeof(pls_feed_options_t), Durability.FAST, spans, len(keepalive))
+            _require_open(self._ptr, "UDP pool")
+            rc = _LIB.pls_udp_pool_feed_json(self._ptr, value, len(value), byref(options), byref(error))
+        if rc != 0:
+            raise _take_error(error)
 
     def _send_device(self, body: bytes) -> None:
         error = POINTER(pls_error_t)()

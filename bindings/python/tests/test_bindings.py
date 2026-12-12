@@ -764,6 +764,20 @@ class BindingTests(unittest.TestCase):
                                 stored_json = get_message(local_pool, json_message.seq)
                                 self.assertEqual(stored_json.data, json_message.data)
 
+                                typed = {"samples": [{"raw": b"\x00\xff"}], "text": "AP8="}
+                                udp_pool.feed(typed, ["typed"])
+                                received_typed = follow.next(wait=5)
+                                self.assertEqual(received_typed.data, typed)
+                                self.assertEqual(received_typed.tags, ["typed"])
+                                self.assertEqual(received_typed.source, source_case["source"])
+                                self.assertEqual(json.loads(received_typed.json)["meta"]["types"],
+                                                 {"/data/samples/0/raw": "bytes/base64"})
+                                udp_pool.feed(b'{"value":9}', ["explicit"], format="json")
+                                explicit = follow.next(wait=5)
+                                self.assertEqual(explicit.data, {"value": 9})
+                                self.assertEqual(explicit.tags, ["explicit"])
+                                self.assertEqual(explicit.source, source_case["source"])
+
                                 self.assertIsNone(udp_pool.feed(original))
                                 forwarded_message = follow.next(wait=5)
                                 self.assertEqual(forwarded_message.data, original.data)

@@ -444,10 +444,11 @@ class NetworkAsyncTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual([m.seq async for m in await self.local.fetch(last=1)], [sync_receipt.seq])
 
     async def test_udp_feed_follow_and_finite_fetch(self):
-        async with await aio.open(f"udp://127.0.0.1:{self.udp}/events") as pool:
+        async with await aio.open(f"udp://127.0.0.1:{self.udp}/events", source="async:udp") as pool:
             async with pool.follow() as reader:
                 self.assertIsNone(await reader.get(timeout=0.02))
-                self.assertIsNone(await pool.feed({"n": 1}))
+                self.assertIsNone(await pool.feed({"n": 1, "blob": b"\xff"}))
                 message = await reader.get(timeout=3)
-                self.assertEqual(message.data, {"n": 1})
+                self.assertEqual(message.data, {"n": 1, "blob": b"\xff"})
+                self.assertEqual(message.source, "async:udp")
                 self.assertEqual([m.seq async for m in await pool.fetch(last=1)], [message.seq])
