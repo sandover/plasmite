@@ -7,6 +7,10 @@ description = "Persistent JSON message queues backed by plain files for local an
 repository = "https://github.com/sandover/plasmite"
 readme = "README-crate.md"
 build = "build.rs"
+include = [
+    "/build.rs", "/build_version.rs", "/src", "/c", "/vendor", "/include", "/ui",
+    "/examples", "/tests", "/LICENSE", "/THIRD_PARTY_NOTICES.md", "/README-crate.md",
+]
 keywords = ["ipc", "queue", "json", "messaging", "pubsub"]
 categories = ["command-line-utilities", "development-tools", "data-structures"]
 
