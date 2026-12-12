@@ -665,18 +665,22 @@ Invariants: Message data enters the DOM as text.
           for (const pool of state.pools) updateCard(pool);
         }
 
+        function isFollower(entry) {
+          return entry.operation === "GET /pools/:pool/follow" || entry.operation === "plasmite_follow";
+        }
+
         // The map's own preview follows the open pool, so it is not activity anyone else
         // caused; one such stream on that pool is left out of its count.
         function othersThan(name, entries) {
           if (name !== state.selected) return entries;
-          const own = entries.findIndex((entry) => entry.kind === "browser" && /\/events$/.test(entry.operation || ""));
+          const own = entries.findIndex((entry) => entry.kind === "browser" && isFollower(entry));
           return own < 0 ? entries : entries.filter((_, i) => i !== own);
         }
 
         // What the activity mark counts, in words: streams following the pool, processes
         // with its file open, and any other requests in progress.
         function activitySummary(entries) {
-          const following = entries.filter((entry) => entry.kind !== "open_file" && /\/events$|tail|wait/.test(entry.operation || "")).length;
+          const following = entries.filter(isFollower).length;
           const processes = entries.filter((entry) => entry.kind === "open_file").length;
           const other = entries.length - following - processes;
           return [[following, "following"], [processes, processes === 1 ? "process" : "processes"], [other, other === 1 ? "request" : "requests"]]
@@ -754,7 +758,7 @@ Invariants: Message data enters the DOM as text.
             list.textContent = "Activity unavailable";
             return;
           }
-          const entries = observed.entries || [];
+          const entries = othersThan(activityPool, observed.entries || []);
           const sections = [
             ["Live requests", entries.filter(entry => entry.kind !== "open_file")],
             ["Local processes", entries.filter(entry => entry.kind === "open_file")],
@@ -783,7 +787,7 @@ Invariants: Message data enters the DOM as text.
               row.className = "activity-row";
               const kind = entry.kind === "mcp" ? "MCP" : entry.kind === "browser" ? "Browser" : "HTTP";
               const operation = entry.operation || "";
-              const action = operation.includes("/events") || operation.includes("/follow") || operation === "plasmite_wait" ? "Following"
+              const action = isFollower(entry) ? "Following"
                 : operation.includes("feed") || operation.startsWith("POST ") ? "Writing"
                 : operation.includes("delete") || operation.startsWith("DELETE ") ? "Deleting" : "Reading";
               row.append(entry.kind === "open_file" ? entry.command || "Process" : kind + " · " + action);
@@ -1076,6 +1080,7 @@ Invariants: Message data enters the DOM as text.
           const stop = follow(() => {
             const query = new URLSearchParams();
             if (state.nextSeq != null) query.set("since", cursor(state.nextSeq));
+            else query.set("last", maxMessages);
             return "/pools/" + encodeURIComponent(name) + "/follow?" + query;
           }, (event) => {
             if (event.name === "cutoff") state.nextSeq = event.data.next_seq;

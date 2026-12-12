@@ -31,7 +31,8 @@ function browser(page, exports = '') {
     console, URL, URLSearchParams, TextDecoder, AbortController, Event,
     document: { head: element(), body: element(), fonts: { ready: Promise.resolve() },
       getElementById(id) { if (!nodes.has(id)) nodes.set(id, element()); return nodes.get(id); },
-      createElement: element, createDocumentFragment: element, addEventListener() {}, querySelectorAll() { return []; } },
+      createElement: element, createDocumentFragment: element, listeners: {},
+      addEventListener(name, fn) { this.listeners[name] = fn; }, querySelectorAll() { return []; } },
     location: { origin: 'http://localhost', pathname: '/ui/pools/test', search: '?n=2', hash: '',
       protocol: 'http:', assign(url) { this.assigned = url; } },
     history: { replaceState() {} }, navigator: { clipboard: { writeText: async () => {} } },
@@ -88,6 +89,58 @@ test('access setup preserves explicit ports and quotes shell metacharacters lite
   assert.equal(page.setupCommand({ pool_dir: '/tmp/$(bad)' }, 'https://name;bad:9743'),
     "plasmite --dir '/tmp/$(bad)' serve --shared-address 'https://name;bad:9743'");
   assert.equal(page.quoted("/tmp/owner's pools"), "'/tmp/owner'\\''s pools'");
+});
+
+test('access commands match the clipboard and manual selection, including hyphens and spaces', async () => {
+  const { page, nodes, context } = browser('access', `
+    address = "https://my-host:9743";
+    window.testPage = { showSetup, showHandoff };`);
+  page.showSetup({ pool_dir: '/tmp/my-pools  here', addresses: [{ host: 'my-host' }] });
+  page.showHandoff('test', 'key');
+  let copied, selected;
+  context.document.createRange = () => ({ selectNodeContents(node) { selected = node.textContent; } });
+  context.getSelection = () => ({ removeAllRanges() {}, addRange() {} });
+  for (const [id, command] of [
+    ['setup-command', "plasmite --dir '/tmp/my-pools  here' serve --shared-address https://my-host:9743"],
+    ['method-terminal', 'plasmite access connect https://my-host:9743'],
+  ]) {
+    assert.equal(nodes.get(id).textContent, command);
+    const button = element();
+    button.dataset.copy = id;
+    const click = () => context.document.listeners.click({ target: { closest: () => button } });
+    context.navigator.clipboard.writeText = async text => { copied = text; };
+    await click();
+    assert.equal(copied, command);
+    context.navigator.clipboard.writeText = async () => { throw new Error('denied'); };
+    await click();
+    assert.equal(selected, command);
+  }
+});
+
+test('map activity excludes its preview and shows HTTP and MCP followers in both views', async () => {
+  const { page, context, nodes } = browser('map',
+    'window.testPage = { state, activityButtons, refreshActivity, openActivity };');
+  page.state.selected = 'app';
+  context.document.visibilityState = 'visible';
+  const button = element();
+  button.removeAttribute = () => {};
+  button.getBoundingClientRect = () => ({ left: 0, bottom: 0 });
+  page.activityButtons.set('app', button);
+  const entries = [{ kind: 'browser', operation: 'GET /pools/:pool/follow' }];
+  context.fetch = async () => ({ ok: true, json: async () => ({ pools: { app: { entries } } }) });
+  await page.refreshActivity();
+  assert.equal(button.textContent, 'No activity');
+  assert.equal(button.disabled, true);
+  entries.push({ kind: 'native', operation: 'GET /pools/:pool/follow' });
+  await page.refreshActivity();
+  assert.equal(button.children[0].textContent, '1 following');
+  entries.push({ kind: 'mcp', operation: 'plasmite_follow' });
+  await page.refreshActivity();
+  assert.equal(button.children[0].textContent, '2 following');
+  page.openActivity('app');
+  const [heading, ...rows] = nodes.get('activity-list').children[0].children;
+  assert.equal(heading.textContent, 'Live requests · 2');
+  assert.deepEqual(rows.map(row => row.children[0]), ['HTTP · Following', 'MCP · Following']);
 });
 
 test('protocol integers retain exact IDs, while payload numbers retain JSON semantics', () => {
@@ -476,6 +529,23 @@ test('map resets a selected same-name replacement and ignores an old reader afte
   assert.match(env.nodes.get('ui-notice').textContent, /replaced/);
   await new Promise(setImmediate);
   env.page.stopReader();
+});
+
+test('map includes arrivals between an empty catalog snapshot and the preview', async () => {
+  const env = browser('map', mapExports);
+  env.page.quietPresentation();
+  env.page.state.pools = [{ name: 'test', incarnation: 'first', bounds: {} }];
+  env.page.state.selected = 'test';
+  let request;
+  env.context.fetch = async url => {
+    request = new URL(url, env.context.location.origin);
+    return jsonStream('first', '{"seq":1,"data":{}}\n');
+  };
+  env.page.startReader('test');
+  await new Promise(setImmediate);
+  env.page.stopReader();
+  assert.equal(request.searchParams.get('last'), '200');
+  assert.equal(env.page.state.nextSeq, 2n);
 });
 
 test('map stream-start identity resets an info-to-stream replacement before accepting messages', async () => {

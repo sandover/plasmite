@@ -88,7 +88,7 @@ Invariants: Key names and other server data enter the DOM as text.
       .value { display: flex; gap: 10px; align-items: center; }
       .value code {
         flex: 1; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px;
-        background: #081116; overflow-wrap: anywhere; user-select: all;
+        background: #081116; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all;
       }
       .value + .value { margin-top: 8px; }
       /* Copy sits inside the value's box, quiet until pointed at. */
@@ -349,7 +349,7 @@ Invariants: Key names and other server data enter the DOM as text.
           $("handoff-name").textContent = name;
           $("handoff-key").textContent = key;
           $("handoff-address").textContent = address;
-          setCommand($("method-terminal"), "plasmite access connect " + address);
+          $("method-terminal").textContent = "plasmite access connect " + quoted(address);
           $("method-browser").textContent = address;
           $("method-agent").textContent = address.replace(/\/$/, "") + "/mcp";
           $("invite").hidden = true;
@@ -397,7 +397,7 @@ Invariants: Key names and other server data enter the DOM as text.
           const copy = event.target.closest("[data-copy]");
           if (!copy) return;
           try {
-            await navigator.clipboard.writeText($(copy.dataset.copy).textContent.replaceAll(joiner, ""));
+            await navigator.clipboard.writeText($(copy.dataset.copy).textContent);
             copy.innerHTML = doneIcon;
             copy.classList.add("done");
             setTimeout(() => { copy.innerHTML = copyIcon; copy.classList.remove("done"); }, 1200);
@@ -411,31 +411,6 @@ Invariants: Key names and other server data enter the DOM as text.
         });
 
         const kinds = { local: "local network", vm: "VM network", vpn: "VPN", public: "public", name: "this machine's name" };
-
-        // Offers this machine's addresses; the command follows the choice.
-        // A word joiner after each hyphen keeps lines from breaking there. Copy strips it.
-        const joiner = "\u2060";
-        function noHyphenBreaks(text) {
-          return text.replace(/-/g, "-" + joiner);
-        }
-
-        // Text that breaks after a slash, never at a hyphen, and inside a piece only
-        // when the piece is wider than the line.
-        function breakAfterSlashes(element, text) {
-          for (const piece of text.split(/(?<=[\\/])/)) element.append(noHyphenBreaks(piece), document.createElement("wbr"));
-        }
-
-        // Shows a command that breaks between arguments, and inside a path only after
-        // a slash; addresses stay whole. Its text stays the exact command, so copying
-        // it copies the command.
-        function setCommand(element, text) {
-          element.replaceChildren(...text.split(" ").flatMap((word, i) => {
-            const piece = document.createElement("span");
-            piece.className = "word";
-            if (word.includes("://")) piece.textContent = noHyphenBreaks(word); else breakAfterSlashes(piece, word);
-            return i ? [" ", piece] : [piece];
-          }));
-        }
 
         // What someone typed as the address: a host, host:port, or https:// URL. A bare
         // host gets the default port.
@@ -454,7 +429,7 @@ Invariants: Key names and other server data enter the DOM as text.
         function showSetup(status) {
           const hosts = status.addresses || [];
           const show = (address, host = "") => {
-            setCommand($("setup-command"), setupCommand(status, address, host));
+            $("setup-command").textContent = setupCommand(status, address, host);
             $("setup-listener").textContent = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host)
               ? "Authenticated HTTPS listens only on " + host + ":9743."
               : "This command listens on all IPv4 interfaces. The shared address is the name clients use; add --remote-bind with a numeric IP to restrict listening.";
