@@ -163,7 +163,8 @@ mod tests {
             .expect("oldest");
         assert_eq!(frames.first().expect("first").seq, oldest);
         assert_eq!(pool.get(oldest).expect("read oldest").seq, oldest);
-        crate::core::text_pool::validate_records(pool.header(), pool.mmap()).expect("valid pool");
+        let (header, last) = pool.header_with_last_locked().unwrap();
+        crate::core::text_pool::validate_records(header, last, pool.mmap()).expect("valid pool");
     }
 
     #[test]

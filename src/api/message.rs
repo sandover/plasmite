@@ -691,13 +691,13 @@ impl Pool {
                 ReadStart::After(_) => unreachable!("after was converted to a sequence"),
                 ReadStart::Since(Since::At(time)) => {
                     drop(lock);
-                    cursor.seek_time(self, header, time)?.or(next)
+                    cursor.seek_time(self, header, time, || Ok(()))?.or(next)
                 }
                 ReadStart::Since(Since::Ago(duration)) => {
                     let nanos = u64::try_from(duration.as_nanos()).unwrap_or(u64::MAX);
                     let time = now_ns()?.saturating_sub(nanos);
                     drop(lock);
-                    cursor.seek_time(self, header, time)?.or(next)
+                    cursor.seek_time(self, header, time, || Ok(()))?.or(next)
                 }
             };
             if let Some(first) = first {
@@ -786,6 +786,7 @@ impl HostedRead {
     ) -> Result<ReadStatus<T>, Error> {
         self.pool.check_current_path()?;
         let outcome = self.state.next_wait_using(
+            None,
             Some(Duration::ZERO),
             None,
             |cursor, expected, _| {
@@ -1003,22 +1004,17 @@ impl TailState {
         let upper = self.upper;
         let unfiltered = self.tags.is_empty();
         self.next_wait_using(
+            check_path.then_some(pool),
             wait,
             None,
             |cursor, expected, ahead| {
-                let item = {
-                    let _lock = pool.read_lock()?;
-                    let header = pool.header_locked()?;
-                    let first = cursor.next_owned_at_header(pool, header, expected)?;
-                    if unfiltered && let CursorResult::Message(frame) = &first {
-                        copy_ahead(ahead, pool, cursor, header, frame, upper, READ_AHEAD_BYTES);
-                    }
-                    first
-                };
-                if check_path && matches!(item, CursorResult::WouldBlock) {
-                    pool.check_current_path()?;
+                let _lock = pool.read_lock()?;
+                let header = pool.header_locked()?;
+                let first = cursor.next_owned_at_header(pool, header, expected)?;
+                if unfiltered && let CursorResult::Message(frame) = &first {
+                    copy_ahead(ahead, pool, cursor, header, frame, upper, READ_AHEAD_BYTES);
                 }
-                Ok(item)
+                Ok(first)
             },
             select,
         )
@@ -1026,6 +1022,7 @@ impl TailState {
 
     fn next_wait_using<T>(
         &mut self,
+        check_path: Option<&Pool>,
         wait: Option<Duration>,
         max_bytes: Option<usize>,
         acquire: impl FnMut(&mut Cursor, Option<u64>, &mut Ahead) -> Result<CursorResult, Error>,
@@ -1034,7 +1031,7 @@ impl TailState {
         if let Some(error) = &self.failure {
             return Err((**error).clone());
         }
-        let result = self.poll_cursor(wait, max_bytes, acquire, select);
+        let result = self.poll_cursor(check_path, wait, max_bytes, acquire, select);
         self.remember_failure(&result);
         result
     }
@@ -1050,6 +1047,7 @@ impl TailState {
 
     fn poll_cursor<T>(
         &mut self,
+        check_path: Option<&Pool>,
         wait: Option<Duration>,
         max_bytes: Option<usize>,
         mut acquire: impl FnMut(&mut Cursor, Option<u64>, &mut Ahead) -> Result<CursorResult, Error>,
@@ -1127,6 +1125,9 @@ impl TailState {
                     }
                 }
                 CursorResult::WouldBlock => {
+                    if let Some(pool) = check_path {
+                        pool.check_current_path()?;
+                    }
                     if self.upper.is_some() {
                         self.terminated = true;
                         return Ok(TailOutcome::Finished);
@@ -1196,6 +1197,7 @@ impl TailState {
         // the selector could discard it. Keep the early check for unfiltered reads.
         let filtered = !self.tags.is_empty();
         self.next_wait_using(
+            Some(pool),
             wait,
             Some(max_bytes),
             |cursor, expected, _| {
@@ -1317,6 +1319,7 @@ impl TailState {
         let upper = self.upper;
         let mut frames = std::collections::VecDeque::new();
         let first = self.next_wait_using(
+            Some(pool),
             wait,
             None,
             |cursor, expected, _| {
@@ -1816,6 +1819,7 @@ mod tests {
             .0
             .state
             .next_wait_using(
+                None,
                 Some(Duration::from_millis(50)),
                 None,
                 |cursor, expected, _| {

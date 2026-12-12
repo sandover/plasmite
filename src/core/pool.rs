@@ -396,29 +396,41 @@ impl Pool {
             })?;
         }
 
-        let mut file = OpenOptions::new()
-            .create_new(true)
-            .read(true)
-            .write(true)
-            .open(&path)
-            .map_err(|err| {
-                let kind = map_io_error_kind(&err);
-                let message = match kind {
-                    ErrorKind::NotFound => "parent directory not found",
-                    ErrorKind::AlreadyExists => "pool already exists",
-                    ErrorKind::Permission => "failed to create pool file (permission denied)",
-                    _ => "failed to create pool file",
-                };
-                let error = Error::new(kind)
-                    .with_message(message)
-                    .with_path(&path)
-                    .with_source(err);
-                if kind == ErrorKind::AlreadyExists {
-                    error.with_hint("Choose a different name or delete the existing pool first.")
-                } else {
-                    error
-                }
-            })?;
+        let create_error = |err: io::Error| {
+            let kind = map_io_error_kind(&err);
+            let message = match kind {
+                ErrorKind::NotFound => "parent directory not found",
+                ErrorKind::AlreadyExists => "pool already exists",
+                ErrorKind::Permission => "failed to create pool file (permission denied)",
+                _ => "failed to create pool file",
+            };
+            let error = Error::new(kind)
+                .with_message(message)
+                .with_path(&path)
+                .with_source(err);
+            if kind == ErrorKind::AlreadyExists {
+                error.with_hint("Choose a different name or delete the existing pool first.")
+            } else {
+                error
+            }
+        };
+        // Avoid allocating a second full pool for an existing name. Only
+        // persist_noclobber below decides which concurrent creator wins.
+        if path.symlink_metadata().is_ok() {
+            return Err(create_error(io::ErrorKind::AlreadyExists.into()));
+        }
+        let mut staging = tempfile::Builder::new();
+        staging.prefix(".plasmite-");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            // Match OpenOptions::create_new and respect the user's umask.
+            staging.permissions(std::fs::Permissions::from_mode(0o666));
+        }
+        let mut staged = staging
+            .tempfile_in(path.parent().unwrap_or(Path::new(".")))
+            .map_err(create_error)?;
+        let file = staged.as_file_mut();
 
         // Write the initial padding through the file handle. A write to an
         // unallocated mapped page can instead terminate the process when the
@@ -426,11 +438,8 @@ impl Pool {
         let mut padding = io::repeat(b' ').take(options.file_size);
         let allocated = file
             .set_len(options.file_size)
-            .and_then(|()| io::copy(&mut padding, &mut file));
+            .and_then(|()| io::copy(&mut padding, file));
         if let Err(error) = allocated {
-            if require_current_path(&file, &path).is_ok() {
-                let _ = std::fs::remove_file(&path);
-            }
             return Err(Error::new(map_io_error_kind(&error))
                 .with_message("failed to allocate pool file")
                 .with_path(&path)
@@ -438,7 +447,7 @@ impl Pool {
         }
 
         let mut mmap = unsafe {
-            MmapMut::map_mut(&file).map_err(|err| {
+            MmapMut::map_mut(&*file).map_err(|err| {
                 let kind = map_io_error_kind(&err);
                 Error::new(kind)
                     .with_message("failed to mmap pool file")
@@ -448,6 +457,9 @@ impl Pool {
         };
 
         layout.initialize(&mut mmap, &options.description, 0)?;
+        let file = staged
+            .persist_noclobber(&path)
+            .map_err(|err| create_error(err.error))?;
 
         let pool = Self {
             #[cfg(unix)]
@@ -2416,8 +2428,8 @@ mod tests {
         }
 
         let pool = Pool::open(&path).expect("open");
-        let header = pool.header_from_mmap().expect("header");
-        text_pool::validate_records(header, &pool.mmap).expect("validate");
+        let (header, last) = pool.header_with_last_locked().expect("header");
+        text_pool::validate_records(header, last, &pool.mmap).expect("validate");
     }
 
     #[test]

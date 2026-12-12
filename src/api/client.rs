@@ -257,8 +257,8 @@ impl LocalClient {
             Err(err) => return Err(err),
         };
         let _lock = pool.read_lock()?;
-        let header = pool.header_locked()?;
-        let report = validate_pool_state_report(header, pool.mmap(), &path)
+        let (header, last) = pool.header_with_last_locked()?;
+        let report = validate_pool_state_report(header, last, pool.mmap(), &path)
             .with_pool_ref(pool_ref.describe());
         let messages = if report.status == ValidationStatus::Ok {
             let (oldest_seq, newest_seq, count) = if header.oldest_seq == 0 {

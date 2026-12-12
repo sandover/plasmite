@@ -233,7 +233,7 @@ fn select_start(
     pool: &Pool,
     start: &wire::Start,
     sub: &Subscription,
-) -> Result<(u64, u64, Cursor, Option<FrameRef>), Error> {
+) -> Result<(u64, u64, Cursor), Error> {
     let header = pool.header_from_mmap()?;
     let upper = header.newest_seq;
     let oldest = header.oldest_seq.max(1);
@@ -242,16 +242,16 @@ fn select_start(
         .ok_or_else(|| Error::new(ErrorKind::Corrupt).with_message("pool sequence exhausted"))?;
     let mut cursor = Cursor::new();
     match start {
-        wire::Start::New if !sub.selection.live => Ok((oldest, upper, cursor, None)),
+        wire::Start::New if !sub.selection.live => Ok((oldest, upper, cursor)),
         wire::Start::New => {
             cursor.seek_to(header.head_off as usize);
-            Ok((after, upper, cursor, None))
+            Ok((after, upper, cursor))
         }
         wire::Start::Last(n) => {
             if *n == 0 {
                 cursor.seek_to(header.head_off as usize);
             }
-            Ok((after.saturating_sub(*n).max(oldest), upper, cursor, None))
+            Ok((after.saturating_sub(*n).max(oldest), upper, cursor))
         }
         wire::Start::Sequence(seq) => {
             if *seq > after {
@@ -261,7 +261,7 @@ fn select_start(
             if *seq != 0 && *seq < oldest {
                 return Err(Error::retention_gap(*seq, oldest));
             }
-            Ok((if *seq == 0 { oldest } else { *seq }, upper, cursor, None))
+            Ok((if *seq == 0 { oldest } else { *seq }, upper, cursor))
         }
         wire::Start::Since(_) | wire::Start::Ago(_) => {
             let timestamp = match start {
@@ -270,29 +270,18 @@ fn select_start(
                 _ => unreachable!(),
             };
             let deadline = Instant::now() + Duration::from_millis(wire::STARTUP_MS);
-            loop {
+            let first = cursor.seek_time(pool, header, timestamp, || {
                 if !sub.active() || Instant::now() >= deadline {
                     return Err(
                         Error::new(ErrorKind::Io).with_message("UDP history selection timed out")
                     );
                 }
-                pool.check_current_path()?;
-                match cursor.next(pool)? {
-                    CursorResult::Message(frame) if frame.seq <= upper => {
-                        if frame.time >= timestamp {
-                            return Ok((frame.seq, upper, cursor, Some(frame)));
-                        }
-                    }
-                    // A concurrent append can pass the fixed selection bound.
-                    // Keep that frame for live delivery instead of consuming it.
-                    CursorResult::Message(frame) => return Ok((after, upper, cursor, Some(frame))),
-                    CursorResult::FellBehind => {
-                        let current = pool.header_from_mmap()?;
-                        cursor.seek_to(current.tail_off as usize);
-                    }
-                    _ => return Ok((after, upper, cursor, None)),
-                }
+                pool.check_current_path()
+            })?;
+            if first.is_none() {
+                cursor.seek_to(header.head_off as usize);
             }
+            Ok((first.unwrap_or(after), upper, cursor))
         }
     }
 }
@@ -348,7 +337,7 @@ async fn follow_pool(
     let (follow, change) = waiters
         .read(move || {
             let pool = client.open_pool(&PoolRef::name(&opening_sub.selection.pool), false)?;
-            let (start_seq, upper, cursor, pending) =
+            let (start_seq, upper, cursor) =
                 select_start(&pool, &opening_sub.selection.start, &opening_sub)?;
             let change = opening_sub
                 .selection
@@ -366,7 +355,6 @@ async fn follow_pool(
                 Follow {
                     pool,
                     cursor,
-                    pending,
                     progress,
                 },
                 change,
@@ -379,7 +367,6 @@ async fn follow_pool(
 struct Follow {
     pool: Pool,
     cursor: Cursor,
-    pending: Option<FrameRef>,
     progress: wire::Progress,
 }
 
@@ -419,10 +406,7 @@ impl Follow {
                 let progress = self.progress.clone();
                 return self.finish(socket, key, sub, Ok(progress));
             }
-            let next = match self.pending.take() {
-                Some(frame) => CursorResult::Message(frame),
-                None => self.cursor.next(&self.pool)?,
-            };
+            let next = self.cursor.next(&self.pool)?;
             let next_retained = match next {
                 CursorResult::Message(frame) if frame.seq < self.progress.next_seq => continue,
                 CursorResult::Message(frame) if frame.seq > self.progress.next_seq => {
@@ -786,7 +770,7 @@ mod tests {
             start: wire::Start::New,
             live: true,
         }));
-        let (start, _, cursor, pending) = select_start(&pool, &wire::Start::New, &sub).unwrap();
+        let (start, _, cursor) = select_start(&pool, &wire::Start::New, &sub).unwrap();
         let padding = serde_json::json!({"padding": "x".repeat(1536)});
         let oldest = (0..64)
             .find_map(|_| {
@@ -820,7 +804,6 @@ mod tests {
             Follow {
                 pool,
                 cursor,
-                pending,
                 progress,
             },
             Some(change),

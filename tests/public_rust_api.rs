@@ -67,6 +67,57 @@ fn idle_reader_yields_to_another_thread_using_the_same_public_handle() {
     });
 }
 
+#[test]
+fn concurrent_first_opens_share_one_initialized_pool() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    let start = std::sync::Barrier::new(4);
+    std::thread::scope(|scope| {
+        for n in 0..4 {
+            let path = &path;
+            let start = &start;
+            scope.spawn(move || {
+                start.wait();
+                let pool = Pool::options().create(true).open(path.as_path()).unwrap();
+                pool.feed(&json!({"n": n})).unwrap();
+            });
+        }
+    });
+    let pool = Pool::open(path).unwrap();
+    assert_eq!(pool.info().unwrap().bounds.newest_seq, Some(4));
+}
+
+#[cfg(unix)]
+#[test]
+fn waiting_batches_report_replaced_pools_with_and_without_filters() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("events.plasmite");
+    let original = Pool::options().create(true).open(path.as_path()).unwrap();
+    let (done, results) = std::sync::mpsc::channel();
+    for mut reader in [
+        original.follow().unwrap(),
+        original.reader().tags(["keep"]).follow().unwrap(),
+    ] {
+        let done = done.clone();
+        std::thread::spawn(move || {
+            done.send(reader.recv_many(&mut Vec::new(), 8)).unwrap();
+        });
+    }
+    assert!(matches!(
+        results.recv_timeout(Duration::from_millis(50)),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+    ));
+    std::fs::rename(&path, directory.path().join("old.plasmite")).unwrap();
+    Pool::options().create(true).open(path.as_path()).unwrap();
+    for _ in 0..2 {
+        let error = results
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::NotFound);
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn old_pool_and_reader_do_not_switch_to_a_replacement() {

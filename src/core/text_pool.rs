@@ -1218,7 +1218,11 @@ fn load_hint(raw: &[u8]) -> u64 {
     hint_word(raw).load(Ordering::Acquire)
 }
 
-pub(crate) fn validate_records(header: PoolHeader, raw: &[u8]) -> Result<Option<u64>, Error> {
+pub(crate) fn validate_records(
+    header: PoolHeader,
+    last_offset: Option<usize>,
+    raw: &[u8],
+) -> Result<Option<u64>, Error> {
     header.validate(raw.len() as u64)?;
     if header.oldest_seq == 0 {
         return Ok(None);
@@ -1239,6 +1243,11 @@ pub(crate) fn validate_records(header: PoolHeader, raw: &[u8]) -> Result<Option<
                     err.with_seq(last.unwrap_or_default())
                         .with_offset(offset as u64)
                 })?;
+                if expected == header.newest_seq && Some(offset) != last_offset {
+                    return Err(corrupt("plaintext newest record does not start at last")
+                        .with_seq(last.unwrap_or_default())
+                        .with_offset(offset as u64));
+                }
                 last = Some(expected);
                 offset = next_off;
             }
@@ -1267,6 +1276,30 @@ mod tests {
     use super::*;
     use crate::api::{Feed, Pool, PoolOptions, Read};
     use serde_json::json;
+
+    #[test]
+    fn validation_rejects_a_checksummed_control_with_the_wrong_last_address() {
+        use crate::api::{LocalClient, PoolRef, ValidationStatus};
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("events");
+        let mut pool = Pool::create(&path, PoolOptions::new(MIN_FILE)).unwrap();
+        for n in 1..=2 {
+            pool.feed(&json!({"n":n}), Feed::new()).unwrap();
+        }
+        drop(pool);
+        let mut raw = std::fs::read(&path).unwrap();
+        let (slot, mut control) = Layout::open(&raw).unwrap().controls(&raw).unwrap();
+        control.last = control.tail;
+        write_control(&mut raw, slot, &control.encode());
+        std::fs::write(&path, raw).unwrap();
+
+        let report = LocalClient::new()
+            .validate_pool(&PoolRef::path(path))
+            .unwrap();
+        assert_eq!(report.status, ValidationStatus::Corrupt);
+        assert!(report.issues[0].message.contains("last"));
+    }
 
     #[test]
     fn process_interruption_exposes_only_published_plaintext_records() {

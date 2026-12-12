@@ -219,11 +219,13 @@ impl Cursor {
     }
 
     /// Fix the search range at opening and release the lock between chunks.
-    pub(crate) fn seek_time(
+    #[doc(hidden)]
+    pub fn seek_time(
         &mut self,
         pool: &Pool,
         opening: PoolHeader,
         time_ns: u64,
+        mut check: impl FnMut() -> Result<(), Error>,
     ) -> Result<Option<u64>, Error> {
         if opening.oldest_seq == 0 {
             return Ok(None);
@@ -233,6 +235,7 @@ impl Cursor {
         let mut expected = opening.oldest_seq;
         let mut offset = opening.tail_off as usize;
         loop {
+            check()?;
             {
                 let _lock = pool.read_lock()?;
                 let header = pool.header_locked()?;
@@ -462,6 +465,35 @@ mod tests {
     use super::{Cursor, CursorResult};
     use crate::api::Feed;
     use crate::core::pool::{Pool, PoolOptions};
+
+    #[test]
+    fn time_scan_reports_the_first_unexamined_sequence_after_overwrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("pool.plasmite");
+        let mut writer = Pool::create(&path, PoolOptions::new(1024 * 1024)).unwrap();
+        for n in 1..=1025 {
+            writer
+                .feed(&serde_json::json!({"n":n}), Feed::new())
+                .unwrap();
+        }
+        let pool = Pool::open(path).unwrap();
+        let mut chunks = 0;
+        let error = Cursor::new()
+            .seek_time(&pool, pool.header(), u64::MAX, || {
+                chunks += 1;
+                if chunks == 2 {
+                    let large = serde_json::json!({"value":"x".repeat(900_000)});
+                    writer.feed(&large, Feed::new())?;
+                    writer.feed(&large, Feed::new())?;
+                }
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(
+            (error.missing(), error.next_seq()),
+            (Some(1025), Some(1027))
+        );
+    }
 
     #[test]
     fn cursor_resyncs_on_overwrite() {

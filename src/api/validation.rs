@@ -108,6 +108,7 @@ impl ValidationReport {
 
 pub(crate) fn validate_pool_state_report(
     header: PoolHeader,
+    last: Option<usize>,
     mmap: &[u8],
     path: &Path,
 ) -> ValidationReport {
@@ -125,7 +126,7 @@ pub(crate) fn validate_pool_state_report(
             None,
         );
     }
-    match crate::core::text_pool::validate_records(header, mmap) {
+    match crate::core::text_pool::validate_records(header, last, mmap) {
         Ok(last_good_seq) => ValidationReport::ok(path.to_path_buf()).set_last_good(last_good_seq),
         Err(err) => ValidationReport::corrupt(
             path.to_path_buf(),
@@ -160,9 +161,9 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = temp.path().join("empty.plasmite");
         let pool = Pool::create(&path, PoolOptions::new(1024 * 1024)).expect("create");
-        let header = pool.header_from_mmap().expect("header");
+        let (header, last) = pool.header_with_last_locked().expect("header");
 
-        let report = validate_pool_state_report(header, pool.mmap(), &path);
+        let report = validate_pool_state_report(header, last, pool.mmap(), &path);
         assert_eq!(report.status, ValidationStatus::Ok);
         assert_eq!(report.issue_count, 0);
         assert!(report.issues.is_empty());
@@ -175,10 +176,10 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let path = temp.path().join("corrupt.plasmite");
         let pool = Pool::create(&path, PoolOptions::new(1024 * 1024)).expect("create");
-        let mut header = pool.header_from_mmap().expect("header");
+        let (mut header, last) = pool.header_with_last_locked().expect("header");
         header.ring_size = 0;
 
-        let report = validate_pool_state_report(header, pool.mmap(), &path);
+        let report = validate_pool_state_report(header, last, pool.mmap(), &path);
         assert_eq!(report.status, ValidationStatus::Corrupt);
         assert_eq!(report.issue_count, 1);
         assert_eq!(report.issues.len(), 1);
@@ -195,7 +196,7 @@ mod tests {
             pool.feed(&serde_json::json!({"text": text}), Feed::default())
                 .unwrap();
         }
-        let header = pool.header_from_mmap().unwrap();
+        let (header, last) = pool.header_with_last_locked().unwrap();
         let mut bytes = pool.mmap().to_vec();
         let marker = b"second message";
         let body_offset = bytes
@@ -204,7 +205,7 @@ mod tests {
             .unwrap();
         bytes[body_offset] ^= 1;
 
-        let report = validate_pool_state_report(header, &bytes, &path);
+        let report = validate_pool_state_report(header, last, &bytes, &path);
         assert_eq!(report.status, ValidationStatus::Corrupt);
         assert_eq!(report.last_good_seq, Some(1));
         assert!(report.issues[0].message.contains("checksum"));
@@ -218,9 +219,9 @@ mod tests {
         let path = temp.path().join("head.plasmite");
         let mut pool = Pool::create(&path, PoolOptions::new(32768)).unwrap();
         pool.feed(&serde_json::json!({}), Feed::default()).unwrap();
-        let mut header = pool.header_from_mmap().unwrap();
+        let (mut header, last) = pool.header_with_last_locked().unwrap();
         header.head_off = 0;
-        let report = validate_pool_state_report(header, pool.mmap(), &path);
+        let report = validate_pool_state_report(header, last, pool.mmap(), &path);
         assert_eq!(report.status, ValidationStatus::Corrupt);
         assert!(
             report.issues[0]
@@ -238,14 +239,14 @@ mod tests {
             pool.feed(&serde_json::json!({"n": n}), Feed::default())
                 .unwrap();
         }
-        let header = pool.header_from_mmap().unwrap();
+        let (header, last) = pool.header_with_last_locked().unwrap();
         drop(pool);
         let mut bytes = std::fs::read(&path).unwrap();
         bytes[header.index_offset as usize..header.ring_offset as usize].fill(b'!');
         std::fs::write(&path, bytes).unwrap();
 
         let pool = Pool::open(&path).unwrap();
-        let report = validate_pool_state_report(header, pool.mmap(), &path);
+        let report = validate_pool_state_report(header, last, pool.mmap(), &path);
         assert_eq!(report.status, ValidationStatus::Ok);
         assert_eq!(report.last_good_seq, Some(40));
         assert_eq!(pool.get(32).unwrap().seq, 32);
