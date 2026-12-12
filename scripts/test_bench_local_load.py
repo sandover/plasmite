@@ -1,7 +1,9 @@
 """Check delivery accounting for the scheduled load runner."""
 
 import json
+import os
 from pathlib import Path
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +15,16 @@ from performance.load_schedule import Clock
 
 
 class WorkloadFormat(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "The C syntax check uses the Unix compiler flags")
+    def test_c_driver_builds_against_public_and_internal_headers(self):
+        root = Path(__file__).resolve().parents[1]
+        for flags in ([], ["-DPLS_INTERNAL_ABI"]):
+            with self.subTest(flags=flags):
+                subprocess.run(["cc", "-std=c11", "-pthread", "-Iinclude", "-fsyntax-only",
+                                "-Werror=implicit-function-declaration", *flags,
+                                "scripts/performance/c_driver.c", "scripts/performance/c_driver_api.c"],
+                               cwd=root, check=True)
+
     def test_checked_in_workloads_validate(self):
         examples = Path(__file__).with_name("performance")
         workloads = sorted(examples.glob("*.json"))

@@ -80,6 +80,9 @@ impl WorkerRole {
 }
 
 pub fn run_bench(args: BenchArgs, program_version: &str) -> Result<(), Error> {
+    if args.messages == 0 {
+        return Err(Error::new(ErrorKind::Usage).with_message("messages must be positive"));
+    }
     let start = SystemTime::now();
     warn_if_debug_build()?;
     let work_dir = args.work_dir.clone().unwrap_or_else(default_work_dir);
@@ -278,6 +281,17 @@ fn emit_table(value: &Value) -> Result<(), Error> {
 
     let mut rows = Vec::new();
     for item in results {
+        if item["delivery_complete"] == false {
+            eprintln!(
+                "{} incomplete: received {} of {} messages (pool={}, payload={})",
+                item["lane"],
+                item["messages"],
+                item["messages_expected"],
+                item["pool_size"],
+                item["payload_bytes"]
+            );
+            continue;
+        }
         if let Some(row) = BenchRow::from_value(item) {
             rows.push(row);
         }
@@ -557,7 +571,7 @@ fn bench_follow_local(
     let mut pool = Pool::create(pool_path, PoolOptions::new(pool_size))?;
     for i in 0..messages {
         let is_done = i + 1 == messages;
-        let payload = payload_for_bytes(payload_bytes, Some(now_ns()? ^ i), is_done)?;
+        let payload = payload_for_bytes(payload_bytes, Some(now_ns()?), is_done)?;
         append_with_durability(&mut pool, &payload, durability)?;
     }
 
@@ -610,6 +624,8 @@ fn bench_follow_local(
     entry.insert("pool_size".to_string(), json!(pool_size));
     entry.insert("payload_bytes".to_string(), json!(payload_bytes));
     entry.insert("messages".to_string(), json!(seen));
+    entry.insert("messages_expected".to_string(), json!(messages));
+    entry.insert("delivery_complete".to_string(), json!(seen == messages));
     entry.insert("writers".to_string(), json!(1));
     entry.insert(
         "durability".to_string(),
@@ -691,14 +707,10 @@ fn bench_follow(
         .unwrap_or(0);
     let dur_ms = follower_json
         .get("duration_ms")
-        .and_then(|v| v.as_u64())
-        .unwrap_or(0);
-    let ms_per_msg = if seen == 0 {
-        0.0
-    } else {
-        dur_ms as f64 / seen as f64
-    };
-    let dur_secs = (dur_ms as f64 / 1000.0).max(1e-9);
+        .and_then(|v| v.as_f64())
+        .ok_or_else(|| Error::new(ErrorKind::Internal).with_message("missing follower duration"))?;
+    let ms_per_msg = if seen == 0 { 0.0 } else { dur_ms / seen as f64 };
+    let dur_secs = (dur_ms / 1000.0).max(1e-9);
     let msgs_per_sec = if seen == 0 {
         0.0
     } else {
@@ -712,6 +724,8 @@ fn bench_follow(
     entry.insert("lane".to_string(), json!("follow_cross_process"));
     entry.insert("runtime_path".to_string(), json!("follow_cursor"));
     entry.insert("process_mode".to_string(), json!("cross_process"));
+    entry.insert("messages_expected".to_string(), json!(messages));
+    entry.insert("delivery_complete".to_string(), json!(seen == messages));
     entry.insert("encode_mode".to_string(), json!("json_prepare_per_msg"));
     entry.insert("decode_mode".to_string(), json!("json_typed_fields"));
     entry.insert("pool_size".to_string(), json!(pool_size));
@@ -805,6 +819,9 @@ fn bench_multi_writer(
     writers: usize,
     durability: Durability,
 ) -> Result<Value, Error> {
+    let total = messages.checked_mul(writers as u64).ok_or_else(|| {
+        Error::new(ErrorKind::Usage).with_message("writer message count overflow")
+    })?;
     let _ = std::fs::remove_file(pool_path);
     Pool::create(pool_path, PoolOptions::new(pool_size))?;
 
@@ -836,11 +853,16 @@ fn bench_multi_writer(
     }
 
     let dur = suite_start.elapsed();
+    let newest = Pool::open(pool_path)?.bounds()?.newest_seq;
+    if newest != Some(total) {
+        return Err(Error::new(ErrorKind::Internal)
+            .with_message(format!("expected final sequence {total}, got {newest:?}")));
+    }
     let entry = result_entry(
         "multi_writer",
         pool_size,
         payload_bytes,
-        messages,
+        total,
         writers as u64,
         dur,
         durability,
@@ -862,7 +884,7 @@ fn run_writer_worker(args: WorkerArgs) -> Result<(), Error> {
     let start = Instant::now();
     for i in 0..args.messages {
         let is_done = i + 1 == args.messages;
-        let payload = payload_for_bytes(args.payload_bytes, Some(now_ns()? ^ i), is_done)?;
+        let payload = payload_for_bytes(args.payload_bytes, Some(now_ns()?), is_done)?;
         append_with_durability(&mut pool, &payload, args.durability)?;
     }
     let dur = start.elapsed();
@@ -871,7 +893,7 @@ fn run_writer_worker(args: WorkerArgs) -> Result<(), Error> {
         "role": "writer",
         "messages": args.messages,
         "payload_bytes": args.payload_bytes,
-        "duration_ms": dur.as_millis() as u64,
+        "duration_ms": dur.as_secs_f64() * 1000.0,
         "durability": durability_label(args.durability),
     });
     write_json_file(&args.out_json, &output)?;
@@ -921,7 +943,7 @@ fn run_follower_worker(args: WorkerArgs) -> Result<(), Error> {
         "messages_upper_bound": args.messages,
         "messages_seen": seen,
         "payload_bytes": args.payload_bytes,
-        "duration_ms": dur.as_millis() as u64,
+        "duration_ms": dur.as_secs_f64() * 1000.0,
         "latency_ms": latency_summary(&latencies_ms),
     });
     write_json_file(&args.out_json, &output)?;

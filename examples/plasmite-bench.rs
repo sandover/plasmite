@@ -124,7 +124,7 @@ struct BenchOptions {
         help = "Repeatable payload target size (bytes)"
     )]
     payload_bytes: Vec<String>,
-    #[arg(long, default_value_t = 20_000, help = "Messages per scenario")]
+    #[arg(long, default_value_t = 20_000, help = "Messages per writer")]
     messages: u64,
     #[arg(
         long,
