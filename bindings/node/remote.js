@@ -367,6 +367,17 @@ async function openV2Reader(pool, live, options = {}) {
 
   const iterator = read();
   let pending;
+  // An idle stream can outlive many per-call deadlines. Attach handlers once
+  // per iterator pull and keep only the current caller's wakeup.
+  function startPull() {
+    const item = {};
+    function settle(outcome) {
+      item.outcome = outcome;
+      item.wake?.(outcome);
+    }
+    iterator.next().then(result => settle({ result }), error => settle({ error }));
+    return item;
+  }
   let reading = false;
   let failure;
   let shutdown;
@@ -389,15 +400,17 @@ async function openV2Reader(pool, live, options = {}) {
         throw remoteError({ kind: "Usage", message: err.message }, 400);
       }
     }
-    const item = pending ??= iterator.next();
-    // A timed-out call leaves one pull pending for the next caller.
-    item.catch(() => {});
+    const item = pending ??= startPull();
     let timer;
     try {
-      const result = wait === undefined ? await item : await Promise.race([item,
-        new Promise(resolve => { timer = setTimeout(() => resolve(null), wait); })]);
-      if (result === null) return { done: false, value: undefined };
+      const outcome = item.outcome ?? await new Promise(resolve => {
+        item.wake = resolve;
+        if (wait !== undefined) timer = setTimeout(resolve, wait, null);
+      });
+      if (outcome === null) return { done: false, value: undefined };
       pending = undefined;
+      if ("error" in outcome) throw outcome.error;
+      const { result } = outcome;
       if (result.done) await close();
       return result;
     } catch (err) {
@@ -407,6 +420,7 @@ async function openV2Reader(pool, live, options = {}) {
       if (err instanceof PlasmiteError) throw err;
       throw invalid(err.message);
     } finally {
+      item.wake = undefined;
       clearTimeout(timer);
     }
   }

@@ -105,6 +105,36 @@ test("ending a JSON follow cancels transport while retained data stays usable", 
   });
 });
 
+test("idle timeouts reuse one pull without accumulating promise handlers", async () => {
+  const { promiseHooks } = require("node:v8");
+  let stream;
+  const response = new Response(new ReadableStream({
+    start(controller) { stream = controller; },
+  }));
+  await stub(response, async () => {
+    const pool = new RemotePool(new RemoteClient("http://localhost"), "p");
+    await using reader = await pool.follow();
+    const handlers = new WeakMap();
+    let most = 0;
+    const stop = promiseHooks.onInit((_, parent) => {
+      if (!parent) return;
+      const count = (handlers.get(parent) ?? 0) + 1;
+      handlers.set(parent, count);
+      most = Math.max(most, count);
+    });
+    try {
+      for (let i = 0; i < 20; i++) assert.equal(await reader.read({ timeoutMs: 0 }), null);
+    } finally { stop(); }
+    assert.ok(most < 20, "one pending promise acquired a handler on every timeout");
+    stream.enqueue(message(1n, 1n, {}));
+    assert.equal((await reader.read()).seq, 1);
+    assert.equal(await reader.read({ timeoutMs: 0 }), null);
+    stream.enqueue(message(2n, 2n, {}));
+    stream.close();
+    assert.equal((await reader.read()).seq, 2);
+  });
+});
+
 test("JSON feed preserves durability and exact receipt identity", async () => {
   const time = 18446744073709551614n;
   const response = new Response(JSON.stringify({ seq: Number.MAX_SAFE_INTEGER, time: timeText(time) }));
