@@ -127,14 +127,6 @@ jobs:
             echo "error: expected exactly one npm tarball for version ${VERSION}, found ${node_count}." >&2
             exit 1
           fi
-          jq -r '.targets[] | select(.upload_wheel) | .sdk_platform' release/targets.json > "$RUNNER_TEMP/expected-wheel-platforms.txt"
-          while IFS= read -r platform; do
-            wheels=("$raw_dir/py-dist-$platform/plasmite-${VERSION}-"*.whl)
-            if [[ ! -f "${wheels[0]}" ]]; then
-              echo "error: no Python wheel for $platform at version $VERSION." >&2
-              exit 1
-            fi
-          done < "$RUNNER_TEMP/expected-wheel-platforms.txt"
           if [[ "$sdist_count" -lt 1 ]]; then
             echo "error: no Python sdist found for version ${VERSION}." >&2
             exit 1
@@ -143,7 +135,40 @@ jobs:
           mkdir -p release-inputs/dist release-inputs/node-dist release-inputs/py-dist
           find "$raw_dir" -name "plasmite_${VERSION}_*.tar.gz" -exec cp {} release-inputs/dist/ \;
           find "$raw_dir" -type f -path "$raw_dir/node-dist/plasmite-${VERSION}.tgz" -exec cp {} release-inputs/node-dist/ \;
-          find "$raw_dir" -type f -path "$raw_dir/py-dist-*/*${VERSION}*.whl" -exec cp {} release-inputs/py-dist/ \;
+          python3 - "$raw_dir" "$VERSION" <<'PY'
+          import json, re, shutil, sys
+          from pathlib import Path
+
+          raw, version = Path(sys.argv[1]), sys.argv[2]
+          # Each macOS wheel derives its deployment floor from its bundled binaries.
+          tags = {
+              "darwin_amd64": r"macosx_\d+_\d+_x86_64",
+              "darwin_arm64": r"macosx_\d+_\d+_arm64",
+              "linux_amd64": "manylinux_2_35_x86_64",
+              "linux_arm64": "manylinux_2_35_aarch64",
+              "windows_amd64": "win_amd64",
+              "windows_arm64": "win_arm64",
+          }
+          targets = json.loads(Path("release/targets.json").read_text())["targets"]
+          expected = {t["sdk_platform"] for t in targets if t["upload_wheel"]}
+          selected = []
+          for platform in sorted(expected):
+              variants = ["cp311-abi3", "py3-none"]
+              if platform != "windows_arm64":
+                  variants.append("cp310-cp310")
+              wheels = list((raw / f"py-dist-{platform}").glob("*.whl"))
+              for variant in variants:
+                  pattern = rf"plasmite-{re.escape(version)}-{variant}-{tags[platform]}\.whl"
+                  matches = [w for w in wheels if re.fullmatch(pattern, w.name)]
+                  if len(matches) != 1:
+                      sys.exit(f"Expected one {version} {platform} {variant} wheel, found {matches}")
+                  selected.extend(matches)
+          extra = set(raw.glob("py-dist-*/**/*.whl")) - set(selected)
+          if extra:
+              sys.exit(f"Unexpected wheels: {sorted(extra)}")
+          for wheel in selected:
+              shutil.copyfile(wheel, Path("release-inputs/py-dist") / wheel.name)
+          PY
           find "$raw_dir" -type f -path "$raw_dir/py-sdist/plasmite-${VERSION}.tar.gz" -exec cp {} release-inputs/py-dist/ \;
 
           cp release/targets.json release-inputs/targets.json

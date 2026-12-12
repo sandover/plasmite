@@ -225,10 +225,51 @@ assert "run: ./scripts/stage_windows_arm64_packages.ps1" in release
 assert 'cp "$staged/windows-arm64-sdk.tar.gz" "dist/plasmite_${RELEASE_VERSION}_windows_arm64.tar.gz"' in release
 assert "./scripts/stage_linux_arm64_packages.sh .scratch/linux-arm64-sdk dist/arm64-packages" in release
 assert "needs: [release-context, build-platform]" in release
-assert 'wheels=("$raw_dir/py-dist-$platform/plasmite-${VERSION}-"*.whl)' in publish
 assert 'diff -u .scratch/expected-node-platforms .scratch/actual-node-platforms' in release
 assert publish.count('-path "$raw_dir/node-dist/plasmite-${VERSION}.tgz"') == 2
-assert '-path "$raw_dir/py-dist-*/*${VERSION}*.whl"' in publish
+
+# Run the collector against a complete release and reject incomplete or mixed uploads.
+collector = textwrap.dedent(publish.split("""python3 - "$raw_dir" "$VERSION" <<'PY'
+""", 1)[1].split("\n          PY", 1)[0])
+with tempfile.TemporaryDirectory() as directory:
+    work = Path(directory)
+    (work / "release").symlink_to(root / "release", target_is_directory=True)
+    staged = work / "release-inputs/py-dist"
+    staged.mkdir(parents=True)
+    raw = work / "raw"
+    files = set()
+    for platform, tag in {
+        "linux_amd64": "manylinux_2_35_x86_64", "linux_arm64": "manylinux_2_35_aarch64",
+        "darwin_amd64": "macosx_10_12_x86_64", "darwin_arm64": "macosx_11_0_arm64",
+        "windows_amd64": "win_amd64", "windows_arm64": "win_arm64",
+    }.items():
+        folder = raw / f"py-dist-{platform}"
+        folder.mkdir(parents=True)
+        for variant in ("cp310-cp310", "cp311-abi3", "py3-none"):
+            if platform == "windows_arm64" and variant == "cp310-cp310":
+                continue
+            name = f"plasmite-2.0.2-{variant}-{tag}.whl"
+            (folder / name).write_text(name)
+            files.add(name)
+
+    def collect(success):
+        result = subprocess.run([sys.executable, "-c", collector, str(raw), "2.0.2"],
+                                cwd=work, text=True, capture_output=True)
+        assert (result.returncode == 0) == success, result
+        assert {f.name for f in staged.iterdir()} == (files if success else set())
+
+    wheel = raw / "py-dist-windows_arm64/plasmite-2.0.2-py3-none-win_arm64.whl"
+    wheel.unlink()
+    collect(False)
+    wrong = wheel.with_name(wheel.name.replace("win_arm64", "win_amd64"))
+    wrong.touch()
+    collect(False)
+    wrong.rename(wheel)
+    extra = wheel.with_name(wheel.name.replace("2.0.2", "2.0.20"))
+    extra.touch()
+    collect(False)
+    extra.unlink()
+    collect(True)
 assert 'cp CHANGELOG.md release-inputs/CHANGELOG.md' in publish
 assert 'sync-homebrew-tap' not in publish
 assert '--prepare-only' in publish
