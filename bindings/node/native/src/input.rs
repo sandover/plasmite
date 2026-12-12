@@ -22,63 +22,6 @@ struct Input {
     bytes: *const u8,
     len: usize,
 }
-type New = unsafe extern "C" fn(
-    *const Text,
-    usize,
-    *mut *mut Builder,
-    *mut usize,
-    *mut *mut pls_error_t,
-) -> i32;
-type Put = unsafe extern "C" fn(
-    *mut Builder,
-    usize,
-    *const u8,
-    usize,
-    *const Input,
-    *mut usize,
-    *mut *mut pls_error_t,
-) -> i32;
-type CopyValue = unsafe extern "C" fn(
-    *mut Builder,
-    usize,
-    *const u8,
-    usize,
-    views::ValueRef,
-    *mut *mut pls_error_t,
-) -> i32;
-type Commit = unsafe extern "C" fn(
-    *mut pls_pool_t,
-    *mut Builder,
-    *const pls_feed_options_t,
-    *mut *const views::Owner,
-    *mut *mut pls_error_t,
-) -> i32;
-type Forward = unsafe extern "C" fn(
-    *mut pls_pool_t,
-    *const views::Owner,
-    *const pls_feed_options_t,
-    *mut *const views::Owner,
-    *mut pls_feed_receipt_t,
-    *mut *mut pls_error_t,
-) -> i32;
-type Json = unsafe extern "C" fn(
-    *mut pls_pool_t,
-    *const u8,
-    usize,
-    *const pls_feed_options_t,
-    *mut *const views::Owner,
-    *mut *mut pls_error_t,
-) -> i32;
-type Free = unsafe extern "C" fn(*mut Builder);
-struct Api {
-    new: New,
-    put: Put,
-    copy: CopyValue,
-    commit: Commit,
-    free: Free,
-    forward: Forward,
-    json: Json,
-}
 #[cfg_attr(windows, link(name = "plasmite2", kind = "raw-dylib"))]
 unsafe extern "C" {
     fn pls_builder_new(
@@ -150,27 +93,14 @@ unsafe extern "C" {
     ) -> i32;
 }
 
-fn api() -> &'static Api {
-    static API: Api = Api {
-        new: pls_builder_new,
-        put: pls_builder_put,
-        copy: pls_builder_copy_value,
-        commit: pls_pool_feed_builder_view,
-        free: pls_builder_free,
-        forward: pls_pool_feed_view,
-        json: pls_pool_feed_json_view,
-    };
-    &API
-}
 struct OwnedBuilder {
     pointer: *mut Builder,
-    api: &'static Api,
 }
 // The completed builder owns only native bytes; a single worker consumes it.
 unsafe impl Send for OwnedBuilder {}
 impl Drop for OwnedBuilder {
     fn drop(&mut self) {
-        unsafe { (self.api.free)(self.pointer) }
+        unsafe { pls_builder_free(self.pointer) }
     }
 }
 
@@ -244,7 +174,7 @@ impl Capture {
         let mut child = 0;
         let mut error = ptr::null_mut();
         if unsafe {
-            (self.builder.api.put)(
+            pls_builder_put(
                 self.builder.pointer,
                 *self.parents.last().expect("root parent"),
                 key,
@@ -278,13 +208,10 @@ impl NativeAppendTarget {
             batch: batch.then(Vec::new),
         }
     }
-    fn consume(&mut self, env: Env) -> Result<(Arc<PoolHandle>, &'static Api)> {
-        let handle = self
-            .handle
+    fn consume(&mut self, env: Env) -> Result<Arc<PoolHandle>> {
+        self.handle
             .take()
-            .ok_or_else(|| pool_error(env, "Usage", "append target was already consumed"))?;
-        let api = api();
-        Ok((handle, api))
+            .ok_or_else(|| pool_error(env, "Usage", "append target was already consumed"))
     }
 }
 #[napi]
@@ -303,7 +230,6 @@ impl NativeAppendTarget {
                 "append target is not ready for capture",
             ));
         }
-        let api = api();
         let spans: Vec<_> = tags
             .iter()
             .map(|tag| Text {
@@ -315,7 +241,7 @@ impl NativeAppendTarget {
         let mut data = 0;
         let mut error = ptr::null_mut();
         if unsafe {
-            (api.new)(
+            pls_builder_new(
                 spans.as_ptr(),
                 spans.len(),
                 &mut pointer,
@@ -329,7 +255,7 @@ impl NativeAppendTarget {
         let mut parents = Vec::with_capacity(4);
         parents.push(data);
         self.capture = Some(Capture {
-            builder: OwnedBuilder { pointer, api },
+            builder: OwnedBuilder { pointer },
             parents,
         });
         Ok(())
@@ -455,7 +381,7 @@ impl NativeAppendTarget {
             .map_or((ptr::null(), 0), |key| (key.as_ptr(), key.len()));
         let mut error = ptr::null_mut();
         if unsafe {
-            (capture.builder.api.copy)(
+            pls_builder_copy_value(
                 capture.builder.pointer,
                 parent,
                 key,
@@ -491,7 +417,7 @@ impl NativeAppendTarget {
             batch.push(capture.builder);
             return Ok(None);
         }
-        let (handle, _) = self.consume(env)?;
+        let handle = self.consume(env)?;
         if self.receipt_only
             && self.durability == Durability::Fast as u32
             && let Ok(_operation) = handle.operation.try_lock()
@@ -532,7 +458,7 @@ impl NativeAppendTarget {
             .batch
             .take()
             .ok_or_else(|| pool_error(env, "Usage", "expected an open batch"))?;
-        let (handle, _) = self.consume(env)?;
+        let handle = self.consume(env)?;
         Ok(AsyncTask::new(BatchFeedTask {
             handle,
             builders,
@@ -547,7 +473,7 @@ impl NativeAppendTarget {
         node: u32,
         tags: Vec<String>,
     ) -> Result<AsyncTask<AppendTask>> {
-        let (handle, _) = self.consume(env)?;
+        let handle = self.consume(env)?;
         Ok(AsyncTask::new(AppendTask {
             handle,
             input: AppendInput::CopyRoot {
@@ -566,7 +492,7 @@ impl NativeAppendTarget {
         value: Either<String, Buffer>,
         tags: Vec<String>,
     ) -> Result<AsyncTask<AppendTask>> {
-        let (handle, _) = self.consume(env)?;
+        let handle = self.consume(env)?;
         let bytes = match value {
             Either::A(value) => value.into_bytes(),
             Either::B(bytes) => bytes.to_vec(),
@@ -584,7 +510,7 @@ impl NativeAppendTarget {
         env: Env,
         source: &views::NativeView,
     ) -> Result<AsyncTask<AppendTask>> {
-        let (handle, _) = self.consume(env)?;
+        let handle = self.consume(env)?;
         Ok(AsyncTask::new(AppendTask {
             handle,
             input: AppendInput::Forwarded(Some(source.retained())),
@@ -645,7 +571,7 @@ impl Task for AppendTask {
                     false,
                 )
             } else {
-                (builder.api.commit)(
+                pls_pool_feed_builder_view(
                     self.handle.ptr,
                     builder.pointer,
                     &feed_options,
@@ -664,7 +590,6 @@ impl Task for AppendTask {
                 node,
                 tags,
             } => {
-                let api = api();
                 let tags = tags
                     .iter()
                     .map(|s| Text {
@@ -675,7 +600,7 @@ impl Task for AppendTask {
                 let mut pointer = ptr::null_mut();
                 let mut data = 0;
                 let mut rc = unsafe {
-                    (api.new)(
+                    pls_builder_new(
                         tags.as_ptr(),
                         tags.len(),
                         &mut pointer,
@@ -684,9 +609,9 @@ impl Task for AppendTask {
                     )
                 };
                 if rc == 0 {
-                    let builder = OwnedBuilder { pointer, api };
+                    let builder = OwnedBuilder { pointer };
                     rc = unsafe {
-                        (api.copy)(
+                        pls_builder_copy_value(
                             builder.pointer,
                             usize::MAX,
                             ptr::null(),
@@ -725,7 +650,7 @@ impl Task for AppendTask {
                             &mut error,
                         )
                     } else {
-                        (api().json)(
+                        pls_pool_feed_json_view(
                             self.handle.ptr,
                             bytes.as_ptr(),
                             bytes.len(),
@@ -739,7 +664,7 @@ impl Task for AppendTask {
             AppendInput::Forwarded(Some(source)) => {
                 let _operation = lock()?;
                 unsafe {
-                    (api().forward)(
+                    pls_pool_feed_view(
                         self.handle.ptr,
                         source.pointer(),
                         &feed_options,

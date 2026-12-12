@@ -14,6 +14,3 @@ encoding_rs = { version = "0.8.44", default-features = false }
 napi = { version = "2", features = ["napi8"] }
 napi-derive = "2"
 libc = "0.2"
-
-[build-dependencies]
-cc = "1"
