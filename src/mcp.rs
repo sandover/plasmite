@@ -302,6 +302,14 @@ fn tool_output_schema(success_schema: Value) -> Value {
     })
 }
 
+fn byte_types_schema() -> Value {
+    json!({
+        "type": "object",
+        "additionalProperties": {"const": "bytes/base64"},
+        "description": "JSON Pointer labels for native byte fields"
+    })
+}
+
 fn message_output_schema() -> Value {
     json!({
         "type": "object",
@@ -316,7 +324,8 @@ fn message_output_schema() -> Value {
                         "items": {"type": "string"}
                     },
                     "sender": {"type": "string"},
-                    "source": {"type": "string"}
+                    "source": {"type": "string"},
+                    "types": byte_types_schema()
                 },
                 "required": ["tags"],
                 "additionalProperties": false
@@ -1464,7 +1473,7 @@ impl PlasmiteMcpHandler {
                         "tags": {"type":"array","items":{"type":"string"},"description":"Optional labels readers can match exactly"},
                         "meta": {
                             "type": "object",
-                            "properties": {"types": {"type":"object", "additionalProperties":{"const":"bytes/base64"}, "description":"JSON Pointer labels for native byte fields"}},
+                            "properties": {"types": byte_types_schema()},
                             "additionalProperties": false
                         },
                         "create": {"type":"boolean","description":"Create a missing pool with the default fixed capacity (default: false)"},
@@ -2864,6 +2873,14 @@ mod tests {
         assert!(!fetched.is_error);
         let result = fetched.structured().unwrap();
         assert_eq!(result["messages"][0]["meta"]["types"], types);
+        let schema = super::message_output_schema();
+        let fields = &schema["properties"]["meta"]["properties"];
+        for key in result["messages"][0]["meta"].as_object().unwrap().keys() {
+            assert!(
+                fields.get(key).is_some(),
+                "missing meta.{key} in read schema"
+            );
+        }
         assert_eq!(result["messages"][0]["data"]["bytes"], "AAH/");
     }
 
