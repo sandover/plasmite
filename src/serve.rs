@@ -1128,12 +1128,15 @@ fn init_tracing() {
 
 #[cfg(unix)]
 fn shutdown_signal() -> impl Future<Output = ()> {
-    let mut signal = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
-        .expect("install SIGTERM handler");
+    use tokio::signal::unix::{SignalKind, signal};
+    // A supervisor can interrupt us as soon as it sees the ready file,
+    // before the runtime polls this future for the first time.
+    let mut interrupt = signal(SignalKind::interrupt()).expect("install SIGINT handler");
+    let mut terminate = signal(SignalKind::terminate()).expect("install SIGTERM handler");
     async move {
         tokio::select! {
-            _ = tokio::signal::ctrl_c() => {}
-            _ = signal.recv() => {}
+            _ = interrupt.recv() => {}
+            _ = terminate.recv() => {}
         }
     }
 }

@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- On Unix, `plasmite serve` handles Ctrl-C cleanly as soon as it publishes its ready file.
+
 ## [2.0.3] - 2026-12-12
 
 If you leave `pls follow` running for days, this release is for you. A follower keeps its place when the pool wraps around, even when two messages land at exactly the same spot in the file. If a writer crashes just after saving a message, the follower can read it and go back to sleep.
