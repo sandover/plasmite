@@ -466,15 +466,30 @@ fn notify_ready_address(path: Option<&std::path::Path>, addr: SocketAddr) -> Res
     let Some(path) = path else {
         return Ok(());
     };
-    let temporary_path = path.with_extension("tmp");
-    std::fs::write(&temporary_path, addr.to_string())
-        .and_then(|()| std::fs::rename(&temporary_path, path))
+    use std::io::Write;
+    tempfile::NamedTempFile::new_in(path.parent().unwrap_or(std::path::Path::new(".")))
+        .and_then(|mut file| {
+            write!(file, "{addr}")?;
+            file.persist(path).map_err(|err| err.error)?;
+            Ok(())
+        })
         .map_err(|err| {
             Error::new(ErrorKind::Io)
                 .with_message("failed to publish bound server address")
                 .with_path(path)
                 .with_source(err)
         })
+}
+
+#[test]
+fn readiness_keeps_unrelated_sibling_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let sibling = dir.path().join("ready.tmp");
+    std::fs::write(&sibling, "keep").unwrap();
+    let path = dir.path().join("ready.json");
+    notify_ready_address(Some(&path), "127.0.0.1:1234".parse().unwrap()).unwrap();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "127.0.0.1:1234");
+    assert_eq!(std::fs::read_to_string(sibling).unwrap(), "keep");
 }
 
 struct PreparedServer {
@@ -2146,13 +2161,14 @@ async fn describe_pool(
 
 async fn list_pools(
     State(state): State<Arc<AppState>>,
+    Extension(shutdown): Extension<watch::Receiver<bool>>,
     headers: HeaderMap,
 ) -> Result<Response, HttpError> {
     let mut response = if headers
         .get(header::ACCEPT)
         .is_some_and(|value| value == "text/event-stream")
     {
-        ui_pool_stream(state, headers).await
+        ui_pool_stream(state, headers, shutdown).await
     } else {
         list_pools_json(state, headers).await?
     };
@@ -2319,7 +2335,11 @@ async fn ui_activity(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
+async fn ui_pool_stream(
+    state: Arc<AppState>,
+    headers: HeaderMap,
+    shutdown: watch::Receiver<bool>,
+) -> Response {
     let grant = match authorize(&headers, &state) {
         Ok(grant) => grant,
         Err(err) => return error_response(err),
@@ -2359,7 +2379,7 @@ async fn ui_pool_stream(state: Arc<AppState>, headers: HeaderMap) -> Response {
     };
 
     let (tx, body_rx) = mpsc::channel::<Bytes>(8);
-    tokio::spawn(send_ui_pool_events(rx, tx, grant));
+    tokio::spawn(send_ui_pool_events(rx, tx, grant, shutdown));
     let mut response = Response::new(Body::from_stream(
         ReceiverStream::new(body_rx).map(Ok::<_, std::io::Error>),
     ));
@@ -2371,6 +2391,7 @@ async fn send_ui_pool_events(
     mut rx: watch::Receiver<Value>,
     tx: mpsc::Sender<Bytes>,
     grant: Option<AccessGrant>,
+    shutdown: watch::Receiver<bool>,
 ) {
     let send_events = async move {
         let period = Duration::from_secs(15);
@@ -2406,6 +2427,7 @@ async fn send_ui_pool_events(
     tokio::select! {
         biased;
         _ = wait_for_revocation(grant.as_ref()) => {}
+        _ = wait_for_shutdown(shutdown) => {}
         _ = send_events => {}
     }
 }
@@ -3028,7 +3050,9 @@ mod tests {
                 .unwrap();
             let (snapshots, rx) = watch::channel(json!({"pools": []}));
             let (tx, mut body) = mpsc::channel(1);
-            let mut stream = std::pin::pin!(super::send_ui_pool_events(rx, tx, Some(grant)));
+            let (_shutdown, signal) = watch::channel(false);
+            let mut stream =
+                std::pin::pin!(super::send_ui_pool_events(rx, tx, Some(grant), signal));
 
             tokio::select! {
                 biased;
@@ -3063,7 +3087,8 @@ mod tests {
     async fn local_dashboard_pool_stream_sends_updates_and_heartbeats_without_a_grant() {
         let (snapshots, rx) = watch::channel(json!({"pools": []}));
         let (tx, mut body) = mpsc::channel(1);
-        let stream = tokio::spawn(super::send_ui_pool_events(rx, tx, None));
+        let (shutdown, signal) = watch::channel(false);
+        let stream = tokio::spawn(super::send_ui_pool_events(rx, tx, None, signal));
 
         assert_eq!(
             body.recv().await.unwrap(),
@@ -3076,7 +3101,8 @@ mod tests {
         );
         tokio::time::advance(super::Duration::from_secs(15)).await;
         assert_eq!(body.recv().await.unwrap(), ": keep-alive\n\n");
-        drop(body);
+        shutdown.send_replace(true);
+        assert!(body.recv().await.is_none());
         stream.await.unwrap();
         assert_eq!(snapshots.receiver_count(), 0);
     }
@@ -3233,9 +3259,13 @@ mod tests {
             .try_acquire_many_owned(SHORT_STORAGE_LIMIT as u32)
             .unwrap();
         assert_busy(
-            list_pools(State(state.clone()), HeaderMap::new())
-                .await
-                .into_response(),
+            list_pools(
+                State(state.clone()),
+                axum::Extension(watch::channel(false).1),
+                HeaderMap::new(),
+            )
+            .await
+            .into_response(),
             "limit of 64 concurrent operations",
         )
         .await;
