@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+- Concurrent creators now share a fully initialized pool. Followers keep their place across wraparound, and batch readers report when another process replaces the pool.
+- Pool URLs decode escapes once. Use `%20` for a space and `%2520` for the literal text `%20`. Plasmite rejects malformed escapes.
+- Node keeps HTTP opens off the event loop, releases timed-out waiters and reads large arrays correctly in the portable client.
+- Python UDP feeds preserve nested bytes and source labels. Go rejects message envelopes before writing a batch. Rust rejects extra items when decoding a tuple or fixed array.
+- The browser preserves large numbers on submission and copies setup commands without hidden characters. Session cleanup leaves the last-use time of dormant access keys unchanged.
+- Running `pls` without arguments lists pools, just like `plasmite`.
+
 ## [2.0.2] - 2026-12-04
 
 Faster reads and writes, mostly for large messages, Node and Windows. Drop-in upgrade from 2.0.1. (Coming from 1.x? Read the [upgrade notes](https://github.com/sandover/plasmite/blob/main/CHANGELOG.md#upgrading-from-1x) first.)
