@@ -29,6 +29,7 @@ cargo_version="$(extract_toml_section_version "$repo_root/Cargo.toml" "package")
 python_version="$(extract_toml_section_version "$repo_root/bindings/python/pyproject.toml" "project")"
 node_native_version="$(extract_toml_section_version "$repo_root/bindings/node/native/Cargo.toml" "package")"
 node_version="$(jq -r '.version' "$repo_root/bindings/node/package.json")"
+native_lock_version="$(awk '/^name = "plasmite-node"$/ { getline; gsub(/"/, "", $3); print $3 }' "$repo_root/bindings/node/native/Cargo.lock")"
 node_lock_version="$(jq -r '.version' "$repo_root/bindings/node/package-lock.json")"
 node_lock_root_version="$(jq -r '.packages[""].version' "$repo_root/bindings/node/package-lock.json")"
 
@@ -37,13 +38,14 @@ if [[ -z "$cargo_version" || -z "$python_version" || -z "$node_version" || -z "$
   exit 1
 fi
 
-if [[ "$cargo_version" != "$python_version" || "$cargo_version" != "$node_version" || "$cargo_version" != "$node_native_version" || "$cargo_version" != "$node_lock_version" || "$cargo_version" != "$node_lock_root_version" ]]; then
+if [[ "$cargo_version" != "$native_lock_version" || "$cargo_version" != "$python_version" || "$cargo_version" != "$node_version" || "$cargo_version" != "$node_native_version" || "$cargo_version" != "$node_lock_version" || "$cargo_version" != "$node_lock_root_version" ]]; then
   echo "error: version alignment check failed (lockstep policy)." >&2
   echo "  Cargo.toml:                    $cargo_version" >&2
   echo "  bindings/python/pyproject.toml: $python_version" >&2
   echo "  bindings/node/package.json:     $node_version" >&2
   echo "  bindings/node/package-lock.json: $node_lock_version" >&2
   echo "  bindings/node/package-lock.json packages[\"\"].version: $node_lock_root_version" >&2
+  echo "  bindings/node/native/Cargo.lock: $native_lock_version" >&2
   echo "  bindings/node/native/Cargo.toml: $node_native_version" >&2
   echo "hint: run scripts/bump_version.sh <version> to update all files together." >&2
   exit 1

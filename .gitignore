@@ -12,7 +12,9 @@ bindings/node/native/target/
 bindings/node/native/linux-x64/
 bindings/node/native/darwin-x64/
 bindings/node/native/darwin-arm64/
-bindings/node/native/Cargo.lock
+bindings/node/native/linux-arm64/
+bindings/node/native/win32-x64/
+bindings/node/native/win32-arm64/
 bindings/python/**/__pycache__/
 scripts/**/__pycache__/
 bindings/python/dist/

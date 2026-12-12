@@ -196,6 +196,7 @@ audit-db: scratch
 audit: audit-db
 	cargo audit --db .scratch/advisory-db --no-fetch
 	cargo audit --db .scratch/advisory-db --no-fetch --file bindings/node/portable-core/Cargo.lock
+	cargo audit --db .scratch/advisory-db --no-fetch --file bindings/node/native/Cargo.lock
 
 # Build and execute the benchmark example in release mode.
 bench:

@@ -32,24 +32,21 @@ fn main() {
         .expect("bindings/node/native should be three levels below repo root")
         .to_path_buf();
 
-    let candidates = env::var("PLASMITE_LIB_DIR")
-        .ok()
+    let directory = env::var_os("PLASMITE_LIB_DIR")
         .map(PathBuf::from)
-        .into_iter()
-        .chain([
-            repo_root.join("target").join("debug"),
-            repo_root.join("target").join("release"),
-        ]);
+        .unwrap_or_else(|| repo_root.join("target").join(env::var("PROFILE").unwrap()));
 
     let name = if target_os == "macos" {
         "libplasmite.2.dylib"
     } else {
         "libplasmite.so.2"
     };
-    let library = candidates
-        .map(|dir| dir.join(name))
-        .find(|path| path.is_file())
-        .expect("build libplasmite or set PLASMITE_LIB_DIR");
+    let library = directory.join(name);
+    assert!(
+        library.is_file(),
+        "build {} or set PLASMITE_LIB_DIR",
+        library.display()
+    );
 
     // Link the same versioned library the package ships beside the addon.
     println!("cargo:rerun-if-changed={}", library.display());

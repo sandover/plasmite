@@ -47,6 +47,7 @@ update_toml_section_version() {
 update_toml_section_version "$repo_root/Cargo.toml" "package"
 update_toml_section_version "$repo_root/bindings/python/pyproject.toml" "project"
 update_toml_section_version "$repo_root/bindings/node/native/Cargo.toml" "package"
+cargo update --offline --manifest-path "$repo_root/bindings/node/native/Cargo.toml" -p plasmite-node
 
 tmp_json="$(mktemp)"
 jq --arg version "$new_version" '.version = $version' \

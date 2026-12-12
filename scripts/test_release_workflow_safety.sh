@@ -111,7 +111,10 @@ release = (root / ".github/workflows/release.yml").read_text()
 publish = (root / ".github/workflows/release-publish.yml").read_text()
 node_scripts = json.loads((root / "bindings/node/package.json").read_text())["scripts"]
 assert "--release" in node_scripts["build:release"].split()
+for build in ("build", "build:release"):
+    assert "--cargo-flags=--locked" in node_scripts[build].split()
 assert "npm run build:release" in node_scripts["prepack"]
+assert "--sdk-dir ../../target/release" in node_scripts["prepack"]
 assert "npm run build:release" in release
 for path in (".github/workflows/linux-arm64-package-candidates.yml",
              "scripts/stage_windows_arm64_packages.sh", "scripts/node_pack_smoke.sh"):
