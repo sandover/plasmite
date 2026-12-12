@@ -23,7 +23,7 @@ case "$field" in
 esac
 
 value="$(jq -r --arg target "$target" --arg field "$field" '
-  [.targets[] | select(.rust_target == $target)][0][$field] // empty
+  .targets[] | select(.rust_target == $target) | .[$field] | select(. != null)
 ' "$manifest")"
 if [[ -z "$value" ]]; then
   echo "error: release target or field not found: $target $field" >&2

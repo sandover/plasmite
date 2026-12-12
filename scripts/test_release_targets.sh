@@ -12,6 +12,14 @@ trap 'rm -rf "$tmp_dir"' EXIT
 
 "$validator" "$manifest" >/dev/null
 
+field="$root_dir/scripts/release_target_field.sh"
+[[ "$("$field" x86_64-pc-windows-msvc build_sdk)" == false ]]
+[[ "$("$field" aarch64-pc-windows-msvc build_sdk)" == true ]]
+if "$field" unknown-target build_sdk >/dev/null 2>&1; then
+  echo "error: lookup accepted an unknown target" >&2
+  exit 1
+fi
+
 expect_invalid() {
   local name="$1"
   local filter="$2"
