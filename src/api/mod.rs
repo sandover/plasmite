@@ -19,6 +19,7 @@ mod validation;
 /// Transport and benchmark operations used inside this repository.
 #[doc(hidden)]
 pub mod internal {
+    pub use super::client::decode_pool_segment;
     pub use super::device::{decode_feed as decode_device_feed, split_udp_feed};
     pub use super::feed_numbers::check_feed_integers;
     pub use super::message::LocalPoolTransport;

@@ -84,27 +84,16 @@ pub(crate) fn parse_remote_pool_target(input: &str) -> Result<PoolTarget, Error>
             .with_message("remote pool ref must not include query or fragment")
             .with_hint("Use shorthand: http(s)://host:port/<pool>."));
     }
-    let path = url.path();
-    if path.contains("%2f") || path.contains("%2F") {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("remote pool name must not contain path separators")
-            .with_hint("Use a single pool segment: http(s)://host:port/<pool>."));
-    }
     let segments: Vec<_> = url
         .path_segments()
         .map(|parts| parts.collect::<Vec<_>>())
         .unwrap_or_default();
-    if segments.len() != 1
-        || segments[0].is_empty()
-        || segments[0] == "pool"
-        || (segments.len() >= 2 && segments[0] == "pools")
-        || (segments.len() >= 3 && segments[0] == "v0" && segments[1] == "pools")
-    {
+    if segments.len() != 1 || segments[0].is_empty() || segments[0] == "pool" {
         return Err(Error::new(ErrorKind::Usage)
             .with_message("remote pool ref must use shorthand http(s)://host:port/<pool>")
             .with_hint("API-shaped URLs are not accepted as pool refs."));
     }
-    let pool = segments[0].to_string();
+    let pool = plasmite::api::internal::decode_pool_segment(segments[0])?;
     url.set_path("/");
     url.set_query(None);
     url.set_fragment(None);
@@ -240,4 +229,16 @@ pub(crate) fn now_ns() -> Result<u64, Error> {
                 .with_source(err)
         })?;
     Ok(duration.as_nanos() as u64)
+}
+
+#[test]
+fn remote_shorthand_preserves_the_pool_name() {
+    for (encoded, name) in [("a%20b", "a b"), ("a%2520b", "a%20b"), ("%C3%A9", "é")] {
+        let PoolTarget::Remote { pool, .. } =
+            parse_remote_pool_target(&format!("https://example.com/{encoded}")).unwrap()
+        else {
+            panic!("expected a remote pool")
+        };
+        assert_eq!(pool, name);
+    }
 }

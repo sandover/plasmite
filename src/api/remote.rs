@@ -680,19 +680,15 @@ fn extract_pool_from_url(url: &Url) -> ApiResult<String> {
         .path_segments()
         .map(|segments| segments.collect::<Vec<_>>())
         .unwrap_or_default();
-    if segments.is_empty() {
-        return Err(Error::new(ErrorKind::Usage).with_message("pool uri missing path"));
-    }
-    if segments.len() == 3 && segments[0] == "v0" && segments[1] == "pools" {
-        return Ok(segments[2].to_string());
-    }
-    if segments.len() == 2 && (segments[0] == "pools" || segments[0] == "pool") {
-        return Ok(segments[1].to_string());
-    }
-    if segments.len() == 1 {
-        return Ok(segments[0].to_string());
-    }
-    Err(Error::new(ErrorKind::Usage).with_message("pool uri path must include pool name"))
+    let segment = match segments.as_slice() {
+        [name] | ["pool" | "pools", name] | ["v0", "pools", name] => name,
+        _ => {
+            return Err(
+                Error::new(ErrorKind::Usage).with_message("pool uri path must include pool name")
+            );
+        }
+    };
+    super::client::decode_pool_segment(segment)
 }
 
 fn ensure_pool_name(pool: &str) -> ApiResult<()> {
@@ -854,6 +850,23 @@ mod tests {
     fn normalize_base_url_strips_path() {
         let url = normalize_base_url("http://localhost:8080".to_string()).expect("url");
         assert_eq!(url.as_str(), "http://localhost:8080/");
+    }
+
+    #[test]
+    fn pool_urls_decode_one_segment_exactly_once() {
+        for (encoded, name) in [("a%20b", "a b"), ("a%2520b", "a%20b"), ("%C3%A9", "é")] {
+            for prefix in ["", "pool/", "pools/", "v0/pools/"] {
+                let resolved =
+                    parse_pool_uri(&format!("https://example.com/{prefix}{encoded}")).unwrap();
+                assert_eq!(resolved.pool, name);
+                let request =
+                    super::build_url(&resolved.base_url, &["pools", &resolved.pool]).unwrap();
+                assert_eq!(request.path(), format!("/pools/{encoded}"));
+            }
+        }
+        for invalid in ["a%2Fb", "%FF", "a%00b", "%ZZ"] {
+            assert!(parse_pool_uri(&format!("https://example.com/{invalid}")).is_err());
+        }
     }
 
     #[test]

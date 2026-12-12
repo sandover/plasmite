@@ -932,11 +932,7 @@ fn parse_pool_uri(uri: &str) -> Result<(String, u16, String), Error> {
         return Err(Error::new(ErrorKind::Usage)
             .with_message("UDP pool URL must contain one pool-name path segment"));
     }
-    let name = decode_path_segment(segments[0])?;
-    if name.contains(['/', '\\']) {
-        return Err(Error::new(ErrorKind::Usage)
-            .with_message("UDP pool name must not contain path separators"));
-    }
+    let name = super::client::decode_pool_segment(segments[0])?;
     validate_pool_name(&name)?;
     Ok((host, port, name))
 }
@@ -1036,45 +1032,6 @@ pub fn validate_pool_name(name: &str) -> Result<(), Error> {
             PoolNameResolveError::ContainsPathSeparator => Error::new(ErrorKind::Usage)
                 .with_message("pool name must not contain path separators"),
         })
-}
-
-fn decode_path_segment(segment: &str) -> Result<String, Error> {
-    let bytes = segment.as_bytes();
-    let mut decoded = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' {
-            if index + 2 >= bytes.len() {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("invalid percent escape in UDP pool name"));
-            }
-            let high = hex_value(bytes[index + 1]);
-            let low = hex_value(bytes[index + 2]);
-            let (Some(high), Some(low)) = (high, low) else {
-                return Err(Error::new(ErrorKind::Usage)
-                    .with_message("invalid percent escape in UDP pool name"));
-            };
-            decoded.push((high << 4) | low);
-            index += 3;
-        } else {
-            decoded.push(bytes[index]);
-            index += 1;
-        }
-    }
-    String::from_utf8(decoded).map_err(|error| {
-        Error::new(ErrorKind::Usage)
-            .with_message("UDP pool name must be valid UTF-8")
-            .with_source(error)
-    })
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
 }
 
 fn check_datagram_sizes(pool: &[u8], payload_len: usize) -> Result<(), Error> {

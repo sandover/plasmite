@@ -26,6 +26,50 @@ pub enum PoolRef {
     Uri(String),
 }
 
+/// URL segments keep percent escapes. Decode once before building a new URL.
+pub fn decode_pool_segment(segment: &str) -> Result<String, Error> {
+    let bytes = segment.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' {
+            if index + 2 >= bytes.len() {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("invalid percent escape in pool name"));
+            }
+            let high = hex_value(bytes[index + 1]);
+            let low = hex_value(bytes[index + 2]);
+            let (Some(high), Some(low)) = (high, low) else {
+                return Err(Error::new(ErrorKind::Usage)
+                    .with_message("invalid percent escape in pool name"));
+            };
+            decoded.push((high << 4) | low);
+            index += 3;
+        } else {
+            decoded.push(bytes[index]);
+            index += 1;
+        }
+    }
+    let name = String::from_utf8(decoded).map_err(|error| {
+        Error::new(ErrorKind::Usage)
+            .with_message("pool name must be valid UTF-8")
+            .with_source(error)
+    })?;
+    if name.is_empty() || name.contains(['/', '\\', '\0']) {
+        return Err(Error::new(ErrorKind::Usage).with_message("invalid remote pool name"));
+    }
+    Ok(name)
+}
+
+fn hex_value(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
+}
+
 impl PoolRef {
     pub fn name(name: impl Into<String>) -> Self {
         Self::Name(name.into())
