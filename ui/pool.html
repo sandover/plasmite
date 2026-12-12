@@ -1221,7 +1221,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             if (!value.trim() || send.disabled) return;
             for (const control of [...buttons, input, send]) control.disabled = true;
             error.textContent = "";
-            try { await feed({ answer: value.trim() }, ["answer:" + question.seq]); }
+            try { await feed(JSON.stringify({ data: { answer: value.trim() }, tags: ["answer:" + question.seq] })); }
             catch (err) {
               error.textContent = String(err.message || err);
               for (const control of [...buttons, input, send]) control.disabled = false;
@@ -1458,18 +1458,22 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
                 return;
               }
               next = null;
+              let complete = false;
               await readJsonEvents(response.body, event => {
                 if (generation !== state.generation) return false;
                 if (event.name === "error") throw new Error(event.data.error?.message || "Earlier messages were overwritten");
+                if (event.name === "complete") complete = true;
                 if (event.name === "cutoff") next = event.data.next_seq;
                 if (event.name !== "message") return;
                 older.push(fromRaw(event.data));
               }, controller.signal);
+              if (!complete && next == null) throw new Error("History ended early");
             }
             if (!older.length) showNotice("No earlier messages arrived. They may have been overwritten; try Load earlier again.");
           } catch (error) {
             showNotice(controller.signal.aborted ? "Loading earlier messages timed out. Try Load earlier again." :
               "Could not load earlier messages: " + (error.message || error) + ". Try Load earlier again.");
+            return;
           } finally {
             clearTimeout(timer);
             controller.abort();
@@ -1547,6 +1551,7 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
             url() {
               const query = new URLSearchParams();
               if (state.nextSeq != null) query.set("since", cursor(state.nextSeq));
+              else query.set("last", state.keep);
               return "/pools/" + encodeURIComponent(poolName) + "/follow?" + query;
             },
             async onResponse(response) {
@@ -1640,9 +1645,9 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           else if (event.key === "k" || event.key === "ArrowUp") { event.preventDefault(); step(-1); }
         });
 
-        async function feed(data, tags) {
+        async function feed(body) {
           const response = await fetch("/pools/" + encodeURIComponent(poolName) + "/feed", {
-            method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ data, tags }),
+            method: "POST", headers: { "content-type": "application/json" }, body,
           });
           if (response.status === 401) { toLogin(); return; }
           if (!response.ok) throw new Error("Feed failed (" + response.status + ")");
@@ -1655,10 +1660,11 @@ Invariants: Columns are the protocol's own: sequence, time, and tags. A message'
           const error = $("append-error");
           error.textContent = "";
           if (!input.value.trim()) return;
-          let data;
-          try { data = JSON.parse(input.value); } catch (_) { data = { text: input.value }; }
+          // Validate JSON without rounding its integers through a JS Number.
+          let data = input.value;
+          try { JSON.parse(data); } catch (_) { data = JSON.stringify({ text: data }); }
           try {
-            await feed(data);
+            await feed('{"data":' + data + '}');
             input.value = "";
             scrollToBottom();
           } catch (err) { error.textContent = String(err.message || err); }

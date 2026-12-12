@@ -344,13 +344,18 @@ test('history aborts a stalled server and exposes retry guidance', async () => {
   assert.match(env.nodes.get('ui-notice').textContent, /timed out.*again/);
 });
 
-test('history surfaces stream errors and retains a partial page', async () => {
+test('history retries the same page after a stream error', async () => {
   const env = historyBrowser();
   env.context.fetch = async (url) => url === '/pools/test' ? info('9007199254740991') :
     jsonStream('current', '{"seq":9007199254740993,"data":1}\n{"type":"error","error":{"message":"retention gap"}}\n');
   await env.page.loadEarlier();
-  assert.equal(env.page.state.messages.length, 2);
+  assert.equal(env.page.state.messages.length, 1);
   assert.match(env.nodes.get('ui-notice').textContent, /retention gap.*again/);
+  env.context.fetch = async url => url === '/pools/test' ? info('9007199254740991') :
+    jsonStream('current', '{"seq":9007199254740993,"data":1}\n{"seq":9007199254740994,"data":2}\n{"type":"complete"}\n');
+  await env.page.loadEarlier();
+  assert.deepEqual(Array.from(env.page.state.messages, item => item.seq),
+    [9007199254740993n, 9007199254740994n, 9007199254740995n]);
 });
 
 test('clipboard and session failures surface useful status', async () => {
@@ -591,4 +596,33 @@ test('reload restores a retained progress plan older than the visible log', asyn
   assert.equal(requests[1].get('tag'), null);
   assert.equal(nodes.get('progress-title').textContent, 'Deploy · Complete');
   assert.equal(nodes.get('progress-steps').children[0].children[2].textContent, 'Site is ready');
+});
+
+test('append preserves integer literals and quotes plain text', async () => {
+  const env = browser('pool', poolExports);
+  let posted;
+  env.context.fetch = async (_, options) => { posted = options.body; return { ok: true }; };
+  const submit = env.nodes.get('append').listeners.submit;
+  for (const text of ['{"id":9007199254740993}', 'say "hello"']) {
+    env.context.document.getElementById('append-input').value = text;
+    await submit({ preventDefault() {} });
+    if (text.startsWith('{')) assert.equal(posted, '{"data":' + text + '}');
+    else assert.deepEqual(JSON.parse(posted), { data: { text } });
+  }
+});
+
+test('follow catches writes after an empty snapshot', async () => {
+  const env = browser('pool', poolExports);
+  env.page.state.info = { incarnation: 'current', bounds: {} };
+  let request;
+  env.context.fetch = async url => {
+    request = new URL(url, env.context.location.origin);
+    return jsonStream('current', '{"seq":1,"data":{}}\n');
+  };
+  const running = env.page.followPool();
+  await new Promise(setImmediate);
+  env.page.state.reader.abort();
+  await running;
+  assert.equal(request.searchParams.get('last'), '2');
+  assert.deepEqual(Array.from(env.page.pending, item => item.seq), [1n]);
 });
