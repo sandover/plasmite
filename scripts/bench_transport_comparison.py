@@ -18,6 +18,7 @@ import statistics
 import subprocess
 import sys
 import time
+import tempfile
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -302,7 +303,7 @@ def append_batch(lane: str, data: list[dict[str, str]], native: subprocess.Popen
             call_started = time.perf_counter_ns()
             result = direct.tool("plasmite_feed", {"pool": pool, "data": item, "create": False})
             latencies.append(time.perf_counter_ns() - call_started)
-            sequences.append(result["message"]["seq"])
+            sequences.append(result["seq"])
         total = time.perf_counter_ns() - started
     if len(sequences) != len(data) or len(set(sequences)) != len(data):
         raise RuntimeError(f"{lane} append returned {len(sequences)} distinct sequences for {len(data)} writes")
@@ -336,6 +337,13 @@ def read_batch(lane: str, sequences: list[int], expected: list[dict[str, str]], 
 
 
 def run(args: argparse.Namespace) -> dict[str, object]:
+    # Measure saved connections without changing the operator's credentials.
+    with tempfile.TemporaryDirectory() as home:
+        env = dict(os.environ, HOME=home, APPDATA=home, XDG_CONFIG_HOME=home)
+        return run_with_store(args, env)
+
+
+def run_with_store(args: argparse.Namespace, env: dict[str, str]) -> dict[str, object]:
     started_at = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
     root = Path(__file__).resolve().parents[1]
     binary = root / "target" / "release" / "plasmite"
@@ -355,7 +363,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
     if not isinstance(access_key, str) or not access_key:
         raise RuntimeError("access-key file did not contain an access key")
     native = subprocess.Popen([str(helper), args.server, args.pool, str(access_key_path)], stdin=subprocess.PIPE,
-                              stdout=subprocess.PIPE, stderr=None, text=True, bufsize=1)
+                              stdout=subprocess.PIPE, stderr=None, text=True, bufsize=1, env=env)
     direct: HttpsMcp | None = None
     raw_runs: list[dict[str, object]] = []
     try:
@@ -394,7 +402,7 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                         raise RuntimeError("native warmup readback failed")
                 else:
                     result = client.tool("plasmite_feed", {"pool": args.pool, "data": warm, "create": False})
-                    sequence = result["message"]["seq"]
+                    sequence = result["seq"]
                     check = mcp_fetch_one(client, args.pool, sequence)
                     if check["data"] != warm:
                         raise RuntimeError(f"{lane} warmup readback failed")
@@ -441,11 +449,6 @@ def run(args: argparse.Namespace) -> dict[str, object]:
                     raise
         except Exception as error:
             cleanup_errors.append(f"native worker: {error}")
-        try:
-            subprocess.run([str(binary), "access", "disconnect", args.server], cwd=root,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
-        except Exception as error:
-            cleanup_errors.append(f"saved connection: {error}")
         if cleanup_errors:
             raise RuntimeError("client cleanup failed: " + "; ".join(cleanup_errors))
 

@@ -10,10 +10,16 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
-from bench_transport_comparison import HttpsMcp, PROTOCOL_VERSION, mcp_fetch_one, run
+from bench_transport_comparison import HttpsMcp, PROTOCOL_VERSION, append_batch, mcp_fetch_one, run
 
 
 class BenchmarkFetchTests(unittest.TestCase):
+    def test_feed_uses_receipt_sequences(self):
+        client = Mock()
+        client.tool.return_value = {"seq": 42, "time": "2026-01-01T00:00:00Z"}
+        result = append_batch("https_mcp", [{"x": "y"}], None, client, "events")
+        self.assertEqual(result["sequences"], [42])
+
     def test_fetch_uses_an_inclusive_start_and_a_single_message_batch(self):
         message = {"seq": 42, "data": {"sample": 1}}
         client = Mock()
@@ -116,15 +122,18 @@ class RunnerCleanupTests(unittest.TestCase):
         self.direct.server_info = {}
         self.direct.tool.side_effect = RuntimeError("injected benchmark failure")
         self.commands = self.patches.enter_context(patch("subprocess.run"))
-        self.patches.enter_context(patch("subprocess.Popen", return_value=self.native))
+        self.launch = self.patches.enter_context(patch("subprocess.Popen", return_value=self.native))
         self.patches.enter_context(patch("bench_transport_comparison.native_request",
                                         return_value={"result": {"file_size": 2_097_152}}))
         self.patches.enter_context(patch("bench_transport_comparison.HttpsMcp", return_value=self.direct))
         self.patches.enter_context(patch("bench_transport_comparison.command_output", return_value="test"))
 
-    def assert_disconnected(self):
-        command = self.commands.call_args.args[0]
-        self.assertEqual(command[1:], ["access", "disconnect", self.args.server])
+    def assert_store_removed(self):
+        env = self.launch.call_args.kwargs["env"]
+        self.assertEqual(env["HOME"], env["APPDATA"])
+        self.assertEqual(env["HOME"], env["XDG_CONFIG_HOME"])
+        self.assertFalse(Path(env["HOME"]).exists())
+        self.assertFalse(any("disconnect" in call.args[0] for call in self.commands.call_args_list))
 
     def test_failed_revocation_does_not_skip_worker_and_saved_connection_cleanup(self):
         self.direct.close.side_effect = RuntimeError("revocation failed")
@@ -133,16 +142,16 @@ class RunnerCleanupTests(unittest.TestCase):
         self.direct.close.assert_called_once()
         self.native.stdin.close.assert_called_once()
         self.native.wait.assert_called_once_with(timeout=5)
-        self.assert_disconnected()
+        self.assert_store_removed()
 
-    def test_native_timeout_kills_worker_and_still_disconnects(self):
+    def test_native_timeout_kills_worker_and_removes_store(self):
         self.native.wait.side_effect = [subprocess.TimeoutExpired("test-worker", 5), None]
         with self.assertRaisesRegex(RuntimeError, "cleanup failed: native worker"):
             run(self.args)
         self.direct.close.assert_called_once()
         self.native.kill.assert_called_once()
         self.assertEqual(self.native.wait.call_count, 2)
-        self.assert_disconnected()
+        self.assert_store_removed()
 
 
 if __name__ == "__main__":
