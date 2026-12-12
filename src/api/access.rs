@@ -82,14 +82,24 @@ impl fmt::Debug for AccessKey {
 
 /// Derive the lowercase SHA-256 fingerprint of a certificate's DER SPKI.
 pub fn spki_fingerprint(cert_der: &[u8]) -> ApiResult<String> {
-    Ok(encode_hex(&spki_digest(cert_der)?))
+    let certificate = rustls::pki_types::CertificateDer::from(cert_der);
+    let parsed = rustls::server::ParsedCertificate::try_from(&certificate)
+        .map_err(|_| invalid_certificate())?;
+    Ok(encode_hex(&spki_digest(&parsed)))
 }
 
-pub(super) fn spki_digest(cert_der: &[u8]) -> ApiResult<[u8; 32]> {
-    let certificate = ureq::rustls::pki_types::CertificateDer::from(cert_der);
-    ureq::rustls::server::ParsedCertificate::try_from(&certificate)
-        .map_err(|_| invalid_certificate())?;
-    Ok(Sha256::digest(certificate_spki(cert_der)?).into())
+fn spki_digest(certificate: &rustls::server::ParsedCertificate<'_>) -> [u8; 32] {
+    Sha256::digest(certificate.subject_public_key_info()).into()
+}
+
+#[test]
+fn fingerprint_matches_the_issuing_key_pair() {
+    let certificate = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+    let expected = Sha256::digest(certificate.get_key_pair().public_key_der());
+    assert_eq!(
+        spki_fingerprint(&certificate.serialize_der().unwrap()).unwrap(),
+        encode_hex(&expected)
+    );
 }
 
 /// Status for one saved native connection.
@@ -222,36 +232,6 @@ pub(super) fn secure_destination(value: &str) -> ApiResult<Url> {
     Ok(url)
 }
 
-pub(super) fn certificate_spki(cert_der: &[u8]) -> ApiResult<&[u8]> {
-    let outer = der_value(cert_der, 0).ok_or_else(invalid_certificate)?;
-    if outer.tag != 0x30 || outer.end != cert_der.len() {
-        return Err(invalid_certificate());
-    }
-    let tbs = der_value(outer.content, 0).ok_or_else(invalid_certificate)?;
-    if tbs.tag != 0x30 {
-        return Err(invalid_certificate());
-    }
-
-    let mut offset = 0;
-    let mut field = der_value(tbs.content, offset).ok_or_else(invalid_certificate)?;
-    if field.tag == 0xa0 {
-        offset = field.end;
-        field = der_value(tbs.content, offset).ok_or_else(invalid_certificate)?;
-    }
-    for expected in [0x02, 0x30, 0x30, 0x30, 0x30] {
-        if field.tag != expected {
-            return Err(invalid_certificate());
-        }
-        offset = field.end;
-        field = der_value(tbs.content, offset).ok_or_else(invalid_certificate)?;
-    }
-    if field.tag != 0x30 {
-        return Err(invalid_certificate());
-    }
-    let tbs_content_start = outer.header_len + tbs.header_len;
-    Ok(&cert_der[(tbs_content_start + offset)..(tbs_content_start + field.end)])
-}
-
 pub(super) fn certificate_validity(cert_der: &[u8]) -> ApiResult<(i64, i64)> {
     let outer = der_value(cert_der, 0).ok_or_else(invalid_certificate)?;
     let tbs = der_value(outer.content, 0).ok_or_else(invalid_certificate)?;
@@ -331,8 +311,12 @@ fn parse_decimal(value: &str) -> ApiResult<i32> {
 struct DerValue<'a> {
     tag: u8,
     content: &'a [u8],
-    header_len: usize,
     end: usize,
+}
+
+pub(super) fn der_content(data: &[u8], offset: usize) -> Option<(u8, &[u8], usize)> {
+    let value = der_value(data, offset)?;
+    Some((value.tag, value.content, value.end))
 }
 
 fn der_value(data: &[u8], offset: usize) -> Option<DerValue<'_>> {
@@ -360,12 +344,7 @@ fn der_value(data: &[u8], offset: usize) -> Option<DerValue<'_>> {
     let content_start = offset.checked_add(header_len)?;
     let end = content_start.checked_add(length)?;
     let content = data.get(content_start..end)?;
-    Some(DerValue {
-        tag,
-        content,
-        header_len,
-        end,
-    })
+    Some(DerValue { tag, content, end })
 }
 
 fn decode_32_byte_hex(value: &str) -> Option<[u8; 32]> {

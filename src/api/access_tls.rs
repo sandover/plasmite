@@ -111,15 +111,12 @@ impl ServerCertVerifier for PinnedServerCertVerifier {
             ));
         }
 
-        if let Some(expected) = self.expected_spki {
-            let actual = spki_digest(end_entity.as_ref()).map_err(|_| {
-                TlsError::InvalidCertificate(ureq::rustls::CertificateError::BadEncoding)
-            })?;
-            if actual != expected {
-                return Err(TlsError::InvalidCertificate(
-                    ureq::rustls::CertificateError::UnknownIssuer,
-                ));
-            }
+        if let Some(expected) = self.expected_spki
+            && spki_digest(&parsed) != expected
+        {
+            return Err(TlsError::InvalidCertificate(
+                ureq::rustls::CertificateError::UnknownIssuer,
+            ));
         }
         if let Some(captured) = &self.captured {
             *captured

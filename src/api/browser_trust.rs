@@ -5,7 +5,8 @@
 #![allow(clippy::result_large_err)]
 
 use super::access::{
-    certificate_validity, encode_hex, load_saved_key, secure_destination, verified_browser_leaf,
+    certificate_validity, der_content, encode_hex, load_saved_key, secure_destination,
+    verified_browser_leaf,
 };
 use crate::core::error::{Error, ErrorKind};
 use sha2::{Digest, Sha256};
@@ -269,30 +270,6 @@ fn extension_octets(data: &[u8], offset: usize) -> Option<&[u8]> {
         return None;
     }
     Some(value.1)
-}
-
-fn der_content(data: &[u8], offset: usize) -> Option<(u8, &[u8], usize)> {
-    let tag = *data.get(offset)?;
-    let first = *data.get(offset + 1)?;
-    let (header, length) = if first < 128 {
-        (2, first as usize)
-    } else {
-        let count = (first & 0x7f) as usize;
-        if count == 0 || count > 4 {
-            return None;
-        }
-        let mut length = 0usize;
-        for byte in data.get(offset + 2..offset + 2 + count)? {
-            length = length.checked_mul(256)?.checked_add(*byte as usize)?;
-        }
-        if length < 128 {
-            return None;
-        }
-        (2 + count, length)
-    };
-    let start = offset.checked_add(header)?;
-    let end = start.checked_add(length)?;
-    Some((tag, data.get(start..end)?, end))
 }
 
 #[cfg(target_os = "macos")]
