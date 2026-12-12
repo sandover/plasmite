@@ -239,3 +239,11 @@ test('memory growth preserves live children, independent snapshots and pending i
   assert.equal(other.data.nested.value, 9);
   assert.equal(child.value, 7);
 });
+
+test('portable fields preserve a leading U+FEFF inside JSON strings', async () => {
+  const prefix = '\uFEFF';
+  const message = await round({ [prefix + 'key']: prefix + 'value' }, [prefix + 'tag']);
+  assert.deepEqual(Object.keys(message.data), [prefix + 'key']);
+  assert.equal(message.data[prefix + 'key'], prefix + 'value');
+  assert.deepEqual([...message.meta.tags], [prefix + 'tag']);
+});

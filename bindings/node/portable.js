@@ -9,7 +9,7 @@ const types = require('node:util').types;
 const { createMessageView, messageReference, valueReference } = require('./views');
 const { inputHelpers, snapshotTags, InputWalker, bytesOf } = require('./input');
 
-const decodeText = new TextDecoder('utf-8', { fatal: true });
+const decodeText = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const encodeText = new TextEncoder();
 const decodeBytes = decodeText.decode.bind(decodeText);
 const encodeInto = encodeText.encodeInto.bind(encodeText);
