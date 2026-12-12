@@ -360,7 +360,6 @@ unsafe extern "C" {
         err: *mut *mut pls_error_t,
     ) -> c_int;
     fn pls_reader_cancel(stream: *mut pls_reader_t);
-    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     fn pls_internal_pool_is_remote(pool: *const pls_pool_t) -> bool;
     fn pls_reader_free(stream: *mut pls_reader_t);
 
@@ -433,13 +432,24 @@ pub enum ErrorKind {
 
 #[napi]
 pub struct Client {
-    handle: Option<Arc<ClientHandle>>,
+    pool_dir: CString,
+    handle: Option<ClientHandle>,
 }
 
 struct ClientHandle(*mut pls_client_t);
-// The C client borrows an immutable directory and retains no call inputs.
+// Each open task owns a separate client. No threads share a C client handle.
 unsafe impl Send for ClientHandle {}
-unsafe impl Sync for ClientHandle {}
+
+impl ClientHandle {
+    fn new(env: Env, pool_dir: &CStr) -> Result<Self> {
+        let mut out = ptr::null_mut();
+        let mut err = ptr::null_mut();
+        if unsafe { pls_client_new(pool_dir.as_ptr(), &mut out, &mut err) } != 0 {
+            return Err(take_error(env, err)?);
+        }
+        Ok(Self(out))
+    }
+}
 
 impl Drop for ClientHandle {
     fn drop(&mut self) {
@@ -461,14 +471,9 @@ impl Client {
     pub fn new(env: Env, pool_dir: String) -> Result<Self> {
         let pool_dir = CString::new(pool_dir)
             .map_err(|_| Error::new(Status::InvalidArg, "pool_dir contains NUL"))?;
-        let mut out = ptr::null_mut();
-        let mut err = ptr::null_mut();
-        let rc = unsafe { pls_client_new(pool_dir.as_ptr(), &mut out, &mut err) };
-        if rc != 0 {
-            return Err(take_error(env, err)?);
-        }
         Ok(Self {
-            handle: Some(Arc::new(ClientHandle(out))),
+            handle: Some(ClientHandle::new(env, &pool_dir)?),
+            pool_dir,
         })
     }
 
@@ -508,12 +513,7 @@ impl Client {
         if rc != 0 {
             return Err(take_error(env, err)?);
         }
-        Ok(Pool {
-            handle: Some(Arc::new(PoolHandle {
-                ptr: out,
-                operation: std::sync::Mutex::new(()),
-            })),
-        })
+        Ok(Pool::from_handle(out))
     }
 
     #[napi]
@@ -524,11 +524,9 @@ impl Client {
         create: Option<bool>,
         source: Option<String>,
     ) -> Result<AsyncTask<OpenPoolTask>> {
-        let handle = self
-            .handle
-            .as_ref()
-            .cloned()
-            .ok_or_else(|| pool_error(env, "Usage", "client is closed"))?;
+        if self.handle.is_none() {
+            return Err(pool_error(env, "Usage", "client is closed"));
+        }
         let pool_ref = CString::new(pool_ref)
             .map_err(|_| pool_error(env, "Usage", "pool reference contains NUL"))?;
         let source = source
@@ -536,7 +534,7 @@ impl Client {
             .transpose()
             .map_err(|_| pool_error(env, "Usage", "source contains NUL"))?;
         Ok(AsyncTask::new(OpenPoolTask {
-            handle,
+            handle: ClientHandle::new(env, &self.pool_dir)?,
             pool_ref,
             source,
             create: create.unwrap_or(false),
@@ -574,7 +572,7 @@ impl Client {
 }
 
 pub struct OpenPoolTask {
-    handle: Arc<ClientHandle>,
+    handle: ClientHandle,
     pool_ref: CString,
     source: Option<CString>,
     create: bool,
@@ -605,12 +603,7 @@ impl Task for OpenPoolTask {
             )
         };
         Ok(if status == 0 {
-            Ok(Pool {
-                handle: Some(Arc::new(PoolHandle {
-                    ptr: out,
-                    operation: std::sync::Mutex::new(()),
-                })),
-            })
+            Ok(Pool::from_handle(out))
         } else {
             Err(FeedFailure(err as usize))
         })
@@ -630,6 +623,7 @@ pub struct Pool {
 }
 struct PoolHandle {
     ptr: *mut pls_pool_t,
+    remote: bool,
     operation: std::sync::Mutex<()>,
 }
 // The mutex serializes every C pool call; the last Arc follows in-flight jobs.
@@ -650,6 +644,18 @@ fn pool_error(env: Env, kind: &str, message: &str) -> Error {
 }
 
 impl Pool {
+    fn from_handle(ptr: *mut pls_pool_t) -> Self {
+        // Read the transport before sharing the handle with any workers.
+        let remote = unsafe { pls_internal_pool_is_remote(ptr) };
+        Self {
+            handle: Some(Arc::new(PoolHandle {
+                ptr,
+                remote,
+                operation: std::sync::Mutex::new(()),
+            })),
+        }
+    }
+
     fn operation(&self, env: Env) -> Result<std::sync::MutexGuard<'_, ()>> {
         let handle = self
             .handle
@@ -776,8 +782,8 @@ impl Pool {
             tags,
             view: view.unwrap_or(false),
         };
-        // A timestamp or duration may require scanning retained history.
-        if matches!(kind, 3 | 4) {
+        // Workers wait for HTTP headers and scan history for time-based starts.
+        if handle.remote || matches!(kind, 3 | 4) {
             match handle.operation.try_lock() {
                 Ok(operation) => {
                     let source = task.capture();
@@ -1074,7 +1080,7 @@ impl OpenReaderTask {
             state: stream_state(
                 pointer,
                 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
-                !unsafe { pls_internal_pool_is_remote(self.handle.ptr) },
+                !self.handle.remote,
             ),
         })
     }

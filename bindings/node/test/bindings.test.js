@@ -286,6 +286,22 @@ test("an in-flight open retains its client and checks UDP creation before sendin
   });
 });
 
+test("concurrent opens keep their own client directory after close", async () => {
+  await withClient(async ({ client }) => {
+    const names = Array.from({ length: 12 }, (_, i) => `pool-${i}`);
+    for (const name of names) client.createPool(name).close();
+    const opening = names.map(name => client.openPool(name));
+    assert.equal(client.listPools().length, names.length);
+    client.close();
+    const pools = await Promise.all(opening);
+    try {
+      for (const pool of pools) assert.equal((await pool.feed({})).seq, 1);
+    } finally {
+      for (const pool of pools) pool.close();
+    }
+  });
+});
+
 test("default client creates pool dir in fresh HOME", async () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "plasmite-node-home-"));
   const expectedPoolDir = path.join(home, ".plasmite", "pools");
@@ -1355,6 +1371,12 @@ test("2.0 shared reads use the same contract over HTTP", { timeout: 20000 }, asy
   using nativeClient = new Client(directory);
   await using commonOpen = await nativeClient.openPool(address + "/history");
   assert.match((await commonOpen.info()).name, /history(?:\.plasmite)?$/);
+  // Even ordinary starts wait for HTTP headers, so the native call must yield.
+  for (const finite of [true, false]) {
+    const opening = commonOpen._inner.openRead(finite, 0, 0n, [], true);
+    assert.ok(opening instanceof Promise);
+    (await opening).close();
+  }
   await using portableOpen = await nativeClient.openPool(address + "/pools/history", { token: "" });
   assert.match((await portableOpen.info()).name, /history(?:\.plasmite)?$/);
   await assert.rejects(client.createPool("history"), { kind: ErrorKind[conformance.pools.existing] });
