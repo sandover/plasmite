@@ -64,4 +64,11 @@ if ! diff -u "$tmp_dir/manifest-binstall" "$tmp_dir/docs-binstall"; then
   exit 1
 fi
 
-echo "distribution target documentation ok"
+# The npm file list determines which native directories reach users.
+jq -r '.targets[] | select(.channels.npm != null) | "native/\(.node_platform)/**"' "$manifest" |
+  sort >"$tmp_dir/manifest-node"
+jq -r '.files[] | select(startswith("native/"))' "$root_dir/bindings/node/package.json" |
+  sort >"$tmp_dir/package-node"
+diff -u "$tmp_dir/manifest-node" "$tmp_dir/package-node"
+
+echo "distribution targets ok"

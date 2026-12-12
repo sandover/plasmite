@@ -10,8 +10,8 @@ test('packed remote-only package uses portable checked views without native arti
   t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
   const source = path.resolve(__dirname, '..');
   const root = path.join(directory, 'package'); fs.mkdirSync(root);
-  for (const name of ['index.js', 'node-version.js', 'follow.js', 'remote.js', 'views.js', 'input.js', 'message.js', 'mappings.js', 'errors.js', 'types.d.ts', 'advanced.js', 'advanced.d.ts',
-    'portable.js', 'portable', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'bin']) {
+  for (const name of require('../package.json').files) {
+    if (name.startsWith('native/')) continue;
     fs.cpSync(path.join(source, name), path.join(root, name), { recursive: true });
   }
   fs.copyFileSync(path.join(source, 'package.json'), path.join(root, 'package.json'));

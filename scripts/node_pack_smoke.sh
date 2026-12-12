@@ -19,39 +19,7 @@ cleanup_workdir() {
   fi
 }
 trap cleanup_workdir EXIT
-platform_key() {
-  local os arch
-  os="$(node -p 'process.platform')"
-  arch="$(node -p 'process.arch')"
-  case "${os}-${arch}" in
-    linux-x64) echo "linux-x64" ;;
-    linux-arm64) echo "linux-arm64" ;;
-    darwin-x64) echo "darwin-x64" ;;
-    darwin-arm64) echo "darwin-arm64" ;;
-    win32-x64|win32-arm64) echo "${os}-${arch}" ;;
-    *)
-      echo "unsupported platform for node_pack_smoke: ${os}-${arch}" >&2
-      return 1
-      ;;
-  esac
-}
-CURRENT_PLATFORM="$(platform_key)"
-HAS_RG=0
-if command -v rg >/dev/null 2>&1; then
-  HAS_RG=1
-fi
-
-archive_has_member() {
-  local archive="$1"
-  local pattern="$2"
-  local members
-  members="$(tar -tzf "$archive")"
-  if [[ "$HAS_RG" -eq 1 ]]; then
-    rg -q "$pattern" <<<"$members"
-  else
-    grep -Eq "$pattern" <<<"$members"
-  fi
-}
+CURRENT_PLATFORM="$(node -p 'process.platform + "-" + process.arch')"
 
 SDK_INPUT_DIR="$ROOT/target/debug"
 if [[ "${1:-}" == --sdk-dir && $# -eq 2 ]]; then
@@ -86,15 +54,17 @@ else
   TARBALL="$WORKDIR/$(cat "$WORKDIR/tarball-name")"
 fi
 
-archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/index\\.node"
-if [[ "$CURRENT_PLATFORM" == win32-* ]]; then
-  archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/plasmite2\\.dll"
-  archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/plasmite\\.exe"
-else
-  archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/libplasmite\\.(2\\.dylib|so\\.2)"
-  archive_has_member "$TARBALL" "package/native/${CURRENT_PLATFORM}/plasmite"
-fi
-archive_has_member "$TARBALL" 'package/bin/plasmite\.js'
+members="$(tar -tzf "$TARBALL")"
+case "$CURRENT_PLATFORM" in
+  win32-*) library=plasmite2.dll; cli=plasmite.exe ;;
+  darwin-*) library=libplasmite.2.dylib; cli=plasmite ;;
+  linux-*) library=libplasmite.so.2; cli=plasmite ;;
+  *) echo "unsupported platform: $CURRENT_PLATFORM" >&2; exit 1 ;;
+esac
+for file in index.node "$library" "$cli"; do
+  grep -Fxq "package/native/$CURRENT_PLATFORM/$file" <<<"$members"
+done
+grep -Fxq 'package/bin/plasmite.js' <<<"$members"
 
 mkdir -p "$WORKDIR/app"
 (
@@ -147,10 +117,7 @@ const dir = mkdtempSync(join(tmpdir(), "plasmite-node-pack-"));
 })().catch(error => { console.error(error); process.exitCode = 1; });
 JS
   npx plasmite --version >/dev/null
-  cli_binary="$WORKDIR/app/node_modules/plasmite/native/$CURRENT_PLATFORM/plasmite"
-  if [[ "$CURRENT_PLATFORM" == win32-* ]]; then
-    cli_binary+=".exe"
-  fi
+  cli_binary="$WORKDIR/app/node_modules/plasmite/native/$CURRENT_PLATFORM/$cli"
   smoke_python="$(command -v python || command -v python3 || true)"
   if [[ -z "$smoke_python" ]]; then
     echo "error: Python 3 is required for the packaged serving smoke." >&2

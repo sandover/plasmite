@@ -19,28 +19,11 @@ const fs = require("node:fs");
 const { constants } = require("node:os");
 const path = require("node:path");
 
-const PLATFORM_DIRS = Object.freeze({
-  linux: Object.freeze({ x64: "linux-x64", arm64: "linux-arm64" }),
-  darwin: Object.freeze({ x64: "darwin-x64", arm64: "darwin-arm64" }),
-  win32: Object.freeze({ x64: "win32-x64", arm64: "win32-arm64" }),
-});
-
-function resolvePlatformDir() {
-  const byArch = PLATFORM_DIRS[process.platform];
-  if (!byArch) {
-    return null;
-  }
-  return byArch[process.arch] ?? null;
-}
-
-const packageRoot = path.resolve(__dirname, "..");
-const platformDir = resolvePlatformDir();
+const platformDir = `${process.platform}-${process.arch}`;
 const cliName = process.platform === "win32" ? "plasmite.exe" : "plasmite";
-const target = platformDir
-  ? path.join(packageRoot, "native", platformDir, cliName)
-  : null;
+const target = path.join(__dirname, "..", "native", platformDir, cliName);
 
-if (!target || !fs.existsSync(target)) {
+if (!fs.existsSync(target)) {
   console.error(
     `plasmite: native CLI is unavailable for ${process.platform}-${process.arch}. ` +
       "This package supports remote-only mode without native binaries on unsupported platforms.",

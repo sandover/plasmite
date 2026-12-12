@@ -22,28 +22,6 @@ const path = require("node:path");
 const os = require("node:os");
 const { setImmediate: yieldToEventLoop } = require("node:timers/promises");
 
-const PLATFORM_DIRS = Object.freeze({
-  linux: Object.freeze({ x64: "linux-x64", arm64: "linux-arm64" }),
-  darwin: Object.freeze({ x64: "darwin-x64", arm64: "darwin-arm64" }),
-  win32: Object.freeze({ x64: "win32-x64", arm64: "win32-arm64" }),
-});
-
-function resolvePlatformDir() {
-  const byArch = PLATFORM_DIRS[process.platform];
-  if (!byArch) {
-    return null;
-  }
-  return byArch[process.arch] ?? null;
-}
-
-function resolveNativeAddonPath() {
-  const platformDir = resolvePlatformDir();
-  if (!platformDir) {
-    return null;
-  }
-  return path.join(__dirname, "native", platformDir, "index.node");
-}
-
 function defaultPoolDir() {
   let home;
   try {
@@ -71,15 +49,10 @@ const DEFAULT_POOL_SIZE_BYTES = 1024 * 1024;
 const UINT64_MAX = (1n << 64n) - 1n;
 let native = null;
 let nativeLoadError = null;
-let nativeAddonPath = null;
+const nativeAddonPath = path.join(__dirname, "native", `${process.platform}-${process.arch}`, "index.node");
 
 try {
-  nativeAddonPath = resolveNativeAddonPath();
-  if (nativeAddonPath) {
-    native = require(nativeAddonPath);
-  } else {
-    nativeLoadError = new Error(`unsupported platform: ${process.platform}-${process.arch}`);
-  }
+  native = require(nativeAddonPath);
 } catch (err) {
   nativeLoadError = err;
 }
@@ -104,7 +77,7 @@ function makeNativeUnavailableError() {
   const reason = nativeLoadError instanceof Error ? nativeLoadError.message : "unknown load error";
   return new Error(
     `plasmite native addon is unavailable for ${process.platform}-${process.arch} (${reason}). ` +
-      `expected addon path: ${nativeAddonPath ?? "unsupported platform"}. ` +
+      `expected addon path: ${nativeAddonPath}. ` +
       "RemoteClient remains supported without native artifacts.",
   );
 }

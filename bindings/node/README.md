@@ -166,7 +166,9 @@ From the repo root, build and stage the native library and run the binding tests
 just bindings-node-test
 ```
 
-Inside `bindings/node`, `npm run build` compiles the add-on, `npm run prepare-native` stages its native library, and `npm test` runs both before the tests.
+Inside `bindings/node`, `npm test` builds the add-on and stages the debug library and CLI under `native/<os>-<arch>/`.
+
+To pack a local release build, run `just abi-release` from the repository root, then run `npm pack` in `bindings/node`. The pack step builds the release add-on and copies the library and CLI from `target/release`.
 
 ## License
 
