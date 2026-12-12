@@ -4,7 +4,8 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${ROOT_DIR}/scripts/normalize_sdk_layout.sh"
 PLASMITE_BIN="${PLASMITE_BIN:-${ROOT_DIR}/target/debug/plasmite}"
-WORK_DIR="${ROOT_DIR}/tmp/cookbook-smoke"
+mkdir -p "${ROOT_DIR}/tmp"
+WORK_DIR="$(mktemp -d "${ROOT_DIR}/tmp/cookbook-smoke.XXXXXX")"
 POOL_DIR="${WORK_DIR}/pools"
 SERVE_PID=""
 
@@ -22,7 +23,6 @@ trap cleanup EXIT
 fail() {
   local message="$1"
   echo "cookbook smoke failure: ${message}" >&2
-  cleanup
   exit 1
 }
 
@@ -72,8 +72,6 @@ run_binding_fixtures() {
   local go_out="${WORK_DIR}/go_fixture.json"
   local fresh_home="${fixtures_dir}/fresh-home"
 
-  mkdir -p "${fixtures_dir}"
-  rm -rf "${fresh_home}"
   mkdir -p "${fresh_home}"
 
   PYTHONPATH="${ROOT_DIR}/bindings/python" \
@@ -152,7 +150,7 @@ NODE
   assert_jq_true "${node_home_out}" '.data.task == "resize"' "Node fresh HOME fixture"
   assert_jq_true "${node_home_out}" '.tags == ["cookbook"]' "Node fresh HOME fixture"
 
-  local go_cache="${GOCACHE:-${WORK_DIR}/go-cache}"
+  local go_cache="${GOCACHE:-${ROOT_DIR}/tmp/go-cache}"
   local sdk_dir
   sdk_dir="$(plasmite_normalize_sdk_dir "${ROOT_DIR}/target/debug" "${WORK_DIR}/sdk" "cookbook SDK")"
   mkdir -p "${go_cache}" "${WORK_DIR}/go-tmp"
@@ -192,18 +190,10 @@ print("")
 PY
 }
 
-if [[ ! -x "${PLASMITE_BIN}" ]]; then
-  echo "building plasmite..."
-  (cd "${ROOT_DIR}" && cargo build -q --bin plasmite)
-fi
-
-if ! compgen -G "${ROOT_DIR}/target/debug/libplasmite.{dylib,so}" >/dev/null; then
-  echo "building libplasmite (cdylib)..."
-  (cd "${ROOT_DIR}" && cargo build -q --lib)
-fi
+# Cargo reuses current outputs and rebuilds stale binaries and libraries.
+(cd "${ROOT_DIR}" && cargo build -q --bin plasmite --lib)
 bash "${ROOT_DIR}/scripts/stage_versioned_library.sh" "${ROOT_DIR}/target/debug"
 
-rm -rf "${WORK_DIR}"
 mkdir -p "${POOL_DIR}"
 
 # Each block below runs the matching docs/cookbook.md recipe against a scratch pool directory.
@@ -289,7 +279,8 @@ udp_port="$(pick_port udp)"
 if [[ -z "${http_port}" || -z "${udp_port}" ]]; then
   fail "could not allocate free localhost ports"
 fi
-plasmite serve --bind "127.0.0.1:${http_port}" --remote-bind 127.0.0.1:0 \
+# Start the binary directly so $! identifies the server, not a shell function.
+"${PLASMITE_BIN}" --dir "${POOL_DIR}" serve --bind "127.0.0.1:${http_port}" --remote-bind 127.0.0.1:0 \
   --udp="127.0.0.1:${udp_port}" --udp-follow >serve.log 2>&1 &
 SERVE_PID=$!
 
