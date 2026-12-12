@@ -212,11 +212,10 @@ impl OauthService {
         let mut current = self.state.lock().map_err(|_| server_error())?;
         let mut next = current.clone();
         let now = now();
-        next.codes.retain(|code| {
-            code.expires_at > now && self.access.authorize_id(&code.key_id).is_some()
-        });
+        next.codes
+            .retain(|code| code.expires_at > now && self.access.is_active(&code.key_id));
         next.grants
-            .retain(|grant| self.access.authorize_id(&grant.key_id).is_some());
+            .retain(|grant| self.access.is_active(&grant.key_id));
         next.access_tokens.retain(|token| {
             token.expires_at > now && next.grants.iter().any(|grant| grant.id == token.grant_id)
         });
@@ -638,7 +637,7 @@ async fn refresh(oauth: &OauthService, request: TokenRequest) -> Response {
                     && grant.client_id == request.client_id
                     && grant.resource == oauth.resource
                     && grant.refresh_hash == hash
-                    && oauth.access.authorize_id(&grant.key_id).is_some()
+                    && oauth.access.is_active(&grant.key_id)
             })
             .and_then(|grant| grant.cimd_redirect.clone()),
         Err(_) => return server_error(),
@@ -1194,6 +1193,48 @@ mod tests {
         );
         let service = OauthService::open(access).unwrap().unwrap();
         (directory, service)
+    }
+
+    #[test]
+    fn pruning_oauth_codes_and_grants_does_not_mark_keys_as_used() {
+        let (_directory, oauth) = service();
+        oauth
+            .access
+            .issue("dormant", crate::access_store::AccessMode::Full)
+            .unwrap();
+        let keys = serde_json::to_value(oauth.access.list().unwrap()).unwrap();
+        let id = keys[0]["id"].as_str().unwrap();
+        oauth
+            .change(|state| {
+                state.codes.push(Code {
+                    hash: digest("unused"),
+                    client_id: "client".into(),
+                    redirect_uri: "https://client.example/callback".into(),
+                    challenge: "challenge".into(),
+                    resource: oauth.resource.clone(),
+                    key_id: id.into(),
+                    expires_at: now() + CODE_LIFETIME,
+                    permits_refresh: false,
+                });
+                state.grants.push(Grant {
+                    id: "grant".into(),
+                    client_id: "client".into(),
+                    resource: oauth.resource.clone(),
+                    key_id: id.into(),
+                    refresh_hash: String::new(),
+                    cimd_redirect: None,
+                });
+                Ok(())
+            })
+            .unwrap();
+        let counts = |state: &mut OAuthState| Ok((state.codes.len(), state.grants.len()));
+        assert_eq!(oauth.change(counts).unwrap(), (1, 1));
+        assert_eq!(
+            serde_json::to_value(oauth.access.list().unwrap()).unwrap(),
+            keys
+        );
+        oauth.access.revoke(id).unwrap();
+        assert_eq!(oauth.change(counts).unwrap(), (0, 0));
     }
 
     #[tokio::test]

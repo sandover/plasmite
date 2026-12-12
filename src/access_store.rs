@@ -464,11 +464,17 @@ impl AccessStore {
 
     pub(crate) fn authorize_id(&self, id: &str) -> Option<AccessGrant> {
         let mut state = self.records.lock().ok()?;
-        let index = state
-            .records
-            .iter()
-            .position(|record| key_id(&record.verifier) == id)?;
+        let index = state.index_for_id(id)?;
         state.grant(index)
+    }
+
+    /// Checking stored sessions must not count as a use of the key.
+    pub(crate) fn is_active(&self, id: &str) -> bool {
+        self.records.lock().is_ok_and(|state| {
+            state
+                .index_for_id(id)
+                .is_some_and(|index| !state.records[index].revoked)
+        })
     }
 
     pub(crate) fn authorize_key(&self, key: &str) -> Option<(String, AccessGrant)> {
@@ -512,9 +518,7 @@ impl AccessStore {
             Error::new(ErrorKind::Internal).with_message("access key state is unavailable")
         })?;
         let index = state
-            .records
-            .iter()
-            .position(|record| key_id(&record.verifier) == id)
+            .index_for_id(id)
             .ok_or_else(|| Error::new(ErrorKind::NotFound).with_message("access key not found"))?;
         if state.records[index].revoked {
             return Ok(());
@@ -533,6 +537,12 @@ impl AccessStore {
 }
 
 impl AccessState {
+    fn index_for_id(&self, id: &str) -> Option<usize> {
+        self.records
+            .iter()
+            .position(|record| key_id(&record.verifier) == id)
+    }
+
     fn grant(&mut self, index: usize) -> Option<AccessGrant> {
         let record = &self.records[index];
         if record.revoked {

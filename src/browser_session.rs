@@ -60,7 +60,7 @@ impl BrowserSessions {
                 && self
                     .access
                     .as_ref()
-                    .is_some_and(|access| access.authorize_id(&session.key_id).is_some())
+                    .is_some_and(|access| access.is_active(&session.key_id))
         });
         if sessions.len() >= MAX_SESSIONS {
             return Err(Error::new(ErrorKind::Busy)
@@ -136,4 +136,37 @@ fn unix_seconds() -> Result<u64, Error> {
 
 fn session_unavailable() -> Error {
     Error::new(ErrorKind::Internal).with_message("browser sessions are unavailable")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access_store::AccessMode;
+
+    #[test]
+    fn creating_a_session_does_not_mark_other_keys_as_used() {
+        let dir = tempfile::tempdir().unwrap();
+        let access = Arc::new(AccessStore::open(dir.path(), None, None, None).unwrap());
+        access.issue("dormant", AccessMode::Full).unwrap();
+        let active = access.issue("active", AccessMode::Full).unwrap();
+        let sessions = BrowserSessions::new(Some(access.clone())).unwrap();
+        let keys = serde_json::to_value(access.list().unwrap()).unwrap();
+        let dormant = keys[0]["id"].as_str().unwrap();
+        let token = sessions.create(dormant).unwrap();
+        let (active, _) = access.authorize_key(&active).unwrap();
+        sessions.create(&active).unwrap();
+        let keys = serde_json::to_value(access.list().unwrap()).unwrap();
+        assert!(keys[0]["last_used_at"].is_null());
+        assert!(keys[1]["last_used_at"].is_number());
+        assert!(sessions.grant(&token).is_some());
+        access.revoke(dormant).unwrap();
+        sessions.create(&active).unwrap();
+        assert!(
+            !sessions
+                .sessions
+                .lock()
+                .unwrap()
+                .contains_key(&token_hash(&token))
+        );
+    }
 }
