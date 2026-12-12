@@ -151,3 +151,22 @@ fn structured_errors_disable_forced_color() {
     let _ = parse_error_json(&output.stderr);
     assert!(!output.stderr.contains(&0x1b));
 }
+
+#[test]
+fn bare_alias_shows_the_same_overview_as_plasmite() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = |exe| {
+        Command::new(exe)
+            .env("HOME", temp.path())
+            .env("USERPROFILE", temp.path())
+            .env("PATH", temp.path())
+            .output()
+            .unwrap()
+    };
+    let full = run(env!("CARGO_BIN_EXE_plasmite"));
+    let short = run(env!("CARGO_BIN_EXE_pls"));
+    assert!(full.status.success());
+    assert_eq!(short.status, full.status);
+    assert_eq!(short.stdout, full.stdout);
+    assert_eq!(short.stderr, full.stderr);
+}
