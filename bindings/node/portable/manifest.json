@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 103185,
-  "sha256": "8af18ca170b04fe8baf40643cf255e62be1ad4ba1e176ec5a5e4a9486bc98a46",
+  "bytes": 103329,
+  "sha256": "b43c4618199ae1912e0d9d5aa89c27e11ad9bfa2d365495c394e209a66c58def",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
@@ -27,7 +27,7 @@
     "src/view/owned.rs": "d1e7d4d41d8533a9e2271eb6d0b43d6f409f6ecf63cc413e11ac3788158b05b9",
     "src/view/ser.rs": "b78379402b2cc2a1087b65849b71f2fce75f650eb8f3cc502b8fcee977f256a5",
     "src/view/text.rs": "872d6d714e3a4cadf610aa2e47c59647ed978d6869ccf8eb5efda3f58d6e18d3",
-    "vendor/yyjson/yyjson.c": "c329032b706ea07f9390f32178097d42d0f4c2783d37b41f9db2cd4bb31515fb",
+    "vendor/yyjson/yyjson.c": "94e494baaee78fa83c7d4af205b9d5660884dabff37af9c2d191b2ea252662c1",
     "vendor/yyjson/yyjson.h": "ae5d284346ca19399ce02a66e2de3466ca29600a1c222921ab8263c16db4ad6f"
   }
 }
