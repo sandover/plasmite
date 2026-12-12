@@ -10,10 +10,27 @@ import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+from bench_access_comparison import HttpPool, McpPool, main as run_access, phase
 from bench_transport_comparison import HttpsMcp, PROTOCOL_VERSION, append_batch, mcp_fetch_one, run
 
 
 class BenchmarkFetchTests(unittest.TestCase):
+    def test_access_runner_reads_back_http_and_mcp_receipts(self):
+        item = {"sample": 1}
+        http = HttpPool("http://localhost", "events", None, None)
+        self.addCleanup(http.close)
+        http.request = Mock(side_effect=[
+            (b'{"seq":42,"time":"2026-01-01T00:00:00Z"}', {}),
+            (b'{"seq":42,"data":{"sample":1}}', {}),
+        ])
+        client = Mock()
+        client.tool.side_effect = [{"seq": 42, "time": "2026-01-01T00:00:00Z"},
+                                   {"messages": [{"seq": 42, "data": item}]}]
+        for pool in (http, McpPool(client, "events")):
+            _, _, sequences = phase(pool, "append", [item])
+            self.assertEqual(sequences, [42])
+            phase(pool, "read", [item], sequences)
+
     def test_feed_uses_receipt_sequences(self):
         client = Mock()
         client.tool.return_value = {"seq": 42, "time": "2026-01-01T00:00:00Z"}
@@ -134,6 +151,21 @@ class RunnerCleanupTests(unittest.TestCase):
         self.assertEqual(env["HOME"], env["XDG_CONFIG_HOME"])
         self.assertFalse(Path(env["HOME"]).exists())
         self.assertFalse(any("disconnect" in call.args[0] for call in self.commands.call_args_list))
+
+    def test_access_runner_passes_client_metadata_and_ca_separately(self):
+        directory = str(Path(self.args.access_key_file).parent)
+        command = ["bench_access_comparison.py", "--root", directory, "--pool-dir", directory,
+                   "--pool", self.args.pool, "--server", self.args.server,
+                   "--local-server", "http://localhost", "--access-key-file", self.args.access_key_file,
+                   "--ca-file", "test-ca.pem", "--mcp-client-id", self.args.mcp_client_id,
+                   "--output", "unused.json", "--lanes", "direct_https_mcp"]
+        with patch("sys.argv", command), patch.dict("os.environ"), patch("bench_python_loader.use_sdk_library"), \
+                patch("bench_access_comparison.HttpsMcp", autospec=True, return_value=self.direct) as connect:
+            with self.assertRaisesRegex(RuntimeError, "injected benchmark failure"):
+                run_access()
+        connect.assert_called_once_with(self.args.mcp_url, "test-key", client_id=self.args.mcp_client_id,
+                                        ca_file="test-ca.pem")
+        self.direct.close.assert_called_once()
 
     def test_failed_revocation_does_not_skip_worker_and_saved_connection_cleanup(self):
         self.direct.close.side_effect = RuntimeError("revocation failed")

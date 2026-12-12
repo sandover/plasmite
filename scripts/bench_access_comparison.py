@@ -103,7 +103,7 @@ class HttpPool:
 
     def append(self, item):
         raw, _ = self.request("POST", self.path + "/feed", {"data": item, "tags": [], "durability": "fast"})
-        return json.loads(raw)["message"]
+        return json.loads(raw)
 
     def get(self, seq):
         raw, _ = self.request("GET", self.path + f"/fetch?since={seq}", first_record=True)
@@ -123,7 +123,7 @@ class McpPool:
         self.client, self.pool = client, pool
 
     def append(self, item):
-        return self.client.tool("plasmite_feed", {"pool": self.pool, "data": item, "create": False})["message"]
+        return self.client.tool("plasmite_feed", {"pool": self.pool, "data": item, "create": False})
 
     def get(self, seq):
         return mcp_fetch_one(self.client, self.pool, seq)
@@ -138,11 +138,9 @@ class LocalDiskMcp:
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, encoding="utf-8", bufsize=1)
         self.next_id = 1
         try:
-            response = self.call("initialize", {"protocolVersion": PROTOCOL_VERSION, "capabilities": {},
-                "clientInfo": {"name": "access-benchmark", "version": "1"}})
-            if response.get("protocolVersion") != PROTOCOL_VERSION:
+            response = self.call("server/discover", {})
+            if PROTOCOL_VERSION not in response.get("supportedVersions", []):
                 raise RuntimeError("unexpected local MCP protocol")
-            self.notify_initialized()
         except BaseException:
             self.close()
             raise
@@ -152,6 +150,8 @@ class LocalDiskMcp:
             raise RuntimeError(f"local MCP process exited with {self.process.returncode}")
         request_id = self.next_id
         self.next_id += 1
+        params = {**params, "_meta": {"io.modelcontextprotocol/protocolVersion": PROTOCOL_VERSION,
+                                     "io.modelcontextprotocol/clientCapabilities": {}}}
         request = {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
         self.process.stdin.write(json.dumps(request, separators=(",", ":")) + "\n")
         self.process.stdin.flush()
@@ -164,11 +164,6 @@ class LocalDiskMcp:
         if response.get("id") != request_id:
             raise RuntimeError(f"local MCP returned mismatched request id for {method}")
         return response["result"]
-
-    def notify_initialized(self):
-        notification = {"jsonrpc": "2.0", "method": "notifications/initialized"}
-        self.process.stdin.write(json.dumps(notification, separators=(",", ":")) + "\n")
-        self.process.stdin.flush()
 
     def tool(self, name, arguments):
         result = self.call("tools/call", {"name": name, "arguments": arguments})
@@ -216,17 +211,15 @@ class PythonPool:
         sys.path.insert(0, str(root / "bindings" / "python"))
         import plasmite
         self.client = plasmite.Client(directory)
-        open_pool = getattr(self.client, "open", None) or self.client.open_pool
-        self.pool = open_pool(pool)
+        self.pool = self.client.open(pool)
 
     def append(self, item):
         encoded = json.dumps(item, separators=(",", ":")).encode()
         return {"seq": self.pool.feed(encoded, format="json").seq}
 
     def get(self, seq):
-        from plasmite._views import to_json
         with self.pool.fetch(since=seq) as reader:
-            return json.loads(to_json(next(reader)._view))
+            return json.loads(next(reader).json)
 
     def close(self):
         self.pool.close()
@@ -268,6 +261,7 @@ def main():
     parser.add_argument("--local-server", required=True)
     parser.add_argument("--access-key-file", required=True)
     parser.add_argument("--ca-file", required=True)
+    parser.add_argument("--mcp-client-id", help="Public HTTPS client metadata URL for direct_https_mcp")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--messages", type=int, default=100)
     parser.add_argument("--repeats", type=int, default=5)
@@ -307,12 +301,15 @@ def main():
         "local_http_node": lambda: Worker([args.node, str(root / "scripts" / "bench_access_node.cjs"), "http", str(root), args.local_server, args.pool]),
         "https_node": lambda: Worker([args.node, str(root / "scripts" / "bench_access_node.cjs"), "https", str(root), args.server, args.pool, args.access_key_file]),
         "https_cli": lambda: CliPool(binary, args.pool_dir, args.server + "/" + args.pool),
-        "direct_https_mcp": lambda: McpPool(HttpsMcp(args.server + "/mcp", key, args.ca_file), args.pool),
+        "direct_https_mcp": lambda: McpPool(HttpsMcp(args.server + "/mcp", key,
+            client_id=args.mcp_client_id, ca_file=args.ca_file), args.pool),
     }
     lanes = args.lanes or list(factories)
     unknown = set(lanes) - factories.keys()
     if unknown:
         parser.error(f"unknown lanes: {sorted(unknown)}")
+    if "direct_https_mcp" in lanes and not args.mcp_client_id:
+        parser.error("direct_https_mcp requires --mcp-client-id")
     result = {"schema_version": 1, "benchmark": "plasmite-all-access-windows",
         "started_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         "versions": {"python": sys.version, "os": platform.platform(), "machine": platform.machine(),
@@ -320,7 +317,7 @@ def main():
         "configuration": {"pool_dir": args.pool_dir, "pool": args.pool, "server": args.server,
             "local_server": args.local_server, "sizes": args.sizes, "messages": args.messages,
             "repeats": args.repeats, "durability": "fast", "concurrency": 1, "lanes": lanes,
-            "timing": "Warm single append/exact-fetch calls. CLI includes a fresh process per call. Other clients persist. HTTP fetch closes after the requested message and can reopen its connection. Excludes authorization, model time, and UI rendering. Lite3 encode/decode occurs outside individual call latency."},
+            "timing": "Warm single append/exact-fetch calls. CLI includes a fresh process per call. Other clients persist. HTTP fetch closes after the requested message and can reopen its connection. Excludes authorization, model time, and UI rendering."},
         "setup_ms": {}, "runs": []}
     clients = {}
     access_home = tempfile.TemporaryDirectory(prefix="plasmite-access-bench-")

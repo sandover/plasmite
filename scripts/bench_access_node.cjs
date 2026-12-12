@@ -52,7 +52,9 @@ async function main() {
   if (!mode || !root || !serverOrDir || !poolName || extra.length || !["local", "http", "https"].includes(mode)) usage();
   if ((mode === "https") !== Boolean(keyFile)) usage();
 
-  const { Client, Durability, RemoteClient } = require(path.join(path.resolve(root), "bindings/node"));
+  const node = path.join(path.resolve(root), "bindings/node");
+  const { Client, Durability } = require(node);
+  const { RemoteClient } = require(path.join(node, "advanced.js"));
   let client;
   let pool;
   if (mode === "local") {
