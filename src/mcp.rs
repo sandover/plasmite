@@ -1534,7 +1534,11 @@ impl McpHandler for PlasmiteMcpHandler {
             .map(|info| {
                 let name = pool_name_from_path(&info.path);
                 McpResource {
-                    uri: format!("plasmite:///pools/{name}"),
+                    uri: {
+                        let mut uri = url::Url::parse("plasmite:///pools").unwrap();
+                        uri.path_segments_mut().unwrap().push(&name);
+                        uri.into()
+                    },
                     name: name.clone(),
                     description: Some(info.warning.or(info.description.about).unwrap_or_else(|| format!(
                         "Latest messages from pool {name}; reading returns up to {DEFAULT_READ_COUNT} messages ({} bytes fixed capacity; oldest messages are overwritten when full)",
@@ -2254,7 +2258,7 @@ fn pool_name_from_resource_uri(uri: &str) -> Result<String, String> {
     if segments.len() != 2 || segments[0] != "pools" || segments[1].is_empty() {
         return Err("resource uri must be in plasmite:///pools/{name} format".to_string());
     }
-    Ok(segments[1].to_string())
+    crate::api::internal::decode_pool_segment(segments[1]).map_err(|err| err.to_string())
 }
 
 #[cfg(test)]
@@ -3465,6 +3469,26 @@ mod tests {
                 .as_deref()
                 .is_some_and(|description| description.contains("reading returns up to 20"))
         }));
+    }
+
+    #[test]
+    fn listed_resource_names_round_trip_through_uri_segments() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut handler = PlasmiteMcpHandler::new(tmp.path());
+        for name in ["a b", "a%20b", "雪"] {
+            seed_pool_with_messages(&mut handler, name, 1, 1_700_000_000_000_000_000);
+        }
+        let resources = handler.list_resources().unwrap();
+        assert_eq!(resources.len(), 3);
+        for resource in resources {
+            assert_eq!(
+                pool_name_from_resource_uri(&resource.uri).unwrap(),
+                resource.name
+            );
+            handler
+                .read_resource(ResourceReadRequest { uri: resource.uri })
+                .unwrap();
+        }
     }
 
     #[test]
