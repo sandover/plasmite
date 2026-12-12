@@ -4,12 +4,34 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
-- Concurrent creators now share a fully initialized pool. Followers keep their place across wraparound, and batch readers report when another process replaces the pool.
-- Pool URLs decode escapes once. Use `%20` for a space and `%2520` for the literal text `%20`. Plasmite rejects malformed escapes.
-- Node keeps HTTP opens off the event loop, releases timed-out waiters and reads large arrays correctly in the portable client.
-- Python UDP feeds preserve nested bytes and source labels. Go rejects message envelopes before writing a batch. Rust rejects extra items when decoding a tuple or fixed array.
-- The browser preserves large numbers on submission and copies setup commands without hidden characters. Session cleanup leaves the last-use time of dormant access keys unchanged.
-- Running `pls` without arguments lists pools, just like `plasmite`.
+## [2.0.3] - 2026-12-12
+
+If you leave `pls follow` running for days, this release is for you. A follower keeps its place when the pool wraps around, even when two messages land at exactly the same spot in the file. If a writer crashes just after saving a message, the follower can read it and go back to sleep.
+
+**Upgrading from 2.0.x?** Keep your existing pools. Check any pool URLs that contain `%` before you use them, especially in scripts that delete pools. The CLI and Rust client now decode each escape once. For example, `/pools/a%20b` names the pool `a b`. To reach a pool literally named `a%20b`, use `/pools/a%2520b`. Plasmite rejects malformed escapes.
+
+Coming from 1.x? Read the [upgrade notes](https://github.com/sandover/plasmite/blob/v2.0.3/CHANGELOG.md#upgrading-from-1x) first.
+
+### Following a busy pool
+
+- Several programs can open the same pool with `create` at startup. They all see a fully initialized pool.
+- If another process replaces the pool, a waiting batch read now returns `NotFound`. Reopen the pool to follow its replacement.
+- If a UDP reader loses messages while searching by time, it reports the first missing sequence.
+
+### At the terminal and in the browser
+
+- Revoking a key closes its dashboard streams, even on a quiet pool. Session cleanup no longer makes idle keys look active.
+- The browser preserves large integers when you submit JSON. You can also copy setup commands by hand without picking up invisible characters.
+- MCP clients can open pools with spaces, percent signs and Unicode in their names directly from the resource list.
+- Run `pls` on its own to list your pools, just like `plasmite`.
+- Connecting a sensor? Try the new [microcontroller walkthrough](https://github.com/sandover/plasmite/blob/v2.0.3/docs/devices.md).
+
+### In your code
+
+- **Node.js** keeps the event loop free while opening an HTTP pool. Repeated timeouts on a quiet stream no longer pile up callbacks. The portable reader handles arrays with 16,777,216 or more elements correctly.
+- **Python** preserves nested byte fields and source labels when you send over UDP.
+- **Go** rejects a batch containing a message envelope before writing any part of it.
+- **Rust** reports extra elements when you decode a JSON array into a tuple or fixed-size array.
 
 ## [2.0.2] - 2026-12-04
 
