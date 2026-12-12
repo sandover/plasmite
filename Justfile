@@ -195,6 +195,7 @@ audit-db: scratch
 # Run cargo-audit against the locally pinned advisory DB.
 audit: audit-db
 	cargo audit --db .scratch/advisory-db --no-fetch
+	cargo audit --db .scratch/advisory-db --no-fetch --file bindings/node/portable-core/Cargo.lock
 
 # Build and execute the benchmark example in release mode.
 bench:

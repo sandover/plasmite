@@ -1,13 +1,13 @@
 {
   "abi": 1,
-  "bytes": 102208,
-  "sha256": "2e3fea315e1e12927d31adab3a90920d1284aa20d300ec7a402ab9beae11093d",
+  "bytes": 103185,
+  "sha256": "8af18ca170b04fe8baf40643cf255e62be1ad4ba1e176ec5a5e4a9486bc98a46",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
   "sources": {
     "bindings/node/portable-core/Cargo.toml": "6713f08977387872371716071cb5cf0d295e68a33b6a1c7f1740a461a49c449c",
-    "bindings/node/portable-core/Cargo.lock": "0b569cf78423174c23951fc3272af31bc9fdaab2daf699d75a1f555061e84a81",
+    "bindings/node/portable-core/Cargo.lock": "94fb9fc44633b9c4f24f5498fe80782ab45b64a85b2b59b5bbdd3f7772c05843",
     "bindings/node/portable-core/build.rs": "58a446ee4de4b4a6fbb5ca54e0b94cefd00685f9522a00edb65d19f9799b78ae",
     "bindings/node/portable-core/src/lib.rs": "4cfd848c4e4a2c17bcfc1924117ab71c17d49397c0b336d8f1726771fe06a8dd",
     "bindings/node/portable-core/src/core.rs": "b18ecbf07009e5fd7d578182848deaf7ab8e5bc3a06ea8f3e797b1f1d58adcac",
