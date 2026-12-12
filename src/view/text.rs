@@ -119,7 +119,7 @@ pub(super) fn find(node: usize, key: &str) -> Option<usize> {
 }
 
 fn parse_text_body(body: &[u8]) -> Result<(ParsedJson, usize, usize, bool), Error> {
-    let parsed = ParsedJson::parse_view(body).map_err(|_| corrupt())?;
+    let parsed = ParsedJson::parse_stored(body, corrupt)?;
     if parsed.node_bytes() > u32::MAX as usize {
         return Err(corrupt());
     }
@@ -233,6 +233,9 @@ impl TextSnapshot {
 }
 
 fn text_input_error(error: Error) -> Error {
+    if error.kind() == ErrorKind::Internal {
+        return error;
+    }
     Error::new(ErrorKind::Usage).with_message(error.message().unwrap_or("invalid message body"))
 }
 
@@ -614,7 +617,7 @@ pub(crate) fn text_frame_matches(
     if let [tag] = required
         && let Some(data) = literal_tag_miss(body, tag)
     {
-        let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+        let parsed = ParsedJson::parse_stored(data, corrupt)?;
         parsed.value().check_text_data()?;
         return Ok(false);
     }
@@ -627,7 +630,7 @@ pub(crate) fn text_frame_matches(
             text_parts(&envelope)?
         }
     };
-    let parsed = ParsedJson::parse_view(data).map_err(|_| corrupt())?;
+    let parsed = ParsedJson::parse_stored(data, corrupt)?;
     parsed.value().check_text_data()?;
     visit_byte_fields(&parsed, parsed.root(), &meta.types, |_, _, encoded| {
         crate::core::json::text_base64::validate(encoded)

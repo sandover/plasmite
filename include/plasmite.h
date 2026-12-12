@@ -451,9 +451,10 @@ int pls_value_read(pls_value_ref_t value, pls_view_value_t *out, pls_error_t **e
  * last-entry values. */
 int pls_value_entries(pls_value_ref_t value, pls_view_entry_t *slots,
     size_t capacity, size_t *out_count, pls_error_t **err);
-/* Sequential cursor retains one owner and bounded state. Serialize calls on
- * each cursor. next fills at most capacity slots; zero written means end when
- * capacity > 0. No collection-sized entry array or full scan per chunk. */
+/* A cursor retains one owner. Arrays use fixed-size state. Objects can use
+ * temporary space proportional to the key count at open and retain a key
+ * index for duplicate keys. Serialize calls on each cursor. next fills at
+ * most capacity slots without rescanning. Zero written means end when capacity > 0. */
 typedef struct PlsmViewCursor pls_view_cursor_t;
 int pls_value_iter(pls_value_ref_t value, pls_view_cursor_t **out, pls_error_t **err);
 int pls_cursor_next(pls_view_cursor_t *cursor, pls_view_entry_t *slots,

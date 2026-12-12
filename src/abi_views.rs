@@ -409,7 +409,7 @@ pub extern "C" fn pls_go_data_json(
             }
             let bytes = unsafe { std::slice::from_raw_parts(bytes, len) };
             let corrupt = || Error::new(ErrorKind::Corrupt).with_message("invalid snapshot data");
-            let parsed = crate::core::json::ParsedJson::parse_view(bytes).map_err(|_| corrupt())?;
+            let parsed = crate::core::json::ParsedJson::parse_stored(bytes, corrupt)?;
             let value = parsed.value();
             value.check_text_data()?;
             let mut output = Vec::with_capacity(len);

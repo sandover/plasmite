@@ -204,11 +204,18 @@ impl<'de> de::Deserializer<'de> for ValueRef<'de> {
                 pending: None,
                 remaining: self.len().map_err(invalid)?,
             }),
-            sys::TYPE_ARRAY => visitor.visit_seq(Access {
-                entries: self.iter().map_err(invalid)?,
-                pending: None,
-                remaining: self.len().map_err(invalid)?,
-            }),
+            sys::TYPE_ARRAY => {
+                let mut sequence = Access {
+                    entries: self.iter().map_err(invalid)?,
+                    pending: None,
+                    remaining: self.len().map_err(invalid)?,
+                };
+                let result = visitor.visit_seq(&mut sequence)?;
+                if sequence.remaining != 0 {
+                    return Err(invalid("unexpected trailing array elements"));
+                }
+                Ok(result)
+            }
             _ => Err(invalid("unsupported value kind")),
         }
     }
@@ -322,6 +329,16 @@ mod tests {
             );
         }
     }
+    #[test]
+    fn fixed_size_sequences_reject_extra_items() {
+        let view = MessageView::from_json(br#"{"items":[1,2,3]}"#, &[]).unwrap();
+        let items = view.data().get("items").unwrap().unwrap();
+        assert!(items.decode::<[u8; 2]>().is_err());
+        assert!(items.decode::<(u8, u8)>().is_err());
+        assert_eq!(items.decode::<[u8; 3]>().unwrap(), [1, 2, 3]);
+        assert_eq!(items.decode::<Vec<u8>>().unwrap(), [1, 2, 3]);
+    }
+
     #[test]
     fn numeric_range_and_type_errors_remain_errors() {
         let view = MessageView::from_json(br#"{"n":256,"neg":-1,"real":1.25}"#, &[]).unwrap();

@@ -1,7 +1,6 @@
 /* Expose checked JSON values and cursors to Rust. */
 #include "json_view.h"
 
-#include <errno.h>
 #include <math.h>
 #include <string.h>
 
@@ -10,7 +9,7 @@
 /* A signed integer zero comes only from the token -0. Preserve its sign. */
 static int prepare_json_values(yyjson_val *value, unsigned depth)
 {
-        if (depth > 32 || yyjson_is_raw(value)) { errno = EINVAL; return -1; }
+        if (depth > 32 || yyjson_is_raw(value)) { return -1; }
         if (yyjson_is_sint(value) && yyjson_get_sint(value) == 0)
                 yyjson_set_real(value, -0.0);
         if (yyjson_is_obj(value)) {
@@ -18,7 +17,7 @@ static int prepare_json_values(yyjson_val *value, unsigned depth)
                 yyjson_val *key;
                 while ((key = yyjson_obj_iter_next(&iter))) {
                         if (strlen(yyjson_get_str(key)) != yyjson_get_len(key)) {
-                                errno = EINVAL; return -1;
+                                return -1;
                         }
                         if (prepare_json_values(yyjson_obj_iter_get_val(key), depth + 1) < 0) return -1;
                 }
@@ -31,19 +30,19 @@ static int prepare_json_values(yyjson_val *value, unsigned depth)
         return 0;
 }
 
-static void *json_parse(const char *json, size_t len, size_t *values, yyjson_read_flag flags)
+void *plasmite_json_parse_view(const char *json, size_t len, size_t *values, int *allocation_failed)
 {
-        errno = 0;
-        yyjson_doc *doc = yyjson_read_opts((char *)json, len, flags, NULL, NULL);
-        if (!doc) errno = EINVAL;
-        else if (prepare_json_values(yyjson_doc_get_root(doc), 0) < 0) {
-                yyjson_doc_free(doc); doc = NULL;
-        } else *values = yyjson_doc_get_val_count(doc);
+        yyjson_read_err error;
+        yyjson_doc *doc = yyjson_read_opts((char *)json, len, YYJSON_READ_BIGNUM_AS_RAW, NULL, &error);
+        *allocation_failed = !doc && error.code == YYJSON_READ_ERROR_MEMORY_ALLOCATION;
+        if (!doc) return NULL;
+        if (prepare_json_values(yyjson_doc_get_root(doc), 0) < 0) {
+                yyjson_doc_free(doc);
+                return NULL;
+        }
+        *values = yyjson_doc_get_val_count(doc);
         return doc;
 }
-
-void *plasmite_json_parse_view(const char *json, size_t len, size_t *values)
-{ return json_parse(json, len, values, YYJSON_READ_BIGNUM_AS_RAW); }
 
 uintptr_t plasmite_json_root(void *doc) { return (uintptr_t)yyjson_doc_get_root(doc); }
 size_t plasmite_json_count(uintptr_t node) { return yyjson_get_len((yyjson_val *)node); }

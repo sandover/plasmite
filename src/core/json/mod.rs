@@ -30,10 +30,20 @@ impl Drop for ParsedJson {
 impl ParsedJson {
     pub(crate) fn parse_view(input: &[u8]) -> Result<Self, Error> {
         let mut values = 0;
+        let mut allocation_failed = 0;
         let ptr = std::ptr::NonNull::new(unsafe {
-            sys::plasmite_json_parse_view(input.as_ptr().cast(), input.len(), &mut values)
+            sys::plasmite_json_parse_view(
+                input.as_ptr().cast(),
+                input.len(),
+                &mut values,
+                &mut allocation_failed,
+            )
         })
         .ok_or_else(|| {
+            if allocation_failed != 0 {
+                return Error::new(ErrorKind::Internal)
+                    .with_message("could not allocate JSON document");
+            }
             // The pinned parser rejects unescaped control bytes in strings
             // and requires a complete document. Scan only to keep the
             // specific error for a raw NUL when parsing fails.
@@ -44,6 +54,16 @@ impl ParsedJson {
             }
         })?;
         Ok(Self { ptr, values })
+    }
+
+    pub(crate) fn parse_stored(input: &[u8], invalid: fn() -> Error) -> Result<Self, Error> {
+        Self::parse_view(input).map_err(|err| {
+            if err.kind() == ErrorKind::Usage {
+                invalid()
+            } else {
+                err
+            }
+        })
     }
 
     pub(crate) fn node_bytes(&self) -> usize {

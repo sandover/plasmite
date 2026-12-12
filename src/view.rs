@@ -371,7 +371,8 @@ impl<'a> ValueRef<'a> {
     }
 }
 
-/// Sequential traversal with fixed-size native state, independent of collection size.
+/// Arrays use fixed-size cursor state. Objects scan keys at opening and
+/// retain a last-value index when a key occurs more than once.
 pub struct Entries<'a> {
     owner: &'a MessageView,
     cursor: NodeCursor,

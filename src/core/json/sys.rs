@@ -45,6 +45,7 @@ unsafe extern "C" {
         json: *const c_char,
         len: usize,
         values: *mut usize,
+        allocation_failed: *mut c_int,
     ) -> *mut c_void;
     pub(crate) fn plasmite_json_doc_free(doc: *mut std::ffi::c_void);
 }
