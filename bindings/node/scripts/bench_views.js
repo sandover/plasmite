@@ -4,7 +4,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const { bindingHashes, sha256 } = require('./benchmark_hashes');
 const { performance } = require('node:perf_hooks');
 const bindingRoot = process.env.PLASMITE_BENCH_BINDING ? path.resolve(process.env.PLASMITE_BENCH_BINDING) : path.join(__dirname, '..');
 const { Client } = require(bindingRoot);
@@ -21,7 +21,6 @@ const fixtures = {
     ...Object.fromEntries(Array.from({length: 256}, (_, i) => ['field' + i, 'x'.repeat(64)])) },
   array: { metrics: { power: 42 }, samples: Array.from({length: 4096}, (_, value) => ({value})) },
 };
-const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const measurements = [];
 let sink = 0;
 function sync(name, n, fn) {
@@ -126,9 +125,7 @@ async function main() {
       ...sync('warm-copy/exact-toNative', iterations * 100, () => toNative(exactView.data).metrics.power) });
     const result = { node: process.version, platform: process.platform, arch: process.arch,
       iterations, repeats, warmOnly, gcExposed: !!global.gc, sink, measurements, exactMaterialization,
-      hashes: Object.fromEntries(['scripts/bench_views.js', 'index.js', 'views.js', `native/${process.platform}-${process.arch}/index.node`,
-        `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`]
-        .map(file => [file, hash(file === 'scripts/bench_views.js' ? __filename : path.join(bindingRoot, file))])),
+      hashes: { 'scripts/bench_views.js': sha256(__filename), ...bindingHashes(bindingRoot, 'views.js') },
       limits: ['Warm native-object controls already own decoded data; they isolate view access overhead.',
         'Cold controls perform the same requested result through the current full JSON API; initialViewMs separately captures startup including first ABI detection.',
         'Heap/RSS samples do not prove prompt GC or a bound on retention.'] };

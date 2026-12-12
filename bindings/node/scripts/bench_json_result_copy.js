@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
-const crypto = require('node:crypto');
+const { bindingHashes } = require('./benchmark_hashes');
 const assert = require('node:assert/strict');
 const { performance } = require('node:perf_hooks');
 const root = path.resolve(process.argv[2] || path.join(__dirname, '..'));
@@ -40,10 +40,8 @@ async function main() {
     let exactParseCalls = 0;
     assert.equal(owner.materialize(owner.dataNode(), text => { exactParseCalls++; return JSON.parse(text); }).value, 9223372036854775807n);
     assert.equal(exactParseCalls, 0);
-    const library = `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`;
     const result = { node: process.version, root, sink, measurements, exactParseCalls,
-      hashes: Object.fromEntries(['index.js', 'views.js', `native/${process.platform}-${process.arch}/index.node`, library].map(file => [file,
-        crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')])) };
+      hashes: bindingHashes(root, 'views.js') };
     const text = JSON.stringify(result, null, 2) + '\n';
     if (process.argv[3]) fs.writeFileSync(process.argv[3], text); else process.stdout.write(text);
   } finally { pool.close(); client.close(); fs.rmSync(dir, { recursive: true, force: true }); }

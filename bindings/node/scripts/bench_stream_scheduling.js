@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const dns = require('node:dns');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const { bindingHashes, sha256 } = require('./benchmark_hashes');
 const dgram = require('node:dgram');
 const { spawn, execFileSync } = require('node:child_process');
 const { monitorEventLoopDelay } = require('node:perf_hooks');
@@ -171,12 +171,8 @@ async function main() {
     }
     pools.forEach(p => p.close()); client.close(); fs.rmSync(dir,{recursive:true,force:true});
   }
-  const hashes = {};
-  for (const file of ['index.js',`native/${process.platform}-${process.arch}/index.node`,
-    `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`]) {
-    hashes[file] = crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
-  }
-  const report = {node:process.version, platform:process.platform, count, messages, rareOnly, harnessSha256:crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'), mode:udp ? "udp" : "local", sharedPool:shared, results, hashes, limits:['Consumer process CPU excludes the UDP server process. Separate pools default; --shared-pool isolates shared fanout.', 'Optional thread probes run outside the idle CPU window; RSS remains an observation, and maxRSS is a process lifetime maximum.', 'Native wait slices cannot interrupt an operating-system file lock.', 'CPU includes this process and filesystem/DNS probes; memory samples are observations rather than allocation counts.', 'Paced timestamps start before append and end on read completion, before checking the payload field.']};
+  const hashes = bindingHashes(root);
+  const report = {node:process.version, platform:process.platform, count, messages, rareOnly, harnessSha256:sha256(__filename), mode:udp ? "udp" : "local", sharedPool:shared, results, hashes, limits:['Consumer process CPU excludes the UDP server process. Separate pools default; --shared-pool isolates shared fanout.', 'Optional thread probes run outside the idle CPU window; RSS remains an observation, and maxRSS is a process lifetime maximum.', 'Native wait slices cannot interrupt an operating-system file lock.', 'CPU includes this process and filesystem/DNS probes; memory samples are observations rather than allocation counts.', 'Paced timestamps start before append and end on read completion, before checking the payload field.']};
   const json = JSON.stringify(report,null,2)+'\n';
   const output = process.argv.find(v => v.startsWith('--output='));
   if (output) fs.writeFileSync(output.slice(9),json); else process.stdout.write(json);

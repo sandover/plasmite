@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // One fresh process per observation; compare both packages in alternating order.
 const fs = require('node:fs'), os = require('node:os'), path = require('node:path');
-const crypto = require('node:crypto');
+const { bindingHashes } = require('./benchmark_hashes');
 const assert = require('node:assert/strict');
 const root = path.resolve(process.env.PLASMITE_BENCH_BINDING || path.join(__dirname,'..'));
 const start = process.hrtime.bigint();
@@ -33,13 +33,9 @@ async function main() {
     }
     for (const message of messages) assert.deepEqual(message.data, input);
   } finally {pool.close();client.close();fs.rmSync(dir,{recursive:true,force:true});}
-  const hashes={};
   const packed = 'portable/plasmite_core.wasm.br';
   const artifact = fs.existsSync(path.join(root, packed)) ? packed : 'portable/plasmite_core.wasm';
-  for (const name of ['index.js','input.js','portable.js',artifact,`native/${process.platform}-${process.arch}/index.node`,
-    `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`]) {
-    hashes[name]=crypto.createHash('sha256').update(fs.readFileSync(path.join(root,name))).digest('hex');
-  }
+  const hashes = bindingHashes(root, 'input.js', 'portable.js', artifact);
   const diagnostics = require(path.join(root,'portable')).diagnostics();
   const report={node:process.version,fixture,requireUs,before,rows,diagnostics,hashes,limits:['This control measures the private append with a retained message. First call includes lazy module/codec initialization and one consumed field; second call is not a steady-state estimate.','Two returned snapshots stay live through verification. Memory snapshots include all process allocations and do not establish peak allocation counts.']};
   const json=JSON.stringify(report,null,2)+'\n';

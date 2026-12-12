@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const crypto = require('node:crypto');
+const { bindingHashes } = require('./benchmark_hashes');
 const assert = require('node:assert/strict');
 const { performance, PerformanceObserver, monitorEventLoopDelay } = require('node:perf_hooks');
 const root = path.resolve(process.env.PLASMITE_BENCH_BINDING || path.join(__dirname, '..'));
@@ -135,11 +135,8 @@ async function main() {
     const byteData = { bytes: Buffer.alloc(65536, 7) };
     assert.equal((await appendView(pool, byteData)).data.bytes.length, 65536);
     const nativeBytes = await measure('native-bytes/no-json-equivalent', iterations, async () => (await appendView(pool, byteData)).data.bytes.length);
-    const files = ['index.js', 'views.js', 'input.js', `native/${process.platform}-${process.arch}/index.node`,
-      `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`];
     const result = { node: process.version, platform: process.platform, arch: process.arch, iterations, repeats,
-      sink, warmup, selectedLanes: selectedLanes ? [...selectedLanes] : null, forceGc, measurements, exact, nativeBytes, hashes: Object.fromEntries(files.map(file => [file,
-        crypto.createHash('sha256').update(fs.readFileSync(path.join(root, file))).digest('hex')])),
+      sink, warmup, selectedLanes: selectedLanes ? [...selectedLanes] : null, forceGc, measurements, exact, nativeBytes, hashes: bindingHashes(root, 'views.js', 'input.js'),
       limits: ['The input controls use private appends that return a retained message. Public feed returns a receipt.',
         'The legacy Message lane decodes the complete message synchronously; it has a different interface cost.',
         'The consumer lane uses a separately opened handle in the same process; it does not measure cross-process wakeups.',
