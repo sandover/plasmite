@@ -397,6 +397,7 @@ fn default_store_dir() -> Result<PathBuf, Error> {
 fn default_store_dir() -> Result<PathBuf, Error> {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
         .map(|path| path.join("Plasmite"))
         .ok_or_else(|| {
             Error::new(ErrorKind::Io)
@@ -406,8 +407,11 @@ fn default_store_dir() -> Result<PathBuf, Error> {
 
 #[cfg(all(unix, not(target_os = "macos")))]
 fn default_store_dir() -> Result<PathBuf, Error> {
-    if let Some(path) = std::env::var_os("XDG_CONFIG_HOME") {
-        return Ok(PathBuf::from(path).join("plasmite"));
+    if let Some(path) = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|path| path.is_absolute())
+    {
+        return Ok(path.join("plasmite"));
     }
     home_dir().map(|home| home.join(".config/plasmite"))
 }
@@ -420,7 +424,7 @@ fn default_store_dir() -> Result<PathBuf, Error> {
 
 #[cfg(unix)]
 fn home_dir() -> Result<PathBuf, Error> {
-    std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| {
+    crate::pool_paths::home_dir().ok_or_else(|| {
         Error::new(ErrorKind::Io).with_message("cannot find the current user's home directory")
     })
 }
@@ -548,4 +552,61 @@ fn protect(payload: &[u8]) -> Result<Vec<u8>, Error> {
 #[cfg(not(windows))]
 fn unprotect(payload: &[u8]) -> Result<Vec<u8>, Error> {
     Ok(payload.to_vec())
+}
+
+#[cfg(all(test, any(unix, windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn connection_directory_requires_absolute_paths() {
+        const PROBE: &str = "PLASMITE_TEST_CONFIG_ROOT";
+        if std::env::var_os(PROBE).is_some() {
+            let root = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            #[cfg(windows)]
+            if root.is_absolute() {
+                assert_eq!(default_store_dir().unwrap(), root.join("Plasmite"));
+            } else {
+                assert_eq!(default_store_dir().unwrap_err().kind(), ErrorKind::Io);
+            }
+            #[cfg(unix)]
+            {
+                let dir = default_store_dir().unwrap();
+                assert!(dir.is_absolute(), "{dir:?}");
+                #[cfg(target_os = "macos")]
+                if root.is_absolute() {
+                    assert_eq!(dir, root.join("Library/Application Support/Plasmite"));
+                }
+                #[cfg(not(target_os = "macos"))]
+                if root.is_absolute() {
+                    assert_eq!(dir, root.join("plasmite"));
+                } else {
+                    assert!(dir.ends_with(".config/plasmite"));
+                }
+            }
+            return;
+        }
+        let cwd = tempfile::tempdir().unwrap();
+        for value in [
+            PathBuf::new(),
+            PathBuf::from("relative"),
+            cwd.path().join("config"),
+        ] {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .current_dir(cwd.path())
+                .arg("connection_directory_requires_absolute_paths")
+                .env(PROBE, "1")
+                .env("HOME", &value)
+                .env("XDG_CONFIG_HOME", &value)
+                .env("APPDATA", &value)
+                .output()
+                .unwrap();
+            assert!(
+                output.status.success(),
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
 }

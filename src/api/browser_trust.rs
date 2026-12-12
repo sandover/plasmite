@@ -277,15 +277,14 @@ mod platform {
     use super::*;
     use std::fs::OpenOptions;
     use std::io::Write;
-    use std::path::Path;
     use std::process::Command;
 
     fn login_keychain() -> ApiResult<std::path::PathBuf> {
-        let home = std::env::var_os("HOME").ok_or_else(|| {
+        let home = crate::pool_paths::home_dir().ok_or_else(|| {
             Error::new(ErrorKind::Io)
                 .with_message("cannot locate the current user's login keychain")
         })?;
-        Ok(Path::new(&home).join("Library/Keychains/login.keychain-db"))
+        Ok(home.join("Library/Keychains/login.keychain-db"))
     }
 
     pub(super) fn contains(fingerprint: &str) -> ApiResult<bool> {

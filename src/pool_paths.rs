@@ -13,8 +13,11 @@ pub(crate) enum PoolNameResolveError {
 }
 
 pub(crate) fn default_pool_dir() -> Option<PathBuf> {
-    let home = resolve_home(std::env::var_os("HOME").map(PathBuf::from), account_home);
-    home.map(|home| home.join(".plasmite").join("pools"))
+    home_dir().map(|home| home.join(".plasmite").join("pools"))
+}
+
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    resolve_home(std::env::var_os("HOME").map(PathBuf::from), account_home)
 }
 
 fn resolve_home(
