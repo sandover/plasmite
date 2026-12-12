@@ -61,6 +61,15 @@ func TestPlaintextBatch(t *testing.T) {
 			t.Fatalf("message %d did not match its receipt and payload", index)
 		}
 	}
+	for _, source := range []any{messages[0], *messages[0]} {
+		if _, err := pool.FeedMany(ctx, []any{values[0], source}); !errors.Is(err, plasmite.ErrUsage) {
+			t.Fatalf("batch containing %T returned %v", source, err)
+		}
+	}
+	next, err := pool.Feed(ctx, values[0])
+	if err != nil || next.Seq != receipts[len(receipts)-1].Seq+1 {
+		t.Fatalf("rejected batch changed sequence: %v, %v", next, err)
+	}
 }
 
 func TestPublicPoolWorkflow(t *testing.T) {

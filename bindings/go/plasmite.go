@@ -250,7 +250,7 @@ func (p *Pool) Feed(ctx context.Context, value any, options ...FeedOption) (Rece
 	return p.native.FeedReceipt(value, config.tags, durability...)
 }
 
-// FeedMany publishes every value in the batch together.
+// FeedMany publishes a batch of data objects together. Use Feed to forward a Message.
 func (p *Pool) FeedMany(ctx context.Context, values any, options ...FeedOption) ([]Receipt, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err

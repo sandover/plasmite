@@ -129,6 +129,11 @@ func (p *Pool) FeedMany(values any, tags []string, durability Durability) ([]api
 }
 
 func captureBatchValue(value reflect.Value, tags []string) (*C.pls_builder_t, error) {
+	// A Message marshals its entire envelope, which would nest it under data.
+	switch value.Interface().(type) {
+	case api.Message, *api.Message:
+		return nil, invalidArgumentError("use Feed to forward a message")
+	}
 	var input nativeInput
 	defer input.pin.Unpin()
 	tagSpans, err := input.collectTaggedValue(value, tags)
