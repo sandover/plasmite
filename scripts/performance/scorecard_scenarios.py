@@ -76,7 +76,7 @@ def capacity_trials(builds, directory, smoke, *, large_text=None):
         sizes = (8 << 20,)
     for number, (label, (kind, contents)) in enumerate(cases.items()):
         suffix = 'png' if kind == 'bytes' else 'json'
-        fixture = directory / f'capacity-fixture-{number}.{suffix}'
+        fixture = directory / f'capacity-{label.lower().replace(" ", "-")}.{suffix}'
         fixture.write_bytes(contents)
         for size in sizes:
             for build in builds if number % 2 == 0 else reversed(builds):

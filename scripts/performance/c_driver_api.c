@@ -89,6 +89,11 @@ int open_fixture(benchmark_fixture *fixture, bool writing) {
     if (!small && !native && strcmp(name, "image")) return -1;
 #ifdef PLASMITE_DRIVER_V1_3
     if (native) return -1;
+#elif !defined(PLS_INTERNAL_ABI)
+    if (writing && native) {
+        fputs("Native byte writes require the internal C driver (-DPLS_INTERNAL_ABI)\n", stderr);
+        return -1;
+    }
 #endif
     fixture->kind = native ? NATIVE_BYTES : BASE64_BYTES;
     fixture->len = small ? 256 : 256 * 1024;
@@ -110,7 +115,7 @@ void close_fixture(benchmark_fixture *fixture) {
     free(fixture->data);
 }
 
-#ifndef PLASMITE_DRIVER_V1_3
+#if defined(PLS_INTERNAL_ABI) && !defined(PLASMITE_DRIVER_V1_3)
 static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t id,
                        bool flush, uint64_t *seq);
 #endif
@@ -132,10 +137,10 @@ int feed_fixture(pool_t *pool, benchmark_fixture *fixture, uint64_t id, bool flu
                  id, (const char *)fixture->data);
         return feed(pool, fixture->json, flush, seq);
     case NATIVE_BYTES:
-#ifdef PLASMITE_DRIVER_V1_3
-        return -1;
-#else
+#if defined(PLS_INTERNAL_ABI) && !defined(PLASMITE_DRIVER_V1_3)
         return feed_native(pool, fixture, id, flush, seq);
+#else
+        return -1;
 #endif
     }
     return -1;
@@ -252,7 +257,11 @@ static int report_error(const char *op, pls_error_t *error) {
 }
 
 void print_driver_version(void) {
+#ifdef PLS_INTERNAL_ABI
+    printf("Plasmite C ABI %" PRIu32 " (internal native byte writer), %s\n", pls_abi_major(), COMPILER_VERSION);
+#else
     printf("Plasmite C ABI %" PRIu32 ", %s\n", pls_abi_major(), COMPILER_VERSION);
+#endif
 }
 
 int open_pool(const char *path, client_t **client, pool_t **pool) {
@@ -270,7 +279,7 @@ void close_pool(client_t *client, pool_t *pool) {
 
 int feed(pool_t *pool, const char *json, bool flush, uint64_t *seq) {
     pls_error_t *error = NULL;
-    pls_feed_receipt_t receipt = {0};
+    pls_receipt_t receipt = {0};
     const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = flush};
     if (pls_pool_feed_json(pool, (const uint8_t *)json, strlen(json), &options, &receipt, &error))
         return report_error("writing benchmark message", error);
@@ -278,6 +287,7 @@ int feed(pool_t *pool, const char *json, bool flush, uint64_t *seq) {
     return 0;
 }
 
+#ifdef PLS_INTERNAL_ABI
 static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t id,
                        bool flush, uint64_t *seq) {
     pls_error_t *error = NULL;
@@ -292,7 +302,7 @@ static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t 
         result = report_error("building benchmark message", error);
     } else {
         const pls_feed_options_t options = {.struct_size = sizeof(options), .durability = flush};
-        pls_feed_receipt_t receipt = {0};
+        pls_receipt_t receipt = {0};
         result = pls_internal_pool_feed_builder_receipt(pool, builder, &options, &receipt, &error, false);
         if (result)
             result = report_error("writing benchmark message", error);
@@ -302,6 +312,7 @@ static int feed_native(pool_t *pool, const benchmark_fixture *fixture, uint64_t 
     pls_builder_free(builder);
     return result;
 }
+#endif
 
 int follow(pool_t *pool, reader_t **reader) {
     pls_error_t *error = NULL;

@@ -146,7 +146,9 @@ cl /nologo /std:c11 /O2 /W4 /D_CRT_SECURE_NO_WARNINGS /I"C:\sdk\include" `
   "C:\sdk\lib\plasmite.dll.lib" /Fe:"C:\bench\c-performance-driver.exe"
 ```
 
-Pass each worker and runtime library directory with `--c BUILD DRIVER SDK_LIB`. The 2.0 worker uses the public C value readers to verify the payload and the public builder to feed native bytes. For 1.3.0, add `-DPLASMITE_DRIVER_V1_3` (MSVC `/DPLASMITE_DRIVER_V1_3`), set the include path to cover that checkout's `vendor/lite3/lib/yyjson` directory, and compile its `yyjson.c` along with the driver. The 1.3.0 worker parses the JSON envelopes with yyjson.
+Pass each worker and runtime library directory with `--c BUILD DRIVER SDK_LIB`. The 2.0 worker uses the public C API for JSON writes and all reads. To measure native byte writes, build a separate worker with `-DPLS_INTERNAL_ABI` (MSVC `/DPLS_INTERNAL_ABI`) against the matching checkout. Its version string identifies the internal builder path. Label those results as internal.
+
+For 1.3.0, add `-DPLASMITE_DRIVER_V1_3` (MSVC `/DPLASMITE_DRIVER_V1_3`), set the include path to cover that checkout's `vendor/lite3/lib/yyjson` directory, and compile its `yyjson.c` along with the driver. The 1.3.0 worker parses the JSON envelopes with yyjson.
 
 Give each build a Node executable and matching local package with `--node BUILD NODE BINDINGS_DIR`. Build the package's [native addon](../building.md) and stage the matching library beside it. Pass the package directory that contains `index.js` and `native/`. The driver uses public object feed and follow calls, and 1.3.0's public append and JSON stream calls. A Node worker thread runs the arrival timer independently of the JavaScript feed loop. The evidence records both the Node and V8 versions.
 

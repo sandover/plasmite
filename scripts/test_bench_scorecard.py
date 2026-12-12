@@ -9,16 +9,35 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from bench_local_load import validate
+from bench_retained_reads import file_hash
 from bench_plain_loop import FIXTURES, LARGE_TEXT_BYTES
 from bench_scorecard import LIVE, change, comparison, display, invoke, live_workload, parse_args, row, summarize, table, unsettled, watchers
 from performance.scorecard_calls import runner_samples
-from performance.scorecard_scenarios import fixtures
+from performance.scorecard_scenarios import capacity_trials, fixtures
 from performance.scorecard_tag_wait import check_message, envelope
 
 
 class ScorecardTests(unittest.TestCase):
     required = ["--baseline", "v1.3.0", "old", "--candidate", "v2.0.0", "new",
                 "--host", "Mac on APFS", "--output", "results"]
+
+    def test_combined_capacity_trials_preserve_every_fixture(self):
+        build = SimpleNamespace(name="candidate", drivers={"rust": SimpleNamespace(command=[])})
+        bounds = {}
+
+        def worker(*args, **kwargs):
+            bounds.update(oldest=2, newest=int(args[0][-1]))
+
+        with TemporaryDirectory() as directory, \
+                patch("performance.scorecard_scenarios.load.create", side_effect=lambda _, p, size: p.touch()), \
+                patch("performance.scorecard_scenarios.subprocess.run", side_effect=worker), \
+                patch("performance.scorecard_scenarios.cli_json", return_value={"bounds": bounds}):
+            output = Path(directory)
+            trials = list(capacity_trials([build], output, True))
+            trials.extend(capacity_trials([build], output, True, large_text=FIXTURES["text256k"][0]))
+            self.assertEqual(len({trial["fixture"] for trial in trials}), len(fixtures()) + 1)
+            for trial in trials:
+                self.assertEqual(file_hash(output / trial["fixture"]), trial["sha256"])
 
     def test_arguments(self):
         args = parse_args([*self.required, "--scenario", "capacity", "--rounds", "2"])
