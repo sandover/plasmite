@@ -45,7 +45,7 @@ pub(crate) unsafe fn paths<'a>(
     if input.is_null() {
         return Err(usage("paths is null"));
     }
-    let input = unsafe { std::slice::from_raw_parts(input, count) };
+    let input = unsafe { crate::abi::input_slice(input, count)? };
     input
         .iter()
         .map(|&path| {

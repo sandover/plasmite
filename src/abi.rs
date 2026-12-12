@@ -714,6 +714,21 @@ fn parse_pool_ref(input: *const c_char, out_err: *mut *mut pls_error) -> Result<
     }
 }
 
+/// The caller must keep the array initialized, readable and unchanged for 'a.
+/// A null pointer represents an empty array only when the count is zero.
+pub(crate) unsafe fn input_slice<'a, T>(data: *const T, len: usize) -> Result<&'a [T], Error> {
+    if len == 0 {
+        return Ok(&[]);
+    }
+    if data.is_null()
+        || !data.is_aligned()
+        || size_of::<T>().saturating_mul(len) > isize::MAX as usize
+    {
+        return Err(Error::new(ErrorKind::Usage).with_message("invalid native input span"));
+    }
+    Ok(unsafe { std::slice::from_raw_parts(data, len) })
+}
+
 // Callers retain these C input bytes through the ABI operation.
 pub(crate) unsafe fn feed_input_bytes<'a>(
     bytes: *const u8,
@@ -723,7 +738,7 @@ pub(crate) unsafe fn feed_input_bytes<'a>(
     if bytes.is_null() {
         return Err(Error::new(ErrorKind::Usage).with_message(format!("{name} is null")));
     }
-    Ok(unsafe { std::slice::from_raw_parts(bytes, len) })
+    unsafe { input_slice(bytes, len) }
 }
 
 fn parse_utf8_cstr(input: *const c_char, name: &str) -> Result<String, Error> {
@@ -1688,6 +1703,17 @@ mod tests {
 
     use super::*;
     use std::ffi::{CStr, CString};
+
+    #[test]
+    fn native_input_checks_array_bounds_before_borrowing() {
+        let value = 1u64;
+        unsafe {
+            assert!(input_slice::<u64>(std::ptr::null(), 0).unwrap().is_empty());
+            assert!(input_slice::<u64>(std::ptr::null(), 1).is_err());
+            assert!(input_slice(&value, isize::MAX as usize / 8 + 1).is_err());
+            assert_eq!(input_slice(&value, 1).unwrap(), &[1]);
+        }
+    }
 
     #[test]
     fn c_error_escapes_nul_in_message() {

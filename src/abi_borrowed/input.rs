@@ -2,7 +2,8 @@
 //! Mutable byte and JSON results must be private value-at-visit snapshots.
 use crate::abi::batches::ViewStreamText as Span;
 use crate::abi::{
-    borrow_pool, fail, pls_error, pls_feed_options, pls_feed_receipt, pls_pool, pls_pool_feed_json,
+    borrow_pool, fail, input_slice, pls_error, pls_feed_options, pls_feed_receipt, pls_pool,
+    pls_pool_feed_json,
 };
 use crate::abi_builder::{PreparedInput, commit_builder_receipt, pls_builder};
 use crate::abi_remote::PoolHandle;
@@ -24,17 +25,8 @@ pub struct Node {
 fn usage(message: &str) -> Error {
     Error::new(ErrorKind::Usage).with_message(message)
 }
-unsafe fn slice<'a, T>(data: *const T, len: usize) -> Result<&'a [T], Error> {
-    if len == 0 {
-        return Ok(&[]);
-    }
-    if data.is_null() || len > isize::MAX as usize / size_of::<T>() {
-        return Err(usage("invalid native input span"));
-    }
-    Ok(unsafe { std::slice::from_raw_parts(data, len) })
-}
 unsafe fn span<'a>(value: &Span) -> Result<&'a [u8], Error> {
-    unsafe { slice(value.data, value.len) }
+    unsafe { input_slice(value.data, value.len) }
 }
 unsafe fn text<'a>(value: &Span) -> Result<&'a str, Error> {
     std::str::from_utf8(unsafe { span(value) }?).map_err(|_| usage("input text is not UTF-8"))
@@ -300,8 +292,8 @@ pub unsafe extern "C" fn pls_go_append_nodes(
             1 => crate::api::Durability::Flush,
             _ => return Err(usage("invalid durability")),
         };
-        let nodes = unsafe { slice(nodes, count)? };
-        let tag_spans = unsafe { slice(tag_spans, tag_count)? };
+        let nodes = unsafe { input_slice(nodes, count)? };
+        let tag_spans = unsafe { input_slice(tag_spans, tag_count)? };
         let root = input_root(nodes)?;
         if !pending.is_null() {
             let tags = unsafe { tags(tag_spans) }?;

@@ -20,7 +20,7 @@ pub(super) unsafe fn tag_spans<'a>(
     if tags.is_null() {
         return Err(Error::new(ErrorKind::Usage).with_message("null tag array"));
     }
-    unsafe { std::slice::from_raw_parts(tags, count) }
+    unsafe { input_slice(tags, count)? }
         .iter()
         .map(|span| {
             let bytes = if span.len == 0 {
@@ -71,12 +71,10 @@ fn feed_batch(
         if count == 0 {
             return Ok(());
         }
-        if messages.is_null() || count > isize::MAX as usize / size_of::<ViewStreamText>() {
-            return Err(Error::new(ErrorKind::Usage).with_message("invalid batch input array"));
-        }
+        let messages = unsafe { input_slice(messages, count)? };
         let (durability, tags) = feed_arguments(options)?;
         let tags = tags.unwrap_or_default();
-        let views = unsafe { std::slice::from_raw_parts(messages, count) }
+        let views = messages
             .iter()
             .map(|span| {
                 let bytes = unsafe { feed_input_bytes(span.data, span.len, "batch input") }?;
