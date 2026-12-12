@@ -8,8 +8,18 @@ use std::time::{Duration, Instant};
 
 type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
 
+/// Reap the child even when setup fails before the server is ready.
+pub struct KillOnDrop(pub Child);
+
+impl Drop for KillOnDrop {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 pub struct TestServer {
-    child: Child,
+    _child: KillOnDrop,
     pub base_url: String,
     pub remote_url: String,
     pub local_url: String,
@@ -157,12 +167,12 @@ impl TestServer {
             .stdout(Stdio::null())
             .stderr(Stdio::piped());
         configure(&mut command);
-        let mut child = command.spawn()?;
+        let mut child = KillOnDrop(command.spawn()?);
 
         let deadline = Instant::now() + Duration::from_secs(8);
         loop {
-            if let Some(status) = child.try_wait()? {
-                let stderr = take_stderr(&mut child);
+            if let Some(status) = child.0.try_wait()? {
+                let stderr = take_stderr(&mut child.0);
                 return Err(format!(
                     "server exited before ready (status: {status}, stderr: {})",
                     display_diagnostics(&stderr)
@@ -216,7 +226,7 @@ impl TestServer {
                         .ok_or("access invite omitted access_key")?
                         .to_owned();
                     return Ok(Self {
-                        child,
+                        _child: child,
                         base_url,
                         remote_url,
                         local_url,
@@ -228,9 +238,9 @@ impl TestServer {
                 Err(err) => return Err(err.into()),
             }
             if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                let stderr = take_stderr(&mut child);
+                let _ = child.0.kill();
+                let _ = child.0.wait();
+                let stderr = take_stderr(&mut child.0);
                 return Err(format!(
                     "server did not publish its bound address (stderr: {})",
                     display_diagnostics(&stderr)
@@ -257,29 +267,22 @@ impl TestServer {
         &mut self,
         timeout: Duration,
     ) -> TestResult<std::process::ExitStatus> {
-        let rc = unsafe { libc::kill(self.child.id() as i32, libc::SIGTERM) };
+        let rc = unsafe { libc::kill(self._child.0.id() as i32, libc::SIGTERM) };
         if rc != 0 {
             return Err(std::io::Error::last_os_error().into());
         }
         let deadline = Instant::now() + timeout;
         loop {
-            if let Some(status) = self.child.try_wait()? {
+            if let Some(status) = self._child.0.try_wait()? {
                 return Ok(status);
             }
             if Instant::now() >= deadline {
-                let _ = self.child.kill();
-                let _ = self.child.wait();
+                let _ = self._child.0.kill();
+                let _ = self._child.0.wait();
                 return Err("server did not exit after SIGTERM".into());
             }
             sleep(Duration::from_millis(5));
         }
-    }
-}
-
-impl Drop for TestServer {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
     }
 }
 

@@ -154,15 +154,16 @@ impl UdpServer {
 
     fn wait_for_udp_banner(&mut self, timeout: Duration) -> TestResult<SocketAddr> {
         let deadline = Instant::now() + timeout;
-        loop {
-            if let Some(line) = self.receive_until(deadline)?
-                && line.stream == OutputStream::Stderr
+        while let Some(line) = self.receive_until(deadline)? {
+            if line.stream == OutputStream::Stderr
                 && let Some(address) = parse_udp_banner(&line.text)
             {
                 return Ok(address);
             }
             self.ensure_running("UDP startup banner")?;
         }
+        self.ensure_running("UDP startup banner")?;
+        Err(format!("missing UDP startup banner; output:\n{}", self.combined_log).into())
     }
 
     fn wait_for_ready_file(&mut self, path: &Path, timeout: Duration) -> TestResult<SocketAddr> {
@@ -1009,6 +1010,8 @@ fn default_pool_directory_and_udp_disabled_server_keep_existing_cli_behavior() -
     let disabled = TestHome::new()?;
     create_fixture(&disabled, &disabled.pool_dir, "ordinary")?;
     let mut no_udp = UdpServer::start(&disabled, true, None)?;
+    let error = no_udp.wait_for_udp_banner(Duration::ZERO).unwrap_err();
+    assert!(error.to_string().contains("missing UDP startup banner"));
     assert!(!no_udp.combined_log.contains("UDP input:"));
     assert_local_http_health(&disabled.pool_dir)?;
     no_udp.assert_running()?;

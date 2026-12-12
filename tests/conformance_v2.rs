@@ -284,8 +284,8 @@ fn cli_forwarding_accepts_offset_times_and_rejects_zero_sequence() {
 
 #[test]
 fn cli_follow_one_resumes_and_exits_on_first_matching_message() {
-    use std::{process::Stdio, time::Duration};
-    use support::cli::{KillOnDrop, read_line_with_timeout, wait_within};
+    use std::process::Stdio;
+    use support::cli::{KillOnDrop, follow_one_message};
 
     let cases = cases();
     let dir = tempfile::tempdir().expect("conformance directory");
@@ -299,13 +299,7 @@ fn cli_follow_one_resumes_and_exits_on_first_matching_message() {
             .spawn()
             .expect("start follow"),
     );
-    let line = read_line_with_timeout(
-        child.0.stdout.take().expect("stdout"),
-        Duration::from_secs(5),
-    );
-    let messages = parse_json_lines(line.as_bytes());
-    assert_eq!(messages[0]["seq"], 3);
-    assert!(wait_within(&mut child.0, Duration::from_secs(5), "follow --one").success());
+    assert_eq!(follow_one_message(&mut child)["seq"], 3);
 }
 
 fn rust_options(case: &ReadCase) -> Read {

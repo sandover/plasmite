@@ -41,238 +41,65 @@ fn follow_with_no_args_prints_help() {
 
 #[test]
 fn follow_emits_new_messages() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let pool_dir = temp.path().join("pools");
-
-    let create = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "demo",
-        ])
-        .output()
-        .expect("create");
-    assert!(create.status.success());
-
-    let mut follower = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "follow",
-            "demo",
-            "--last",
-            "1",
-            "--format",
-            "json",
-            "--one",
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("follow");
-
-    let stdout = follower.stdout.take().expect("stdout");
-    let (line_tx, line_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let _ = reader.read_line(&mut line);
-        let _ = line_tx.send(line);
-    });
-
-    let emit_out = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "feed",
-            "demo",
-            "{\"x\":42}",
-        ])
-        .output()
-        .expect("feed");
-    assert!(emit_out.status.success());
-
-    let line = line_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("follow output");
-    assert!(!line.is_empty(), "expected a line from follow output");
-    let value = parse_json(line.trim());
-    assert_eq!(value.get("data").unwrap()["x"], 42);
-    let status = wait_within(&mut follower, Duration::from_secs(60), "follow --one");
-    assert!(status.success(), "follow status={status:?}");
+    use plasmite::api::{Feed, Pool, PoolOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("demo.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+    let mut follower = KillOnDrop(
+        cmd()
+            .arg("follow")
+            .arg(&path)
+            .args(["--last", "1", "--format", "json", "--one"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    pool.feed(&json!({"x":42}), Feed::new()).unwrap();
+    assert_eq!(follow_one_message(&mut follower)["data"]["x"], 42);
 }
 
 #[test]
 fn follow_one_exits_after_first_match() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let pool_dir = temp.path().join("pools");
-
-    let create = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "demo",
-        ])
-        .output()
-        .expect("create");
-    assert!(create.status.success());
-
-    let mut follower = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "follow",
-            "demo",
-            "--format",
-            "json",
-            "--last",
-            "1",
-            "--one",
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("follow");
-
-    thread::sleep(Duration::from_millis(50));
-
-    let emit_out = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "feed",
-            "demo",
-            "{\"x\":1}",
-        ])
-        .output()
-        .expect("feed");
-    assert!(emit_out.status.success());
-
-    let stdout = follower.stdout.take().expect("stdout");
-    let (line_tx, line_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let _ = reader.read_line(&mut line);
-        let _ = line_tx.send(line);
-    });
-
-    let line = line_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("follow output");
-    let value = parse_json(line.trim());
-    assert_eq!(value.get("data").unwrap()["x"], 1);
-
-    // Send a second message after the first is observed so `--one` ordering
-    // is deterministic without relying on fixed startup sleeps.
-    let emit_out = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "feed",
-            "demo",
-            "{\"x\":2}",
-        ])
-        .output()
-        .expect("feed");
-    assert!(emit_out.status.success());
-
-    let (exit_tx, exit_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let status = wait_within(&mut follower, Duration::from_secs(60), "finite follower");
-        let _ = exit_tx.send(status);
-    });
-    let status = exit_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("follow exit");
-    assert!(status.success());
+    use plasmite::api::{Feed, Pool, PoolOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("demo.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+    // Both matches are available at open. A follower that emits a second
+    // message must fail even if it exits successfully.
+    for x in [1, 2] {
+        pool.feed(&json!({"x":x}), Feed::new()).unwrap();
+    }
+    let mut follower = KillOnDrop(
+        cmd()
+            .arg("follow")
+            .arg(&path)
+            .args(["--since", "oldest", "--format", "json", "--one"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    assert_eq!(follow_one_message(&mut follower)["data"]["x"], 1);
 }
 
 #[test]
 fn follow_tail_one_exits_after_first_live_match() {
-    let temp = tempfile::tempdir().expect("tempdir");
-    let pool_dir = temp.path().join("pools");
-
-    let create = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "pool",
-            "create",
-            "demo",
-        ])
-        .output()
-        .expect("create");
-    assert!(create.status.success());
-
-    let mut follower = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "follow",
-            "demo",
-            "--last",
-            "2",
-            "--format",
-            "json",
-            "--one",
-        ])
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("follow");
-
-    thread::sleep(Duration::from_millis(50));
-
-    let emit_out = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "feed",
-            "demo",
-            "{\"x\":1}",
-        ])
-        .output()
-        .expect("feed");
-    assert!(emit_out.status.success());
-
-    let emit_out = cmd()
-        .args([
-            "--dir",
-            pool_dir.to_str().unwrap(),
-            "feed",
-            "demo",
-            "{\"x\":2}",
-        ])
-        .output()
-        .expect("feed");
-    assert!(emit_out.status.success());
-
-    let stdout = follower.stdout.take().expect("stdout");
-    let (line_tx, line_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let mut reader = BufReader::new(stdout);
-        let mut line = String::new();
-        let _ = reader.read_line(&mut line);
-        let _ = line_tx.send(line);
-    });
-
-    let line = line_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("follow output");
-    let value = parse_json(line.trim());
-    assert_eq!(value.get("data").unwrap()["x"], 1);
-
-    let (exit_tx, exit_rx) = mpsc::channel();
-    thread::spawn(move || {
-        let status = wait_within(&mut follower, Duration::from_secs(60), "finite follower");
-        let _ = exit_tx.send(status);
-    });
-    let status = exit_rx
-        .recv_timeout(Duration::from_secs(2))
-        .expect("follow exit");
-    assert!(status.success());
+    use plasmite::api::{Feed, Pool, PoolOptions};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("demo.plasmite");
+    let mut pool = Pool::create(&path, PoolOptions::new(65536)).unwrap();
+    let mut follower = KillOnDrop(
+        cmd()
+            .arg("follow")
+            .arg(&path)
+            .args(["--last", "2", "--format", "json", "--one"])
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    for x in [1, 2] {
+        pool.feed(&json!({"x":x}), Feed::new()).unwrap();
+    }
+    assert_eq!(follow_one_message(&mut follower)["data"]["x"], 1);
 }
 
 #[test]
@@ -540,22 +367,16 @@ fn follow_since_a_future_time_waits_for_a_new_message() {
             .spawn()
             .unwrap(),
     );
-    let (send, receive) = mpsc::channel();
-    let output = child.0.stdout.take().unwrap();
-    let waiter = thread::spawn(move || {
-        let mut line = String::new();
-        let _ = BufReader::new(output).read_line(&mut line).unwrap();
-        let _ = send.send(line);
-    });
     for _ in 0..100 {
         pool.feed(&json!({"fresh":true}), Feed::new()).unwrap();
-        if let Ok(line) = receive.recv_timeout(Duration::from_millis(10)) {
-            let message: serde_json::Value = serde_json::from_str(&line).unwrap();
-            assert_eq!(message["data"], json!({"fresh":true}));
-            waiter.join().unwrap();
-            assert!(wait_within(&mut child.0, Duration::from_secs(2), "future follow").success());
+        if child.0.try_wait().unwrap().is_some() {
+            assert_eq!(
+                follow_one_message(&mut child)["data"],
+                json!({"fresh":true})
+            );
             return;
         }
+        sleep(Duration::from_millis(10));
     }
     panic!("follow did not deliver a record written after opening");
 }
@@ -902,15 +723,10 @@ fn follow_remote_url_creates_missing_pool_and_returns_one_match() {
     };
     pool.feed(&json!({"marker": true}), plasmite::api::Feed::new())
         .expect("feed");
-    let line = read_line_with_timeout(
-        follow.0.stdout.take().expect("stdout"),
-        Duration::from_secs(5),
-    );
     assert_eq!(
-        parse_json_lines(line.as_bytes())[0]["data"],
+        follow_one_message(&mut follow)["data"],
         json!({"marker": true})
     );
-    assert!(wait_within(&mut follow.0, Duration::from_secs(5), "remote follow --one").success());
 }
 
 #[test]

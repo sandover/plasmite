@@ -2,7 +2,7 @@
 //! Exports: Command, TTY, JSON, pool, server, and MCP test utilities.
 //! Role: Keep command-family suites focused on behavior rather than setup.
 
-pub use super::server::TestServer as ServeProcess;
+pub use super::server::{KillOnDrop, TestServer as ServeProcess};
 pub use rcgen::{Certificate, CertificateParams, SanType};
 pub use serde_json::{Value, json};
 pub use std::fs::File;
@@ -44,15 +44,21 @@ pub fn wait_within(
     }
 }
 
-/// A child that is killed when the test ends, even when the test fails, so a long-lived
-/// follower never outlives its test.
-pub struct KillOnDrop(pub std::process::Child);
-
-impl Drop for KillOnDrop {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
+// Keep the pipe open until the command exits. Otherwise a broken pipe can
+// stop a follower that ignored --one.
+pub fn follow_one_message(follower: &mut KillOnDrop) -> Value {
+    let status = wait_within(&mut follower.0, Duration::from_secs(5), "follow --one");
+    assert!(status.success(), "follow status={status:?}");
+    let mut output = String::new();
+    follower
+        .0
+        .stdout
+        .take()
+        .unwrap()
+        .read_to_string(&mut output)
+        .unwrap();
+    assert_eq!(output.lines().count(), 1, "follow output: {output:?}");
+    parse_json(&output)
 }
 
 pub fn cmd_tty(args: &[&str]) -> std::process::Output {
