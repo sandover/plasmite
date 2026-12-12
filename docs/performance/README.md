@@ -1,5 +1,6 @@
 # Plasmite performance
 
+- [Compare 2.0.3 with 2.0.2](scorecard-2.0.3.md) for the cost of large C writes, Go reader results and storage capacity.
 - [Read the 2.0.1 release scorecard](scorecard-2.0.1.md) for measured results on the Mac, Debian and Windows.
 - [Compare 2.0.2 with 2.0.1](scorecard-2.0.2.md) for the broad follow-up on the same scorecard workloads.
 - [Compare 2.0.1 with 1.3.0](2.0-vs-1.3.md) to see what got faster, where it got slower and what the tests cover.

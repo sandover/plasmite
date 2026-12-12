@@ -2,6 +2,21 @@
   "version": 1,
   "collections": [
     {
+      "id": "release-scorecard-2.0.3",
+      "description": "Matched 2.0.2 and 2.0.3 runs, Go reader and JSON parser controls, capped Debian replay and package startup.",
+      "labels": ["2.0.2", "2.0.3", "scorecard", "macOS", "Debian", "Windows", "ARM64"],
+      "report": "docs/performance/scorecard-2.0.3.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "all-hosts",
+          "archive": "plasmite-2.0.3-scorecard-2026-12-12.tar.gz",
+          "prefix": ".",
+          "sha256": "21d50c1213f401881121c572a2cb887b2f30a8201bfb9ef8a2774176380d9502"
+        }
+      ]
+    },
+    {
       "id": "polling-epic",
       "description": "Matched idle cancellation trials and dashboard refresh experiments for Ergo EVZIJQ.",
       "labels": ["cancellation", "catalog", "dashboard", "Debian", "macOS", "ARM64"],
