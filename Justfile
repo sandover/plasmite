@@ -55,28 +55,35 @@ check-release-targets:
 	./scripts/validate_distribution_targets.sh
 	bash scripts/test_post_release_delivery_smoke.sh
 
-# Run Go bindings tests with repo-local caches.
-bindings-go-test:
+# Build the CLI and shared library once across all binding suites.
+_bindings-build:
 	cargo build -p plasmite
 	bash scripts/stage_versioned_library.sh target/debug
-	mkdir -p "${GOCACHE:-tmp/go-cache}" tmp/go-tmp
-	cd bindings/go && GOCACHE="${GOCACHE:-$(pwd)/../../tmp/go-cache}" GOTMPDIR="$(pwd)/../../tmp/go-tmp" PLASMITE_BIN="$(pwd)/../../target/debug/plasmite" PLASMITE_LIB_DIR="$(pwd)/../../target/debug" LD_LIBRARY_PATH="$(pwd)/../../target/debug:${LD_LIBRARY_PATH:-}" DYLD_LIBRARY_PATH="$(pwd)/../../target/debug:${DYLD_LIBRARY_PATH:-}" PKG_CONFIG="/usr/bin/true" CGO_CFLAGS="-I$(pwd)/../../include" CGO_LDFLAGS="-L$(pwd)/../../target/debug" go test ./...
+
+# Run Go bindings tests with repo-local caches.
+bindings-go-test: _bindings-build
+	root="$PWD"; lib="$root/target/debug"; \
+	mkdir -p "${GOCACHE:-tmp/go-cache}" tmp/go-tmp; \
+	cd bindings/go; \
+	GOCACHE="${GOCACHE:-$root/tmp/go-cache}" GOTMPDIR="$root/tmp/go-tmp" \
+	PLASMITE_BIN="$lib/plasmite" PLASMITE_LIB_DIR="$lib" \
+	LD_LIBRARY_PATH="$lib:${LD_LIBRARY_PATH:-}" DYLD_LIBRARY_PATH="$lib:${DYLD_LIBRARY_PATH:-}" \
+	PKG_CONFIG="/usr/bin/true" CGO_CFLAGS="-I$root/include" CGO_LDFLAGS="-L$lib" \
+	go test ./...
 
 # Run Go API contract tests without CGO.
 bindings-go-contract-test:
 	cd bindings/go && CGO_ENABLED=0 go test ./api/...
 
 # Run Python bindings unit tests.
-bindings-python-test:
-	cargo build -p plasmite
-	bash scripts/stage_versioned_library.sh target/debug
-	cd bindings/python && DYLD_LIBRARY_PATH="$(pwd)/../../target/debug" LD_LIBRARY_PATH="$(pwd)/../../target/debug" PLASMITE_BIN="$(pwd)/../../target/debug/plasmite" python3 -m unittest discover -s tests
+bindings-python-test: _bindings-build
+	lib="$PWD/target/debug"; cd bindings/python; \
+	DYLD_LIBRARY_PATH="$lib" LD_LIBRARY_PATH="$lib" PLASMITE_BIN="$lib/plasmite" \
+	python3 -m unittest discover -s tests
 
 # Run Node bindings tests.
-bindings-node-test:
-	cargo build -p plasmite
-	bash scripts/stage_versioned_library.sh target/debug
-	cd bindings/node && PLASMITE_LIB_DIR="$(pwd)/../../target/debug" npm test
+bindings-node-test: _bindings-build
+	lib="$PWD/target/debug"; cd bindings/node; PLASMITE_LIB_DIR="$lib" npm test
 	bash scripts/node_pack_smoke.sh
 	bash scripts/node_remote_only_smoke.sh
 
@@ -88,7 +95,7 @@ bindings-node-typecheck:
 bindings-test: bindings-go-test bindings-python-test bindings-node-test bindings-node-typecheck
 
 # Run the API examples against the built artifacts.
-api-examples-smoke:
+api-examples-smoke: _bindings-build
 	python3 scripts/api_examples_smoke.py target/debug
 
 # Verify the installed native bindings against one HTTPS server and an ABI mismatch.

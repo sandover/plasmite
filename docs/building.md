@@ -9,6 +9,8 @@
 
 Cargo names the shared library `libplasmite.so`, `libplasmite.dylib` or `plasmite.dll`. The bindings load the major-versioned name instead (`libplasmite.so.2`, `libplasmite.2.dylib`, `plasmite2.dll`), so `just abi` and the binding test recipes stage that name next to Cargo's output with `scripts/stage_versioned_library.sh`. [Releasing](record/releasing.md#native-library-major-version) explains the versioning.
 
+Cargo builds three independent dependency graphs. The root crate, the native Node add-on in `bindings/node/native` and the portable reader in `bindings/node/portable-core` each have a `Cargo.lock`. Run `just audit` to check all three. When you change shared reader code, follow the [portable build instructions](../bindings/node/portable-core/README.md) to refresh the npm artifact.
+
 ## Install the CLI from source
 
 Use a source build to try changes that have not reached a release. You need Git, the Rust toolchain pinned in `rust-toolchain.toml` and a C compiler. From a checkout, run:
