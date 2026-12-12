@@ -79,12 +79,14 @@ The first three rounds showed a 9.7% drop in Node replay with one tag. Five more
 
 ## Public package startup on Mac
 
-We ran each pinned version with `--version` in five alternating pairs. The first call used an empty cache and included the download. The second reused the cache. Both sets of ranges overlap.
+We ran each pinned version with `--version` in five alternating pairs per runner. The first call used an empty cache and included the download. The second reused the cache. The ranges overlap in all four comparisons.
 
 | Runner and cache, ms | 2.0.2 | 2.0.3 |
 | --- | ---: | ---: |
 | PyPI via `uvx`, empty | 4,325 [2,474–14,512] | 2,876 [1,931–5,648] |
 | PyPI via `uvx`, warm | 59.9 [56.1–61.6] | 61.3 [59.9–62.6] |
+| npm via `npx`, empty | 3,707 [3,483–4,495] | 3,783 [3,210–5,631] |
+| npm via `npx`, warm | 323 [304–450] | 327 [298–399] |
 
 ## Builds and coverage
 
@@ -92,4 +94,4 @@ We ran the [release workloads](scorecard.md) on an Apple M5 Pro Mac with 48 GiB 
 
 We compared 2.0.2 (`1dd61ae9`, build 47431737501) with 2.0.3. Windows and the first capped Debian trials ran the first candidate (`1989a02f`, build 49006849747). The revised candidate (`f08a2588`, build 49017343142) changed only Go reader code, tests and release notes. The main Mac and uncapped Debian tables use the revision. Across the two candidates the Windows ARM64 CLI, library, Node addon and Python extension differed only in timestamps and debug identifiers. The Windows guest lacked an ARM64 cgo toolchain. We reran three Windows HTTPS workloads through VMware Guest Operations after Windows rejected credential access over SSH.
 
-Restore `release-scorecard-2.0.3/all-hosts` from the [benchmark catalog](catalog.json) for samples, package checksums, OS versions and complete tables.
+Restore the `all-hosts` and `startup-npm` datasets from `release-scorecard-2.0.3` in the [benchmark catalog](catalog.json) for samples, package checksums, OS versions and complete tables.

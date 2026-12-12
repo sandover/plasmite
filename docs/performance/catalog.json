@@ -13,6 +13,12 @@
           "archive": "plasmite-2.0.3-scorecard-2026-12-12.tar.gz",
           "prefix": ".",
           "sha256": "21d50c1213f401881121c572a2cb887b2f30a8201bfb9ef8a2774176380d9502"
+        },
+        {
+          "id": "startup-npm",
+          "archive": "plasmite-2.0.3-startup-npm-2026-12-12.tar.gz",
+          "prefix": "startup-npm",
+          "sha256": "390af044e4c86c5b8c36f89fdde2b626135d786377455029caa0e67f4b5d13f3"
         }
       ]
     },
