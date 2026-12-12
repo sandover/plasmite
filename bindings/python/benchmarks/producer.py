@@ -14,6 +14,7 @@ from pathlib import Path
 
 import plasmite
 from plasmite import _views
+from bench_binding import library_path
 
 
 def digest(path):
@@ -64,7 +65,7 @@ def main():
         "python": sys.version,
         "platform": platform.platform(),
         "backend": _views.VIEW_BACKEND,
-        "library_sha256": digest(plasmite._LIB._name),
+        "library_sha256": digest(library_path()),
         "runner_sha256": digest(__file__),
         "binding_sha256": digest(plasmite.__file__),
         "facade_sha256": digest(_views.__file__),
@@ -76,9 +77,9 @@ def main():
         "runs": [],
         "notes": [
             "Fresh append, Fast durability, warm mapped pool; fixture/import/setup excluded.",
-            "Identity control returns only identity; append_view also retains encoded data.",
-            "Selected/native/JSON lanes compare the same requested final value, while legacy API performs its required extra work.",
-            "Compact controls use compact UTF-8 JSON; legacy append uses existing json.dumps defaults.",
+            "Identity lanes return a receipt. Other lanes also fetch the committed message.",
+            "Compact lanes encode the same object as UTF-8 JSON before each feed.",
+            "Use revision 94dd55a for the historical append_view and legacy API comparison.",
             "Tracemalloc excludes native C/Rust allocations; diagnostic timings are null.",
         ],
     }
@@ -106,92 +107,39 @@ def main():
         ):
             with client.create_pool("producer", 8 * 1024 * 1024) as pool:
 
-                def retained():
-                    return pool.feed_view(data)
+                def native():
+                    return pool.feed(data)
 
-                def native_result():
-                    message = pool.feed_view(data)
-                    return message.seq, plasmite.to_native(message.data)
+                def compact():
+                    encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode()
+                    return pool.feed(encoded, format="json")
 
-                def selected():
-                    message = pool.feed_view(data)
-                    return message.seq, message.data["metrics"]["power"]
+                def read(receipt):
+                    with pool.fetch(since=receipt.seq) as reader:
+                        message = next(reader)
+                    require((receipt.seq, receipt.time) == (message.seq, message.time))
+                    return message
 
-                lanes = {
-                    "view_retained": (
-                        retained,
-                        lambda m: require(
-                            m.seq > 0 and m.time > 0 and m.data == data
-                        ),
-                    ),
-                    "view_native": (
-                        native_result,
-                        lambda m: require(m[0] > 0 and m[1] == data),
-                    ),
-                    "view_selected": (
-                        selected,
-                        lambda m: require(m[0] > 0 and m[1] == 7.5),
-                    ),
-                }
+                lanes = {}
+                inputs = {"object": native}
                 if shape != "bytes":
-
-                    def compact():
-                        return json.dumps(
-                            data, ensure_ascii=False, separators=(",", ":")
-                        ).encode("utf-8")
-
-                    def compact_identity():
-                        return pool.feed_json_receipt(
-                            compact(), [], plasmite.Durability.FAST
-                        )
-
-                    def legacy_selected():
-                        message = pool.feed(data)
-                        return message.seq, message.data["metrics"]["power"]
-
-                    def legacy_native():
-                        message = pool.feed(data)
-                        return message.seq, message.data
-
-                    def compact_native():
-                        message = plasmite.parse_message(
-                            pool.feed_json(compact(), [], plasmite.Durability.FAST)
-                        )
-                        return message.seq, message.data
-
-                    def view_json():
-                        return plasmite.to_json(pool.feed_view(data))
-
-                    def compact_json():
-                        return pool.feed_json(
-                            compact(), [], plasmite.Durability.FAST
-                        ).decode("utf-8")
-
-                    check_identity = lambda m: require(m.seq > 0 and m.time > 0)
-                    check_json = lambda m: require(json.loads(m)["data"] == data)
-                    lanes.update(
-                        {
-                            "legacy_identity": (
-                                lambda: pool.feed_receipt(data),
-                                check_identity,
-                            ),
-                            "compact_identity": (compact_identity, check_identity),
-                            "legacy_selected": (
-                                legacy_selected,
-                                lambda m: require(m[0] > 0 and m[1] == 7.5),
-                            ),
-                            "legacy_native": (
-                                legacy_native,
-                                lambda m: require(m[0] > 0 and m[1] == data),
-                            ),
-                            "compact_native": (
-                                compact_native,
-                                lambda m: require(m[0] > 0 and m[1] == data),
-                            ),
-                            "view_json": (view_json, check_json),
-                            "compact_json": (compact_json, check_json),
-                        }
+                    inputs["compact"] = compact
+                for name, feed in inputs.items():
+                    lanes[name + "_identity"] = (
+                        feed, lambda receipt: require(receipt.seq > 0 and receipt.time > 0),
                     )
+                    lanes[name + "_selected"] = (
+                        lambda feed=feed: read(feed()).field("metrics")["power"],
+                        lambda power: require(power == 7.5),
+                    )
+                    lanes[name + "_native"] = (
+                        lambda feed=feed: read(feed()).data, lambda value: require(value == data),
+                    )
+                    if shape != "bytes":
+                        lanes[name + "_json"] = (
+                            lambda feed=feed: read(feed()).json,
+                            lambda text: require(json.loads(text)["data"] == data),
+                        )
                 for repeat in range(args.repeats):
                     order = list(lanes)
                     if repeat % 2:
@@ -207,7 +155,7 @@ def main():
                         result["runs"].append(
                             dict(measured, fixture=shape, lane=lane, repeat=repeat + 1)
                         )
-                require(pool._get_view(pool.feed_view(data).seq).data == data)
+                require(read(native()).data == data)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(result, indent=2) + "\n")
     print(

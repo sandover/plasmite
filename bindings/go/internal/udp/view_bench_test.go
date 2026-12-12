@@ -25,7 +25,7 @@ var udpBenchmarkFull udpBenchmarkDecoded
 // include loopback and a test-only channel acknowledgement, not UDP saturation.
 func BenchmarkOwnedUDP(b *testing.B) {
 	fixtures := []string{"small", "wide", "long", "array", "bytes"}
-	lanes := []string{"view_selected", "view_full", "json_selected", "json_full", "view_forward", "view_copy", "json_forward"}
+	lanes := []string{"view_selected", "view_full", "json_selected", "json_full", "view_forward", "json_forward"}
 	if os.Getenv("PLASMITE_GO_REVERSE") == "1" {
 		reverseBenchmarkStrings(fixtures)
 		reverseBenchmarkStrings(lanes)
@@ -162,7 +162,7 @@ func BenchmarkOwnedUDP(b *testing.B) {
 							udpBenchmarkFull = out
 						case "view_forward":
 							udpBenchmarkMessage, e = destination.Feed(message, nil)
-						case "view_copy", "json_forward":
+						case "json_forward":
 							udpBenchmarkMessage, e = destination.Feed(local.JSON(message.Data()), nil)
 						case "json_selected":
 							var out struct{ Value int }
@@ -193,7 +193,7 @@ func BenchmarkOwnedUDP(b *testing.B) {
 							b.Fatal("full conversion mismatch")
 						}
 					}
-					if strings.HasSuffix(lane, "forward") || lane == "view_copy" {
+					if strings.HasSuffix(lane, "forward") {
 						final, e := fetchStored(destination, uint64(b.N))
 						if e != nil {
 							b.Fatal(e)

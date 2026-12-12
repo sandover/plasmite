@@ -34,7 +34,7 @@ function loadNative(loadedAddon) {
   const addon = loadedAddon || require(addonPath);
   if (typeof addon.nativeViewFromBytes !== 'function') return { supported: false, reason: 'native addon lacks checked nativeViewFromBytes' };
   const librarySha256 = sha(fs.readFileSync(libraryPath));
-  const loaded = process.report.getReport().sharedObjects.filter(name => /^(?:lib)?plasmite\.(?:so|dylib|dll)$/.test(path.basename(name)));
+  const loaded = process.report.getReport().sharedObjects.filter(name => /^(?:libplasmite(?:\.so\.2|\.2\.dylib)|plasmite2\.dll)$/.test(path.basename(name)));
   const libraries = loaded.map(name => ({ path: name, sha256: sha(fs.readFileSync(name)) }));
   if (!libraries.some(item => item.sha256 === librarySha256)) throw new Error('native control did not load the declared shared library');
   const { createNativeMessage } = require('../views');

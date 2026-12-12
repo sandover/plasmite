@@ -81,11 +81,11 @@ async function main() {
   }
   async function openAll(limit,since) {
     const streams=[];
-    for (let i=0;i<count;i++) streams.push(await open(i,limit,since ? lastSeq[poolNumber(i)]+1n : null));
+    for (let i=0;i<count;i++) streams.push(await open(i,limit,since ? lastSeq[poolNumber(i)]+1 : null));
     return streams;
   }
   const results = {};
-  const lastSeq = pools.map(() => 0n);
+  const lastSeq = pools.map(() => 0);
   try {
     if (!rareOnly) {
     // Idle C waits previously occupied the same libuv workers as these probes.
@@ -172,7 +172,8 @@ async function main() {
     pools.forEach(p => p.close()); client.close(); fs.rmSync(dir,{recursive:true,force:true});
   }
   const hashes = {};
-  for (const file of ['index.js','native/darwin-arm64/index.node','native/darwin-arm64/libplasmite.2.dylib']) {
+  for (const file of ['index.js',`native/${process.platform}-${process.arch}/index.node`,
+    `native/${process.platform}-${process.arch}/${process.platform === 'darwin' ? 'libplasmite.2.dylib' : process.platform === 'win32' ? 'plasmite2.dll' : 'libplasmite.so.2'}`]) {
     hashes[file] = crypto.createHash('sha256').update(fs.readFileSync(path.join(root,file))).digest('hex');
   }
   const report = {node:process.version, platform:process.platform, count, messages, rareOnly, harnessSha256:crypto.createHash('sha256').update(fs.readFileSync(__filename)).digest('hex'), mode:udp ? "udp" : "local", sharedPool:shared, results, hashes, limits:['Consumer process CPU excludes the UDP server process. Separate pools default; --shared-pool isolates shared fanout.', 'Optional thread probes run outside the idle CPU window; RSS remains an observation, and maxRSS is a process lifetime maximum.', 'Native wait slices cannot interrupt an operating-system file lock.', 'CPU includes this process and filesystem/DNS probes; memory samples are observations rather than allocation counts.', 'Paced timestamps start before append and end on read completion, before checking the payload field.']};

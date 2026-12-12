@@ -13,11 +13,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import plasmite
+from bench_binding import append_view, library_path
+from plasmite import _views as views
 
 
 def receive(directory, count, batch_count, ready, start, output):
     with plasmite.Client(directory) as client, client.open("events") as pool:
-        with pool.follow_view(since=1) as stream:
+        with pool.follow(since=1)._reader as stream:
             ready.put(True)
             start.wait()
             wall, cpu = time.perf_counter_ns(), time.process_time_ns()
@@ -29,9 +31,7 @@ def receive(directory, count, batch_count, ready, start, output):
                     else stream.next_batch(batch_count, 262144)
                 )
                 for message in batch:
-                    data = plasmite.parse_message(
-                        plasmite.to_json(message).encode()
-                    ).data
+                    data = json.loads(views.to_json(message))["data"]
                     assert message.seq == seen + 1 and data == {"index": seen}
                     seen += 1
             output.put(
@@ -63,7 +63,7 @@ def fairness(count, batch_count):
                 wall, cpu = time.perf_counter_ns(), time.process_time_ns()
                 start.set()
                 for i in range(count):
-                    pool.feed_view({"index": i})
+                    append_view(pool, {"index": i})
                 writer = {
                     "wall_ns": time.perf_counter_ns() - wall,
                     "cpu_ns": time.process_time_ns() - cpu,
@@ -90,12 +90,12 @@ def retention():
     with TemporaryDirectory() as directory, plasmite.Client(directory) as client:
         with client.create_pool("events", 1024 * 1024) as pool:
             for i in range(32):
-                pool.feed_view({"index": i, "nested": [i], "padding": "x" * 128})
+                append_view(pool, {"index": i, "nested": [i], "padding": "x" * 128})
             gc.collect()
             tracemalloc.start()
-            with pool.follow_view(since=1) as stream:
+            with pool.follow(since=1)._reader as stream:
                 messages = stream.next_batch(16, 4096, 0)
-                lengths = [len(memoryview(message)) for message in messages]
+                lengths = [len(plasmite.Message(message)._snapshot()) for message in messages]
                 child = messages[0].data["nested"]
                 assert sum(lengths) <= 4096 and len(messages) <= 16
                 peak = tracemalloc.get_traced_memory()[1]
@@ -131,7 +131,7 @@ def forwarding():
                 ("wide", {f"field_{i}": {"value": i} for i in range(200)}, 150),
                 ("long_string", {"text": "x" * 65536}, 100),
             ]:
-                source = pool.feed_view(data, ["source"])
+                source = append_view(pool, data, ["source"])
                 for repeat in range(5):
                     lanes = ["forward", "native-copy-encode", "root-subtree-copy"]
                     if repeat % 2:
@@ -140,18 +140,18 @@ def forwarding():
                         start, cpu = time.perf_counter_ns(), time.process_time_ns()
                         for _ in range(count):
                             if lane == "forward":
-                                result = pool.feed_view(source)
+                                result = append_view(pool, source)
                             elif lane == "root-subtree-copy":
-                                result = pool.feed_view(source.data, ["source"])
+                                result = append_view(pool, source.data, ["source"])
                             else:
-                                result = pool.feed_view(
-                                    plasmite.to_native(source.data), ["source"]
+                                result = append_view(
+                                    pool, views.to_native(source.data), ["source"]
                                 )
                         elapsed, used_cpu = (
                             time.perf_counter_ns() - start,
                             time.process_time_ns() - cpu,
                         )
-                        assert plasmite.to_native(result.data) == data and list(
+                        assert views.to_native(result.data) == data and list(
                             result.tags
                         ) == ["source"]
                         runs.append(
@@ -174,8 +174,7 @@ def main():
         "--mode", choices=["fairness", "retention", "forwarding"], required=True
     )
     args = parser.parse_args()
-    library = Path(plasmite._LIB._name)
-    import plasmite._views as views
+    library = library_path()
 
     backend_path = Path(views.backend.__file__)
     result = {

@@ -27,7 +27,9 @@ def measure(width, operation, repeats):
             with client.create_pool("probe", 32 * 1024 * 1024) as pool:
                 feed = pool.feed if current else pool.feed_view
                 fetch = pool.fetch if current else pool.fetch_view
-                first = feed(data)
+                receipt = feed(data)
+                with fetch(since=receipt.seq) as reader:
+                    first = next(reader)
                 assert first.seq == 1 and first.data["target"] == 7
                 if operation.startswith("read_") or operation == "relay":
                     for _ in range(count - 1):
@@ -42,7 +44,8 @@ def measure(width, operation, repeats):
                         with fetch() as reader:
                             for expected, message in enumerate(reader, 1):
                                 assert message.seq == expected
-                                assert append(message).seq == expected
+                                stored = append(message)
+                                assert stored.seq == expected
                         timings.append((time.process_time_ns() - cpu_started) / count / 1000)
                         wall_timings.append((time.perf_counter_ns() - wall_started) / count / 1000)
                         read = destination.fetch if current else destination.fetch_view
@@ -86,6 +89,8 @@ def measure(width, operation, repeats):
 
 
 def main():
+    if not __debug__:
+        raise RuntimeError("This benchmark needs assertions. Run Python without -O.")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repeats", type=int, default=5)
     operations = ("feed_metadata", "forward", "read_metadata", "read_full", "read_one_field")

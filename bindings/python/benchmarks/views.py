@@ -16,6 +16,7 @@ from pathlib import Path
 
 import plasmite
 from plasmite import _views
+from bench_binding import library_path
 
 
 def digest(path):
@@ -60,7 +61,7 @@ def main():
         "platform": platform.platform(),
         "backend": _views.VIEW_BACKEND,
         "allocation_diagnostic": args.allocations,
-        "library_sha256": digest(plasmite._LIB._name),
+        "library_sha256": digest(library_path()),
         "runner_sha256": digest(__file__),
         "binding_sha256": digest(plasmite.__file__),
         "facade_sha256": digest(_views.__file__),
@@ -73,7 +74,7 @@ def main():
     backend_file = getattr(_views.backend, "__file__", None)
     result["backend_sha256"] = digest(backend_file) if backend_file else None
     result["notes"] = [
-        "Storage pages are warm; cold means fresh message acquisition.",
+        "Cold reads open a finite reader and fetch one message from a warm pool. Use revision 94dd55a for the historical legacy JSON comparison.",
         "Tracemalloc excludes libplasmite/Rust/C allocations; diagnostic ns are null.",
         "Native copying creates independent editable containers. Warm object lookup uses an already decoded object.",
         "Fallback buffers keep extra immutable encoded copies. No native-tree fallback on arrival.",
@@ -99,9 +100,12 @@ def main():
         ):
             with client.create_pool("views", 8 * 1024 * 1024) as pool:
                 seq = pool.feed(data).seq
-                message = pool._get_view(seq)
-                old = plasmite.parse_message(pool._get_json(seq))
-                view_data, native_data = message.data, old.data
+                def fetch():
+                    with pool.fetch(since=seq) as reader:
+                        return next(reader)
+
+                message = fetch()
+                view_data, native_data = message._view.data, message.data
                 expected_sum = sum(data["samples"])
                 checks = {
                     "field": lambda value: require(value == 7.5),
@@ -111,19 +115,19 @@ def main():
                 }
                 lanes = {
                     "cold_view_field": (
-                        lambda: pool._get_view(seq).data["metrics"]["power"],
+                        lambda: fetch()._view.data["metrics"]["power"],
                         checks["field"],
                     ),
-                    "cold_legacy_field": (
-                        lambda: plasmite.parse_message(pool._get_json(seq)).data["metrics"]["power"],
+                    "cold_message_field": (
+                        lambda: fetch().data["metrics"]["power"],
                         checks["field"],
                     ),
                     "cold_view_native": (
-                        lambda: plasmite.to_native(pool._get_view(seq).data),
+                        lambda: _views.to_native(fetch()._view.data),
                         checks["native"],
                     ),
-                    "cold_legacy_native": (
-                        lambda: plasmite.parse_message(pool._get_json(seq)).data,
+                    "cold_message_native": (
+                        lambda: fetch().data,
                         checks["native"],
                     ),
                     "warm_view_field": (
@@ -140,14 +144,14 @@ def main():
                         checks["array"],
                     ),
                     "view_copy": (
-                        lambda: plasmite.to_native(view_data),
+                        lambda: _views.to_native(view_data),
                         checks["native"],
                     ),
                     "native_copy": (
                         lambda: copy.deepcopy(native_data),
                         checks["native"],
                     ),
-                    "view_json": (lambda: plasmite.to_json(view_data), checks["json"]),
+                    "view_json": (lambda: _views.to_json(view_data), checks["json"]),
                     "native_json": (
                         lambda: json.dumps(native_data, separators=(",", ":")),
                         checks["json"],
@@ -178,8 +182,8 @@ def main():
                                 measurement, fixture=shape, lane=lane, repeat=repeat + 1
                             )
                         )
-                encoded_length = len(memoryview(message))
-                child, buffer = view_data["metrics"], memoryview(message)
+                child, buffer = view_data["metrics"], message._snapshot()
+                encoded_length = len(buffer)
                 del message, view_data
             gc.collect()
             require(child["power"] == 7.5 and buffer.readonly)

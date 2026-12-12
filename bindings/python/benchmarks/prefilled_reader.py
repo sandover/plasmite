@@ -26,6 +26,7 @@ def main():
     os.environ["PLASMITE_BENCH_NOTE_BYTES"] = "0"
     os.environ.pop("PLASMITE_BENCH_EXTRA_FIELDS", None)
     import plasmite
+    from bench_binding import append_view, library_path
     from bench_pipe_comparison import record, update
 
     driver = root / "scripts/bench_pipe_comparison.py"
@@ -34,7 +35,7 @@ def main():
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "driver_sha256": hashlib.sha256(driver.read_bytes()).hexdigest(),
         "library_sha256": hashlib.sha256(
-            Path(plasmite._LIB._name).read_bytes()
+            library_path().read_bytes()
         ).hexdigest(),
         "messages": args.messages,
         "runs": [],
@@ -61,9 +62,9 @@ def main():
                     for index in range(args.messages):
                         update(value, index)
                         if variant == "native-view":
-                            pool.feed_view(value)
+                            append_view(pool, value)
                         else:
-                            pool.feed_receipt(value)
+                            pool.feed(value)
                 command = [
                     sys.executable,
                     str(driver),

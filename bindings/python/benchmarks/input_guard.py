@@ -13,6 +13,7 @@ import time
 
 import plasmite
 from plasmite import _views
+from bench_binding import append_view, library_path
 
 
 def main():
@@ -41,7 +42,7 @@ def main():
         "python": sys.version,
         "backend": _views.VIEW_BACKEND,
         "library_sha256": hashlib.sha256(
-            Path(plasmite._LIB._name).read_bytes()
+            library_path().read_bytes()
         ).hexdigest(),
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
         "previous_source_sha256": hashlib.sha256(previous.encode()).hexdigest(),
@@ -73,11 +74,11 @@ def main():
                         for name, function in order:
                             _views.append_view = function
                             for _ in range(5):
-                                pool.feed_view(data)
+                                append_view(pool, data)
                             cpu = time.process_time_ns()
                             start = time.perf_counter_ns()
                             for _ in range(count):
-                                message = pool.feed_view(data)
+                                message = append_view(pool, data)
                             elapsed = time.perf_counter_ns() - start
                             used_cpu = time.process_time_ns() - cpu
                             assert message.data == data
