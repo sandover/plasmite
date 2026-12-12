@@ -99,7 +99,9 @@ jobs:
         with:
           tool: cargo-fuzz
       - name: Generate valid seed pools and check the Python reader
-        run: python3 -B scripts/check_plaintext_mutations.py --corpus "$RUNNER_TEMP/plaintext-corpus"
+        run: |
+          python3 -B scripts/check_plaintext_mutations.py --corpus "$RUNNER_TEMP/plaintext-corpus"
+          python3 -B scripts/check_plaintext_mutations.py
       - name: Fuzz the Rust reader from the generated pools
         run: >-
           cargo +nightly fuzz run --target x86_64-unknown-linux-gnu

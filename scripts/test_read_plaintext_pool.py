@@ -245,6 +245,8 @@ class PlaintextReaderTests(unittest.TestCase):
 
     def test_reports_bad_record_after_printing_the_verified_prefix(self):
         bodies = [
+            BODY.replace(b'"data":', b'"data":\n'),
+            BODY.replace(b'"data":', b'"data":\r'),
             b'{"meta":{"tags":[]},"data":{"bad":' + b"[" * 2048 + b"0" + b"]" * 2048 + b"}}",
             b'{"meta":{"tags":[]},"data":{"bad":NaN,"bad":0}}',
             b'{"meta":{"tags":[],"types":{"/data/mark":"decimal/v1"}},"data":{"mark":"1.2"}}',
@@ -262,13 +264,14 @@ class PlaintextReaderTests(unittest.TestCase):
                 self.assertNotIn(b"Traceback", result.stderr)
 
     def test_duplicate_keys_are_allowed_only_in_data(self):
-        good = b'{"meta":{"tags":[]},"data":{"count":1,"count":2}}'
+        good = b'{"meta":{"tags":[]},"data":{"count":1,"count":2,"text":"a\\nb\\rc"}}'
         with tempfile.TemporaryDirectory() as work:
             path = Path(work) / "duplicates.plasmite"
             pool(path, bodies=(BODY, good))
             result = extract(path)
             self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertEqual(json.loads(result.stdout.splitlines()[-1])["message"]["data"], {"count": 2})
+            self.assertEqual(json.loads(result.stdout.splitlines()[-1])["message"]["data"],
+                             {"count": 2, "text": "a\nb\rc"})
             verify_plasmite(path, result.stdout)
 
             for bad in (

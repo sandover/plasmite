@@ -282,6 +282,8 @@ def records(raw, guide, control, base, end):
                 body_bytes = b"{" + line[len(identity):]
             if checksum(line) != header["body_crc32c"]:
                 raise ValueError("body checksum mismatch")
+            if b"\r" in line or b"\n" in line:
+                raise ValueError("line break in message body")
             verify_body(json.loads(
                 body_bytes.decode("utf-8"), parse_constant=reject_non_json_constant,
                 object_pairs_hook=MessageObject,
