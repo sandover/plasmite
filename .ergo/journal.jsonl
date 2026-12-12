@@ -2279,3 +2279,50 @@
 {"version":1,"task_id":"25GNJR","kind":"created","at":"2026-12-12T17:52:13.427955Z"}
 {"version":1,"task_id":"25GNJR","kind":"claim","at":"2026-12-12T17:52:16.659264Z","agent":"sol"}
 {"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T17:52:18.819934Z","agent":"sol","text":"Live v2.0.3 follows v2.0.2. Run a scorecard for storage and read changes. Rehearse after packaging and workflow changes."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T17:56:50.9648Z","agent":"sol","text":"Candidate 1989a02f4cb62558235448e84e24964f303fb9cc passed the local release gate and advisory audit."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T17:56:51.001208Z","agent":"sol","text":"Full CI is run 49006847025. The build-only scorecard packages are run 49006849747."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:11:59.573094Z","agent":"sol","text":"Candidate package run 49006849747 passed all platform smoke checks and assembled the npm tarball."}
+{"version":1,"task_id":"LUOE3Y","kind":"created","at":"2026-12-12T18:13:22.761263Z"}
+{"version":1,"task_id":"AEVNOW","kind":"created","at":"2026-12-12T18:13:22.76128Z"}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:13:22.796432Z","agent":"sol","text":"Run 49006847025 lost its macOS ARM64 dist job before a runner started. Retry on the same candidate."}
+{"version":1,"task_id":"AEVNOW","kind":"claim","at":"2026-12-12T18:13:28.335347Z","agent":"sol"}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:15:35.743524Z","agent":"sol","text":"Verified candidate SHA and 25 package checksums from successful run 49006849747.","file":{"path":".scratch/release-candidate-49006849747/package-sha256sums.txt","sha256":"67d604856a058bb2c31a726ed85343d376b0691ecba5ce6ec6277bdb19051342","mtime":"2026-12-12T18:15:23.098917128Z","git_commit":"1989a02f4cb62558235448e84e24964f303fb9cc"}}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:18:05.163552Z","agent":"sol","text":"Brandon chose the published v2.0.2 packages as the scorecard baseline."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:19:13.748705Z","agent":"sol","text":"Brandon waived performance benchmarking for v2.0.3. Continue with the CI and distribution gates."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:21:30.214009Z","agent":"sol","text":"Brandon reinstated the performance scorecard against v2.0.2. Hold the tag until the report passes review."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T18:21:37.580531Z","agent":"sol","text":"Full manual CI 49006847025 passed on exact candidate 1989a02f4cb62558235448e84e24964f303fb9cc in attempt 2."}
+{"version":1,"task_id":"AEVNOW","kind":"done","at":"2026-12-12T18:21:37.612474Z","agent":"sol","text":"The rerun assigned a macOS runner, passed ARM64 distribution smoke, and turned full CI green."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:06:48.973094Z","agent":"sol","text":"Windows ARM64 VM scorecard completed against v2.0.2. HTTPS reruns passed with credential-backed guest execution."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:06:49.000347Z","agent":"sol","text":"The five-round Windows Node one-tag replay recheck did not repeat the initial slowdown."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:29:34.661929Z","agent":"sol","text":"Five Windows MCP HTTPS round pairs narrowed the p50 gaps to 9.9% for feed and 3.2% for fetch, with overlapping ranges."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:38:37.764529Z","agent":"sol","text":"Go handoff fix: candidate f08a2588c820c06392aaf03b165c718548e29602 passed the local gate and advisory audit."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:38:37.793962Z","agent":"sol","text":"Replacement candidate full CI is 49017340961. Build-only packages are run 49017343142."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:50:00.34912Z","agent":"sol","text":"Exact full CI 49017340961 and all candidate package jobs in 49017343142 passed for f08a2588."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:54:26.331462Z","agent":"sol","text":"Verified source marker and all 25 replacement packages from build-only run 49017343142.","file":{"path":".scratch/release-candidate-49017343142/package-sha256sums.txt","sha256":"f9f541ec064fee5c9fbff58eab043a74c3beacb7810b91c755fe731d016a0143","mtime":"2026-12-12T19:54:15.229504162Z","git_commit":"f08a2588c820c06392aaf03b165c718548e29602"}}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T19:55:24.956975Z","agent":"sol","text":"Windows runtime PE differences between candidates were limited to link/debug timestamps and CodeView identifiers.","file":{"path":".scratch/release-v2.0.3-f08a2588/windows-pe-comparison.json","sha256":"5561ac9600b3f5a5c102194951e7a7bfdec35631735feea10a466f5d9076f80d","mtime":"2026-12-12T19:55:21.563244695Z","git_commit":"f08a2588c820c06392aaf03b165c718548e29602"}}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T20:36:11.63403Z","agent":"sol","text":"Scorecard reviewed. Pushed immutable tag v2.0.3 at f08a2588c820c06392aaf03b165c718548e29602."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T20:36:22.517625Z","agent":"sol","text":"Tagged v2.0.3 release package build is GitHub Actions run 49023219994."}
+{"version":1,"task_id":"SF3GRK","kind":"created","at":"2026-12-12T20:47:33.917918Z"}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T20:47:33.94823Z","agent":"sol","text":"Tagged build 49023219994 caught SIGINT exit on Intel macOS while testing the wheel. Retry the exact tagged job."}
+{"version":1,"task_id":"SF3GRK","kind":"claim","at":"2026-12-12T20:47:54.405672Z","agent":"sol"}
+{"version":1,"task_id":"SF3GRK","kind":"result","at":"2026-12-12T20:47:54.43721Z","agent":"sol","text":"Parent authorized release after an exact tagged retry passes. Track the pre-existing SIGINT startup issue separately."}
+{"version":1,"task_id":"SF3GRK","kind":"result","at":"2026-12-12T20:51:00.377214Z","agent":"sol","text":"A delayed first poll reproduced SIGINT. Post-tag commit 65046627 installs the Unix handler before readiness."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T20:51:00.405804Z","agent":"sol","text":"Post-tag commit 65046627 fixes the pre-existing SIGINT startup race. The v2.0.3 tag stays on f08a2588."}
+{"version":1,"task_id":"SF3GRK","kind":"done","at":"2026-12-12T21:03:51.685616Z","agent":"sol","text":"The tagged Intel Mac job passed Python and SDK shutdown smoke on retry. Post-tag Unix fix is 65046627."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:03:51.717666Z","agent":"sol","text":"Tagged package build 49023219994 passed all targets in attempt 2. Metadata verifies v2.0.3 at f08a2588."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:04:09.539092Z","agent":"sol","text":"Publication rehearsal is GitHub Actions run 49026028004 using tagged build 49023219994."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:05:52.875436Z","agent":"sol","text":"Publication rehearsal 49026028004 passed checks for tagged build 49023219994."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:06:09.125253Z","agent":"sol","text":"Live publication is GitHub Actions run 49026240380."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:10:25.185183Z","agent":"sol","text":"Live publish 49026240380 passed all jobs and public SDK checksum checks. npm accepted 2.0.3; public index catching up."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:11:31.34728Z","agent":"sol","text":"Homebrew tap d9447b7 and Go module tag published. Public install verification is run 49026775815."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:13:35.536768Z","agent":"sol","text":"Public Go v2.0.3 module installed in a fresh project and passed the round trip with the checksum-verified Mac SDK."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:13:35.563566Z","agent":"sol","text":"The public Homebrew formula install test passed in run 49026775815."}
+{"version":1,"task_id":"4VBWGE","kind":"created","at":"2026-12-12T21:18:48.029634Z"}
+{"version":1,"task_id":"4VBWGE","kind":"result","at":"2026-12-12T21:28:52.997591Z","text":"Public npm metadata and tarball both returned HTTP 200 at 21:28:39 UTC. Hosted install checks continue."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:28:53.02567Z","agent":"sol","text":"npm v2.0.3 metadata and tarball became public by 21:28:39 UTC, about 21 minutes after acceptance."}
+{"version":1,"task_id":"4VBWGE","kind":"result","at":"2026-12-12T21:31:44.406926Z","text":"Public npm latest is 2.0.3. Its archive SHA-1 matches the npm publish receipt."}
+{"version":1,"task_id":"4VBWGE","kind":"claim","at":"2026-12-12T21:35:52.043736Z","agent":"sol"}
+{"version":1,"task_id":"4VBWGE","kind":"done","at":"2026-12-12T21:35:52.07667Z","agent":"sol","text":"Exact npm package and latest tag propagated. Public npm install checks passed on all supported hosted targets."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:35:52.108859Z","agent":"sol","text":"Public install run 49026775815 passed every job. The fresh public Go SDK round trip also passed."}
+{"version":1,"task_id":"25GNJR","kind":"result","at":"2026-12-12T21:35:52.134867Z","agent":"sol","text":"Verified the five-round PyPI and npm startup results in the published-package performance scorecard."}
+{"version":1,"task_id":"25GNJR","kind":"done","at":"2026-12-12T21:35:52.160309Z","agent":"sol","text":"Released v2.0.3. Verified GitHub SDK checksums and npm, PyPI, crates.io, Homebrew, and Go delivery."}
