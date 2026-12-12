@@ -8,7 +8,6 @@ bool pls_go_watch_reader(pls_reader_t *, uint64_t);
 import "C"
 
 import (
-	"context"
 	"sync"
 	"sync/atomic"
 )
@@ -22,10 +21,10 @@ type readerWake struct {
 var readerWatches sync.Map
 var nextReaderWatch atomic.Uint64
 
-func (s *stream) watch(ctx context.Context) *readerWake {
+func (s *stream) watch() *readerWake {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.ptr == nil || s.watchAttempted || s.closed == nil || ctx.Done() == nil {
+	if s.ptr == nil {
 		return s.wake
 	}
 	s.watchAttempted = true

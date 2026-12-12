@@ -190,8 +190,41 @@ func TestClientConcurrentOpenAndClose(t *testing.T) {
 	}
 }
 
+func TestReadyReaderSkipsWatchUntilIdle(t *testing.T) {
+	pool := newTestPool(t, newTestClient(t), "ready")
+	s, err := pool.openRead(false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err := pool.Feed(map[string]any{"ready": true}, nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	if _, err := s.Next(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if s.watchAttempted {
+		t.Fatal("ready read registered a watcher")
+	}
+	_, err = readStream(ctx, s, func(wait uint64) (*int, int, error) {
+		if !s.watchAttempted {
+			if wait != 0 {
+				t.Fatalf("first poll would block for %d ms", wait)
+			}
+			return nil, 0, nil
+		}
+		return nil, 2, nil
+	})
+	if err != io.EOF {
+		t.Fatalf("expected another poll after subscription, got %v", err)
+	}
+}
+
 func TestReadNextWithBackgroundWaitsWithoutDeadline(t *testing.T) {
-	_, err := readNext(context.Background(), nil, nil, func(wait uint64) (*int, int, error) {
+	s := &stream{reading: make(chan struct{}, 1)}
+	_, err := readStream(context.Background(), s, func(wait uint64) (*int, int, error) {
 		if wait != math.MaxUint64 {
 			t.Fatalf("idle read asked to wake after %d ms", wait)
 		}
@@ -209,7 +242,8 @@ func TestReadNextWaitsForSignalOrCancellation(t *testing.T) {
 	attempts := make(chan uint64, 2)
 	done := make(chan error, 1)
 	go func() {
-		_, err := readNext(ctx, wake, nil, func(wait uint64) (*int, int, error) {
+		s := &stream{reading: make(chan struct{}, 1), wake: wake, watchAttempted: true}
+		_, err := readStream(ctx, s, func(wait uint64) (*int, int, error) {
 			attempts <- wait
 			return nil, 0, nil
 		})

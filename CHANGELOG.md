@@ -28,9 +28,10 @@ Coming from 1.x? Read the [upgrade notes](https://github.com/sandover/plasmite/b
 
 ### In your code
 
+- **C** programs that write 256 KiB text and immediately read it back handled about 13% fewer messages per second than in 2.0.2 on the Apple M5 Pro Mac and Debian ARM64 VM. We kept the JSON parser update that clears two security advisories.
 - **Node.js** keeps the event loop free while opening an HTTP pool. Repeated timeouts on a quiet stream no longer pile up callbacks. The portable reader handles arrays with 16,777,216 or more elements correctly.
 - **Python** preserves nested byte fields and source labels when you send over UDP.
-- **Go** rejects a batch containing a message envelope before writing any part of it.
+- **Go** waits until a reader runs out of messages before it registers for wake-ups. It also rejects a batch containing a message envelope before writing any part of it.
 - **Rust** reports extra elements when you decode a JSON array into a tuple or fixed-size array.
 
 ## [2.0.2] - 2026-12-04

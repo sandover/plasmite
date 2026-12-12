@@ -126,13 +126,10 @@ func readStream[T any](ctx context.Context, s *stream, poll func(uint64) (*T, in
 	default:
 		return nil, &Error{Kind: ErrorBusy, Message: "another read is pending"}
 	}
-	return readNext(ctx, s.watch(ctx), s.closed, poll)
-}
 
-func readNext[T any](ctx context.Context, wake *readerWake, closed <-chan struct{}, poll func(uint64) (*T, int, error)) (*T, error) {
-	if ctx == nil {
-		return nil, invalidArgumentError("context is nil")
-	}
+	// A reader that always finds a message needs no wake-up callback.
+	wake := s.wake
+	tryWatch := !s.watchAttempted && ctx.Done() != nil
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -148,6 +145,8 @@ func readNext[T any](ctx context.Context, wake *readerWake, closed <-chan struct
 			case <-wake.changed:
 			default:
 			}
+			waitMS = 0
+		} else if tryWatch {
 			waitMS = 0
 		} else if hasDeadline || ctx.Done() != nil {
 			// Older libraries and unavailable watchers still bound the native wait.
@@ -173,6 +172,12 @@ func readNext[T any](ctx context.Context, wake *readerWake, closed <-chan struct
 		case 3:
 			return nil, closedError("stream")
 		}
+		if tryWatch {
+			wake = s.watch()
+			tryWatch = false
+			// Poll again in case a writer published while we subscribed.
+			continue
+		}
 		if wake != nil {
 			if wake.removed.Load() {
 				continue
@@ -181,7 +186,7 @@ func readNext[T any](ctx context.Context, wake *readerWake, closed <-chan struct
 			case <-wake.changed:
 			case <-ctx.Done():
 				return nil, ctx.Err()
-			case <-closed:
+			case <-s.closed:
 				return nil, closedError("stream")
 			}
 		}
