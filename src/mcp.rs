@@ -54,7 +54,13 @@ const MCP_INSTRUCTIONS: &str = concat!(
     "missed sequence and the oldest sequence still retained. ",
     "Tool failures set isError and include a structured error_kind. plasmite_feed is ",
     "non-idempotent, so after an ambiguous transport failure retry only when the payload has an ",
-    "application-level stable identifier."
+    "application-level stable identifier. ",
+    "Use MCP for individual calls. For scripts, pipelines or continuous monitoring, ",
+    "check for the CLI with `plasmite --version` or `pls --version`. If it reports 2.x, ",
+    "run `pls --help` or `plasmite --help`. The CLI defaults to pools on your machine. ",
+    "For a local pool, compare plasmite_pool_info with `pls pool info NAME` and use ",
+    "--dir to match the directory. For a remote pool, use MCP unless `pls access status ",
+    "SERVER_URL` confirms CLI access. Pass the full pool URL and respect this connection's permissions."
 );
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -1676,7 +1682,8 @@ fn prompt_get(params: &Map<String, Value>) -> Result<Value, JsonRpcError> {
             "Set up Plasmite for this project",
             "Read the Plasmite setup guide at https://github.com/sandover/plasmite/blob/main/docs/setup-with-an-agent.md. \
              Keep the existing MCP registration and mark the connect step skipped. \
-             Use the guide's runner for any CLI step, including starting a local server if needed. \
+             Check for an installed 2.x CLI with `plasmite --version` or `pls --version` first. \
+             Use the guide's runner for any CLI step and reuse a local server serving the chosen directory. \
              Use the project's package manager to add Plasmite to the app. Open the onboarding pool page so the person can watch.\n\
              Follow the guide's plan, step and question message shapes. If this MCP server can write to the same local pool the browser uses, report through plasmite_feed. \
              On that route, wait for an answer with plasmite_follow using since set to the question's seq, tags [\"answer:<seq>\"], count 1 and a bounded timeout_ms. \
@@ -2369,6 +2376,10 @@ mod tests {
                 && instructions.contains("target pool is unknown")
                 && instructions.contains("visible tool list is the server's effective access mode")
                 && instructions.contains("Use plasmite_fetch for retained messages")
+                && instructions.contains("plasmite --version")
+                && instructions.contains("pls --version")
+                && instructions.contains("--dir")
+                && instructions.contains("remote pool")
         }));
     }
 
@@ -3562,6 +3573,7 @@ mod tests {
             "answer:<seq>",
             "plasmite_follow",
             "Use the guide's runner",
+            "plasmite --version",
             "same local pool the browser uses",
             "use the local runner to report and wait",
         ] {

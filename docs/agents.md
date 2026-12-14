@@ -9,9 +9,10 @@ Agents use pools through Plasmite's MCP server, which gives them feed, fetch and
 | Where the pools live | How the agent connects | What the agent's machine needs |
 | --- | --- | --- |
 | On a Plasmite server someone runs | Over HTTPS to the server's `/mcp` address | Only the MCP client |
+| On a running server on this machine | HTTP at the local `/mcp` address | An MCP client with local network access |
 | On the agent's own machine | The client starts `plasmite mcp` itself | uv, Node.js 24 or an installed Plasmite |
 
-Plasmite supports MCP revisions `2025-11-25` and `2026-07-28` either way.
+Plasmite supports MCP revisions `2025-11-25` and `2026-07-28` on all three paths.
 
 ### Connect to a shared server
 
@@ -27,6 +28,17 @@ Then sign in with `claude mcp login plasmite` or `codex mcp login plasmite`. On 
 The client must trust the server's certificate and support [Client ID Metadata Documents (CIMD)](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization#client-registration) for sign-in.
 
 ### Connect on the same machine
+
+Check for a 2.x CLI with `plasmite --version` or `pls --version`. If you already run `plasmite serve`, check `pls serve status --all` for the directory and local address. Agents on this machine can share that server. These commands use the default local port.
+
+```sh
+claude mcp add --scope local --transport http plasmite http://127.0.0.1:9700/mcp
+codex mcp add plasmite --url http://127.0.0.1:9700/mcp
+```
+
+The local listener trusts processes on this machine. They can read, write and delete pools without signing in. A client on another machine needs the shared HTTPS address and its own grant. Use MCP for individual calls and the CLI for scripts and pipelines. Compare `plasmite_pool_info` with `pls pool info NAME` to check that both use the same local file.
+
+### Let the agent start its own MCP process
 
 For agents on one machine and account, keep a pool called `project`. From your project directory, create it and register Plasmite in each client you use:
 
