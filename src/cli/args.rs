@@ -615,7 +615,7 @@ pub(crate) enum PoolCommand {
         arg_required_else_help = true,
         display_order = 0,
         about = "Create one or more pools",
-        long_about = r#"Create pool files. Default size is 1MB (use --size for larger).
+        long_about = r#"Create pool files. The default size is 4 MiB. Use --size to choose another size.
 
 Pools include an inline sequence index by default for fast `fetch POOL SEQ` lookups."#,
         after_help = r#"EXAMPLES

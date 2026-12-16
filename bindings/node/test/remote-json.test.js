@@ -14,6 +14,16 @@ async function stub(response, run) {
   try { await run(() => call); } finally { global.fetch = previous; }
 }
 
+test("remote creation defaults to 4 MiB and respects explicit sizes", async () => {
+  const client = new RemoteClient("https://example.com");
+  for (const [options, size] of [[undefined, 4194304], [{}, 4194304], [{ sizeBytes: 1048576 }, 1048576]]) {
+    await stub(new Response(JSON.stringify({ pool: { name: "events", file_size: size } })), async (getCall) => {
+      await client.createPool("events", options);
+      assert.equal(JSON.parse(getCall().options.body).size_bytes, size);
+    });
+  }
+});
+
 function responseChunks(chunks, cancelled = () => {}) {
   return new Response(new ReadableStream({
     start(controller) { for (const chunk of chunks) controller.enqueue(chunk); controller.close(); },

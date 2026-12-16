@@ -27,7 +27,7 @@ with Client("./data") as client, client.open("sensors", create=True) as pool:
             print(message.seq, message.tags, message.data)
 ```
 
-`follow` fixes its position before it returns, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `open`, `create_pool`, `list_pools` and `delete_pool` use the default directory, `~/.plasmite/pools`. `create=True` makes a 1 MiB pool; use `create_pool(ref, size_bytes)` to choose a size. `pool.info()["bounds"]` reports the oldest and newest retained sequence.
+`follow` fixes its position before it returns, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `open`, `create_pool`, `list_pools` and `delete_pool` use the default directory, `~/.plasmite/pools`. `create=True` makes a 4 MiB pool. Use `create_pool(ref, size_bytes)` to choose a size. `pool.info()["bounds"]` reports the oldest and newest retained sequence.
 
 The [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) compare opening a pool, resuming, and waiting for a tagged reply across languages.
 

@@ -50,7 +50,7 @@ func TestMessageOwnsItsEncodingAndDecodesDataOnDemand(t *testing.T) {
 }
 
 func TestDefaultPoolSizeBytesMatchesCoreDefault(t *testing.T) {
-	const want = 1024 * 1024
+	const want = 4 * 1024 * 1024
 	if DefaultPoolSizeBytes != want {
 		t.Fatalf("expected default pool size %d, got %d", want, DefaultPoolSizeBytes)
 	}

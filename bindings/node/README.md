@@ -32,7 +32,7 @@ pool.close();
 client.close();
 ```
 
-`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. `create: true` makes a 1 MiB pool; use `createPool(ref, { sizeBytes })` to choose a size. `pool.info().bounds` reports the oldest and newest retained sequence, and `pool.info().fileSize` the pool size in bytes.
+`follow` fixes its position before its promise resolves, so it sees the feed that comes after it. `fetch` stops at the last message present when it opened. The module functions `openPool`, `createPool`, `listPools` and `deletePool` use the default directory, `~/.plasmite/pools`. `create: true` makes a 4 MiB pool. Use `createPool(ref, { sizeBytes })` to choose a size. `pool.info().bounds` reports the oldest and newest retained sequence, and `pool.info().fileSize` the pool size in bytes.
 
 The [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) compare opening a pool, resuming, and waiting for a tagged reply across languages.
 

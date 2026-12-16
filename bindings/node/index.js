@@ -10,7 +10,7 @@ Invariants: Exports align with native symbols and 2.0 API semantics.
 Notes: Requires libplasmite to be discoverable at runtime.
 */
 
-const { RemoteClient } = require("./remote");
+const { DEFAULT_POOL_SIZE_BYTES, RemoteClient } = require("./remote");
 const { PlasmiteError } = require("./errors");
 const { parsePoolInfo, normalizeMessageSeq } = require("./message");
 const { ERROR_KIND_VALUES, mapErrorKind, mapDurability } = require("./mappings");
@@ -45,7 +45,6 @@ function defaultPoolDir() {
 // An unavailable default must not prevent remote-only or explicit-directory use.
 let DEFAULT_POOL_DIR;
 try { DEFAULT_POOL_DIR = defaultPoolDir(); } catch {}
-const DEFAULT_POOL_SIZE_BYTES = 1024 * 1024;
 const UINT64_MAX = (1n << 64n) - 1n;
 let native = null;
 let nativeLoadError = null;

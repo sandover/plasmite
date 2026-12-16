@@ -1417,7 +1417,7 @@ impl PlasmiteMcpHandler {
                     "type": "object",
                     "properties": {
                         "name": {"type":"string","description":"Pool name"},
-                        "size": {"type":"integer","description":"Fixed capacity in bytes (default: 1048576)"},
+                        "size": {"type":"integer","description":format!("Fixed capacity in bytes (default: {DEFAULT_POOL_SIZE})")},
                         "about": {"type":"string","description":"What this pool carries"},
                         "example": {"type":"object","description":"Example message data"}
                     },
@@ -3192,7 +3192,7 @@ mod tests {
         let pool_ref = PoolRef::name("events");
         handler
             .client
-            .create_pool(&pool_ref, PoolOptions::new(DEFAULT_POOL_SIZE))
+            .create_pool(&pool_ref, PoolOptions::new(1024 * 1024))
             .expect("create pool");
         let mut opened = handler
             .client

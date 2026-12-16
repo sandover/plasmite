@@ -844,6 +844,7 @@ fn remote_put_creates_pool_once_without_replacing_it() -> TestResult<()> {
     assert!(matches!(missing, ureq::Error::Status(404, _)));
 
     let created: Value = ureq::put(&url).call()?.into_json()?;
+    assert_eq!(created["pool"]["file_size"], 4 * 1024 * 1024);
     let client = server.client()?;
     let pool_ref = PoolRef::name("events");
     let pool = client.open_pool(&pool_ref, false)?;

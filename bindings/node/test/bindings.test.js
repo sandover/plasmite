@@ -210,8 +210,8 @@ test("append/get supports large payload and tags", async () => {
   });
 });
 
-test("default pool size constant remains 1 MiB", async () => {
-  assert.equal(DEFAULT_POOL_SIZE_BYTES, 1024 * 1024);
+test("default pool size constant is 4 MiB", async () => {
+  assert.equal(DEFAULT_POOL_SIZE_BYTES, 4 * 1024 * 1024);
 });
 
 test("parseMessage accepts plain envelope objects", async () => {

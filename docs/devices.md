@@ -1,66 +1,89 @@
-# Send readings from a microcontroller
+# Sensor devices and pool hosts
 
-A microcontroller can put readings into a pool without running Plasmite. The board sends each reading as one UDP datagram over Wi-Fi. A machine on the same network runs Plasmite, receives the datagram and stores it as a message. People and programs then read the pool as usual.
+| Sensor connection | Writer | Pool location |
+|---|---|---|
+| Sensor attached to a Raspberry Pi | Local program using `pls feed` or a library | Pi |
+| ESP32 or other Wi-Fi microcontroller | Board sends a UDP datagram to `pls serve` | Server host |
+| USB serial or UART | `pls bridge` reads frames from the board | Computer running the bridge |
 
-```text
- ESP32 or other board                  pool host                             readers
- (no Plasmite)                         (runs pls serve)
-┌──────────────────┐  UDP, port 9701  ┌──────────────────┐   pool file   ┌──────────────────┐
-│ sensor code      │ ───────────────▶ │ pls serve --udp  │ ────────────▶ │ pls follow       │
-│ sends a datagram │    over Wi-Fi    │ stores a message │               │ browser, scripts │
-└──────────────────┘                  └──────────────────┘               └──────────────────┘
+## Raspberry Pi
+
+**Start with an 8 MiB pool for readings that require a flush receipt on SD card.** The Plasmite default is 4 MiB on all platforms. Use a larger pool if the reader needs more history.
+
+```bash
+pls pool create sensors --size 8M
+pls feed sensors --durability flush '{"temp_c":21.4}'
 ```
 
-The board needs to know three things: the pool host's network address, the UDP port (9701 by default) and the pool name. The pool host can be any Mac, Linux or Windows machine, or a Raspberry Pi, that stays on while the board sends.
+On our [Pi 2 SD card](performance/raspberry-pi-2.md#why-some-flushes-took-400-ms), 4 of 288 individual flushes exceeded 100 ms at 8 MiB, compared with 34 at 1 MiB. Even at 8 MiB one took 630 ms. Measure on the target card if timing matters.
 
-## Start the pool host
+A local writer can keep recording while a remote reader is offline. Local programs open the pool directly. Remote readers require [a server](record/serving.md). See [Raspberry Pi installation and ARMv7 preview status](record/distribution.md#raspberry-pi-and-linux-armv7).
 
-Create a pool and start the server so it accepts readings from your network:
+## Retention and recovery
+
+A full pool overwrites its oldest messages. To size for an outage, measure the time between the oldest and newest records in a full pool at the expected peak rate. Allow extra history for the reader to catch up. Grouping samples in one message reduces overhead per reading.
+
+[Measured capacity](performance/raspberry-pi-2.md#choosing-a-pool-size) for 64-byte JSON objects without tags, rounded down to whole minutes at 10 messages/s.
+
+| Pool | Messages retained | History |
+|---:|---:|---:|
+| 1 MiB | 3,172 | 5 min |
+| 4 MiB (default) | 12,852 | 21 min |
+| 8 MiB | 25,756 | 42 min |
+
+Resume from the last sequence processed in order. If the reader finished 100 and the pool still holds 101, it can resume with `--after 100`. If the oldest record is 120, sequences 101–119 are lost. The [Python reconnect example](cookbook.md#reconnect-a-python-reader) stops on this gap. CLI `fetch` exits 9. CLI `follow` reports the gap and continues at 120. A replacement pool restarts numbering, so discard the old checkpoint.
+
+## UDP pool host
+
+Use UDP only on a trusted network. Anyone who can reach the UDP listener can write without authentication. Adding `--udp-follow` also allows unauthenticated reads. Datagrams are unencrypted and can be lost, duplicated or reordered. A reading lost before storage has no pool sequence to replay. Use [HTTPS](record/serving.md) for authentication or a stored receipt.
+
+### Start the pool host
+
+Run on the host. Omit the first command if the pool already exists.
 
 ```bash
 pls pool create sensors
 pls serve --udp=0.0.0.0:9701
 ```
 
-Bare `--udp` listens only on `127.0.0.1`, which a board can't reach, so give it `0.0.0.0` to listen on every network. If your computer asks whether to allow incoming connections, allow them.
+| Setting | Value |
+|---|---|
+| Destination | Host LAN address, shown below as `192.168.1.20` |
+| Port | UDP 9701 |
+| Pool | `sensors` |
+| Listener | `0.0.0.0` binds all IPv4 interfaces. Bare `--udp` binds loopback only. |
 
-Find the address the board should send to:
+Find the host address with `ipconfig getifaddr en0` on macOS Wi-Fi, `hostname -I` on Linux or `ipconfig` on Windows. Select the interface on the board’s network. Reserve a stable address if the board stores it in firmware.
 
-| Host | Command |
-| --- | --- |
-| macOS (Wi-Fi) | `ipconfig getifaddr en0` |
-| Linux or Raspberry Pi | `hostname -I` |
-| Windows | `ipconfig`, then the IPv4 address of the active adapter |
+### Verify delivery
 
-The examples below use `192.168.1.20`. Your router may give the host a new address after a restart. To keep the board's setting valid, reserve the address in your router.
-
-## Check the path before you flash anything
-
-In a second terminal on the host, watch the pool:
-
-```bash
-pls follow sensors
-```
-
-In a third terminal, pretend to be the board. Send to the host's network address, the way the board will:
+Run `pls follow sensors` on the host. From a second terminal or another machine on the board’s network, send one datagram.
 
 ```bash
 printf 'sensors\0{"data":{"temp_c":21.4}}' | nc -u -w1 192.168.1.20 9701
 ```
 
-The `follow` terminal prints a line like `12:30:55  #1  {"temp_c":21.4}`. Run the same `nc` line from another computer on the network to check that the host's firewall lets readings in.
+The reader should display `{"temp_c":21.4}`. If only local delivery works, check the listener address and inbound UDP firewall rule.
 
-## Send from the board
+### Datagram format
 
-Each datagram holds the pool name, one zero byte, then a JSON object. The object needs `data`, which becomes the message's payload. It can also carry `tags` and a `meta.source` label for the board:
+Each datagram contains a UTF-8 pool name, one zero byte (shown as `\0`) and a [feed body](../spec/udp/v2/SPEC.md#feed-messages).
 
 ```text
 sensors\0{"data":{"temp_c":21.4},"tags":["kitchen"],"meta":{"source":"esp32-kitchen"}}
 ```
 
-Both examples send one reading a second. Replace `read_temp`, the Wi-Fi name and password, and the host address with your own.
+| JSON field | Type | Required |
+|---|---|---|
+| `data` | Object | Yes |
+| `tags` | Array of nonempty strings | No |
+| `meta.source` | Device label, 1–64 UTF-8 bytes without control characters | No |
 
-Neither example has run on a board yet. Both send the same bytes as the `nc` check, which has.
+For binary readings, see [Send raw bytes](cookbook.md#send-raw-bytes-without-plasmite-on-the-device).
+
+## Board examples
+
+Both examples send one sample per second. Set the Wi-Fi credentials, host address and sensor function. The datagram format was tested with `nc`. The board examples have not been tested on hardware.
 
 ### MicroPython
 
@@ -113,40 +136,26 @@ void loop() {
 }
 ```
 
-A board can also send raw bytes instead of JSON, for example a packed binary reading. [Send raw bytes](cookbook.md#send-raw-bytes-without-plasmite-on-the-device)
-
-## What UDP gives up
-
-UDP keeps the board's code to a few lines, but it guarantees nothing. The board gets no confirmation, and a reading can go missing, arrive twice or arrive out of order. Anyone on the network can write to any pool, so use UDP on a network you control, for readings where the next one makes up for a lost one. For a receipt or authentication, send over HTTPS. [Serving guide](record/serving.md)
-
-## Use the readings
-
-The pool keeps the most recent readings, up to its size, whether or not anyone is watching:
+## Read stored messages
 
 ```bash
-pls follow sensors --tag kitchen             # new kitchen readings as they arrive
-pls fetch sensors --since 1h | jq .data      # the last hour, as JSON
+pls follow sensors --tag kitchen            # live readings tagged kitchen
+pls fetch sensors --since 1h | jq .data     # retained readings from the last hour
 ```
 
-The server prints a local address ending in `/ui`; open it and select `sensors` to watch readings in a browser. Programs read the same pool through the [language libraries](api-examples.md).
-
-Plasmite stores about 100 bytes of envelope with every message. A board that samples many times a second should send a batch of samples in each datagram, such as `{"data":{"temp_c":[21.4,21.5,21.5]}}`. Size the pool for the history you want with `pool create --size`. [Feed messages](../spec/udp/v2/SPEC.md#feed-messages)
+The server prints the browser URL ending in `/ui`. See [library examples](api-examples.md) for programmatic reads.
 
 ## Keep the host running
 
-To start the server at boot and restart it after a failure, install it as a service with the same UDP option:
+Stop the foreground server before installing the service.
 
 ```bash
 pls serve install --udp=0.0.0.0:9701
 pls serve status --all
 ```
 
-`serve install` uses systemd on Linux, a LaunchDaemon on macOS and a Windows service. [Start a server at boot](record/serving.md#start-a-server-at-boot)
+[Boot service setup](record/serving.md#start-a-server-at-boot) covers systemd on Linux, launchd on macOS and Windows services.
 
 ## Wired boards
 
-A board on USB serial or a UART sends the same JSON, wrapped in a checksummed frame. `pls bridge`, running on the computer it plugs into, writes each frame to a pool and can send commands back. It runs on macOS and Linux. See [Connect a sensor over serial](cookbook.md#connect-a-sensor-over-serial) and the [frame format](../spec/udp/v2/SPEC.md#serial-frames).
-
-## Run Plasmite on the board
-
-A Linux board, such as a Raspberry Pi, can run Plasmite itself and keep its own pools, so readings survive network outages and programs on the board share them without a network. Linux ARM64 is supported; the 32-bit ARMv7 build is in preview. [Raspberry Pi setup](record/distribution.md#raspberry-pi-and-linux-armv7)
+`pls bridge` accepts checksummed frames over USB serial or UART and can send commands back to the board. See [serial setup](cookbook.md#connect-a-sensor-over-serial) and the [frame format](../spec/udp/v2/SPEC.md#serial-frames).

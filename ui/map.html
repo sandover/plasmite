@@ -333,7 +333,7 @@ Invariants: Message data enters the DOM as text.
         // keeps its shape as messages come and go, and bigger pools look bigger.
         // Every track is a spiral from 12 o'clock on the outside, with as many turns
         // as it takes for the smallest possible message to get minSegment px. A
-        // pool bigger than the standard 1 MB grows to at most 1.5 times the standard
+        // pool bigger than the 1 MiB reference grows to at most 1.5 times the reference
         // pool's radius; past that, messages can be narrower than a pixel. The map's
         // width caps it too.
         function trackShape(pool, inner) {

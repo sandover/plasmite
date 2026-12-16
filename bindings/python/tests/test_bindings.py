@@ -228,7 +228,7 @@ class BindingTests(unittest.TestCase):
         self.assertEqual(message.data, expected)
 
     def test_default_pool_size_constant_matches_core_default(self) -> None:
-        self.assertEqual(plasmite.DEFAULT_POOL_SIZE_BYTES, 1024 * 1024)
+        self.assertEqual(plasmite.DEFAULT_POOL_SIZE_BYTES, 4 * 1024 * 1024)
 
     def test_create_on_open_preserves_pool(self) -> None:
         with self._new_client() as client:
