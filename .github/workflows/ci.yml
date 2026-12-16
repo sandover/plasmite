@@ -22,24 +22,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  portable-rebuild:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - name: Reproduce the checked-in portable reader
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup target add wasm32-unknown-unknown
-          sdk=wasi-sdk-34.0-x86_64-linux
-          curl -fsSL --retry 3 "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" -o "$RUNNER_TEMP/sdk.tar.gz"
-          echo "b761e3a0721dbae9c09a0059e5fdb2bf917d1b4a8a7b430fb3b5aafb0984b2c4  $RUNNER_TEMP/sdk.tar.gz" | shasum -a 256 -c -
-          tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP"
-          WASI_SDK_PATH="$RUNNER_TEMP/$sdk" npm --prefix bindings/node run build:portable
-          git diff --exit-code --no-ext-diff -- bindings/node/portable
   main-paths:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -638,6 +620,20 @@ jobs:
         with:
           tool: just
       - run: cd bindings/node && npm ci
+      - name: Reproduce the checked-in portable reader
+        if: runner.os == 'macOS'
+        env:
+          RUSTUP_TOOLCHAIN: "1.99.1"
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.99.1 --profile minimal --target wasm32-unknown-unknown
+          sdk=wasi-sdk-34.0-arm64-macos
+          curl -fsSL --retry 3 "https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-34/$sdk.tar.gz" -o "$RUNNER_TEMP/sdk.tar.gz"
+          echo "9c59398106b417f8f14913380fdf0097a8cc0ff4af9eb3ce0065a859e88d49e9  $RUNNER_TEMP/sdk.tar.gz" | shasum -a 256 -c -
+          tar xzf "$RUNNER_TEMP/sdk.tar.gz" -C "$RUNNER_TEMP"
+          WASI_SDK_PATH="$RUNNER_TEMP/$sdk" npm --prefix bindings/node run build:portable
+          git diff --exit-code --no-ext-diff -- bindings/node/portable
       - run: just release-gate
       - if: runner.os == 'Linux'
         run: just mcp-smoke

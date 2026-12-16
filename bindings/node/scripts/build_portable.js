@@ -34,9 +34,13 @@ if (!process.argv.includes('--verify')) {
   const sdk = process.env.WASI_SDK_PATH;
   if (!sdk) throw new Error('set WASI_SDK_PATH to the official WASI SDK34 directory; consumers need no compiler');
   const target = process.env.PLASMITE_PORTABLE_BUILD_DIR || path.join(root, 'target/portable');
+  // Rust embeds dependency paths in panic locations even in stripped modules.
+  const cargoHome = path.resolve(root, process.env.CARGO_HOME || path.join(require('node:os').homedir(), '.cargo'));
+  const flags = [`--remap-path-prefix=${root}=/plasmite`, `--remap-path-prefix=${cargoHome}=/cargo`];
   const build = spawnSync('cargo', ['build', '--locked', '--release', '--target', 'wasm32-unknown-unknown',
     '--manifest-path', path.join(packageRoot, 'portable-core/Cargo.toml')], {
-    cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: target },
+    cwd: root, stdio: 'inherit', env: { ...process.env, CARGO_TARGET_DIR: target,
+      CARGO_ENCODED_RUSTFLAGS: flags.join('\x1f') },
   });
   if (build.error) throw build.error;
   if (build.status !== 0) process.exit(build.status || 1);

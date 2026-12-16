@@ -68,6 +68,8 @@ npm run test:portable
 The Rust target follows the [Rust target contract](https://doc.rust-lang.org/rustc/platform-support/wasm32-unknown-unknown.html).
 `PLASMITE_PORTABLE_BUILD_DIR` selects an isolated build directory. Set
 `CARGO_NET_OFFLINE=true` to reuse cached dependencies without network access.
+For byte-for-byte verification, use macOS on Apple silicon with the repository Rust toolchain and WASI SDK 34. The macOS CI job rebuilds the reader and checks the module and manifest against Git. The build maps checkout and Cargo paths to stable names. Other compiler hosts can produce different bytes.
+
 The build writes the uncompressed `portable/plasmite_core.wasm` and a manifest with compiler,
 artifact and shared-source hashes. Normal npm installs use those checked-in
 files. The remote-only package test packs just the portable runtime and
