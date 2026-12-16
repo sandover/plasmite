@@ -71,6 +71,21 @@
       ]
     },
     {
+      "id": "release-scorecard-2.0.4",
+      "description": "Matched 2.0.3 and 2.0.4 workloads including full pools, CLI pipe repeats, Wi-Fi and capped Debian replay.",
+      "labels": ["2.0.3", "2.0.4", "scorecard", "macOS", "Debian", "Windows", "ARM64"],
+      "report": "docs/performance/scorecard-2.0.4.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "all-hosts",
+          "archive": "plasmite-2.0.4-scorecard-2026-12-16.tar.gz",
+          "prefix": ".",
+          "sha256": "a479cc7e6cf51e00527afa55024de506c2d46d14c61fe1af0166523b1765415d"
+        }
+      ]
+    },
+    {
       "id": "release-scorecard-2.0.3",
       "description": "Matched 2.0.2 and 2.0.3 runs, Go reader and JSON parser controls, capped Debian replay and package startup.",
       "labels": ["2.0.2", "2.0.3", "scorecard", "macOS", "Debian", "Windows", "ARM64"],

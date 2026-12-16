@@ -1,6 +1,7 @@
 # Plasmite performance
 
 - [Raspberry Pi 2](raspberry-pi-2.md) covers the physical 32-bit ARM board, SD card and Wi-Fi link.
+- [Compare 2.0.4 with 2.0.3](scorecard-2.0.4.md) for full pools, CPU per message and CLI pipe throughput.
 - [Compare 2.0.3 with 2.0.2](scorecard-2.0.3.md) for the cost of large C writes, Go reader results and storage capacity.
 - [Read the 2.0.1 release scorecard](scorecard-2.0.1.md) for measured results on the Mac, Debian and Windows.
 - [Compare 2.0.2 with 2.0.1](scorecard-2.0.2.md) for the broad follow-up on the same scorecard workloads.

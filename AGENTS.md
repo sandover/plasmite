@@ -50,6 +50,7 @@ docs/
 ├── performance/raspberry-pi-2.md               — Read when checking physical ARMv7, SD card and Wi-Fi measurements
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
 ├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
+├── performance/scorecard-2.0.4.md              — Read when comparing full pools, CPU per message and CLI pipe rates with 2.0.3
 ├── performance/scorecard-2.0.3.md              — Read when comparing 2.0.3 with 2.0.2 for Go, large C writes or CPU-limited log replay
 ├── performance/scorecard-2.0.2.md              — Read for the 2.0.2 performance comparison with 2.0.1
 ├── performance/scorecard-2.0.1.md              — Read when checking the measured 1.3.0 and 2.0.1 release headlines
