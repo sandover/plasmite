@@ -280,6 +280,11 @@ assert 'git -C homebrew-tap push' not in publish
 assert 'PLASMITE_RELEASE_TARGETS: release-inputs/targets.json' in publish
 assert 'Verify public SDK assets against the selected build' in publish
 assert 'release-inputs/CHANGELOG.md)' in publish
+assert release.index("Run ARM runtime suites") < release.index("Build native artifacts once")
+assert "cmp .scratch/expected-cli bindings/node/native/linux-arm64/plasmite" in release
+npm_step = publish.split("- name: Publish to npm\n", 1)[1]
+assert "needs.resolve-build-run.outputs.version != '2.0.4'" in npm_step.splitlines()[0]
+assert "build-provenance.txt" in publish
 
 print("release workflow safety checks passed")
 PY
