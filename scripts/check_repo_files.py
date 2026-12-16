@@ -15,6 +15,7 @@ ARCHIVES = (".tar.gz", ".tgz", ".tar", ".zip", ".7z", ".xz", ".zst")
 
 # Each entry needs a reason. Shrink this list; don't grow it casually.
 ALLOWED_LARGE = {
+    "bindings/node/portable/plasmite_core.wasm": "import-free Node reader rebuilt byte for byte in CI",
     "docs/images/ui/pool-map.gif": "README demo recording",
     ".ergo/backlog.jsonl": "the project backlog",
     ".ergo/journal.jsonl": "the project backlog journal",

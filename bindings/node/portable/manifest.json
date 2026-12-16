@@ -1,7 +1,7 @@
 {
   "abi": 1,
-  "bytes": 103642,
-  "sha256": "5c999744046ea4b86067540f5955653d9098733ab8655ce7351a92260991acc9",
+  "bytes": 360166,
+  "sha256": "4a41df733bf170aad5cdfda311ebe7860d3823ff82a26bed66e2239d7f91c961",
   "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)",
   "clang": "clang version 23.1.0-wasi-sdk (https://github.com/llvm/llvm-project 895aa2c896ada719451be2e3673c83da8ddf1141)",
   "libc_memchr_sha256": "bbe7854d4cc9dd7a30de7637b67c4cc2dc2fd437f594fb0cc8932437716100aa",
