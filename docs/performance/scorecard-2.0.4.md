@@ -73,6 +73,15 @@ Across two physical Macs on Wi-Fi, all three paired rounds delivered every test 
 
 The Mac async Python handoff varied across runs. Seven additional matched rounds measured 98,880 [90,692–102,109] messages/s on 2.0.3 and 103,702 [77,451–106,527] on the candidate. The initial slowdown did not repeat.
 
+## Published Python package
+
+Three matched rounds on the Mac used `uvx` with the public PyPI packages. Each cold start used an empty cache over Wi-Fi. Cold times varied enough to leave the comparison unsettled.
+
+| Startup, milliseconds | 2.0.3 | 2.0.4 |
+|---|---:|---:|
+| Cold | 2,401 [1,365–3,977] | 1,584 [1,562–6,339] |
+| Warm | 64.7 [64.3–66.0] | 64.1 [62.9–65.1] |
+
 ## Coverage
 
 The [benchmark catalog](catalog.json) records the archive checksum under `release-scorecard-2.0.4`. The comparison uses 2.0.3 (`f08a2588`) and the 2.0.4 candidate (`20d989ee`). Subsequent release work changed packaging, CI and documentation. The core, CLI, Python and benchmark sources stayed the same. The final Node package layout uses raw WebAssembly with normalized source paths. These measurements do not cover startup of the repackaged reader.

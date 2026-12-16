@@ -78,6 +78,12 @@
       "evidence": [],
       "datasets": [
         {
+          "id": "pypi-startup",
+          "archive": "plasmite-2.0.4-pypi-2026-12-16.tar.gz",
+          "prefix": ".",
+          "sha256": "c6b92e451fce62cef02125c776856d6404d53335c3eb4bb213bd708ed498d4c4"
+        },
+        {
           "id": "all-hosts",
           "archive": "plasmite-2.0.4-scorecard-2026-12-16.tar.gz",
           "prefix": ".",
