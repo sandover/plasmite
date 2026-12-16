@@ -2,12 +2,87 @@
   "version": 1,
   "collections": [
     {
+      "id": "raspberry-pi-2",
+      "description": "Pi 2 versus M5 Pro, language loops, bulk and paced delivery, idle readers, SD flush and Wi-Fi.",
+      "labels": ["2.0.2", "2.0.3", "Raspberry Pi", "ARMv7", "Linux", "Wi-Fi"],
+      "report": "docs/performance/raspberry-pi-2.md",
+      "evidence": [],
+      "datasets": [
+        {
+          "id": "pool-sizes",
+          "archive": "pool-sizes-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "630b8d102c14a4b0830ef3c849190e3907d6f6178de6fc6cf9eab416f98b15a4"
+        },
+        {
+          "id": "flush-follow",
+          "archive": "pi-flush-follow-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "8bfb2bf459fd75551c3ce63c5e2f52cf91eccffa8ef7794589ebdfedfe647321"
+        },
+        {
+          "id": "resilience",
+          "archive": "pi-resilience-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "2c284bc62ec4f8b4db769793f2c14db48c1932fffde2929379636e85a857b04f"
+        },
+        {
+          "id": "preview-2.0.4",
+          "archive": "pi-204-preview-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "37ea10012d8af1cdb9980c92a57cba59cfe01c2d95d39d0e5f4ff1de06129d82"
+        },
+        {
+          "id": "hot-path",
+          "archive": "pi-next-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "bb6cc39177b626e714caf42482418e64b00f3bebf16f0e3852a6fde48c9b06cd"
+        },
+        {
+          "id": "cpu-profile",
+          "archive": "pi-profile-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "3f78fd15f884f35c98b690d0ec0b4558bbb11a5acca969c31e5610151a42c88f"
+        },
+        {
+          "id": "python-cli",
+          "archive": "pi-pairs-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "8f9282076bb37db26f7eb0af015997f07e090e1ebf4a0c0efb49cba5e3324abd"
+        },
+        {
+          "id": "resource-cost",
+          "archive": "pi-cost-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "270f5323dac611edc656b4c7bcff19f2b7f0d3f544527694390bdd96ccb6b6eb"
+        },
+        {
+          "id": "scorecard",
+          "archive": "pi-2-scorecard-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "7f67887faea12466914883fdc8d5f5eeeff1d6c05e08cbc1f58aaac514f1b91e"
+        },
+        {
+          "id": "trials",
+          "archive": "pi-2-20261214.tar.gz",
+          "prefix": ".",
+          "sha256": "355ca40e1131c7606a58d6ca6a385440a746ba7fece2e60a28759ed5cfa3c0fe"
+        }
+      ]
+    },
+    {
       "id": "release-scorecard-2.0.3",
       "description": "Matched 2.0.2 and 2.0.3 runs, Go reader and JSON parser controls, capped Debian replay and package startup.",
       "labels": ["2.0.2", "2.0.3", "scorecard", "macOS", "Debian", "Windows", "ARM64"],
       "report": "docs/performance/scorecard-2.0.3.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "mac-wrap",
+          "archive": "mac-wrap-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "6a66457470e782689251d14dbe2bc253eb8da05b999cf1bd3e305207d537a7eb"
+        },
         {
           "id": "all-hosts",
           "archive": "plasmite-2.0.3-scorecard-2026-12-12.tar.gz",
@@ -1760,6 +1835,18 @@
       "report": "docs/performance/local-load.md",
       "evidence": [],
       "datasets": [
+        {
+          "id": "mac-reader-scheduling",
+          "archive": "mac-sync-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "ba8b5140186964bbb02e71be33113e21ed9e3494ae76b4ef4d233fd0bffe5cb7"
+        },
+        {
+          "id": "mac-retirement",
+          "archive": "mac-retirement-20261215.tar.gz",
+          "prefix": ".",
+          "sha256": "09eab2fcab083b044e55fce4475040baf66111a8684a0a04057ae638d752a555"
+        },
         {
           "id": "device-hub-batched",
           "archive": "device-hub-batched-2026-11-30.tar.gz",

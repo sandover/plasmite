@@ -4,7 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [2.0.4] - 2026-12-15
+
+- New pools default to 4 MiB, up from 1 MiB. Existing pools keep their size. Use `pls pool create NAME --size 1M` for the previous capacity.
+- Local writers do less work when a full pool overwrites old messages. On macOS, a live reader that catches up gives the writer a chance to publish before checking again.
+- On 32-bit ARM, Plasmite computes checksums four bytes at a time. Local JSON reads and writes also avoid temporary copies.
+- Readers now check the entire gap at the end of the pool before wrapping. They report corruption if a partial write left old data in that gap.
 - On Unix, `plasmite serve` handles Ctrl-C cleanly as soon as it publishes its ready file.
+- The MCP server tells agents how to check whether the installed CLI can access the same pool for scripts and continuous monitoring.
 
 ## [2.0.3] - 2026-12-12
 

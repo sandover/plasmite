@@ -13,6 +13,7 @@ const { feedBytes, snapshotTags, InputShapeError, validateSource } = require("./
 const { messageReference } = require("./views");
 const { ERROR_KIND_VALUES, mapDurability, mapErrorKind } = require("./mappings");
 const { readStart, timeoutMillis } = require("./follow");
+const DEFAULT_POOL_SIZE_BYTES = 4 * 1024 * 1024;
 const MAX_FRAME_BYTES = 256 * 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true });
 
@@ -58,8 +59,8 @@ class RemoteClient {
    * @param {number|bigint} sizeBytes
    * @returns {Promise<unknown>}
    */
-  async createPool(pool, options = 1024 * 1024) {
-    const { sizeBytes = 1024 * 1024, about, example } =
+  async createPool(pool, options = DEFAULT_POOL_SIZE_BYTES) {
+    const { sizeBytes = DEFAULT_POOL_SIZE_BYTES, about, example } =
       options !== null && typeof options === "object" ? options : { sizeBytes: options };
     const payload = { pool, size_bytes: Number(sizeBytes), about, example };
     const url = buildUrl(this.baseUrl, ["pools"]);
@@ -598,6 +599,7 @@ async function parseRemoteError(response) {
 }
 
 module.exports = {
+  DEFAULT_POOL_SIZE_BYTES,
   RemoteClient,
   RemotePool,
   remoteError,

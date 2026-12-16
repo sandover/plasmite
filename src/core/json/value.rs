@@ -3,6 +3,7 @@ use super::{ParsedJson, sys};
 use crate::core::error::{Error, ErrorKind};
 use serde::ser::{Error as _, Serialize, SerializeMap, SerializeSeq, Serializer};
 use serde_json::ser::{CharEscape, CompactFormatter, Formatter};
+use std::collections::HashMap;
 
 pub(crate) struct JsonValue<'a> {
     document: &'a ParsedJson,
@@ -30,10 +31,55 @@ impl<'a> JsonValue<'a> {
             return Err(corrupt("invalid collection count"));
         }
         let mut entries = vec![sys::Entry::default(); count];
-        if unsafe { sys::plasmite_json_entries(self.offset, entries.as_mut_ptr(), count) } < 0 {
+        self.read_entries(&mut entries)?;
+        Ok(entries)
+    }
+
+    fn read_entries(&self, entries: &mut [sys::Entry]) -> Result<(), Error> {
+        if unsafe { sys::plasmite_json_entries(self.offset, entries.as_mut_ptr(), entries.len()) }
+            < 0
+        {
             return Err(corrupt("invalid collection"));
         }
-        Ok(entries)
+        Ok(())
+    }
+
+    pub(crate) fn duplicate_keys(&self) -> Result<Option<HashMap<String, usize>>, Error> {
+        if self.kind() != sys::TYPE_OBJECT {
+            return Ok(None);
+        }
+        let count = unsafe { sys::plasmite_json_count(self.offset) };
+        if count < 2 {
+            return Ok(None);
+        }
+        let mut small = [sys::Entry::default(); 4];
+        let large;
+        let entries: &[sys::Entry] = if count <= small.len() {
+            let entries = &mut small[..count];
+            self.read_entries(entries)?;
+            // Four fields need at most six comparisons.
+            if !entries.iter().enumerate().any(|(index, entry)| {
+                entries[..index]
+                    .iter()
+                    .any(|prior| entry_key(prior) == entry_key(entry))
+            }) {
+                return Ok(None);
+            }
+            entries
+        } else {
+            large = self.entries()?;
+            &large
+        };
+        let mut seen = HashMap::new();
+        let mut duplicate = false;
+        for entry in entries {
+            duplicate |= seen.insert(entry_key(entry), entry.offset).is_some();
+        }
+        Ok(duplicate.then(|| {
+            seen.into_iter()
+                .map(|(key, offset)| (key.to_owned(), offset))
+                .collect()
+        }))
     }
 
     pub(crate) fn view(&self) -> sys::ValueView {

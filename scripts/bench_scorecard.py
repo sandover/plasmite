@@ -22,7 +22,9 @@ from bench_plain_loop import FIXTURES
 from performance.scorecard_calls import call_trials
 from performance.scorecard_lan import lan_trials
 from performance.scorecard_tag_wait import trials as paced_trials
-from performance.scorecard_scenarios import CLI_PIPE, RUST_BATCH, RUST_SINGLE, bulk_trials, capacity_trials, idle_trials
+from performance.scorecard_scenarios import (
+    CLI_PIPE, RUST_BATCH, RUST_SINGLE, bulk_trials, capacity_trials, idle_trials, wrap_trials,
+)
 from performance.scorecard_watchers import trials as watcher_trials
 
 
@@ -45,10 +47,11 @@ CALLS = ("cli-call", "runner-start", "mcp-stdio", "mcp-https")
 ADDED_LOOPS = {"tagged-loops": ("tag1", "tag2"), "large-text-loops": ("text256k",)}
 LOOP_LABELS = {"small": "small JSON", "text16k": "16 KiB text", "tag1": "one tag",
                "tag2": "two tags", "text256k": "256 KiB text"}
-SCENARIOS = ("bulk", "loops", *ADDED_LOOPS, "tag-wait", "large-text", *LIVE, "serve-readers", "logs-local", "logs-https", *CALLS, "capacity", "idle", "lan",
+SCENARIOS = ("bulk", "wrap", "loops", *ADDED_LOOPS, "tag-wait", "large-text", *LIVE, "serve-readers", "logs-local", "logs-https", *CALLS, "capacity", "idle", "lan",
              "small-device")
 SCENARIO_TITLES = {
     "bulk": "Sustained feed and follow",
+    "wrap": "Sustained delivery in 1 MiB and 64 MiB pools",
     "loops": "Language bindings",
     "tagged-loops": "Messages with tags",
     "large-text-loops": "Large text in the bindings",
@@ -307,6 +310,21 @@ def pool_scenario(output, builds, args, name):
                 rust = [methods[name] for name in (RUST_SINGLE, RUST_BATCH) if name in methods]
                 for rate in max(rust, key=median):
                     yield row("Rust peak sustained feed and follow", "messages/s", build, rate)
+        elif name == "wrap":
+            for trial in wrap_trials(live_builds, args.rounds, args.smoke, output):
+                print(json.dumps(trial), file=raw)
+                build = trial["build"]
+                label = f'Rust single, {trial["pool_bytes"] >> 20} MiB'
+                yield row(label, "missed messages", build, trial["missed"])
+                if "reason" in trial:
+                    for unit in ("messages/s", "CPU µs/message"):
+                        yield row(label, unit, build, reason=trial["reason"])
+                    continue
+                count = trial["verified"]
+                yield row(label, "messages/s", build, count * 1e9 / trial["elapsed_ns"])
+                cpu = trial["reader_cpu_ns"], trial["writer_cpu_ns"]
+                cost = None if None in cpu else sum(cpu) / count / 1000
+                yield row(label, "CPU µs/message", build, cost, "CPU clock unavailable")
         elif name == "capacity":
             for trial in capacity_trials(live_builds, output, args.smoke):
                 print(json.dumps(trial), file=raw)
@@ -483,7 +501,7 @@ def change(baseline, candidate, unit):
         return f"{proportion} {'slower' if ratio < 1 else 'faster'}"
     if unit == "messages retained" and ratio >= 1:
         return f"{amount(ratio)}× as many"
-    if unit == "% of one core per reader":
+    if unit in ("% of one core per reader", "CPU µs/message"):
         return f"{proportion} {'less' if ratio < 1 else 'more'} CPU"
     return f"{proportion} {'fewer' if ratio < 1 else 'more'}"
 

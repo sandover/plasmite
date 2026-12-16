@@ -13,6 +13,10 @@ Keeping build and publish apart means a failed publish, such as an expired regis
 - **Record as you go.** Put the target, source commit and each run's ID on the release's Ergo task with `ergo result`, so anyone can resume from those facts instead of the newest workflow run.
 - **Act only when authorized.** Honor any review or publication hold, and push, tag or publish only when the person running the release has approved that step.
 
+## Distribution for 2.0.4
+
+Publish 2.0.4 on all channels except npm. The publish workflow checks the resolved version and skips npm for 2.0.4. Leave the delivery workflow's channels blank to check the released packages. The GitHub release includes `build-provenance.txt` with the source revision, build run and SHA-256 hashes of the SDK and Python artifacts. Later releases include the npm archive hash as well.
+
 ## Release steps
 
 Before you start, note the target (`vX.Y.Z`), the previous release tag, and whether this is a dry run or a live release.
@@ -51,7 +55,7 @@ Before you start, note the target (`vX.Y.Z`), the previous release tag, and whet
 
    Stage the SDK, wheel, and assembled npm package from this run using the [scorecard build inputs](../performance/scorecard.md#build-inputs). Copy the downloaded `revision.txt` into each staged build directory and record the package checksums with the run ID on the release task. Build any additional scorecard workers from `release_sha`.
 
-   Ask Brandon which baseline to use. The standing reference is 1.3.0. Use the [release host setup](../performance/scorecard.md#release-hosts). Keep the report in scratch for review and save the raw archives in `../plasmite-evidence`. Add the reviewed report as `docs/performance/scorecard-X.Y.Z.md` and its archive checksums to the catalog after tagging, so those edits can land without changing the tested release commit.
+   Compare the candidate with the immediately preceding published release. Use the [release host setup](../performance/scorecard.md#release-hosts). Keep the report in scratch for review and save the raw archives in `../plasmite-evidence`. Add the reviewed report as `docs/performance/scorecard-X.Y.Z.md` and its archive checksums to the catalog after tagging, so those edits can land without changing the tested release commit.
 
    Before sending the reports to Brandon, have one agent read each changed performance page end to end, including the scorecard, release comparison, index, and any follow-up. Check that figures agree across pages, headings identify what each table measures, and the samples support each slowdown or unsettled result. A change to the candidate commit requires full CI on the new commit. If it changes code or package inputs for a scored release, build and smoke-test the new packages before measuring them.
 

@@ -213,7 +213,7 @@ OpenCode starts a turn and summarizes the message. A message without the `handof
 - **Put the agent's role in `data.from`.** Two Claude Code sessions can share the same client name. The role tells readers which session posted the message.
 - **Give each agent its own key** when agents write through a server. Plasmite records the key name in `meta.sender`, so a shared key gives all writes the same sender.
 - **Use tags for topics** such as `handoff`, `instruction` and `error`, so each reader asks only for what it needs.
-- **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`. The default is 1 MiB.
+- **Use one pool per project,** sized for the history your agents should be able to read back: `pls pool create project --size 8M`. The default is 4 MiB.
 - **Retry a feed with care.** A feed that failed with a connection error may have been stored anyway. Give important messages an `id` in `data` so readers can spot a duplicate.
 
 ## The tools

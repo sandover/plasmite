@@ -41,6 +41,17 @@ pub struct NotifyHandle {
 }
 
 impl NotifyHandle {
+    #[cfg(target_os = "macos")]
+    pub(super) fn caught_up_since_wait(&self, next: u64) -> bool {
+        let Source::Progress { watch, observed } = &self.inner else {
+            return false;
+        };
+        // The reader consumed more messages since opening or waking, and
+        // the writer hasn't signaled another one yet.
+        let last = next - 1;
+        last != *observed && watch.generation() == last
+    }
+
     fn observed_progress(&self) -> Option<u64> {
         match self.inner {
             Source::Progress { observed, .. } => Some(observed),

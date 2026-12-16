@@ -360,7 +360,7 @@ _LIB.pls_internal_pool_feed_many_builders.argtypes = [
 _LIB.pls_internal_pool_feed_many_builders.restype = c_int
 
 
-DEFAULT_POOL_SIZE_BYTES = 1024 * 1024
+DEFAULT_POOL_SIZE_BYTES = 4 * 1024 * 1024
 _UINT64_MAX = (1 << 64) - 1
 
 

@@ -2079,7 +2079,9 @@ async fn create_pool(
 ) -> Result<Response, HttpError> {
     let grant = authorize_write(&headers, &state)?;
     let pool_ref = pool_ref_from_request(&payload.pool)?;
-    let size_bytes = payload.size_bytes.unwrap_or(1024 * 1024);
+    let size_bytes = payload
+        .size_bytes
+        .unwrap_or(plasmite::api::DEFAULT_POOL_SIZE);
     let options = PoolOptions::new(size_bytes).with_description(payload.description);
     let client = state.client.clone();
     let info = state

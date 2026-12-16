@@ -1,5 +1,4 @@
 //! Public Rust handles for local and remote pools.
-use super::internal::LocalPoolTransport;
 use super::message::FeedReceipt;
 use super::message::ReadStart;
 use super::{
@@ -8,7 +7,7 @@ use super::{
     UdpFollow, UdpPool, UdpStreamEvent, select_view,
 };
 use crate::abi_remote::RemoteFrames;
-use crate::view::MessageView;
+use crate::view::{JsonWriter, MessageView};
 use crate::{Error, ErrorKind};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -307,6 +306,14 @@ impl Writer<'_> {
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
+        if let Storage::Local(local) = &self.pool.storage {
+            let body = JsonWriter::encode(data)?
+                .finish_receipt_body(&tags, self.pool.source.as_deref())?;
+            let receipt = local
+                .writer()?
+                .append_prepared_text(&body, self.durability)?;
+            return Ok(Some(receipt.into()));
+        }
         let view = MessageView::encode_text_value(data, &tags, self.pool.source.as_deref())?;
         self.feed_view(view)
     }
@@ -326,17 +333,24 @@ impl Writer<'_> {
             .iter()
             .map(String::as_str)
             .collect::<Vec<_>>();
-        let encoded = values
-            .iter()
-            .map(|value| MessageView::encode_text_value(value, &tags, self.pool.source.as_deref()))
-            .collect::<Result<Vec<_>, Error>>()?;
+        let source = self.pool.source.as_deref();
         let receipts = match &self.pool.storage {
             Storage::Local(local) => {
+                let bodies = values
+                    .iter()
+                    .map(|value| JsonWriter::encode(value)?.finish_receipt_body(&tags, source))
+                    .collect::<Result<Vec<_>, Error>>()?;
                 local
                     .writer()?
-                    .feed_received_batch(&encoded, self.durability, None)?
+                    .append_prepared_text_batch(&bodies, self.durability)?
             }
-            Storage::Remote(remote) => remote.feed_many_views(&encoded, self.durability)?,
+            Storage::Remote(remote) => {
+                let encoded = values
+                    .iter()
+                    .map(|value| MessageView::encode_text_value(value, &tags, source))
+                    .collect::<Result<Vec<_>, Error>>()?;
+                remote.feed_many_views(&encoded, self.durability)?
+            }
             Storage::Udp(_) => unreachable!("UDP was rejected before encoding"),
         };
         Ok(receipts.into_iter().map(Receipt::from).collect())
@@ -345,6 +359,17 @@ impl Writer<'_> {
     pub fn feed_json(&self, data: &[u8]) -> Result<Option<Receipt>, Error> {
         let tags = self.tags.as_deref().unwrap_or_default();
         let tags = tags.iter().map(String::as_str).collect::<Vec<_>>();
+        if let Storage::Local(local) = &self.pool.storage {
+            let body = crate::view::text::checked_json_feed_body(
+                data,
+                &tags,
+                self.pool.source.as_deref(),
+            )?;
+            let receipt = local
+                .writer()?
+                .append_prepared_text(&body, self.durability)?;
+            return Ok(Some(receipt.into()));
+        }
         self.feed_view(MessageView::from_text_json(
             data,
             &tags,

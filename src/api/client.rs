@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 
 pub type ApiResult<T> = Result<T, Error>;
 
-pub const DEFAULT_POOL_SIZE: u64 = 1024 * 1024;
+pub const DEFAULT_POOL_SIZE: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PoolRef {

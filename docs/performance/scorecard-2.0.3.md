@@ -32,6 +32,8 @@ We built 2.0.2 twice on the Mac, changing only `serde_json` from 1.0.149 to 1.0.
 
 ## Throughput, latency and storage
 
+The [physical Raspberry Pi 2 follow-up](raspberry-pi-2.md) compares 2.0.3 on 32-bit ARM with the saved Mac runs for bulk throughput, language loops and live delivery.
+
 Each row gives the median and range across three paired rounds. The Rust writer uses the faster of single writes and batches of 64 for each build. The waiting reader checks five messages per second. Log catch-up measures how long the CLI takes to read and verify 10,000 saved 16 KiB lines.
 
 | Host and workload | 2.0.2 | 2.0.3 |
@@ -58,6 +60,23 @@ Each row gives the median and range across three paired rounds. The Rust writer 
 | Capped Debian VM, HTTPS logs, s | 3.602 [3.596–3.914] | 4.183 [3.984–4.797] |
 
 We counted retained messages once per build for each pool size and payload. Both versions fit 793 messages of 1 KiB JSON, 60 of 16 KiB text or three 192 KiB PNGs in 1 MiB. An 8 MiB pool held 30 messages of 256 KiB text.
+
+## Pool size and live delivery on Mac
+
+The default 1 MiB pool delivered **8–9% fewer messages per second** and used **9–11% more CPU time per message** than the 64 MiB pool. The live reader verified all 1.2 million messages across both sets of trials.
+
+On December 15, 2026 we ran the [wrap scenario](scorecard.md#workloads) on the physical M5 Pro Mac (48 GiB, macOS 27.2.1, APFS). Both sizes used 2.0.3. One Rust process wrote 100,000 small JSON messages individually at fast durability. A second process checked each sequence and payload. The throughput clock ends when both finish. CPU time sums the writer’s feed loop and the reader’s verification loop. Values are medians [minimum–maximum] of three rounds per set, reversing size order in the middle round.
+
+| Set | Pool | Messages/s | CPU µs/message | Missed |
+|---|---:|---:|---:|---:|
+| First | 1 MiB | 94,270 [91,988–97,217] | 14.80 [14.19–15.15] | 0 |
+| First | 64 MiB | 103,200 [103,002–103,464] | 13.38 [13.38–13.63] | 0 |
+| Recheck | 1 MiB | 102,008 [97,595–103,624] | 14.13 [13.96–14.62] | 0 |
+| Recheck | 64 MiB | 111,430 [109,974–114,196] | 12.98 [12.28–13.15] | 0 |
+
+After the stop record at sequence 100,001, every 1 MiB pool started at 96,829. Every 64 MiB pool still started at 1. This comparison includes the work of overwriting old messages. It cannot isolate that cost from other effects of pool size.
+
+Compare sizes within each set. The desktop was active, the power source changed around the first run and the recheck ran on battery in Low Power Mode. Absolute rates were below the earlier single-message release runs. The peak figure above uses batches of 64. The [catalog](catalog.json) dataset `release-scorecard-2.0.3 mac-wrap` includes both sets, the driver patch and the one-build invocation.
 
 ## Where the results varied
 

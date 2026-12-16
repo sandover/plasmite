@@ -694,6 +694,12 @@ impl Pool {
 
     /// Fail if the path no longer names this opened pool instance.
     pub fn check_current_path(&self) -> Result<(), Error> {
+        #[cfg(unix)]
+        {
+            // The open file keeps its cached device and inode alive.
+            require_path_identity(self.file_identity, &self.path)
+        }
+        #[cfg(windows)]
         require_current_path(&self.file, &self.path)
     }
 
@@ -2230,8 +2236,12 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("pool.plasmite");
         let mut pool = Pool::create(&path, PoolOptions::new(64 * 1024)).expect("create");
+        pool.check_current_path().expect("original path");
         std::fs::rename(&path, dir.path().join("old.plasmite")).expect("rename");
         let _replacement = Pool::create(&path, PoolOptions::new(64 * 1024)).expect("replacement");
+        assert!(
+            matches!(pool.check_current_path(), Err(error) if error.kind() == ErrorKind::NotFound)
+        );
         assert!(matches!(pool.append_lock(), Err(error) if error.kind() == ErrorKind::NotFound));
         let body = br#"{"meta":{"tags":[]},"data":{}}"#;
         assert!(

@@ -28,7 +28,7 @@ fn main() -> Result<(), plasmite::Error> {
 }
 ```
 
-`follow` fixes its position before it returns, so `recv` sees the feed that comes after it. A reader can outlive the pool handle that opened it. `Pool::open("events")` opens an existing pool in the default directory, `~/.plasmite/pools`, and a path such as `./events.plasmite` chooses the file directly. `create(true)` makes a missing pool at 1 MiB. Use `Client::new().with_pool_dir(path)` for another directory, and `client.create_pool(name, PoolOptions::new(size_bytes))` to choose a size.
+`follow` fixes its position before it returns, so `recv` sees the feed that comes after it. A reader can outlive the pool handle that opened it. `Pool::open("events")` opens an existing pool in the default directory, `~/.plasmite/pools`, and a path such as `./events.plasmite` chooses the file directly. `create(true)` makes a missing pool at 4 MiB. Use `Client::new().with_pool_dir(path)` for another directory, and `client.create_pool(name, PoolOptions::new(size_bytes))` to choose a size.
 
 The [API examples](https://github.com/sandover/plasmite/blob/main/docs/api-examples.md) compare opening a pool, resuming, and waiting for a tagged reply across languages.
 

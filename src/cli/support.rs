@@ -103,7 +103,7 @@ pub(crate) fn parse_remote_pool_target(input: &str) -> Result<PoolTarget, Error>
     })
 }
 
-pub(crate) const DEFAULT_POOL_SIZE: u64 = 1024 * 1024;
+pub(crate) use plasmite::api::DEFAULT_POOL_SIZE;
 pub(crate) const DEFAULT_MAX_BODY_BYTES: u64 = 1024 * 1024;
 
 pub(crate) fn add_missing_pool_hint(err: Error, input: &str) -> Error {

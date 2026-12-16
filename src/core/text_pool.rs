@@ -70,18 +70,28 @@ fn extend_crc32c(crc: u32, bytes: &[u8]) -> u32 {
         // The runtime feature check covers every instruction in crc_x86.
         return unsafe { crc_x86(crc, bytes) };
     }
-    const TABLE: [u32; 256] = make_crc_table();
-    bytes.iter().fold(crc, |crc, &byte| {
-        TABLE[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
+    crc_software(crc, bytes)
+}
+
+fn crc_software(mut crc: u32, bytes: &[u8]) -> u32 {
+    // Each table accounts for one byte and the zero bytes that follow it.
+    // Four independent lookups replace four dependent byte updates.
+    static SHIFT: [[u32; 256]; 4] = make_crc_shift(4);
+    let (words, tail) = bytes.as_chunks::<4>();
+    for word in words {
+        crc = shift_crc(&SHIFT, crc ^ u32::from_le_bytes(*word));
+    }
+    let table = &SHIFT[3];
+    tail.iter().fold(crc, |crc, &byte| {
+        table[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
     })
 }
 
 #[cfg(target_arch = "aarch64")]
 const CRC_BLOCK: usize = 1024;
 
-// Build the linear transform for appending CRC_BLOCK zero bytes.
-#[cfg(target_arch = "aarch64")]
-const fn make_crc_block_shift() -> [[u32; 256]; 4] {
+// Build the linear transform for appending len zero bytes.
+const fn make_crc_shift(len: usize) -> [[u32; 256]; 4] {
     let byte_table = make_crc_table();
     let mut shift = [[0; 256]; 4];
     let mut byte = 0;
@@ -90,7 +100,7 @@ const fn make_crc_block_shift() -> [[u32; 256]; 4] {
         while bit < 8 {
             let mut crc = 1 << (8 * byte + bit);
             let mut n = 0;
-            while n < CRC_BLOCK {
+            while n < len {
                 crc = byte_table[(crc & 255) as usize] ^ (crc >> 8);
                 n += 1;
             }
@@ -108,14 +118,12 @@ const fn make_crc_block_shift() -> [[u32; 256]; 4] {
     shift
 }
 
-#[cfg(target_arch = "aarch64")]
-fn shift_crc_block(crc: u32) -> u32 {
-    static SHIFT: [[u32; 256]; 4] = make_crc_block_shift();
+fn shift_crc(shift: &[[u32; 256]; 4], crc: u32) -> u32 {
     let [a, b, c, d] = crc.to_le_bytes();
-    SHIFT[0][usize::from(a)]
-        ^ SHIFT[1][usize::from(b)]
-        ^ SHIFT[2][usize::from(c)]
-        ^ SHIFT[3][usize::from(d)]
+    shift[0][usize::from(a)]
+        ^ shift[1][usize::from(b)]
+        ^ shift[2][usize::from(c)]
+        ^ shift[3][usize::from(d)]
 }
 
 #[cfg(target_arch = "aarch64")]
@@ -138,7 +146,8 @@ fn crc_arm(mut crc: u32, bytes: &[u8]) -> u32 {
         }
         // Appending a block shifts the previous checksum, then XORs the
         // block's checksum computed from zero.
-        crc = shift_crc_block(shift_crc_block(crc) ^ second) ^ third;
+        static SHIFT: [[u32; 256]; 4] = make_crc_shift(CRC_BLOCK);
+        crc = shift_crc(&SHIFT, shift_crc(&SHIFT, crc) ^ second) ^ third;
     }
     let (words, tail) = tail.as_chunks::<8>();
     let crc = words
@@ -147,20 +156,22 @@ fn crc_arm(mut crc: u32, bytes: &[u8]) -> u32 {
     tail.iter().fold(crc, |crc, &byte| __crc32cb(crc, byte))
 }
 
-#[cfg(all(test, target_arch = "aarch64"))]
 #[test]
-fn parallel_crc_matches_byte_checksums() {
+fn crc_paths_match_byte_checksums() {
     let bytes: Vec<_> = (0..65_537u32)
         .map(|index| (index.wrapping_mul(419) ^ (index >> 7)) as u8)
         .collect();
     let table = make_crc_table();
     for start in 0..9 {
-        for length in [0, 1, 7, 8, 9, 255, 256, 3071, 3072, 3073, 16_384, 65_528] {
+        for length in [
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 255, 256, 3071, 3072, 3073, 16_384, 65_528,
+        ] {
             let input = &bytes[start..start + length];
             for seed in [!0, 0xe306_9283] {
                 let expected = input.iter().fold(seed, |crc, &byte| {
                     table[((crc as u8) ^ byte) as usize] ^ (crc >> 8)
                 });
+                assert_eq!(crc_software(seed, input), expected);
                 assert_eq!(
                     extend_crc32c(seed, input),
                     expected,
@@ -382,8 +393,7 @@ impl Layout {
         &self,
         raw: &[u8],
     ) -> Result<(PoolHeader, Option<usize>), Error> {
-        let (_, control) = self.controls(raw)?;
-        let header = self.to_header(control)?;
+        let (_, control, header) = self.controls(raw)?;
         let last = control
             .last
             .0
@@ -392,21 +402,24 @@ impl Layout {
         Ok((header, last))
     }
 
-    fn controls(&self, raw: &[u8]) -> Result<(usize, Control), Error> {
+    fn controls(&self, raw: &[u8]) -> Result<(usize, Control, PoolHeader), Error> {
         let load = |slot| {
             let block = raw.get(CONTROLS + slot * CONTROL..CONTROLS + (slot + 1) * CONTROL)?;
             let control = Control::decode(block)?;
-            self.to_header(control).ok()?;
-            Some(control)
+            Some((control, self.to_header(control).ok()?))
         };
         match (load(0), load(1)) {
-            (Some(a), Some(b)) if a.generation.0 > b.generation.0 && a.newest.0 >= b.newest.0 => {
-                Ok((0, a))
+            (Some((a, header)), Some((b, _)))
+                if a.generation.0 > b.generation.0 && a.newest.0 >= b.newest.0 =>
+            {
+                Ok((0, a, header))
             }
-            (Some(a), Some(b)) if a.generation.0 < b.generation.0 && a.newest.0 <= b.newest.0 => {
-                Ok((1, b))
+            (Some((a, _)), Some((b, header)))
+                if a.generation.0 < b.generation.0 && a.newest.0 <= b.newest.0 =>
+            {
+                Ok((1, b, header))
             }
-            (Some(a), Some(b)) if a == b => Ok((0, a)),
+            (Some((a, header)), Some((b, _))) if a == b => Ok((0, a, header)),
             (Some(_), Some(_)) => Err(corrupt("conflicting plaintext pool controls")),
             (Some(_), None) | (None, Some(_)) => Err(corrupt(
                 "plaintext pool has one valid control; export verified history into a new pool",
@@ -449,8 +462,7 @@ impl Layout {
     }
 
     fn validated_controls(&self, raw: &[u8]) -> Result<(usize, Control, PoolHeader), Error> {
-        let (active, control) = self.controls(raw)?;
-        let header = self.to_header(control)?;
+        let (active, control, header) = self.controls(raw)?;
         if header.oldest_seq != 0 {
             let last = (control.last.0 - header.ring_offset) as usize;
             if !matches!(read_frame(raw, header, last, false)?,
@@ -587,7 +599,7 @@ fn publish_records(
 ) -> Result<PoolHeader, Error> {
     let mut generation = control.generation.0;
     let mut retired = None;
-    if !plan.drops.is_empty() {
+    if plan.retired_bytes != 0 {
         let remaining = (plan.next_header.oldest_seq != plan.seq).then_some(control.last.0);
         let tail = if remaining.is_some() {
             plan.next_header.tail_off
@@ -605,10 +617,12 @@ fn publish_records(
         };
         let first = next_generation(generation)?;
         let second = next_generation(first)?;
-        retired = Some((
-            Control::from_header(reduced, first, remaining).encode(),
-            Control::from_header(reduced, second, remaining).encode(),
-        ));
+        let mut block = Control::from_header(reduced, first, remaining).fields();
+        let first_block = seal_control(block);
+        // Only the generation and checksum differ between the two slots.
+        let at = CONTROL_FIELDS[0];
+        write_decimal(&mut block[at..at + 20], second);
+        retired = Some((first_block, seal_control(block)));
         generation = second;
     }
     let ring = header.ring_offset as usize;
@@ -639,15 +653,20 @@ fn publish_records(
         #[cfg(test)]
         interrupt_append("retired");
     }
-    for drop in &plan.drops {
-        let from = ring + drop.offset;
-        let until = from + drop.len;
+    // Clear only the parts of the retired span the new records do not cover.
+    let mut left = plan.retired_bytes;
+    let mut from = ring + header.tail_off as usize;
+    while left > 0 {
+        let len = left.min(ring + header.ring_size as usize - from);
+        let until = from + len;
         if from < start {
             raw[from..until.min(start)].fill(b' ');
         }
         if until > end {
             raw[from.max(end)..until].fill(b' ');
         }
+        left -= len;
+        from = ring;
     }
     if let Some(wrap) = plan.wrap_offset {
         raw[ring + wrap..ring + header.ring_size as usize].fill(b' ');
@@ -735,6 +754,10 @@ impl Control {
     }
 
     fn encode(self) -> [u8; CONTROL] {
+        seal_control(self.fields())
+    }
+
+    fn fields(self) -> [u8; CONTROL] {
         let mut block = [b' '; CONTROL];
         block[..CONTROL_JSON.len()].copy_from_slice(CONTROL_JSON);
         block[CONTROL - 1] = b'\n';
@@ -749,8 +772,6 @@ impl Control {
         for (at, value) in CONTROL_FIELDS.into_iter().zip(values) {
             write_decimal(&mut block[at..at + 20], value.0);
         }
-        let crc = crc32c(&block);
-        write_hex(&mut block[CONTROL_CRC..CONTROL_CRC + 8], crc);
         block
     }
 
@@ -778,6 +799,12 @@ impl Control {
             last: last?,
         })
     }
+}
+
+fn seal_control(mut block: [u8; CONTROL]) -> [u8; CONTROL] {
+    let crc = crc32c(&block);
+    write_hex(&mut block[CONTROL_CRC..CONTROL_CRC + 8], crc);
+    block
 }
 
 fn write_control(raw: &mut [u8], slot: usize, bytes: &[u8; CONTROL]) {
@@ -944,9 +971,11 @@ pub(crate) fn frame_len(payload: usize) -> Option<usize> {
     )
 }
 
+// Twenty sequence digits and a thirty-byte timestamp, plus the JSON syntax.
+const MAX_LINE_PREFIX: usize = 68;
+
 pub(crate) struct LinePrefix {
-    // Twenty sequence digits and a thirty-byte timestamp, plus the JSON syntax.
-    bytes: [u8; 68],
+    bytes: [u8; MAX_LINE_PREFIX],
     len: usize,
 }
 
@@ -957,25 +986,20 @@ impl LinePrefix {
 }
 
 pub(crate) fn line_prefix(seq: u64, time: u64) -> Result<LinePrefix, Error> {
-    let mut bytes = [0; 68];
+    let mut bytes = [0; MAX_LINE_PREFIX];
     let mut output = bytes.as_mut_slice();
     write!(output, r#"{{"seq":{seq},"time":""#).expect("sequence fits in line prefix");
     crate::api::write_ts(time, &mut output)?;
     output
         .write_all(b"\",")
         .expect("suffix fits in line prefix");
-    let len = 68 - output.len();
+    let len = MAX_LINE_PREFIX - output.len();
     Ok(LinePrefix { bytes, len })
 }
 
-pub(crate) fn record_len_for_body(body: &[u8], seq: u64, time: u64) -> Option<usize> {
-    frame_len(
-        line_prefix(seq, time)
-            .ok()?
-            .as_bytes()
-            .len()
-            .checked_add(body.len().checked_sub(1)?)?,
-    )
+pub(crate) fn max_record_len(body: &[u8]) -> Option<usize> {
+    // The stored prefix replaces the opening brace of the body.
+    frame_len(MAX_LINE_PREFIX.checked_add(body.len().checked_sub(1)?)?)
 }
 
 const PREFIX_JSON: &[u8; PREFIX] = br#"{"kind":"message","seq":"00000000000000000000","time_ns":"00000000000000000000","body_bytes":"00000000000000000000","body_crc32c":"00000000","header_crc32c":"00000000"}"#;
@@ -984,7 +1008,11 @@ const BODY_CRC: usize = 131;
 const HEADER_CRC: usize = 158;
 
 fn write_decimal(bytes: &mut [u8], mut value: u64) {
+    bytes.fill(b'0');
     for byte in bytes.iter_mut().rev() {
+        if value == 0 {
+            break;
+        }
         *byte = b'0' + (value % 10) as u8;
         value /= 10;
     }
@@ -999,7 +1027,14 @@ fn read_decimal(bytes: &[u8]) -> Option<u64> {
     };
     // Nineteen remaining decimal digits always fit into u64.
     let mut value = 0u64;
-    for &byte in last {
+    // Most offsets and sequences occupy only the last few digits.
+    let mut digits = last;
+    if high == 0 {
+        while let Some(rest) = digits.strip_prefix(b"0000") {
+            digits = rest;
+        }
+    }
+    for &byte in digits {
         let n = byte.wrapping_sub(b'0');
         if n > 9 {
             return None;
@@ -1031,12 +1066,16 @@ fn read_hex(bytes: &[u8]) -> Option<u32> {
 }
 
 fn verify_fixed_crc<const N: usize>(raw: &[u8; N], at: usize) -> Option<()> {
-    let expected = read_hex(&raw[at..at + 8])?;
     let mut scratch = *raw;
     scratch[at..at + 8].fill(b'0');
-    (crc32c(&scratch) == expected).then_some(())
+    // Match the canonical lowercase bytes without branching on each hex digit.
+    let mut expected = [0; 8];
+    write_hex(&mut expected, crc32c(&scratch));
+    (raw[at..at + 8] == expected).then_some(())
 }
 
+// Let the compiler specialize the comparisons for the two fixed layouts.
+#[inline]
 fn fixed_fields(raw: &[u8], template: &[u8], decimals: &[usize], checksums: &[usize]) -> bool {
     let mut start = 0;
     for (at, width) in decimals
@@ -1086,6 +1125,11 @@ pub(crate) fn read_frame_with_limit(
     let end = ring + header.ring_size as usize;
     let start = ring + offset;
     if end - start < MIN_RECORD || raw[start] == b' ' {
+        // A torn write can leave the start of the wrap blank but old
+        // records in its final sector. Only skip a complete run of spaces.
+        if !raw[start..end].iter().all(|&byte| byte == b' ') {
+            return Ok(ReadResult::FellBehind);
+        }
         return Ok(ReadResult::Wrap);
     }
     let prefix = raw[start..start + PREFIX].as_array::<PREFIX>().unwrap();
@@ -1289,7 +1333,7 @@ mod tests {
         }
         drop(pool);
         let mut raw = std::fs::read(&path).unwrap();
-        let (slot, mut control) = Layout::open(&raw).unwrap().controls(&raw).unwrap();
+        let (slot, mut control, _) = Layout::open(&raw).unwrap().controls(&raw).unwrap();
         control.last = control.tail;
         write_control(&mut raw, slot, &control.encode());
         std::fs::write(&path, raw).unwrap();
@@ -1593,6 +1637,65 @@ mod tests {
     }
 
     #[test]
+    fn retirement_crosses_padding_and_clears_the_partial_record() {
+        let layout = Layout::create(MIN_FILE).unwrap();
+        let mut raw = vec![b' '; MIN_FILE as usize];
+        layout
+            .initialize(&mut raw, &PoolDescription::default(), 0)
+            .unwrap();
+        let small = br#"{"meta":{"tags":[]},"data":{"value":"small"}}"#;
+        let time = 1_797_366_000_000_000_000;
+        let width = PreparedRecord::new(1, time, small).unwrap().width;
+        let capacity = layout.header.ring_size as usize / width;
+        // Leave one old record before the wrap padding, with the rest at zero.
+        for _ in 0..2 * capacity - 1 {
+            layout.append(&mut raw, small, time, false).unwrap();
+        }
+        let old = layout.header(&raw).unwrap();
+        assert_eq!(old.head_off, old.tail_off);
+        let larger =
+            serde_json::to_vec(&json!({"meta":{"tags":[]},"data":{"value":"x".repeat(128)}}))
+                .unwrap();
+        let header = layout
+            .append(&mut raw, &larger, time, true)
+            .unwrap()
+            .unwrap();
+        assert_eq!(header.oldest_seq, old.oldest_seq + 3);
+        let ring = &raw[header.ring_offset as usize..];
+        assert!(ring[old.tail_off as usize..].iter().all(|&b| b == b' '));
+        assert!(header.head_off < header.tail_off);
+        assert!(
+            ring[header.head_off as usize..header.tail_off as usize]
+                .iter()
+                .all(|&b| b == b' ')
+        );
+        let (_, last) = layout.header_with_last(&raw).unwrap();
+        validate_records(header, last, &raw).unwrap();
+    }
+
+    #[test]
+    fn wrap_requires_spaces_to_the_end_of_the_ring() {
+        let mut file = vec![b' '; 32768];
+        let header = geometry(file.len() as u64).unwrap();
+        let end = (header.ring_offset + header.ring_size) as usize;
+        for remaining in [64, 4096] {
+            let offset = header.ring_size as usize - remaining;
+            file[end - 1] = b' ';
+            assert!(matches!(
+                read_frame(&file, header, offset, true),
+                Ok(ReadResult::Wrap)
+            ));
+            file[end - 1] = b'x';
+            for check_body in [false, true] {
+                assert!(matches!(
+                    read_frame(&file, header, offset, check_body),
+                    Ok(ReadResult::FellBehind)
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn corrupt_length_is_rejected_even_with_a_valid_prefix_checksum() {
         let mut file = vec![b' '; 32768];
         let header = geometry(file.len() as u64).unwrap();
@@ -1616,6 +1719,39 @@ mod tests {
                 };
                 assert_eq!(error.kind(), ErrorKind::Corrupt);
             }
+        }
+    }
+
+    #[test]
+    fn longest_identity_matches_the_batch_size_bound() {
+        let prefix = line_prefix(u64::MAX, u64::MAX).unwrap();
+        assert_eq!(prefix.as_bytes().len(), MAX_LINE_PREFIX);
+        for len in 1..=128 {
+            assert_eq!(
+                max_record_len(&[0; 128][..len]),
+                frame_len(prefix.as_bytes().len() + len - 1)
+            );
+        }
+    }
+
+    #[test]
+    fn decimal_fields_reject_invalid_digits_and_overflow() {
+        for i in 0..20 {
+            let mut field = [b'0'; 20];
+            field[i] = b'x';
+            assert_eq!(read_decimal(&field), None);
+        }
+        assert_eq!(read_decimal(b"18446744073709551616"), None);
+        assert_eq!(read_decimal(b"20000000000000000000"), None);
+    }
+
+    #[test]
+    fn decimal_fields_replace_all_twenty_digits() {
+        let mut field = [b'9'; 20];
+        for value in [0, 1, 10, 12345, u64::MAX, 42] {
+            write_decimal(&mut field, value);
+            assert_eq!(field, format!("{value:020}").as_bytes());
+            assert_eq!(read_decimal(&field), Some(value));
         }
     }
 

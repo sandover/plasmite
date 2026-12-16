@@ -4,7 +4,6 @@ const { ERROR_KIND_VALUES } = require('./mappings');
 const { parseTimeNs } = require('./message');
 const fs = require('node:fs');
 const path = require('node:path');
-const { brotliDecompressSync } = require('node:zlib');
 const types = require('node:util').types;
 const { createMessageView, messageReference, valueReference } = require('./views');
 const { inputHelpers, snapshotTags, InputWalker, bytesOf } = require('./input');
@@ -21,8 +20,8 @@ function core() {
   if (runtime) return runtime;
   // No await precedes input capture. A cold call pays compilation once; warm
   // callers copy directly into private linear memory before returning a Promise.
-  const packed = fs.readFileSync(path.join(__dirname, 'portable', 'plasmite_core.wasm.br'));
-  const module = new WebAssembly.Module(brotliDecompressSync(packed));
+  const wasmBytes = fs.readFileSync(path.join(__dirname, 'portable', 'plasmite_core.wasm'));
+  const module = new WebAssembly.Module(wasmBytes);
   if (WebAssembly.Module.imports(module).length) throw new Error('portable core must have no runtime imports');
   const wasm = new WebAssembly.Instance(module, {}).exports;
   if (wasm.portable_version() !== 1) throw new Error('unsupported portable core version');

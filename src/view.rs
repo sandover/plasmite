@@ -46,7 +46,7 @@ impl MessageView {
     /// Reserved encoded-storage bytes, excluding owner and lookup metadata.
     /// Shared children and forwarded messages retain the same backing storage.
     pub fn retained_bytes(&self) -> usize {
-        self.snapshot.text.body.capacity()
+        self.snapshot.text.retained_bytes()
     }
 
     /// Whether JSON conversion preserves every native scalar in binary64 runtimes.
@@ -115,7 +115,7 @@ impl MessageView {
     }
 
     pub(crate) fn snapshot_bytes(&self) -> &[u8] {
-        &self.snapshot.text.body
+        self.snapshot.text.body()
     }
 
     pub(crate) fn from_snapshot(bytes: Vec<u8>, seq: u64, time: u64) -> Result<Self, Error> {
@@ -170,51 +170,13 @@ impl MessageView {
             .collect()
     }
 
-    fn raw_entries(&self, offset: usize) -> Result<Vec<sys::Entry>, Error> {
-        let text = self.text_snapshot();
-        let root = text.parsed.root();
-        let node = root + offset;
-        let mut entries = text.parsed.value().child(node).entries()?;
-        if node == text.meta && text.types != 0 {
-            entries.retain(|entry| entry.offset != text.types);
-        }
-        for entry in &mut entries {
-            entry.offset -= root;
-        }
-        Ok(entries)
-    }
-    fn find_duplicate_keys(&self, offset: usize) -> Result<Option<HashMap<String, usize>>, Error> {
-        if self.node(offset).kind != sys::TYPE_OBJECT {
-            return Ok(None);
-        }
-        let entries = self.raw_entries(offset)?;
-        if entries.len() < 2 {
-            return Ok(None);
-        }
-        let mut seen = HashMap::new();
-        let mut duplicate = false;
-        for entry in entries {
-            let key = unsafe {
-                std::str::from_utf8_unchecked(std::slice::from_raw_parts(
-                    entry.key.cast(),
-                    entry.key_len,
-                ))
-            };
-            duplicate |= seen.insert(key, entry.offset).is_some();
-        }
-        Ok(duplicate.then(|| {
-            seen.into_iter()
-                .map(|(key, offset)| (key.to_owned(), offset))
-                .collect()
-        }))
-    }
-
     fn text_duplicate_keys(&self, offset: usize) -> Result<Option<HashMap<String, usize>>, Error> {
         let text = self.text_snapshot();
-        if offset != 0 && text.parsed.root() + offset != text.meta {
-            return self.find_duplicate_keys(offset);
+        let node = text.parsed.root() + offset;
+        if offset == 0 || node == text.meta {
+            return Ok(None);
         }
-        Ok(None)
+        text.parsed.value().child(node).duplicate_keys()
     }
 
     fn node(&self, offset: usize) -> sys::ValueView {
@@ -426,7 +388,6 @@ impl NodeCursor {
             if root + self.offset == text.meta && entry.offset == text.types {
                 continue;
             }
-            entry.offset -= root;
             let key = if entry.key.is_null() {
                 None
             } else {
@@ -442,7 +403,7 @@ impl NodeCursor {
             {
                 continue;
             }
-            return Ok(Some((key, entry.offset)));
+            return Ok(Some((key, entry.offset - root)));
         }
     }
 }
@@ -490,6 +451,62 @@ mod tests {
         assert_eq!(data.len().unwrap(), 1);
         assert_eq!(data.iter().unwrap().count(), 1);
         assert_eq!(data.decode::<Reading>().unwrap().temperature, 2);
+    }
+
+    #[test]
+    fn duplicate_detection_compares_decoded_keys_in_small_and_large_objects() {
+        for (input, keys) in [
+            (
+                br#"{"meta":{"tags":[]},"data":{"a":1,"b":2,"\u0061":3}}"#.as_slice(),
+                vec!["b", "a"],
+            ),
+            (
+                br#"{"meta":{"tags":[]},"data":{"a":1,"b":2,"c":4,"\u0061":3,"d":5}}"#.as_slice(),
+                vec!["b", "c", "a", "d"],
+            ),
+        ] {
+            let view =
+                MessageView::from_text_body(input.to_vec(), 1, 0, text::CANONICAL_TEXT).unwrap();
+            let data = view.data();
+            assert_eq!(data.len().unwrap(), keys.len());
+            let entries = data.entries().unwrap();
+            assert!(entries.iter().map(|(key, _)| key.unwrap()).eq(keys));
+            assert_eq!(data.get("a").unwrap().unwrap().integer(), Some(3));
+            assert_eq!(
+                entries
+                    .iter()
+                    .find(|(key, _)| *key == Some("a"))
+                    .unwrap()
+                    .1
+                    .integer(),
+                Some(3)
+            );
+        }
+    }
+
+    #[test]
+    fn metadata_iteration_hides_byte_types() {
+        let view = MessageView::from_text_body(
+            br#"{"meta":{"tags":[],"types":{"/data/b":"bytes/base64"},"sender":"device"},"data":{"b":"AP8="}}"#.to_vec(),
+            1,
+            0,
+            text::CANONICAL_TEXT,
+        )
+        .unwrap();
+        let meta = view.root().get("meta").unwrap().unwrap();
+        assert_eq!(meta.len().unwrap(), 2);
+        assert!(meta.get("types").unwrap().is_none());
+        assert!(
+            meta.entries()
+                .unwrap()
+                .into_iter()
+                .map(|(key, _)| key.unwrap())
+                .eq(["tags", "sender"])
+        );
+        assert_eq!(
+            view.data().get("b").unwrap().unwrap().span(),
+            Some(&[0, 255][..])
+        );
     }
 
     use super::*;

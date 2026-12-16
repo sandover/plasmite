@@ -270,6 +270,20 @@ jobs:
           cache-dependency-path: bindings/node/package-lock.json
       - run: cd bindings/node && npm ci
         if: matrix.build_node && matrix.sdk_platform != 'windows_arm64'
+      # ARM tests can relink the CLI with dev dependencies. Finish them before staging.
+      - name: Run ARM runtime suites
+        if: matrix.sdk_platform == 'linux_arm64' || matrix.armv7_cross
+        shell: bash
+        run: |
+          cargo test --release --target "${{ matrix.target }}" \
+            --lib \
+            --test cli_pool \
+            --test secure_serving \
+            --test secure_sharing \
+            --test oauth_access \
+            --test access_lifecycle \
+            --test remote_integration \
+            -- --test-threads=1
       - name: Build native artifacts once for this platform
         if: matrix.sdk_platform != 'windows_arm64'
         shell: bash
@@ -326,19 +340,6 @@ jobs:
         if: matrix.sdk && matrix.sdk_platform != 'windows_arm64'
         shell: bash
         run: ./scripts/cross_artifact_smoke.sh "dist/plasmite_${{ needs.release-context.outputs.version }}_${{ matrix.sdk_platform }}.tar.gz" "${{ matrix.target }}"
-      - name: Run ARM runtime suites
-        if: matrix.sdk_platform == 'linux_arm64' || matrix.armv7_cross
-        shell: bash
-        run: |
-          cargo test --release --target "${{ matrix.target }}" \
-            --lib \
-            --test cli_pool \
-            --test secure_serving \
-            --test secure_sharing \
-            --test oauth_access \
-            --test access_lifecycle \
-            --test remote_integration \
-            -- --test-threads=1
       - name: Check shared pools across 64-bit and ARMv7 CLIs
         if: matrix.armv7_cross
         shell: bash
@@ -371,6 +372,9 @@ jobs:
           set -euo pipefail
           mkdir -p .scratch/linux-arm64-sdk
           tar -xzf "dist/plasmite_${RELEASE_VERSION}_linux_arm64.tar.gz" -C .scratch/linux-arm64-sdk
+          # The only change permitted to the SDK CLI in npm is symbol stripping.
+          strip --strip-unneeded -o .scratch/expected-cli .scratch/linux-arm64-sdk/bin/plasmite
+          cmp .scratch/expected-cli bindings/node/native/linux-arm64/plasmite
           ./scripts/stage_linux_arm64_packages.sh .scratch/linux-arm64-sdk dist/arm64-packages
       - name: Windows x64 Node pack/install smoke
         if: matrix.node_platform == 'win32-x64'

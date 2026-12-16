@@ -93,7 +93,7 @@ plasmite feed events --tag deploy --tag api '{"sha": "f4e5d6c"}'
 jq -c '.[]' readings.json | plasmite feed sensors
 ```
 
-`data` must be an object. `--create` makes a missing local or HTTPS pool at the default 1 MiB; use `plasmite pool create sensors --size 64M` to choose the size. A UDP feed sends one datagram and prints no receipt. `--source NAME` labels the messages you write.
+`data` must be an object. `--create` makes a missing local or HTTPS pool at the default size of 4 MiB. Use `plasmite pool create sensors --size 64M` to choose the size. A UDP feed sends one datagram and prints no receipt. `--source NAME` labels the messages you write.
 
 By default `feed` returns once the message is in the pool. `--durability flush` also waits for the operating system to flush its writes. A flush or network failure can arrive after the pool stored the message, so check the pool before you send it again.
 

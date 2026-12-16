@@ -11,9 +11,9 @@ from unittest.mock import patch
 from bench_local_load import validate
 from bench_retained_reads import file_hash
 from bench_plain_loop import FIXTURES, LARGE_TEXT_BYTES
-from bench_scorecard import LIVE, change, comparison, display, invoke, live_workload, parse_args, row, summarize, table, unsettled, watchers
+from bench_scorecard import LIVE, SCENARIOS, pool_scenario, change, comparison, display, invoke, live_workload, parse_args, row, summarize, table, unsettled, watchers
 from performance.scorecard_calls import runner_samples
-from performance.scorecard_scenarios import capacity_trials, fixtures
+from performance.scorecard_scenarios import capacity_trials, fixtures, wrap_trials
 from performance.scorecard_tag_wait import check_message, envelope
 
 
@@ -38,6 +38,29 @@ class ScorecardTests(unittest.TestCase):
             self.assertEqual(len({trial["fixture"] for trial in trials}), len(fixtures()) + 1)
             for trial in trials:
                 self.assertEqual(file_hash(output / trial["fixture"]), trial["sha256"])
+
+    def test_wrap_alternates_sizes_and_builds(self):
+        self.assertIn("wrap", SCENARIOS)
+        builds = [SimpleNamespace(name=name) for name in ("baseline", "candidate")]
+        with patch("performance.scorecard_scenarios.bulk_trial", return_value={}) as trial:
+            rows = list(wrap_trials(builds, 2, False, Path(".")))
+        self.assertEqual([(r["build"], r["pool_bytes"] >> 20) for r in rows], [
+            ("baseline", 1), ("baseline", 64), ("candidate", 1), ("candidate", 64),
+            ("candidate", 64), ("candidate", 1), ("baseline", 64), ("baseline", 1),
+        ])
+        self.assertEqual([call.args[3] for call in trial.call_args_list], [100_000] * 8)
+
+    def test_wrap_excludes_incomplete_deliveries_from_rates(self):
+        samples = [
+            dict(build="candidate", pool_bytes=1 << 20, missed=2, reason="RetentionGap"),
+            dict(build="candidate", pool_bytes=64 << 20, missed=0, verified=100,
+                 elapsed_ns=1_000_000, reader_cpu_ns=200_000, writer_cpu_ns=300_000),
+        ]
+        args = SimpleNamespace(rounds=1, smoke=False, unavailable=[])
+        with TemporaryDirectory() as directory, patch("bench_scorecard.wrap_trials", return_value=samples):
+            rows = list(pool_scenario(Path(directory), [], args, "wrap"))
+        self.assertEqual([r[3] for r in rows], [2, None, None, 0, 100_000, 5])
+        self.assertEqual(rows[1][4], "RetentionGap")
 
     def test_arguments(self):
         args = parse_args([*self.required, "--scenario", "capacity", "--rounds", "2"])

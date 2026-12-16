@@ -250,6 +250,7 @@ fn pool_info_json_includes_metrics() {
         .expect("info");
     assert!(info.status.success());
     let info_json = parse_json(std::str::from_utf8(&info.stdout).expect("utf8"));
+    assert_eq!(info_json["file_size"], 4 * 1024 * 1024);
     assert!(info_json["index_capacity"].as_u64().unwrap() > 0);
     assert!(info_json["index_size_bytes"].as_u64().unwrap() > 0);
     let metrics = info_json.get("metrics").expect("metrics");

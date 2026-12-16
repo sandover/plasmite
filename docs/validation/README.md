@@ -24,6 +24,8 @@ For an installed server, on each host:
 
 For a Raspberry Pi, record the model, OS and architecture, archive version, the commands run and the pool sizes exercised. Hosted CI, a service restart and a physical reboot establish different facts, so name which one each result comes from.
 
+The [Pi 2 measurements](../performance/raspberry-pi-2.md) cover the ARMv7 preview on a running 32-bit board.
+
 No physical Linux or Raspberry Pi boot check has passed yet. A Debian VM result covers its tested software and environment, not a physical Pi or recovery from power loss.
 
 ## VMware Fusion runs

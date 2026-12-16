@@ -1,4 +1,4 @@
-"""Capacity and quiet-reader measurements for the release scorecard."""
+"""Throughput, capacity and quiet-reader measurements for the release scorecard."""
 
 import argparse
 from contextlib import ExitStack
@@ -23,6 +23,7 @@ HERE = Path(__file__).resolve().parent
 WAIT_SECONDS = 10
 BULK_BATCH = 64
 RUST_SINGLE = "Rust one message at a time"
+RUST_WRAP = "Rust pool size comparison"
 RUST_BATCH = "Rust feed and follow in batches of 64"
 CLI_PIPE = "CLI peak sustained pipe feed and follow"
 IMAGE_FIXTURE = HERE / "fixtures" / "scorecard-image.json"
@@ -105,10 +106,10 @@ def capacity_trials(builds, directory, smoke, *, large_text=None):
                        "oldest": first, "newest": limit, "retained": limit - first + 1}
 
 
-def bulk_trial(build, method, source, count):
-    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-", dir=source.parent) as scratch, ExitStack() as stack:
+def bulk_trial(build, method, directory, count, *, source=None, pool_bytes=64 << 20):
+    with tempfile.TemporaryDirectory(prefix="plasmite-bulk-", dir=directory) as scratch, ExitStack() as stack:
         pool = Path(scratch) / "bulk.plasmite"
-        load.create(build, pool, 64 << 20)
+        load.create(build, pool, pool_bytes)
         cli = build.drivers["cli"]
         if method == CLI_PIPE:
             subprocess.run([*cli.command, "warmup", pool], check=True, timeout=10)
@@ -122,33 +123,64 @@ def bulk_trial(build, method, source, count):
         reader = load.start_worker(stack, driver, "read", pool, "reader", count, target=pool.as_posix())
         load.await_ready([reader])
         last = first + count - 1
+        writer_cpu = None
         began = time.time_ns()
         if method == CLI_PIPE:
             command = [build.cli, "feed", pool, "--format", "json", "--input-format", "json"]
             receipts = subprocess.run(command, input=source.read_bytes(), stdout=subprocess.PIPE,
                                       check=True, timeout=60).stdout
         else:
-            command = [*driver.command, "capacity-fill", pool.as_posix(), "json", FIXTURE, str(first), str(last)]
+            action = "bulk-fill" if method == RUST_WRAP else "capacity-fill"
+            command = [*driver.command, action, pool.as_posix(), "json", FIXTURE, str(first), str(last)]
             if batch:
                 command.append(str(BULK_BATCH))
-            subprocess.run(command, check=True, timeout=60)
+            if method == RUST_WRAP:
+                writer_cpu = json.loads(subprocess.check_output(command, timeout=60))["cpu_ns"]
+            else:
+                subprocess.run(command, check=True, timeout=60)
         feed_finished = time.time_ns()
         subprocess.run([*cli.command, "finish", pool], check=True, timeout=10)
         observed = reader.finish(time.monotonic() + 15)
         # The reader timestamps each full check. The sentinel is outside the timed work.
-        expected = list(range(first, last + 1))
-        if observed["error"] or [event[:2] for event in observed["verified"]] != [[n, n] for n in expected]:
+        verified = observed["verified"]
+        if len(verified) > count or any(item != i or seq != i
+                                        for i, (item, seq, _) in enumerate(verified, first)):
+            raise ValueError("bulk reader returned a wrong or out-of-order message")
+        if method == RUST_WRAP:
+            bounds = cli_json(build, "pool", "info", pool)["bounds"]
+            wrapped = bounds["oldest"] > 1
+            if bounds["newest"] != last + 1 or wrapped != (pool_bytes == 1 << 20):
+                raise ValueError(f"unexpected retained range for {pool_bytes} bytes: {bounds}")
+        if observed["error"] or len(verified) != count:
+            if method == RUST_WRAP:
+                return {"verified": len(verified), "missed": count - len(verified), "bounds": bounds,
+                        "reason": observed["error"] or "incomplete delivery"}
             raise ValueError("bulk reader did not check every expected message")
-        if method == CLI_PIPE and [json.loads(line)["seq"] for line in receipts.splitlines()] != expected:
-            raise ValueError("CLI bulk feed did not acknowledge every expected sequence")
-        checked = max(event[2] for event in observed["verified"])
+        if method == CLI_PIPE:
+            if [json.loads(line)["seq"] for line in receipts.splitlines()] != list(range(first, last + 1)):
+                raise ValueError("CLI bulk feed did not acknowledge every expected sequence")
+        checked = max(event[2] for event in verified)
         elapsed = max(feed_finished, checked) - began
         if elapsed <= 0:
             raise ValueError("bulk clock did not advance")
-        return {"verified": count, "elapsed_ns": elapsed,
-                "feed_elapsed_ns": feed_finished - began, "reader_elapsed_ns": checked - began,
-                "reader_cpu_ns": observed.get("cpu_ns"),
-                "first_seq": first, "last_seq": last}
+        result = {"verified": count, "elapsed_ns": elapsed,
+                  "feed_elapsed_ns": feed_finished - began, "reader_elapsed_ns": checked - began,
+                  "reader_cpu_ns": observed.get("cpu_ns"),
+                  "first_seq": first, "last_seq": last}
+        if method == RUST_WRAP:
+            result.update(writer_cpu_ns=writer_cpu, missed=0, bounds=bounds)
+        return result
+
+
+def wrap_trials(builds, rounds, smoke, directory):
+    count = 8192 if smoke else 100_000
+    fixture_hash = file_hash(FIXTURE)
+    for index in range(rounds):
+        for build in builds if index % 2 == 0 else reversed(builds):
+            for mib in ((1, 64) if index % 2 == 0 else (64, 1)):
+                trial = bulk_trial(build, RUST_WRAP, directory, count, pool_bytes=mib << 20)
+                yield {"build": build.name, "round": index, "pool_bytes": mib << 20,
+                       "fixture_sha256": fixture_hash, "sent": count, **trial}
 
 
 def bulk_trials(builds, rounds, smoke, directory):
@@ -166,7 +198,7 @@ def bulk_trials(builds, rounds, smoke, directory):
                     if method == RUST_BATCH and build.pool_format == "binary":
                         yield {**trial, "reason": "1.x has no Rust batch API"}
                         continue
-                    yield {**trial, **bulk_trial(build, method, source, count)}
+                    yield {**trial, **bulk_trial(build, method, source.parent, count, source=source)}
 
 
 def cpu_readers(psutil, workers, surface):
