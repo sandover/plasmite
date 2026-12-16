@@ -10,7 +10,7 @@
 
 **Easy interprocess communication for programs, people, and agents.**
 
-Plasmite connects programs, agents and devices through *pools*. A pool is a ring buffer of numbered JSON messages stored in a file on disk, and any number of processes can write to it and read from it at once. Pools outlive their readers and writers, so they are an ideal message channel for AI agents.
+Plasmite connects programs, agents and devices through message channels called *pools*. A pool is a ring buffer of numbered JSON messages stored in a file on disk, and any number of processes can write to it and read from it at once. Pools outlive their readers and writers, so they are an ideal message channel for AI agents.
 
 The plasmite server provides HTTPS, UDP, and MCP access. For local IPC, you don't need the server.
 
