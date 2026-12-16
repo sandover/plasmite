@@ -49,7 +49,7 @@ struct StoredBody<'a> {
     meta: StoredMetadata,
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct StoredMetadata {
     tags: Vec<String>,
@@ -61,8 +61,12 @@ pub(super) struct StoredMetadata {
     types: BTreeMap<String, String>,
 }
 
-fn begin_text_body(meta: &StoredMetadata, data_len: usize) -> Result<Vec<u8>, Error> {
-    super::validate_tags(meta.tags.iter().map(String::as_str))?;
+fn begin_text_body<'a>(
+    tags: impl Iterator<Item = &'a str>,
+    meta: &impl Serialize,
+    data_len: usize,
+) -> Result<Vec<u8>, Error> {
+    super::validate_tags(tags)?;
     let mut body = Vec::with_capacity(data_len + 64);
     body.extend_from_slice(br#"{"meta":"#);
     serde_json::to_writer(&mut body, meta).map_err(|_| corrupt())?;
@@ -74,18 +78,25 @@ pub(super) fn builder_text_body(
     data: &[u8],
     tags: Vec<String>,
     source: Option<&str>,
-    types: BTreeMap<String, String>,
+    types: &BTreeMap<String, String>,
 ) -> Result<Vec<u8>, Error> {
     if let Some(source) = source {
         super::validate_source(source)?;
     }
-    let meta = StoredMetadata {
-        tags,
-        source: source.map(str::to_owned),
-        sender: None,
+    #[derive(Serialize)]
+    struct BuilderMetadata<'a> {
+        tags: &'a [String],
+        #[serde(skip_serializing_if = "Option::is_none")]
+        source: Option<&'a str>,
+        #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+        types: &'a BTreeMap<String, String>,
+    }
+    let meta = BuilderMetadata {
+        tags: &tags,
+        source,
         types,
     };
-    let mut body = begin_text_body(&meta, data.len())?;
+    let mut body = begin_text_body(tags.iter().map(String::as_str), &meta, data.len())?;
     body.extend_from_slice(data);
     body.push(b'}');
     Ok(body)
@@ -97,12 +108,29 @@ pub(super) fn view_from_builder(
     source: Option<&str>,
     types: BTreeMap<String, String>,
 ) -> Result<MessageView, Error> {
-    let body = builder_text_body(data, tags, source, types)?;
+    let body = builder_text_body(data, tags, source, &types)?;
     MessageView::from_text_body(body, 0, 0, CANONICAL_TEXT).map_err(text_input_error)
 }
 
+pub(super) fn checked_builder_text_body(
+    data: &[u8],
+    tags: Vec<String>,
+    source: Option<&str>,
+    types: BTreeMap<String, String>,
+) -> Result<Vec<u8>, Error> {
+    let body = builder_text_body(data, tags, source, &types)?;
+    let (parsed, data, _, _) = parse_text_body(&body).map_err(text_input_error)?;
+    visit_byte_fields(&parsed, data, &types, |_, _, encoded| {
+        crate::core::json::text_base64::decode(encoded)?;
+        Ok(())
+    })
+    .map_err(text_input_error)?;
+    Ok(body)
+}
+
 pub(super) struct TextSnapshot {
-    pub(super) body: Vec<u8>,
+    storage: Vec<u8>,
+    body_start: usize,
     pub(super) json_data: Range<usize>,
     pub(super) native_json: bool,
     pub(super) v8_safe: bool,
@@ -186,11 +214,16 @@ fn visit_byte_fields(
 }
 
 impl TextSnapshot {
-    fn new(body: Vec<u8>, source_bytes: Option<&ByteFields<'_>>) -> Result<Self, Error> {
-        let (meta, json) = text_parts(&body)?;
+    fn new(
+        storage: Vec<u8>,
+        body_start: usize,
+        source_bytes: Option<&ByteFields<'_>>,
+    ) -> Result<Self, Error> {
+        let body = &storage[body_start..];
+        let (meta, json) = text_parts(body)?;
         let json_start = json.as_ptr() as usize - body.as_ptr() as usize;
         let json_data = json_start..json_start + json.len();
-        let (parsed, data, meta_offset, v8_safe) = parse_text_body(&body)?;
+        let (parsed, data, meta_offset, v8_safe) = parse_text_body(body)?;
         let mut native_bytes = HashMap::new();
         visit_byte_fields(&parsed, data, &meta.types, |path, offset, encoded| {
             let bytes = if let Some(source_bytes) = source_bytes {
@@ -219,7 +252,8 @@ impl TextSnapshot {
         let native_json =
             native_bytes.is_empty() && nodes >= 32 && json_data.len() <= nodes.saturating_mul(32);
         Ok(Self {
-            body,
+            storage,
+            body_start,
             json_data,
             native_json,
             v8_safe: native_bytes.is_empty() && v8_safe,
@@ -229,6 +263,14 @@ impl TextSnapshot {
             types,
             native_bytes,
         })
+    }
+
+    pub(super) fn body(&self) -> &[u8] {
+        &self.storage[self.body_start..]
+    }
+
+    pub(super) fn retained_bytes(&self) -> usize {
+        self.storage.capacity()
     }
 }
 
@@ -245,7 +287,7 @@ fn raw_text_body(data: &RawValue, meta: StoredMetadata) -> Result<Vec<u8>, Error
     if let Some(source) = &meta.source {
         super::validate_source(source)?;
     }
-    let mut body = begin_text_body(&meta, raw.len())?;
+    let mut body = begin_text_body(meta.tags.iter().map(String::as_str), &meta, raw.len())?;
     if memchr::memchr2(b'\r', b'\n', raw).is_some() {
         // JSON strings cannot contain literal line breaks. Keep each
         // other byte, including key order and explicit float spelling.
@@ -295,13 +337,11 @@ impl MessageView {
         time: u64,
         flags: u32,
     ) -> Result<Self, Error> {
-        let body = stored_line_body(&line).ok_or_else(corrupt)?;
-        let body_len = body.len() + 1;
-        let body_start = line.len() - body.len();
-        line.copy_within(body_start.., 1);
-        line[0] = b'{';
-        line.truncate(body_len);
-        Self::from_text_body(line, seq, time, flags)
+        let tail = stored_line_body(&line).ok_or_else(corrupt)?;
+        // Replace the comma after the timestamp and keep the body where it is.
+        let body_start = line.len() - tail.len() - 1;
+        line[body_start] = b'{';
+        Self::from_text_body_with_bytes(line, body_start, seq, time, flags, None)
     }
 
     pub(crate) fn from_text_body(
@@ -310,17 +350,18 @@ impl MessageView {
         time: u64,
         flags: u32,
     ) -> Result<Self, Error> {
-        Self::from_text_body_with_bytes(body, seq, time, flags, None)
+        Self::from_text_body_with_bytes(body, 0, seq, time, flags, None)
     }
 
     fn from_text_body_with_bytes(
         body: Vec<u8>,
+        body_start: usize,
         seq: u64,
         time: u64,
         flags: u32,
         source_bytes: Option<&ByteFields<'_>>,
     ) -> Result<Self, Error> {
-        let text = TextSnapshot::new(body, source_bytes)?;
+        let text = TextSnapshot::new(body, body_start, source_bytes)?;
         Ok(Self {
             snapshot: Arc::new(super::Snapshot {
                 text,
@@ -334,7 +375,7 @@ impl MessageView {
 
     pub(crate) fn text_body(&self) -> Option<&[u8]> {
         let text = self.text_snapshot();
-        (self.flags & CANONICAL_TEXT != 0).then_some(&text.body)
+        (self.flags & CANONICAL_TEXT != 0).then(|| text.body())
     }
 
     #[doc(hidden)]
@@ -401,23 +442,21 @@ impl MessageView {
     #[cfg(not(target_arch = "wasm32"))]
     pub fn text_feed_upper_width(&self) -> usize {
         // Reserve room for the longest possible identity and alignment padding.
-        crate::core::text_pool::record_len_for_body(
+        crate::core::text_pool::max_record_len(
             self.text_body().expect("prepared plaintext message"),
-            u64::MAX,
-            u64::MAX,
         )
         .unwrap_or(usize::MAX)
     }
 
     pub(crate) fn stored_json_data(&self) -> Option<&[u8]> {
         let text = self.text_snapshot();
-        (self.flags & CANONICAL_TEXT != 0).then(|| &text.body[text.json_data.clone()])
+        (self.flags & CANONICAL_TEXT != 0).then(|| &text.body()[text.json_data.clone()])
     }
 
     pub(crate) fn stored_json_metadata(&self) -> Option<&[u8]> {
         self.stored_json_data()?;
         let text = self.text_snapshot();
-        text.body[..text.json_data.start]
+        text.body()[..text.json_data.start]
             .strip_prefix(br#"{"meta":"#)?
             .strip_suffix(br#","data":"#)
     }
@@ -446,8 +485,25 @@ impl MessageView {
         source: Option<String>,
         types: BTreeMap<String, String>,
     ) -> Result<Self, Error> {
-        let data = serde_json::value::to_raw_value(data).map_err(|_| corrupt())?;
-        Self::from_typed_json_bytes(&data, tags, source, None, types)
+        if let Some(source) = &source {
+            super::validate_source(source)?;
+        }
+        let meta = StoredMetadata {
+            tags,
+            source,
+            types,
+            sender: None,
+        };
+        let mut body = begin_text_body(meta.tags.iter().map(String::as_str), &meta, 0)?;
+        // A Value emits compact JSON. The snapshot parser checks every number.
+        serde_json::to_writer(&mut body, data).map_err(|_| corrupt())?;
+        body.push(b'}');
+        Self::from_text_body(body, 0, 0, CANONICAL_TEXT).or_else(|err| {
+            // Recover the precise field path for an out-of-range integer.
+            let raw = serde_json::to_vec(data).map_err(|_| corrupt())?;
+            crate::api::feed_numbers::check_feed_integers(&raw)?;
+            Err(text_input_error(err))
+        })
     }
 
     #[doc(hidden)]
@@ -475,7 +531,7 @@ impl MessageView {
         if text.native_bytes.is_empty() {
             return Ok(BTreeMap::new());
         }
-        text_parts(&text.body).map(|(meta, _)| meta.types)
+        text_parts(text.body()).map(|(meta, _)| meta.types)
     }
 
     pub(crate) fn from_text_value(
@@ -500,13 +556,13 @@ impl MessageView {
         source: Option<&str>,
     ) -> Result<Self, Error> {
         let text = self.text_snapshot();
-        let (mut meta, data) = text_parts(&text.body)?;
+        let (mut meta, data) = text_parts(text.body())?;
         if meta.sender.as_deref() == sender && meta.source.as_deref() == source {
             return Ok(self.clone());
         }
         meta.sender = sender.map(str::to_owned);
         meta.source = source.map(str::to_owned);
-        let mut body = Vec::with_capacity(text.body.len());
+        let mut body = Vec::with_capacity(text.body().len());
         body.extend_from_slice(br#"{"meta":"#);
         serde_json::to_writer(&mut body, &meta).map_err(|_| corrupt())?;
         body.extend_from_slice(br#","data":"#);
@@ -525,7 +581,7 @@ impl MessageView {
 
     pub(crate) fn text_receipt(&self) -> Result<Self, Error> {
         let (body, source_bytes) = self.encode_text_body_and_bytes()?;
-        Self::from_text_body_with_bytes(body, 0, 0, CANONICAL_TEXT, Some(&source_bytes))
+        Self::from_text_body_with_bytes(body, 0, 0, 0, CANONICAL_TEXT, Some(&source_bytes))
     }
 
     fn encode_text_body_and_bytes(&self) -> Result<(Vec<u8>, ByteFields<'_>), Error> {
@@ -654,6 +710,12 @@ pub(super) fn text_parts(input: &[u8]) -> Result<(StoredMetadata, &[u8]), Error>
 }
 
 fn canonical_text_parts(input: &[u8]) -> Result<Option<(StoredMetadata, &[u8])>, Error> {
+    if let Some(data) = input
+        .strip_prefix(br#""meta":{"tags":[]},"data":"#)
+        .and_then(|data| data.strip_suffix(b"}"))
+    {
+        return Ok(Some((StoredMetadata::default(), data)));
+    }
     let Some(rest) = input.strip_prefix(br#""meta":"#) else {
         return Ok(None);
     };
@@ -794,6 +856,37 @@ mod tests {
         );
     }
 
+    #[test]
+    fn typed_values_match_compact_json_and_keep_integer_errors() {
+        let data = serde_json::json!({"text":"a\r\n\"b", "zero":-0.0,"b":"AP8=","n": i64::MAX});
+        let raw = serde_json::value::to_raw_value(&data).unwrap();
+        for (tags, source, types) in [
+            (vec![], None, BTreeMap::new()),
+            (
+                vec!["tag".to_owned()],
+                Some("roof".to_owned()),
+                BTreeMap::from([("/data/b".to_owned(), BASE64.to_owned())]),
+            ),
+        ] {
+            let direct =
+                MessageView::from_typed_json(&data, tags.clone(), source.clone(), types.clone())
+                    .unwrap();
+            let reference =
+                MessageView::from_typed_json_bytes(&raw, tags, source, None, types).unwrap();
+            assert_eq!(direct.snapshot_bytes(), reference.snapshot_bytes());
+            assert_eq!(
+                direct.json_byte_types().unwrap(),
+                reference.json_byte_types().unwrap()
+            );
+        }
+        let invalid = serde_json::json!({"a/b":[u64::MAX]});
+        let error = MessageView::from_typed_json(&invalid, vec![], None, BTreeMap::new())
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), ErrorKind::Usage);
+        assert!(error.message().unwrap().contains("/data/a~1b/0"));
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
     fn typed_json_reads_match_native_views_and_validate_before_filtering() {
@@ -806,9 +899,32 @@ mod tests {
         };
         let prefix = crate::core::text_pool::line_prefix(frame.seq, frame.time).unwrap();
         frame.payload = [prefix.as_bytes(), &frame.payload[1..]].concat();
-        let view =
-            MessageView::from_text_line(frame.payload.clone(), frame.seq, frame.time, frame.flags)
-                .unwrap();
+        let line = frame.payload.clone();
+        let body_at = prefix.as_bytes().len() - 1;
+        let body_ptr = line[body_at..].as_ptr();
+        let view = MessageView::from_text_line(line, frame.seq, frame.time, frame.flags).unwrap();
+        let body = view.snapshot_bytes();
+        assert_eq!(body.as_ptr(), body_ptr);
+        assert_eq!(body[0], b'{');
+        assert_eq!(&body[1..], &frame.payload[body_at + 1..]);
+        assert_eq!(
+            view.stored_json_data(),
+            Some(br#"{"a/~":["AP8=","AP8="],"n":9223372036854775807,"zero":-0.0}"#.as_slice())
+        );
+        assert_eq!(
+            view.stored_json_metadata(),
+            Some(
+                br#"{"tags":["keep"],"sender":"reader","types":{"/data/a~1~0/0":"bytes/base64"}}"#
+                    .as_slice()
+            )
+        );
+        assert_eq!(
+            view.json_byte_types()
+                .unwrap()
+                .get("/data/a~1~0/0")
+                .map(String::as_str),
+            Some(BASE64)
+        );
         assert!(text_frame_matches(&frame, &["keep".to_owned()]).unwrap());
         assert!(!text_frame_matches(&frame, &["skip".to_owned()]).unwrap());
         assert_eq!(frame.payload, view.to_json().unwrap());

@@ -129,6 +129,8 @@ Callers stop readers, choose deadlines, decide whether to retry a write and filt
 
 An unfiltered local reader can copy up to sixteen ready records while holding the storage lock. The blocking path budgets 64 KiB for the group, and the event-loop path budgets 32 KiB. It returns the first record as soon as it has the group and can use the copied prefix for later calls. An overwrite can still cause a gap at the first record the reader had yet to copy. The reader releases the lock before decoding or returning any copied record.
 
+On macOS, a blocking single-message follower that has drained a burst can [yield once before taking the shared lock](../performance/local-load.md#reader-scheduling-on-mac). It does so when it has no buffered records and the wake hint matches its last consumed sequence but differs from the hint at opening or the last wait. This gives the writer a chance to publish. The reader still checks the pool under lock. Timed reads and polls skip this step.
+
 ### Plaintext publication and recovery
 
 Plasmite 2.0 recognizes a 1.x file from its header before mapping it and refuses to open it; read its messages with Plasmite 1.3. Plaintext records keep 64-byte alignment. [Plasmite 2.0 compared with 1.3](../performance/2.0-vs-1.3.md#where-20-is-slower) gives the measured cost of plaintext.

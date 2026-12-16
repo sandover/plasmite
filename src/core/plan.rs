@@ -4,17 +4,11 @@ use crate::core::error::{Error, ErrorKind};
 use crate::core::pool::PoolHeader;
 use crate::core::text_pool;
 
-pub(crate) struct DropStep {
-    pub offset: usize,
-    pub len: usize,
-    is_record: bool,
-}
-
 pub(crate) struct AppendPlan {
     pub frame_offset: usize,
     pub frame_len: usize,
     pub wrap_offset: Option<usize>,
-    pub drops: Vec<DropStep>,
+    pub retired_bytes: usize,
     pub next_header: PoolHeader,
     pub seq: u64,
 }
@@ -66,40 +60,46 @@ fn plan_append_span_with_budget(
     } else {
         frame_len
     };
-    let mut drops = Vec::new();
-    let mut record_drop = |drop: DropStep| {
+    // Retired bytes form one contiguous span starting at the old tail,
+    // possibly crossing the end of the ring. No per-record list is needed.
+    let mut retired_bytes = 0;
+    while oldest != 0 {
+        let needs_space =
+            free_space(head, tail, ring_size) < required || (wrap && tail < frame_len);
+        if !needs_space && retired_bytes == 0 {
+            break;
+        }
+        // After the final retirement, validate the next tail and absorb any
+        // wrap padding. If more space is needed this is already the next drop.
+        let next = match text_pool::read_frame(storage, header, tail, false)? {
+            ReadResult::Wrap if tail != 0 => 0,
+            ReadResult::Message { frame, next_off } if frame.seq == oldest => {
+                if !needs_space {
+                    break;
+                }
+                oldest += 1;
+                next_off
+            }
+            _ => {
+                return Err(
+                    Error::new(ErrorKind::Corrupt).with_message("invalid plaintext tail record")
+                );
+            }
+        };
+        let len = if next == 0 {
+            ring_size - tail
+        } else {
+            next - tail
+        };
         if let Some((steps, bytes)) = &mut retirement {
-            if *steps == 0 || drop.len > *bytes {
-                return false;
+            if *steps == 0 || len > *bytes {
+                return Ok(None);
             }
             *steps -= 1;
-            *bytes -= drop.len;
+            *bytes -= len;
         }
-        drops.push(drop);
-        true
-    };
-    while oldest != 0
-        && (free_space(head, tail, ring_size) < required || (wrap && tail < frame_len))
-    {
-        let (drop, next_tail, next_oldest) = drop_step(storage, header, tail, oldest)?;
-        if !record_drop(drop) {
-            return Ok(None);
-        }
-        tail = next_tail;
-        oldest = next_oldest;
-
-        // The next tail must point at a retained record. Account for any wrap
-        // padding immediately after the record we just retired.
-        if tail != head {
-            let (drop, next_tail, next_oldest) = drop_step(storage, header, tail, oldest)?;
-            if !drop.is_record {
-                if !record_drop(drop) {
-                    return Ok(None);
-                }
-                tail = next_tail;
-                oldest = next_oldest;
-            }
-        }
+        retired_bytes += len;
+        tail = next;
         if tail == head {
             oldest = 0;
         }
@@ -124,7 +124,7 @@ fn plan_append_span_with_budget(
         frame_offset: head,
         frame_len,
         wrap_offset,
-        drops,
+        retired_bytes,
         next_header,
         seq,
     }))
@@ -137,36 +137,4 @@ fn free_space(head: usize, tail: usize, ring_size: usize) -> usize {
     } else {
         ring_size - (head - tail)
     }
-}
-
-fn drop_step(
-    storage: &[u8],
-    header: PoolHeader,
-    tail: usize,
-    oldest: u64,
-) -> Result<(DropStep, usize, u64), Error> {
-    let (len, next_tail, next_oldest, is_record) =
-        match text_pool::read_frame(storage, header, tail, false)? {
-            ReadResult::Wrap if tail != 0 => (header.ring_size as usize - tail, 0, oldest, false),
-            ReadResult::Message { frame, next_off } if frame.seq == oldest => (
-                text_pool::frame_len(frame.payload.len()).expect("checked record length"),
-                next_off,
-                oldest + 1,
-                true,
-            ),
-            _ => {
-                return Err(
-                    Error::new(ErrorKind::Corrupt).with_message("invalid plaintext tail record")
-                );
-            }
-        };
-    Ok((
-        DropStep {
-            offset: tail,
-            len,
-            is_record,
-        },
-        next_tail,
-        next_oldest,
-    ))
 }

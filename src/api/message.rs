@@ -1003,6 +1003,17 @@ impl TailState {
     ) -> Result<TailOutcome<T>, Error> {
         let upper = self.upper;
         let unfiltered = self.tags.is_empty();
+        // On macOS, immediately taking the shared lock at the end of a burst
+        // can stall the next write. The hint only decides whether to yield.
+        #[cfg(target_os = "macos")]
+        if upper.is_none()
+            && wait.is_none()
+            && self.ahead.is_empty()
+            && let (Some(notify), Some(next)) = (&self.notify, self.expected_seq)
+            && notify.caught_up_since_wait(next)
+        {
+            std::thread::yield_now();
+        }
         self.next_wait_using(
             check_path.then_some(pool),
             wait,
@@ -1765,14 +1776,22 @@ pub(crate) fn format_ts(timestamp_ns: u64) -> Result<String, Error> {
 }
 
 pub(crate) fn write_ts(timestamp_ns: u64, output: &mut impl std::io::Write) -> Result<(), Error> {
-    use time::format_description::well_known::Iso8601;
     let ts =
         time::OffsetDateTime::from_unix_timestamp_nanos(timestamp_ns as i128).map_err(|err| {
             Error::new(ErrorKind::Internal)
                 .with_message("invalid timestamp")
                 .with_source(err)
         })?;
-    ts.format_into(output, &Iso8601::DEFAULT).map_err(|err| {
+    // The pool always stores UTC with nine fractional digits. Format the
+    // integer nanoseconds directly, without a floating-point conversion.
+    let (year, month, day) = ts.to_calendar_date();
+    let (hour, minute, second, nanos) = ts.to_hms_nano();
+    write!(
+        output,
+        "{year:04}-{:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{nanos:09}Z",
+        month as u8,
+    )
+    .map_err(|err| {
         Error::new(ErrorKind::Internal)
             .with_message("timestamp format failed")
             .with_source(err)
@@ -1790,6 +1809,24 @@ mod tests {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::time::Duration;
     use tempfile::tempdir;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn yield_only_after_catching_up_between_waits() {
+        if !crate::core::notify::shared_address_available() {
+            return;
+        }
+        let dir = tempdir().unwrap();
+        let mut pool = Pool::create(dir.path().join("burst"), PoolOptions::new(65536)).unwrap();
+        let mut notify = super::open_for_pool(&pool).unwrap();
+        assert!(!notify.caught_up_since_wait(1));
+        pool.append_json(&json!({"n": 1}), &[], AppendOptions::default())
+            .unwrap();
+        assert!(!notify.caught_up_since_wait(1));
+        assert!(notify.caught_up_since_wait(2));
+        notify.wait(Duration::ZERO);
+        assert!(!notify.caught_up_since_wait(2));
+    }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]
     #[test]
@@ -2372,6 +2409,28 @@ mod tests {
             let time = format_ts(123).unwrap();
             let expected = serde_json::to_vec(&MessageWire::new(seq, time, &tags, data)).unwrap();
             assert_eq!(message_json_from_frame(&frame).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn timestamps_match_the_iso_formatter() {
+        use time::format_description::well_known::Iso8601;
+        for seconds in [
+            0,
+            86_399,
+            86_400,
+            951_782_400,
+            1_704_067_200,
+            18_446_744_072,
+        ] {
+            for fraction in [0, 1, 10, 100_000_000, 123_456_789, 999_999_999] {
+                let ns = seconds * 1_000_000_000u64 + fraction;
+                let ts = time::OffsetDateTime::from_unix_timestamp_nanos(ns.into()).unwrap();
+                assert_eq!(
+                    super::format_ts(ns).unwrap(),
+                    ts.format(&Iso8601::DEFAULT).unwrap()
+                );
+            }
         }
     }
 

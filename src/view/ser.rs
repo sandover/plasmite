@@ -77,15 +77,7 @@ impl MessageView {
         tags: &[&str],
         source: Option<&str>,
     ) -> Result<Self, Error> {
-        let mut builder = JsonWriter::default();
-        data.serialize(Writer {
-            builder: &mut builder,
-            parent: 0,
-            key: Some("data"),
-            depth: 1,
-        })
-        .map_err(CodecError::usage)?;
-        builder.finish(tags, source)
+        JsonWriter::encode(data)?.finish(tags, source)
     }
 }
 impl Serialize for ValueRef<'_> {
@@ -148,6 +140,31 @@ struct JsonContainer {
 }
 
 impl JsonWriter {
+    pub(crate) fn encode(data: &(impl Serialize + ?Sized)) -> Result<Self, Error> {
+        let mut builder = Self::default();
+        data.serialize(Writer {
+            builder: &mut builder,
+            parent: 0,
+            key: Some("data"),
+            depth: 1,
+        })
+        .map_err(CodecError::usage)?;
+        Ok(builder)
+    }
+
+    pub(crate) fn finish_receipt_body(
+        self,
+        tags: &[&str],
+        source: Option<&str>,
+    ) -> Result<Vec<u8>, Error> {
+        super::text::checked_builder_text_body(
+            &self.data,
+            tags.iter().map(|tag| (*tag).to_owned()).collect(),
+            source,
+            self.types,
+        )
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn finish_builder_body(
         self,
@@ -159,7 +176,7 @@ impl JsonWriter {
         }
         // The typed builder bounds depth and accepts only supported scalars.
         // This writer escapes strings and generates the byte paths and Base64.
-        super::text::builder_text_body(&self.data, tags, source, self.types)
+        super::text::builder_text_body(&self.data, tags, source, &self.types)
     }
 
     pub(crate) fn finish(self, tags: &[&str], source: Option<&str>) -> Result<MessageView, Error> {
