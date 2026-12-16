@@ -1,11 +1,11 @@
 # Release performance scorecard
 
-Run the scorecard to compare two builds on the same host. The report starts with the fastest sustained feed and read rate, waiting-reader latency, quiet CPU cost, and retained history per pool. The detail tables show the median, the observed range, and the number of matched rounds.
+Compare the candidate with the immediately preceding published release on the same host. The report starts with the fastest sustained feed and read rate, waiting-reader latency, quiet CPU cost, and retained history per pool. The detail tables show the median, the observed range, and the number of matched rounds.
 
 ```bash
 uv run --no-project --python 3.12 --with psutil --with httpx python -B scripts/bench_scorecard.py \
-  --baseline v1.3.0 /path/to/baseline-release \
-  --candidate v2.0.0 /path/to/candidate-release \
+  --baseline v2.0.3 /path/to/baseline-release \
+  --candidate v2.0.4 /path/to/candidate-release \
   --host 'Physical Mac, Apple M5 Pro, macOS, APFS' \
   --output .scratch/scorecard-mac
 ```
@@ -13,6 +13,8 @@ uv run --no-project --python 3.12 --with psutil --with httpx python -B scripts/b
 Use Python 3.11 or newer and a new output directory. Add `--scenario capacity` to run one scenario, or list several by repeating the option. `--smoke --rounds 1` shrinks the workload to check the setup. Label a guest as a VM, with its architecture, CPU and memory limits, and filesystem. Run the measurements without competing builds or benchmarks on the host.
 
 The runner creates temporary fixtures and pools inside the output directory. Put it on the filesystem you want to measure.
+
+Use `--scenario wrap` for the [pool size comparison](scorecard-2.0.3.md#pool-size-and-live-delivery-on-mac). Rebuild both Rust drivers from the current benchmark source to include writer CPU timing. Even the smoke test sends 8,192 messages so the 1 MiB pool wraps. The runner checks that only the 1 MiB pool discarded records. It counts unverified messages as missed and withholds throughput and CPU figures for incomplete delivery.
 
 Render a saved result with `python3 scripts/bench_scorecard.py --render path/to/summary.json`.
 
@@ -45,6 +47,7 @@ Use `--unavailable baseline node 'No native 1.3 npm addon for Linux ARM64'` to r
 | Scenario | What it measures and checks |
 | --- | --- |
 | `bulk` | One Rust or CLI producer sends small JSON as fast as it can. A live reader checks every sequence and payload. Rust runs one message at a time and, when the API allows it, in batches of 64. The CLI receives JSON lines through a pipe into `pls feed`. |
+| `wrap` | Compare a 1 MiB pool with the 64 MiB bulk pool. One Rust writer sends 100,000 small JSON messages individually at fast durability. One live reader checks every sequence and payload. Alternate pool order each round. Report checked messages/s, combined CPU time per message and missed messages. |
 | `loops` | Single feeds with checked reads and retained replay across language bindings. The report puts Python and Node ahead of C and Go. Python and Node also report timed feed and read calls separately. |
 | `tagged-loops` | Repeat the small-message loops with `handoff`, then with `handoff` and `from:tests`. Check each tag in order. |
 | `tag-wait` | Send five agent handoffs a second. The CLI, Python and Node readers select every tenth message by tag. Time from feed to the verifier's check and record each reader's CPU. Separately, time a CLI fetch of the last 20 matches in a full 1 MiB pool. |

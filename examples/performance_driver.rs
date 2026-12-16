@@ -342,7 +342,10 @@ fn main() {
         local::feed(&mut pool, &json!({"end":true}), false).unwrap();
         return;
     }
-    if matches!(args[1].as_str(), "capacity-fill" | "capacity-check") {
+    if matches!(
+        args[1].as_str(),
+        "capacity-fill" | "capacity-check" | "bulk-fill"
+    ) {
         let fixture = &Path::new(&args[4]);
         let bytes = fs::read(fixture).unwrap();
         let mut fixture = match args[3].as_str() {
@@ -352,7 +355,7 @@ fn main() {
         };
         let first: u64 = args[5].parse().unwrap();
         let last: u64 = args[6].parse().unwrap();
-        if args[1] == "capacity-fill" {
+        if args[1] != "capacity-check" {
             if let Some(size) = args.get(7) {
                 let size: usize = size.parse().unwrap();
                 let Fixture::Json(data) = fixture else {
@@ -372,6 +375,7 @@ fn main() {
                 }
                 return;
             }
+            let start = cpu_time_ns();
             for id in first..=last {
                 let sequence = match &mut fixture {
                     Fixture::Json(data) => {
@@ -381,6 +385,9 @@ fn main() {
                     Fixture::NativeBytes(bytes) => local::feed_native(&mut pool, id, bytes, false),
                 };
                 assert_eq!(sequence.unwrap(), id);
+            }
+            if args[1] == "bulk-fill" {
+                println!("{}", json!({"cpu_ns":elapsed_cpu_ns(start)}));
             }
         } else {
             let mut reader = local::retained(&pool, &fixture, first);

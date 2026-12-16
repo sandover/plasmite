@@ -9,6 +9,7 @@ Short recipes for everyday tasks, from the shell and from Python, Node and Go. T
 - [Let several programs write to one pool](#let-several-programs-write-to-one-pool)
 - [Read only the messages you need](#read-only-the-messages-you-need)
 - [Resume after a restart](#resume-after-a-restart)
+- [Reconnect a Python reader](#reconnect-a-python-reader)
 - [Save history to a file and replay it](#save-history-to-a-file-and-replay-it)
 - [Chat between two terminals](#chat-between-two-terminals)
 - [Share a pool with a teammate](#share-a-pool-with-a-teammate)
@@ -100,6 +101,19 @@ done
 `sensors.last` holds the last sequence the script handled. An initial zero starts at sequence one. If the pool overwrote messages while the script was down, `follow` reports a `RetentionGap` on stderr and continues with the oldest message it still holds. The [library checkpoint recipes](#save-a-checkpoint-in-a-library) show the same pattern with explicit gap handling.
 
 Save the sequence only after handling the message successfully. Keep the checkpoint with its pool and discard it if you replace the pool, because the new pool starts at sequence 1. A gap reports which sequence numbers expired, even when you filter by tag. If missing a matching message would leave your application in an inconsistent state, rebuild from a trusted snapshot before applying more updates.
+
+## Reconnect a Python reader
+
+From a checkout, use [resume_follow.py](../examples/resume_follow.py) to follow one unfiltered pool. Connect to the HTTPS server first. Replace 42 with the last sequence you processed, or use 0 to start at sequence 1.
+
+```bash
+plasmite access connect https://pi.local:8443
+uv run --with plasmite python examples/resume_follow.py https://pi.local:8443/sensors --after 42
+```
+
+The example retries HTTPS I/O errors after 250 ms, doubling the delay up to 5 seconds. On a trusted LAN, add `--udp udp://pi.local:9701/sensors` to start over UDP against the same pool. If UDP skips a sequence, reports progress beyond the next expected sequence or loses contact, the reader switches to HTTPS from the last contiguous sequence and stays there.
+
+The checkpoint lives in memory. To survive a process restart, [save it after handling each message](#save-a-checkpoint-in-a-library). If records expire, the example stops with `RetentionGapError`. The example checks sequence numbers only. It cannot detect a pool replaced under the same name during an outage. Stop the reader before replacing the pool and reset its checkpoint because sequence numbers start over.
 
 ## Save history to a file and replay it
 

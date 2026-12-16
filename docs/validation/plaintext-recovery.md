@@ -17,3 +17,13 @@ The same probe passed on Mac and Debian ARM64 at `5a2f3337`, and on Windows ARM6
 The probe combines the old and new 4 KiB chunks from a stopped pool across one wrapped append. It tries every combination of the chunks that changed. The original and fully written snapshots must open. Readers check every emitted sequence and payload, and report corruption when a published snapshot points to missing or damaged records.
 
 At `5a2f3337`, Mac and Debian ARM64 each checked 32 snapshots for fast writes and 32 for flushed writes. For each mode, both the CLI and the independent extractor opened both intact snapshots and reported damage on the other 30. These copies model missing and reordered writes. They leave physical power cuts and device flush behavior to hardware tests.
+
+## Raspberry Pi 2 wrap padding
+
+On December 15, 2026, the physical ARMv7 Pi ran the process and sector probes on its ext4 SD card. The second 2.0.4 preview and the corrected build each survived 24 writer terminations. Both kept every retained receipt consistent with its payload after each reopen.
+
+The sector probe changed six 4 KiB sectors. In both fast and flush modes the preview CLI accepted one mixed snapshot that the independent extractor rejected. The last sector still held old bytes after the first space in the wrap region. The CLI returned the expected records, but missed the damage. The [file specification](../../spec/plaintext/v1/SPEC.md#read-retained-messages) requires spaces through the ring end before wrapping.
+
+The corrected reader checks the full wrap region. In each durability mode both readers accepted the two intact snapshots and rejected all 62 mixed snapshots. These checks simulate lost or reordered sectors with the OS running. They do not establish what survives a physical power cut.
+
+Restore the [benchmark catalog](../performance/catalog.json) dataset `raspberry-pi-2 resilience` for the per-build diagnostics and source patch.

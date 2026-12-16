@@ -57,6 +57,9 @@ NATIVE_FIXTURES = (*BINDING_NATIVE_FIXTURES, *RUST_NATIVE_FIXTURES)
 def fixture_payload(name):
     if name == "small-json":
         return reading
+    if name == "large-datagram-json":
+        blob = "x" * (62 * 1024)
+        return lambda identifier: {"id": identifier, "blob": blob}
     if name == "agent-diff":
         diff = Path(os.environ["PLASMITE_BENCH_DIFF"]).read_bytes().decode("utf-8")
         return lambda identifier: {"id": identifier, "path": "service/checks.py", "diff": diff}

@@ -47,6 +47,7 @@ docs/
 ├── setup-with-an-agent.md                     — Read when setting up Plasmite in a project and showing the person live progress
 ├── devices.md                                 — Read when sending readings from a microcontroller over UDP or serial, or keeping a pool host running
 ├── performance/README.md                      — Read for the latest scorecard, release comparison, and links to focused measurements
+├── performance/raspberry-pi-2.md               — Read when checking physical ARMv7, SD card and Wi-Fi measurements
 ├── performance/benchmarking.md                — Read when choosing a benchmark runner, restoring samples, or saving evidence
 ├── performance/scorecard.md                    — Read when running the matched release workloads or interpreting the headline numbers
 ├── performance/scorecard-2.0.3.md              — Read when comparing 2.0.3 with 2.0.2 for Go, large C writes or CPU-limited log replay

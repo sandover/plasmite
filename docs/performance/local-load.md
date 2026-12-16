@@ -21,6 +21,58 @@ trial summaries to compare other topologies and rates. These are short
 trials on an Apple M5 Pro with macOS ARM64 and a temporary directory on
 APFS. They do not establish sustained capacity on other hosts.
 
+## Reader scheduling on Mac
+
+**The 1 MiB pool gained 11.4% throughput and used 15.5% less CPU per message.** After the change the two pool sizes delivered within 0.6% of each other. The [storage cost of overwriting records](#overwriting-old-records-on-mac) still applies.
+
+We ran the [wrap scenario](scorecard.md#workloads) on December 15, 2026 on a physical M5 Pro Mac (48 GiB, APFS, macOS 27.2.1, AC power). Both development builds include the storage improvements below. The only change between them was reader scheduling. Compare within this test because the earlier storage experiment ran on battery in Low Power Mode.
+
+One Rust writer sent 100,000 small JSON messages individually with fast durability. A second process verified every sequence and payload. Both builds delivered all four million messages across two sets of five alternating pairs per size. Values are medians [minimum–maximum] across ten trials per cell. CPU combines both processes.
+
+| Pool | Measure | Before | After |
+|---|---|---:|---:|
+| 1 MiB | Messages/s | 168,613 [158,721–184,409] | 187,819 [184,764–193,261] |
+| 1 MiB | CPU µs/message | 8.58 [7.57–9.46] | 7.25 [7.04–7.39] |
+| 64 MiB | Messages/s | 180,578 [173,960–187,427] | 186,685 [183,159–195,137] |
+| 64 MiB | CPU µs/message | 7.66 [7.34–8.17] | 7.21 [6.85–7.33] |
+
+When the reader caught up, it often took the shared lock just before the writer could publish. Giving the writer a turn cut empty checks in the 1 MiB pool from 27,011 [23,760–47,098] to 6,592 [4,898–6,776] per 100,000 writes. Each productive lock still returned about two records. We counted operations separately over three pairs.
+
+At 100 messages/s the 95th percentile from feed start to verified delivery was 130 [123–147] µs before and 130 [129–140] µs after. At 50,000/s with four readers, time to the last reader at the same percentile fell from 68 [67–71] to 61 [59–62] µs. Each test used three paired one-second runs in a 1 MiB pool. No scheduled writes or deliveries were lost.
+
+An early version yielded even when a message was already waiting. A single process alternating feed and read took 4.97 [4.67–5.63] µs per pair versus 4.50 [4.40–5.29] µs before. With the progress check it took 4.48 [4.43–5.18] µs versus 4.45 [4.41–4.80] µs in a fresh comparison. This control used five paired rounds of 30,000 messages in a 16 MiB pool. The [catalog](catalog.json) dataset `local-rust-load mac-reader-scheduling` contains the patches, counters, samples and reproduction commands.
+
+## Overwriting old records on Mac
+
+Once a pool fills, the writer retires old records on most writes, even when the write position is far from the end of the file. Tracking the retired byte range removes a per-write allocation. The writer checks each displaced header once per append and formats the common fields of both recovery controls once. Readers and writers compare checksums in their stored hexadecimal form. Both recovery controls still publish before any overwrite.
+
+**The extra storage work fell 37%. Live delivery still cost more in the full pool.** On December 15, 2026 we compared the development build before and after this change on a physical M5 Pro Mac (48 GiB, macOS 27.2.1, APFS, battery, Low Power Mode). The desktop was active. The [catalog](catalog.json) dataset `local-rust-load mac-retirement` contains the patches, build instructions, scripts and samples.
+
+### Storage alone
+
+We timed the same 30,000 appends at sequences 60,000–89,999 in two 16 MiB memory buffers. Both started at the same high-water mark. One was empty and the other already full. The clock includes record preparation, retirement and publication. It excludes file locks, notifications and the subsequent validation of every retained record. Each of four alternating build rounds used 16 alternating pairs. Values are medians [minimum–maximum] of the four round medians. The last row uses the difference within each pair.
+
+| Nanoseconds per append | Before | After |
+|---|---:|---:|
+| Empty at start | 578 [572–583] | 514 [511–514] |
+| Full at start | 861 [855–871] | 691 [689–696] |
+| Extra time when full | 283 [281–290] | 177 [174–182] |
+
+### Live writer and reader
+
+The [wrap scenario](scorecard.md#workloads) compares 100,000 individual small JSON writes into 1 MiB and 64 MiB pools. Only the smaller pool overwrote records. Each cell gives the median [minimum–maximum] across 15 paired rounds in two runs. Combined CPU covers the writer and verifying reader.
+
+| Pool | Measure | Before | After |
+|---|---|---:|---:|
+| 1 MiB | Messages/s | 107,962 [98,341–113,339] | 110,359 [105,835–115,832] |
+| 1 MiB | CPU µs/message | 12.67 [12.29–13.27] | 12.97 [12.19–13.61] |
+| 64 MiB | Messages/s | 111,263 [102,096–115,391] | 115,605 [101,874–119,339] |
+| 64 MiB | CPU µs/message | 12.57 [12.14–13.33] | 12.21 [11.87–13.06] |
+
+The 1 MiB rate fell 1.9% in the first seven rounds and rose 3.4% in the eight-round recheck. The change won 11 of 15 pairs. The ranges overlap. The smaller pool still trailed the larger by 4.5% after the change. The storage timings alone cannot explain the cost of two live processes.
+
+We also applied just this change to [2.0.3](scorecard-2.0.3.md#pool-size-and-live-delivery-on-mac). Over five paired rounds the 1 MiB rate rose from 108,274 [107,062–111,236] to 109,483 [107,608–110,812] messages/s. The 64 MiB rate fell from 116,634 [115,484–118,153] to 115,035 [110,553–115,167]. All eight million messages across both comparisons arrived in order with matching payloads.
+
 ## Device hub baseline
 
 Four Rust writers offered bursts of eight 16-byte readings to one local
