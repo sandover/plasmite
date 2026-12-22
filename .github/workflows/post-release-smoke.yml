@@ -52,7 +52,6 @@ jobs:
         run: |
           set -euo pipefail
           channels="${CHANNELS:-npm,crates}"
-          if [[ "$VERSION" == 2.0.4 && -z "$CHANNELS" ]]; then channels=crates; fi
           if [[ -z "$CHANNELS" ]] && jq -e '.targets[] | select(.rust_target == "x86_64-unknown-linux-gnu" and .channels.pypi == "official")' release/targets.json >/dev/null; then
             channels="$channels,pypi"
           fi
@@ -115,7 +114,7 @@ jobs:
           MAX_WAIT_MINUTES: ${{ inputs.max_wait_minutes }}
         run: |
           bash scripts/post_release_delivery_smoke.sh \
-            --version "$VERSION" --channels "${{ inputs.release_version == '2.0.4' && 'pypi' || 'pypi,npm' }}" \
+            --version "$VERSION" --channels "pypi,npm" \
             --max-wait-minutes "$MAX_WAIT_MINUTES"
 
   homebrew-smoke:

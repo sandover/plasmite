@@ -277,11 +277,8 @@ jobs:
       - name: Rehearsal mode
         if: needs.resolve-build-run.outputs.rehearsal == 'true'
         run: 'echo "publish-npm rehearsal: skipping npm publish."'
-      - name: Hold npm for 2.0.4
-        if: needs.resolve-build-run.outputs.version == '2.0.4'
-        run: echo "npm publication held for 2.0.4"
       - name: Publish to npm
-        if: needs.resolve-build-run.outputs.rehearsal != 'true' && needs.resolve-build-run.outputs.version != '2.0.4'
+        if: needs.resolve-build-run.outputs.rehearsal != 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -351,6 +348,7 @@ jobs:
             echo "Build $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/${{ needs.resolve-build-run.outputs.build_run_id }}"
             echo "SHA-256"
             shasum -a 256 ./*.tar.gz ../py-dist/*
+            # Keep the original 2.0.4 provenance file byte-for-byte on retries.
             if [[ "${{ needs.resolve-build-run.outputs.version }}" != 2.0.4 ]]; then
               shasum -a 256 ../node-dist/*.tgz
             fi
@@ -393,9 +391,6 @@ jobs:
 
           See the [README](https://github.com/${{ github.repository }}/blob/${TAG}/README.md#install). The archives below hold the CLI and C SDK for each platform; check them against \`sha256sums.txt\`.
           BODY
-          if [[ "$TAG" == v2.0.4 ]]; then
-            echo "This release excludes npm." >> /tmp/release-body.md
-          fi
           # Trim leading whitespace from heredoc indentation.
           sed 's/^          //' /tmp/release-body.md > /tmp/release-body-clean.md
           mv /tmp/release-body-clean.md /tmp/release-body.md
@@ -428,7 +423,7 @@ jobs:
           REHEARSAL: ${{ needs.resolve-build-run.outputs.rehearsal }}
           HOMEBREW_RESULT: ${{ needs.prepare-homebrew-formula.result }}
           CRATES_RESULT: ${{ needs.publish-crates-io.result }}
-          NPM_RESULT: ${{ needs.resolve-build-run.outputs.version == '2.0.4' && 'held' || needs.publish-npm.result }}
+          NPM_RESULT: ${{ needs.publish-npm.result }}
           PYPI_RESULT: ${{ needs.publish-pypi.result }}
           RELEASE_RESULT: ${{ steps.create-release.outcome }}
           PUBLIC_ASSET_RESULT: ${{ steps.public-assets.outcome }}

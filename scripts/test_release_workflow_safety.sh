@@ -283,7 +283,7 @@ assert 'release-inputs/CHANGELOG.md)' in publish
 assert release.index("Run ARM runtime suites") < release.index("Build native artifacts once")
 assert "cmp .scratch/expected-cli bindings/node/native/linux-arm64/plasmite" in release
 npm_step = publish.split("- name: Publish to npm\n", 1)[1]
-assert "needs.resolve-build-run.outputs.version != '2.0.4'" in npm_step.splitlines()[0]
+assert npm_step.splitlines()[0].strip() == "if: needs.resolve-build-run.outputs.rehearsal != 'true'"
 assert "build-provenance.txt" in publish
 
 print("release workflow safety checks passed")

@@ -13,10 +13,6 @@ Keeping build and publish apart means a failed publish, such as an expired regis
 - **Record as you go.** Put the target, source commit and each run's ID on the release's Ergo task with `ergo result`, so anyone can resume from those facts instead of the newest workflow run.
 - **Act only when authorized.** Honor any review or publication hold, and push, tag or publish only when the person running the release has approved that step.
 
-## Distribution for 2.0.4
-
-Publish 2.0.4 on all channels except npm. The publish workflow checks the resolved version and skips npm for 2.0.4. Leave the delivery workflow's channels blank to check the released packages. The GitHub release includes `build-provenance.txt` with the source revision, build run and SHA-256 hashes of the SDK and Python artifacts. Later releases include the npm archive hash as well.
-
 ## Release steps
 
 Before you start, note the target (`vX.Y.Z`), the previous release tag, and whether this is a dry run or a live release.
