@@ -226,6 +226,7 @@ jobs:
             --sha256sums release-inputs/dist/sha256sums.txt --prepare-only
 
   publish-crates-io:
+    if: inputs.rehearsal # Already published for this recovery.
     runs-on: ubuntu-latest
     needs: [resolve-build-run, publish-preflight, collect-build-artifacts, prepare-homebrew-formula]
     steps:
@@ -272,6 +273,16 @@ jobs:
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org"
+      - name: Verify original npm package before recovery
+        env:
+          BUILD: ${{ needs.resolve-build-run.outputs.build_run_id }}
+          SOURCE: ${{ needs.resolve-build-run.outputs.source_sha }}
+          TAG: ${{ needs.resolve-build-run.outputs.tag }}
+        run: |
+          test "$BUILD" = 49876179223
+          test "$SOURCE" = 45522b8f35be53ca5a128811816e4cfd50ac1b7f
+          test "$TAG" = v2.0.4
+          echo '50a69605895d5f41790fb6b61889f2d7f732767cb6e88a0a9caff7185b6e4f22  release-inputs/node-dist/plasmite-2.0.4.tgz' | sha256sum -c -
       - name: Use trusted publishing compatible npm
         run: npm install --global npm@11.5.1
       - name: Rehearsal mode
@@ -299,6 +310,7 @@ jobs:
           fi
 
   publish-pypi:
+    if: inputs.rehearsal # Already published for this recovery.
     runs-on: ubuntu-latest
     needs: [resolve-build-run, publish-preflight, collect-build-artifacts, prepare-homebrew-formula]
     steps:
@@ -326,6 +338,7 @@ jobs:
           skip-existing: true
 
   release:
+    if: inputs.rehearsal # Already published for this recovery.
     runs-on: ubuntu-latest
     needs: [resolve-build-run, collect-build-artifacts, prepare-homebrew-formula, publish-pypi, publish-crates-io, publish-npm]
     steps:
