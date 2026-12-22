@@ -284,10 +284,18 @@ jobs:
           test "$TAG" = v2.0.4
           echo '50a69605895d5f41790fb6b61889f2d7f732767cb6e88a0a9caff7185b6e4f22  release-inputs/node-dist/plasmite-2.0.4.tgz' | sha256sum -c -
       - name: Use trusted publishing compatible npm
-        run: npm install --global npm@11.5.1
+        run: npm install --global npm@11.21.3
       - name: Rehearsal mode
         if: needs.resolve-build-run.outputs.rehearsal == 'true'
-        run: 'echo "publish-npm rehearsal: skipping npm publish."'
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm publish release-inputs/node-dist/plasmite-2.0.4.tgz --dry-run --access public --loglevel verbose > "$RUNNER_TEMP/dry-run.log" 2>&1 || {
+            grep -E '^npm (verbose oidc|error code)' "$RUNNER_TEMP/dry-run.log" || true
+            exit 1
+          }
+          grep '^npm verbose oidc' "$RUNNER_TEMP/dry-run.log" || true
+          grep -q 'Successfully retrieved and set token' "$RUNNER_TEMP/dry-run.log"
       - name: Publish to npm
         if: needs.resolve-build-run.outputs.rehearsal != 'true'
         shell: bash
